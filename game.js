@@ -10,6 +10,7 @@ const awards={
  fire:{flag:'won',key:'kubiki-lab.triple-fire.v1',coins:10},
  houston:{flag:'houston',key:'kubiki-lab.houston.v1',coins:10},
  space:{flag:'space',key:'kubiki-lab.space.v1',coins:10},
+ bonds:{flag:'bonds',key:'kubiki-lab.bonds.v1',coins:10},
  cooling:{flag:'cooling',key:'kubiki-lab.cooling.v1',coins:10}
 };
 let sim,tool=null,category=-1,gesture=null,mouse=null,toastTimer,view,justWon=false;
@@ -76,7 +77,7 @@ function dialog(id=null){
  $('award').setAttribute('aria-expanded',id==='progress');
  if(id)mouse=null
 }
-const defaultOptions={radius:6.5,seconds:3,targets:new Set(['iron'])};
+const defaultOptions={strength:50,radius:6.5,seconds:3,targets:new Set(['iron'])};
 const targetKinds=['iron','bomb','spring','brick','glass','cube','wood','ice','rubber','magnet','sponge','slime','wax','powder','coal','gold'];
 function available(kind){
  return (kind!=='gold'||sim.won)&&(kind!=='coal'||sim.space)
@@ -96,7 +97,7 @@ function refreshOptions(forceUpdate=false){
  if(gesture&&!forceUpdate)return;
  const kind=tool||selection.values().next().value?.label;
  const selected=tool?[]:[...selection];
- const eligible=(kind==='bomb'||kind==='magnet')&&selected.every(b=>b.label===kind);
+ const eligible=['bomb','magnet','slime'].includes(kind)&&selected.every(b=>b.label===kind);
  const id=eligible?kind+':'+selected.map(b=>b.id).join(','):'';
  if(id===contextId&&!forceUpdate)return;
  if(id!==contextId)expanded=false;
@@ -107,6 +108,13 @@ function refreshOptions(forceUpdate=false){
  $('scope').textContent=selected.length>1?'× '+selected.length:'';
  $('bombOptions').hidden=kind!=='bomb';
  $('magnetOptions').hidden=kind!=='magnet';
+ $('slimeOptions').hidden=kind!=='slime';
+ if(kind==='slime'){
+  const value=editing[0]?.art.strength??defaultOptions.strength;
+  $('strength').value=value;
+  $('strengthValue').textContent=editing.every(b=>b.art.strength===value)?value+'%':'—';
+  fitStrip();return
+ }
  if(kind==='bomb'){
   const secs=editing[0]?.art.duration??defaultOptions.seconds;
   $('seconds').value=editing.every(b=>b.art.duration===secs)?secs:'';
@@ -137,6 +145,13 @@ function refreshOptions(forceUpdate=false){
  }
  fitStrip()
 }
+$('strength').oninput=()=>{
+ const strength=Number($('strength').value);
+ if(editing.length)for(const b of editing)sim.configure(b,{strength});
+ else defaultOptions.strength=strength;
+ $('strengthValue').textContent=strength+'%'
+};
+$('strength').onkeydown=e=>{if(e.key!=='Escape')e.stopPropagation()};
 $('radius').oninput=()=>{
  const radius=Number($('radius').value);
  if(editing.length)for(const b of editing)sim.configure(b,{radius});
@@ -176,10 +191,12 @@ $('next').onclick=()=>{page++;shelf()};
 const shown=new Set();
 function choose(next){
  tool=next;mouse=null;dialog();if(tool)selection.clear();
- const action=['nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
+ const action=['powder','slime','nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
  if(tool&&!shown.has(action)){
   shown.add(action);
-  toast(action==='nail'?'Нажмите на предмет, чтобы закрепить его. Нажмите ещё раз, чтобы снять гвоздь.':
+  toast(action==='slime'?'Настройте силу связи над полкой. При 100% связь не рвётся.':
+    action==='powder'?'Нажмите для порции или удерживайте, чтобы сыпать порох.':
+    action==='nail'?'Нажмите на предмет, чтобы закрепить его. Нажмите ещё раз, чтобы снять гвоздь.':
     action==='balloon'?'Нажмите на предмет, чтобы привязать шарик. Нажмите на шарик, чтобы лопнуть его.':
     action==='water'?'Удерживайте, чтобы лить воду. Вода тушит дерево.':action==='fire'?'Зажмите кнопку мыши или ведите пальцем, чтобы рисовать огнём':
     action==='bomb'?'Настройте таймер на полке. Пауза остановит отсчёт.':
@@ -206,7 +223,7 @@ function shelf(){
  $('showAll').textContent=category===-1?'Каталог':'Все';
  for(let kind of items){
   let b=iconButton(materials[kind],kind);b.dataset.kind=kind;b.setAttribute('aria-pressed',kind===tool);
-  b.title=({sponge:'Впитывает воду и отдаёт её при ударе',slime:'Склеивает предметы при касании',wax:'Плавится от тепла',powder:'Вспыхивает от огня, боится воды',coal:'Долго тлеет',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
+  b.title=({sponge:'Впитывает воду, сохнет от огня и отжимается при сильном ударе',slime:'Склеивает предметы при касании',wax:'Плавится от тепла',powder:'Вспыхивает от огня, боится воды',coal:'Долго тлеет',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
   b.addEventListener('pointerdown',e=>{
    if(e.button!==0||gesture)return;
    dialog();b.setPointerCapture(e.pointerId);
@@ -385,7 +402,7 @@ function stroke(g,p,time){
   }
   g.last=p;g.speed=speed;g.time=time;return
  }
- const dx=p.x-g.last.x,dy=p.y-g.last.y,dist=Math.hypot(dx,dy),step=sim.size*(g.kind==='water'?.33:g.kind==='fire'?.16:g.kind==='brick'?1.29:1.04);
+ const dx=p.x-g.last.x,dy=p.y-g.last.y,dist=Math.hypot(dx,dy),step=sim.size*(g.kind==='powder'?.45:g.kind==='water'?.33:g.kind==='fire'?.16:g.kind==='brick'?1.29:1.04);
  for(let d=step;d<=dist;d+=step){
   g.last={x:g.last.x+step*dx/dist,y:g.last.y+step*dy/dist};
   if(inField(g.last))place(g.kind,g.last)
@@ -483,6 +500,9 @@ let last=performance.now(),acc=0;
 function frame(now){
  acc+=Math.min(.075,(now-last)/1000);last=now;
  while(acc>=1/60){
+  if(gesture?.mode==='paint'&&gesture.kind==='powder'&&mouse&&!sim.paused&&sim.t>=(gesture.flowAt||0)){
+   sim.grains.pour(sim,mouse.x,mouse.y,3);gesture.flowAt=sim.t+.05
+  }
   if(gesture?.mode==='paint'&&gesture.kind==='water'&&mouse&&!sim.paused)sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity);
   if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
   if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);

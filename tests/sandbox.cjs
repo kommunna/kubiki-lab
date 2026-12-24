@@ -24,7 +24,7 @@ assert.ok(sim.bodies.includes(bomb));
 sim.paused=true;run(sim,300);assert.ok(sim.bodies.includes(bomb));
 sim.paused=false;run(sim,70);assert.ok(!sim.bodies.includes(bomb));
 run(sim,360);
-assert.deepEqual(sim.bodies.map(b=>b.label),['ash','ash','ash']);
+assert.equal(sim.bodies.length,0);assert.ok(sim.grains.items.length>30&&sim.grains.items.every(g=>g.kind==='ash'));
 assert.equal(sim.particles.length,0);
 assert.equal(sim.won,true);
 const t=new Sandbox(1100,700,70);
@@ -295,7 +295,7 @@ workshop.clear();
 const log=workshop.add('wood',400,570);
 workshop.flame(400,570);
 run(workshop,2);workshop.gravity(0,0);run(workshop,315);
-assert.equal(workshop.bodies[0].label,'ash');
+assert.equal(workshop.bodies.length,0);assert.ok(workshop.grains.items.length>0&&workshop.grains.items.every(g=>g.kind==='ash'));
 assert.equal(workshop.space,false);
 workshop.clear();
 const zero=workshop.add('wood',400,300);
@@ -304,20 +304,24 @@ assert.equal(zero.label,'coal');assert.equal(workshop.space,true);
 assert.ok(workshop.add('coal',550,300));assert.deepEqual(boons,['space']);
 workshop.clear();assert.ok(workshop.add('coal',300,300));
 workshop.flame(300,300);run(workshop,360);assert.ok(workshop.bodies[0].art.fire);
-run(workshop,240);assert.equal(workshop.bodies[0].label,'ash');
+const loose=workshop.grains.items.length;
+assert.ok(loose>10&&workshop.bodies[0].art.s<50);
+run(workshop,240);assert.ok(workshop.grains.items.length>loose);assert.equal(workshop.bodies.length,0);assert.ok(workshop.grains.items.length>0&&workshop.grains.items.every(g=>g.kind==='ash'));
 workshop.clear();
 for(const x of [300,390,480,570])workshop.add('powder',x,300);
-workshop.flame(300,300);run(workshop,120);assert.equal(workshop.bodies.length,0);
+assert.equal(workshop.bodies.length,0);assert.equal(workshop.grains.items.length,60);
+workshop.flame(300,300);run(workshop,120);assert.equal(workshop.grains.items.length,0);
 workshop.clear();
-const wet=workshop.add('powder',400,300);
+const wet=workshop.grains.pour(workshop,400,300,1);
 workshop.water.pour(400,300,60,8);run(workshop,2);workshop.water.clear();
-workshop.flame(400,300);run(workshop,80);assert.equal(wet.art.fuse,Infinity);
+workshop.flame(400,300);run(workshop,80);assert.equal(wet.fuse,Infinity);assert.ok(workshop.grains.items.includes(wet));
 workshop.clear();workshop.gravity(9,0);
 const pad9=workshop.add('sponge',450,570),dryMass=pad9.mass;
 workshop.water.pour(450,570,60,30);run(workshop,2);
 assert.equal(pad9.art.water,30);assert.ok(pad9.mass>dryMass);
 assert.equal(workshop.water.drops.length,0);dropAgain(pad9,450);run(workshop,75);
-assert.equal(workshop.water.drops.length,30);assert.equal(pad9.art.water,0);
+assert.ok(workshop.water.drops.length>0&&pad9.art.water>20);
+assert.equal(workshop.water.drops.length+pad9.art.water,30);
 workshop.clear();
 const jelly=workshop.add('slime',440,240);workshop.nail(jelly);
 const payload=workshop.add('cube',440,302);
@@ -336,7 +340,7 @@ function launch({balloon=true,target='glass',duration=3}={}){
  if(balloon)s.balloon(b);
  if(target){
   const victim=s.add(target,505,duration===1?490:120);
-  s.nail(victim)
+  if(target==='powder')s.nail(s.add('iron',505,155));else s.nail(victim)
  }
  run(s,220);return notices
 }
@@ -347,3 +351,50 @@ assert.deepEqual(launch({target:null}),[]);
 assert.deepEqual(launch({duration:1}),[]);
 assert.deepEqual(launch({balloon:false}),[]);
 console.log('OK: Houston requires a suspended bomb, height and actual destruction')
+
+const full=new Sandbox(900,600,60);
+const sponge=full.add('sponge',450,570);
+const initialMass=sponge.mass;
+for(let i=0;i<216;i++){
+ full.water.pour(sponge.position.x,sponge.position.y,60,1);full.tick()
+}
+assert.equal(sponge.art.water,216);
+assert.ok(Math.abs(sponge.art.s-90)<.001);
+assert.ok(sponge.bounds.max.x-sponge.bounds.min.x>88);
+assert.ok(sponge.mass>initialMass*2);
+full.squeeze(sponge,8);run(full,30);
+assert.equal(sponge.art.water,216);
+full.paused=true;full.flame(sponge.position.x,sponge.position.y,10);
+run(full,30);assert.equal(sponge.art.water,216);
+full.paused=false;
+for(let i=0;i<240;i++){
+ full.flame(sponge.position.x,sponge.position.y,3);full.tick();
+ if(i===90)assert.ok(sponge.art.water>0&&sponge.art.water<216&&full.particles.some(p=>p.type==='steam'))
+}
+assert.equal(sponge.art.water,0);assert.equal(full.water.drops.length,0);
+assert.ok(Math.abs(sponge.art.s-60)<.01);
+const got=[];
+const sticky=new Sandbox(1000,800,60,k=>got.push(k));
+sticky.gravity(0,0);
+const core=sticky.add('slime',500,400,0,0,{strength:100});
+const pieces=[[0,-61],[-61,-31],[-61,31],[61,-31],[61,31]];
+for(const [x,y] of pieces.slice(0,4))sticky.add('cube',500+x,400+y);
+sticky.add('powder',500,460);
+sticky.add('slime',200,200);sticky.add('iron',260,200);
+run(sticky,3);
+assert.equal(sticky.links.size,5);assert.equal(sticky.bonds,false);
+const fifth=sticky.add('wood',561,431);run(sticky,2);
+assert.equal(sticky.links.size,6);assert.deepEqual(got,['bonds']);
+Matter.Body.setPosition(fifth,{x:950,y:400});sticky.tick();assert.equal(sticky.links.size,6);
+sticky.configure(core,{strength:50});sticky.tick();assert.equal(sticky.links.size,5);
+sticky.configure(core,{strength:0});run(sticky,3);
+assert.equal(sticky.links.size,1);assert.deepEqual(got,['bonds']);
+sticky.clear();assert.equal(sticky.grains.items.length,0);
+const sand=sticky.add('powder',500,300);
+sticky.paused=true;run(sticky,4);const start=sand.y;
+sticky.gravity(9,0);run(sticky,10);assert.equal(sand.y,start);
+sticky.paused=false;run(sticky,120);
+assert.ok(sticky.grains.items.every(p=>p.y>750&&p.y<800));
+sticky.gravity(9,90);run(sticky,130);
+assert.ok(sticky.grains.items.every(p=>p.x<100&&p.x>0));
+console.log('OK: swelling, drying, adjustable bonds, distinct blocks, loose grains')

@@ -71,7 +71,7 @@ class Water {
    next[i]=grid.get(key)??-1;grid.set(key,i)
   }
  }
- collide(p,b,r,sim){
+ collide(p,b,r,sim,grain=false){
   const {x,y}=b.position,o=b.art;
   const dx=p.x-x,dy=p.y-y;
   const co=Math.cos(b.angle),si=Math.sin(b.angle);
@@ -82,13 +82,9 @@ class Water {
   let d=Math.hypot(nx,ny);
   const target=(o.kind==='bomb'?o.s*.445:round)+r;
   if(d>=target)return;
-  if(o.kind==='sponge'&&o.water<72&&sim.t>=o.dryUntil){
-   o.water++;p.absorbed=true;sim.spongeMass(b);return
+  if(!grain&&o.kind==='sponge'&&o.water<o.capacity&&sim.t>=o.dryUntil){
+   o.water++;p.absorbed=true;return
   }
-  if(o.kind==='powder'){
-   o.wetUntil=sim.t+3;o.fuse=Infinity;o.houstonSource=false
-  }
-  if(o.kind==='wax')o.heat=o.soft=0;
   if(d>0){nx/=d;ny/=d}
   else if(halfX-Math.abs(u)<halfY-Math.abs(v)){nx=u<0?-1:1;d=round-halfX+Math.abs(u)}
   else{ny=v<0?-1:1;d=round-halfY+Math.abs(v)}
@@ -96,6 +92,12 @@ class Water {
   p.x+=ax*(target-d);p.y+=ay*(target-d);
   const relative=(p.vx-b.velocity.x)*ax+(p.vy-b.velocity.y)*ay;
   if(relative<0){p.vx-=relative*ax*1.015;p.vy-=relative*ay*1.015}
+  if(grain){
+   const slide=(p.vx-b.velocity.x)*ay-(p.vy-b.velocity.y)*ax;
+   p.vx-=ay*slide*.23;p.vy+=ax*slide*.23;
+   return true
+  }
+  if(o.kind==='wax')o.heat=o.soft=0;
   if(o.kind==='iron')o.coolant=1;
   if(o.kind==='wood'||o.kind==='coal'){
    o.wetUntil=sim.t+1.25;
