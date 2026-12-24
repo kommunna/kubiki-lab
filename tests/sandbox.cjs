@@ -328,11 +328,7 @@ const payload=workshop.add('cube',440,302);
 run(workshop,95);assert.ok(payload.position.y<315);assert.equal(workshop.links.size,1);
 dropAgain(payload,180);run(workshop,95);assert.equal(workshop.links.size,0);
 workshop.clear();
-const wax=workshop.add('wax',500,570);
-for(let i=0;i<60;i++){workshop.flame(500,570,3);workshop.tick()}
-assert.ok(wax.art.s<55);assert.ok(workshop.bodies.some(b=>b.art.stage===1));
-assert.equal(workshop.water.drops.length,0);
-console.log('OK: wood damage, ash, coal lock and burn, sponge, slime, wax, wet and dry powder')
+console.log('OK: wood damage, ash, coal lock and burn, sponge, slime, wet and dry powder')
 
 function launch({balloon=true,target='glass',duration=3}={}){
  const notices=[],s=new Sandbox(1200,700,60,k=>notices.push(k));

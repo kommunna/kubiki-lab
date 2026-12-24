@@ -254,3 +254,25 @@ button:active{transform:scale(.94)}
 #strengthValue{font-variant-numeric:tabular-nums;color:#16856c;min-width:41px;text-align:right}
 #strength::-webkit-slider-thumb{background:#229b7c}
 #strength::-moz-range-thumb{background:#229b7c}
+
+/* The tool strip scrolls independently when a device has several controls. */
+#speed,#labOptions select{height:29px;font:850 13px Nunito,Arial,sans-serif;color:var(--red);background:#f3ece4;border:none;border-radius:9px;padding:0 4px;cursor:pointer}
+#speed{position:absolute;left:calc(max(54px,var(--side)) + 26px);bottom:calc(var(--foot)*.46);translate:0 50%;background:#fffaf4}
+#labOptions,#labOptions label{display:flex;align-items:center;gap:6px;touch-action:pan-x}
+#labOptions{gap:14px;min-width:max-content}
+#properties:not(.choosing){overflow-x:auto;justify-content:flex-start;touch-action:pan-x;scrollbar-width:thin}
+#properties:not(.choosing) #leave{position:sticky;right:0;background:#fffcf8}
+#shelf button span{width:100%;text-align:center;line-height:1;hyphens:manual;font-size:11.5px}
+#targetList button{overflow-wrap:anywhere;line-height:1}
+@media(max-width:1159px){#speed{left:60px}}
+@media(max-width:720px){
+ #speed{left:50px;bottom:102px;font-size:12px}
+ #shelf button span{font-size:10px}
+ #labOptions{gap:7px}
+ #labOptions select{font-size:12px}
+ #properties:not(.choosing){max-width:96vw}
+}
+@media(max-height:540px){#speed{bottom:33px;left:42px;font-size:11px}}
+@media(max-height:540px) and (max-width:720px){#shelf button span{font-size:9px}}
+@media(min-width:1160px){#pause{left:49px}#speed{left:75px}}
+

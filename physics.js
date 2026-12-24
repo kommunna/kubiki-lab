@@ -1,5 +1,6 @@
 'use strict';
 (function(root,M,Water,Grains){
+const Lab=typeof require==='function'?require('./lab.js'):root.Lab;
 const {Bodies,Body,Composite,Engine,Query,Sleeping}=M;
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const rand=(a,b)=>a+(b-a)*Math.random();
@@ -13,7 +14,7 @@ class Sandbox{
   this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;this.cooling=false;
   this.balloons=[];this.links=new Map();this.bonds=false;this.space=false;this.houston=false;
   M.Events.on(this.engine,'beforeUpdate',()=>this.lift());
-  this.grains=new Grains();this.water=new Water();this.crop=new WeakMap();
+  this.lab=new Lab(this);this.grains=new Grains();this.water=new Water();this.crop=new WeakMap();
   M.Events.on(this.engine,'collisionEnd',({pairs})=>{
    for(const {bodyA,bodyB} of pairs){
     if(bodyA.isSleeping)Sleeping.set(bodyA,false);
@@ -24,15 +25,16 @@ class Sandbox{
   this.resize(w,h,size);
  }
  add(kind,x,y,color=0,rotation=0,options={}){
-  if(kind==='powder')return this.grains.pour(this,x,y);
+  if(Lab.loose.includes(kind))return this.grains.pour(this,x,y,15,kind);
+  if(Lab.liquids.includes(kind))return this.lab.pour(kind,x,y);
   if(this.bodies.length>=300||kind==='coal'&&!this.space)return null;
   let s=this.size;
   const stage=options.stage||0;
   const half=stage&&(kind==='wood'||kind==='coal');
-  const width=half?.5:kind==='wax'&&stage?.42:kind==='brick'?(stage===0?1.25:.625):1;
-  const height=kind==='wax'&&stage?.2:kind==='brick'?(stage===2?.34:.68):1;
+  const width=half?.5:kind==='brick'?(stage===0?1.25:.625):1;
+  const height=kind==='brick'?(stage===2?.34:.68):1;
   x=clamp(x,s*width/2,this.w-s*width/2); y=clamp(y,s*height/2,this.h-s*height/2);
-  const density=({sponge:.00042,slime:.00114,wax:.00087,coal:.0007,wood:.0007,iron:.0028,brick:.0032,glass:.00085,spring:.002,rubber:.0008,magnet:.006})[kind]||.001;
+  const density=({sponge:.00042,slime:.00114,paper:.00016,styro:.00012,bead:.00012,stone:.004,clay:.0018,mud:.0015,coal:.0007,wood:.0007,iron:.0028,brick:.0032,glass:.00085,spring:.002,rubber:.0008,magnet:.006})[kind]||.001;
   const opt={label:kind,density,friction:kind==='ice'?.025:kind==='slime'?.98:.51,frictionStatic:kind==='ice'?.07:.8,
    restitution:kind==='rubber'?.96:kind==='bomb'?.36:kind==='slime'||kind==='sponge'?.015:.18,frictionAir:kind==='rubber'?.002:.012};
   const b=kind==='bomb'?Bodies.circle(x,y,s*.445,opt):Bodies.rectangle(x,y,s*width,s*height,{...opt,chamfer:{radius:s*Math.min(height*.45,kind==='brick'||kind==='glass'?.09:.196),quality:4}});
@@ -40,7 +42,7 @@ class Sandbox{
   if(kind==='sponge')Object.assign(b.art,{water:0,capacity:216,dryUntil:0,drip:0,evaporation:0,warming:0});
   if(kind==='slime'){b.art.squash=0;this.configure(b,{strength:options.strength??50})}
   if(kind==='wood')Object.assign(b.art,{stage,ready:0,cracked:false});
-  if(kind==='wax')Object.assign(b.art,{stage,soft:stage?.65:0,released:0});
+
   if(kind==='coal')b.art.life=9;
   if(kind==='brick')Object.assign(b.art,{stage,ready:this.t+(stage?.23:0)});
   if(kind==='bomb')this.configure(b,{seconds:options.seconds??3});
@@ -48,6 +50,8 @@ class Sandbox{
   if(kind==='spring'){b.art.ready=0;Body.setInertia(b,Infinity)}
   Body.setAngle(b,rotation);this.contain(b);
   Composite.add(this.engine.world,b);this.bodies.push(b);
+  this.lab.init(b,options);
+  if(['portal','hole','fan','tap','electro'].includes(kind))this.nail(b);
   if(kind==='magnet'||kind==='spring')this.checkMotor();
   return b;
  }
@@ -151,7 +155,7 @@ class Sandbox{
  pull(){
   const s=this.size;
   for(const m of this.bodies){
-   if(m.label!=='magnet'||!m.art.targets.size)continue;
+   if(!m.art.targets?.size||m.art.active===false)continue;
    for(const b of this.bodies){
     if(m===b||(m.isStatic&&b.isStatic)||!m.art.targets.has(b.label))continue;
     const dx=m.position.x-b.position.x,dy=m.position.y-b.position.y;
@@ -169,25 +173,26 @@ class Sandbox{
    }
   }
  }
- wind(x,y,dx,dy,power=1){
+ wind(x,y,dx,dy,power=1,range=4.5,source=null){
   const d=Math.hypot(dx,dy)||1,s=this.size;
   dx/=d;dy/=d;
   for(let i=0;i<4;i++){
    const off=rand(-.48,.48)*s,v=rand(5,9)*s*power;
    this.particle(x-off*dy,y+off*dx,dx*v,dy*v,s*rand(.12,.38),rand(.18,.48),'air')
   }
-  this.gusts.push({x,y,dx,dy,power});
+  this.gusts.push({x,y,dx,dy,power,range,source});
   if(this.gusts.length>240)this.gusts.shift()
  }
  blow(){
   const s=this.size;
-  for(const {x,y,dx,dy,power} of this.gusts){
+  for(const {x,y,dx,dy,power,range,source} of this.gusts){
    const strength=(px,py)=>{
     const u=(px-x)/s,v=(py-y)/s,along=u*dx+v*dy,across=Math.abs(u*dy-v*dx);
-    if(along<-.6||along>4.5||across>.85+.2*along)return 0;
-    return power*(1-along/5)*(1-across/(1.1+.2*along))
+    if(along<-.6||along>range||across>.85+.2*along)return 0;
+    return power*(1-along/(range+.5))*(1-across/(1.1+.2*along))
    };
    for(const b of this.bodies){
+    if(b===source||b.isStatic)continue;
     const k=strength(b.position.x,b.position.y)*s*.035*Math.min(1.6,.001/b.density);
     if(k>0){
      Sleeping.set(b,false);
@@ -214,7 +219,7 @@ class Sandbox{
  ignite(b){
   const o=b.art;
   if(o.wetUntil>this.t||o.fire)return;
-  if(o.kind==='wood'||o.kind==='coal'){
+  if(o.kind==='wood'||o.kind==='coal'||o.kind==='paper'){
    o.fire=true;
    // The outcome is decided at ignition. Changing gravity later is harmless.
    const g=this.engine.gravity;
@@ -362,33 +367,17 @@ class Sandbox{
   }
   this.checkBonds()
  }
- meltWax(b){
-  const o=b.art,s=this.size,{x,y}=b.position;
-  o.heat=clamp(o.heat+dt*((o.input||0)*4-1.6),0,1);o.input=0;
-  if(o.stage){
-   o.soft=Math.max(0,o.soft-dt);
-   if(o.heat>.9)this.remove(b);
-   return
-  }
-  if(!o.heat)return;
-  const side=o.s-dt*s*.27*o.heat;
-  if(side<s*.2){this.remove(b);return}
-  this.scaleSolid(b,side/o.s);
-  Sleeping.set(b,false);
-  if(side/s<.89-o.released*.19){
-   const g=this.engine.gravity,n=Math.hypot(g.x,g.y)||1;
-   const u=g.y/n||(!g.x?1:0),v=-g.x/n,sign=o.released++%2?-1:1;
-   const drop=this.add('wax',x+sign*u*(side*.5+s*.22),y+sign*v*(side*.5+s*.22),0,0,{stage:1});
-   if(drop)Body.setVelocity(drop,{x:sign*u*s*.014,y:sign*v*s*.014})
-  }
- }
  awardHouston(){
   if(!this.houston){this.houston=true;this.notify('houston')}
  }
  contact(pair){
   const {bodyA:a,bodyB:b,normal:n}=pair.collision;
+  if(a.isSensor||b.isSensor)return;
   const speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y);
   for(const [obj,other] of [[a,b],[b,a]]){
+   if(obj.art?.cushion>this.t||other.art?.cushion>this.t)continue;
+   this.lab.contact(obj,other,speed);
+   if(obj.art?.frost>this.t&&speed>Math.sqrt(this.size)*.77&&['glass','rubber','plastic','jelly','iron'].includes(obj.label))obj.art.broken=true;
    if(obj.label==='sponge'&&other.label!=='balloon')this.squeeze(obj,speed);
    if(obj.label==='slime')obj.art.squash=Math.min(.25,speed/this.size);
    if(obj.label==='wood'&&speed>1.3*Math.sqrt(this.size)&&
@@ -457,6 +446,8 @@ class Sandbox{
   this.remove(b)
  }
  remove(b){
+  this.lab.remove(b);
+  if(b.art?.partner){b.art.partner.art.partner=null;b.art.partner=null}
   for(const [key,link] of this.links)if(link.a===b||link.b===b)this.links.delete(key);
   for(const f of [...this.balloons])if(f.owner===b)this.pop(f);
   for(const key of ['grab','finalSweep']){
@@ -468,7 +459,7 @@ class Sandbox{
  }
  clear(){
   for(const f of [...this.balloons])this.pop(f);
-  this.links.clear();this.grains.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
+  this.lab.clear();this.links.clear();this.grains.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
   this.bodies.length=this.particles.length=this.rings.length=this.gusts.length=0;this.launches.clear();this.count=0;
  }
  setWalls(w,h){
@@ -514,7 +505,7 @@ class Sandbox{
  // Camera transforms change the walls too. Only intentional zoom can delete objects.
  expand(w,h,dx=(w-this.w)/2,dy=h-this.h,cull=false){
   if(w===this.w&&h===this.h&&!dx&&!dy)return;
-  this.setWalls(w,h);this.wakeStack();
+  this.lab.shift(dx,dy);this.setWalls(w,h);this.wakeStack();
   this.w=w;this.h=h;
   for(const b of [...this.bodies]){
    // Carry partial clipping through small trackpad/pinch events. Without
@@ -655,9 +646,9 @@ class Sandbox{
    const dx=Math.abs(b.position.x-x),dy=Math.abs(b.position.y-y);
    if(dx>o.s*.7+reach||dy>o.s*.7+reach)continue;
    if(Math.hypot(dx,dy)>o.s*.55+reach)continue;
-   if(o.kind==='wood'||o.kind==='coal')this.ignite(b);
+   if(o.kind==='wood'||o.kind==='coal'||o.kind==='paper')this.ignite(b);
    if(o.kind==='sponge')o.warming=Math.min(1,o.warming+power*24);
-   if(o.kind==='wax')o.input=Math.min(1,(o.input||0)+power*14);
+   if(['mud','clay'].includes(o.kind))o.input=Math.min(1,(o.input||0)+power*14);
    if(o.kind==='ice'||o.kind==='iron')o.input=Math.min(1,(o.input||0)+power*14);
    if(o.kind==='iron'){
     // Store the flame centroid in the rotating local coordinates of the plate.
@@ -668,7 +659,7 @@ class Sandbox{
     o.fluxY=(o.fluxY||0)+(co*v-si*u)*weight;
     o.flux=(o.flux||0)+weight
    }
-   if(o.kind==='bomb')o.fuse=Math.min(o.fuse,.22);
+   if(o.kind==='bomb'&&!o.remote)o.fuse=Math.min(o.fuse,.22);
   }
  }
  // Heat is normalised. Cap the energy per tick so a dense brush cannot
@@ -679,7 +670,7 @@ class Sandbox{
    const a=pair.bodyA.art,b=pair.bodyB.art;
    const iron=a?.kind==='iron'?a:b,ice=iron===a?b:a;
    if(iron?.kind!=='iron'||!ice||iron.heat<=0)continue;
-   if(ice.kind==='wax'&&iron.heat>.35)ice.input=1;
+   if(['mud','clay'].includes(ice.kind)&&iron.heat>.35)ice.input=1;
    if(ice.kind!=='ice')continue;
    iron.coolant=1;
    ice.input=Math.min(1,(ice.input||0)+Math.min(1,iron.heat*2))
@@ -730,7 +721,7 @@ class Sandbox{
  // Shrinking a shape may separate a sleeping stack without collisionEnd.
  // Keep its entire chain of contacts awake while the support changes.
  wakeMeltingStacks(){
-  const moving=new Set(this.bodies.filter(b=>(b.label==='ice'||b.label==='wax')&&b.art.heat>0||b.label==='sponge'&&b.art.resizing||b.label==='coal'&&b.art.fire));
+  const moving=new Set(this.bodies.filter(b=>b.label==='ice'&&b.art.heat>0||b.label==='sponge'&&b.art.resizing||b.label==='coal'&&b.art.fire));
   if(!moving.size)return;
   for(const base of moving){
    const {min,max}=base.bounds;
@@ -762,6 +753,7 @@ class Sandbox{
   for(const a of this.bodies){
    const dx=a.position.x-x,dy=a.position.y-y,d=Math.hypot(dx,dy),o=a.art;
    if(d>reach)continue;
+   if(o.kind==='container'&&d<2.5*s)o.burst=true;
    if(o.kind==='glass'&&d<s*(small?1.6:2.7)&&!o.broken){
     o.broken=true;
     if(airborne)this.awardHouston()
@@ -770,7 +762,7 @@ class Sandbox{
     this.damageWood(a);
     if(airborne&&o.broken)this.awardHouston()
    }
-   if(o.kind==='bomb'){
+   if(o.kind==='bomb'&&!o.remote){
     const delay=.065+d*.038/s;
     if(delay<o.fuse){
      o.fuse=delay;
@@ -794,7 +786,7 @@ class Sandbox{
   if(this.paused)return;
   this.t+=dt;
   const s=this.size;
-  this.inflate();this.pull();this.blow();this.stick();
+  this.lab.before();this.inflate();this.pull();this.blow();this.stick();
   this.integrate();
   for(const {orb} of this.balloons){
    if(orb.speed>s*.42)Body.setSpeed(orb,s*.42);
@@ -816,7 +808,7 @@ class Sandbox{
      b.art.input=Math.min(1,(b.art.input||0)+.48)
    }
   }
-  this.water.step(this);this.grains.step(this);this.transferHeat();
+  this.water.step(this);this.grains.step(this);if(this.grains.items.length||this.bodies.some(b=>b.art.units))this.lab.settle();this.transferHeat();
   this.rings=this.rings.filter(p=>(p.t+=dt)<.39);
   for(let p of this.particles){
    p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;
@@ -837,12 +829,12 @@ class Sandbox{
    }
    if(o.kind==='sponge')this.spongeStep(b);
    if(o.kind==='slime')o.squash*=.84;
-   if(o.kind==='wax'){this.meltWax(b);if(!this.bodies.includes(b))continue}
+   if(this.lab.stepBody(b))continue
    if(o.flight){
     o.flight.slow=b.speed<s*.025?o.flight.slow+1:0;
     if(o.flight.slow>5||b.isSleeping)o.flight=null
    }
-   if(o.kind==='bomb'&&(o.fuse-=dt)<1e-8){this.explode(b);continue}
+   if(o.kind==='bomb'&&!o.remote&&(o.fuse-=dt)<1e-8){this.explode(b);continue}
    if(o.fire){
     if(o.kind==='coal'){
      const before=o.s;

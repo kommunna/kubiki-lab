@@ -11,12 +11,12 @@ class Water {
  }
  clear(){this.drops.length=0;this.grid.clear()}
  resize(dx,dy){for(const p of this.drops){p.x*=dx;p.y*=dy}}
- pour(x,y,s,count=6){
+ pour(x,y,s,count=6,fluid=null){
   const step=this.spacing=s*.135;
   const cols=Math.ceil(Math.sqrt(count));
   for(let i=0;i<count;i++){
    const off=i%cols-(cols-1)/2;
-   this.drops.push({x:x+(off+Math.random()*.22)*step,
+   this.drops.push({fluid,ttl:3,life:1.6,x:x+(off+Math.random()*.22)*step,
     y:y+(Math.floor(i/cols)-(cols-1)/2+Math.random()*.2)*step,
     vx:off*.13+Math.random()-.5,vy:Math.random()-.5})
   }
@@ -42,7 +42,7 @@ class Water {
   }
  }
  // Hash neighbouring drops, then relax close pairs to maintain volume.
- separate(step){
+ separate(step,g){
   if(this.next.length<this.drops.length)this.next=new Int32Array(this.drops.length*2);
   const {drops,grid,next}=this;
   grid.clear();
@@ -54,6 +54,10 @@ class Water {
      for(let j=grid.get(cell)??-1;j>=0;j=next[j]){
       const b=drops[j],dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy;
       if(d2>=range*range||d2<.000001)continue;
+      if((a.fluid==='oil')!==(b.fluid==='oil')){
+       const lighter=a.fluid==='oil'?a:b,heavier=lighter===a?b:a;
+       lighter.vx-=g.x*.18;lighter.vy-=g.y*.18;heavier.vx+=g.x*.18;heavier.vy+=g.y*.18
+      }
       if(d2>step*step){
        // A little surface tension and velocity sharing keep streams together.
        const k=(1-Math.sqrt(d2)/range)*.006;
@@ -82,7 +86,8 @@ class Water {
   let d=Math.hypot(nx,ny);
   const target=(o.kind==='bomb'?o.s*.445:round)+r;
   if(d>=target)return;
-  if(!grain&&o.kind==='sponge'&&o.water<o.capacity&&sim.t>=o.dryUntil){
+  if(!grain&&sim.lab.touch(p,b)){p.absorbed=true;return}
+  if(!grain&&!p.fluid&&o.kind==='sponge'&&o.water<o.capacity&&sim.t>=o.dryUntil){
    o.water++;p.absorbed=true;return
   }
   if(d>0){nx/=d;ny/=d}
@@ -97,9 +102,9 @@ class Water {
    p.vx-=ay*slide*.23;p.vy+=ax*slide*.23;
    return true
   }
-  if(o.kind==='wax')o.heat=o.soft=0;
+  if(p.fluid)return;
   if(o.kind==='iron')o.coolant=1;
-  if(o.kind==='wood'||o.kind==='coal'){
+  if(o.kind==='wood'||o.kind==='coal'||o.kind==='paper'){
    o.wetUntil=sim.t+1.25;
    if(o.fire){
     o.fire=false;o.charring=false;
@@ -114,6 +119,7 @@ class Water {
   const ax=g.x*.278,ay=g.y*.278;
   const bins=new Map(),stride=Math.ceil(w/s)+2;
   for(const b of bodies){
+   if(b.isSensor)continue;
    const {min,max}=b.bounds;
    for(let j=Math.floor((min.y-r)/s);j<=Math.floor((max.y+r)/s);j++){
     for(let i=Math.floor((min.x-r)/s);i<=Math.floor((max.x+r)/s);i++){
@@ -125,13 +131,14 @@ class Water {
   }
   for(let k=0;k<2;k++){
    for(const p of this.drops){
-    p.vx=p.vx*.999+ax*.5;p.vy=p.vy*.999+ay*.5;
+    const visc=p.fluid==='honey'&&!(p.warm>sim.t)?.62:p.fluid==='foam'?.88:.999;
+    p.vx=p.vx*visc+ax*.5;p.vy=p.vy*visc+ay*.5;
     const scale=Math.min(1,s*.29/(Math.hypot(p.vx,p.vy)||1));
     p.vx*=scale;p.vy*=scale;
     p.x+=p.vx*.5;p.y+=p.vy*.5;
     p.freeX=p.x;p.freeY=p.y
    }
-   this.separate(step);
+   this.separate(step,g);
    for(const p of this.drops){
     p.vx+=(p.x-p.freeX)*.76;p.vy+=(p.y-p.freeY)*.76;
     const near=bins.get(Math.floor(p.x/s)+stride*Math.floor(p.y/s));
@@ -151,6 +158,9 @@ class Water {
    if(f.type!=='flame')continue;
    for(const p of this.drops){
     if(Math.abs(p.x-f.x)>r+f.r||Math.abs(p.y-f.y)>r+f.r)continue;
+    if(p.fluid==='oil'){p.burning=true;continue}
+    if(p.fluid==='honey'){p.warm=sim.t+2;continue}
+    if(p.fluid&&p.fluid!=='foam')continue;
     f.type='steam';f.vy=-s;f.vx*=.3;f.life=Math.min(f.life,.38);break
    }
   }

@@ -5,13 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 <script defer src="vendor/matter.min.js"></script>
-<script defer src="water.js?v=10"></script>
-<script defer src="grains.js?v=10"></script>
-<script defer src="physics.js?v=10"></script>
-<script defer src="art.js?v=10"></script>
-<script defer src="game.js?v=10"></script>
+<script defer src="water.js?v=11"></script>
+<script defer src="grains.js?v=11"></script>
+<script defer src="lab.js?v=11"></script>
+<script defer src="physics.js?v=11"></script>
+<script defer src="art.js?v=11"></script>
+<script defer src="game.js?v=11"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -52,6 +53,7 @@
   <button id="next" hidden aria-label="Следующие предметы">›</button>
  </div>
  <section id="properties" aria-label="Свойства объекта" hidden>
+  <div id="labOptions" hidden></div>
   <span id="scope"></span>
   <div id="bombOptions" hidden><label for="seconds">Таймер, с</label>
    <button id="shorter" aria-label="Уменьшить время">−</button>
@@ -73,6 +75,7 @@
   </div>
   <button id="leave" aria-label="Завершить выбор">×</button>
  </section>
+ <select id="speed" title="Скорость времени" aria-label="Скорость времени"><option value=".1">×0,1</option><option value=".25">×0,25</option><option value=".5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option></select>
  <button id="pause" class="corner" title="Пауза (пробел)" aria-label="Пауза" aria-pressed="false"><svg><use href="#stop"/></svg></button>
  <button id="clear" class="corner" title="Очистить поле" aria-label="Очистить поле"><img alt="" src="vendor/trash.svg"></button>
  <button id="paused" hidden>На паузе <span>Продолжить</span></button>

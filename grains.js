@@ -14,12 +14,12 @@ class Grains{
    shade:Math.floor(Math.random()*4),wetUntil:0,fuse:Infinity};
   this.items.push(p);return p
  }
- pour(sim,x,y,count=15){
+ pour(sim,x,y,count=15,kind='powder'){
   const s=sim.size,cols=Math.min(5,count);
   let first;
   for(let i=0;i<count;i++){
    const u=i%cols-(cols-1)/2,v=Math.floor(i/cols)-(Math.ceil(count/cols)-1)/2;
-   const p=this.put(sim,'powder',x+(u+Math.random()*.18)*s*.112,
+   const p=this.put(sim,kind,x+(u+Math.random()*.18)*s*.112,
     y+(v+Math.random()*.18)*s*.112,u*s*.0012,0);
    if(!first)first=p
   }
@@ -58,7 +58,13 @@ class Grains{
      for(let q=grid.get(i);q;q=q.next){
       const dx=q.x-p.x,dy=q.y-p.y,r=p.r+q.r;
       const d2=dx*dx+dy*dy;
-      if(d2>=r*r)continue;
+      if(d2>=r*r){
+       if(p.kind==='sand'&&q.kind==='sand'&&p.wetUntil>this.time&&q.wetUntil>this.time&&d2<r*r*1.35){
+        const pull=(1-r/Math.sqrt(d2))*.26;
+        p.vx+=dx*pull;p.vy+=dy*pull;q.vx-=dx*pull;q.vy-=dy*pull
+       }
+       continue
+      }
       const d=Math.sqrt(d2),nx=d?dx/d:1,ny=d?dy/d:0;
       const offset=(r-d)*.48;
       p.x-=nx*offset;p.y-=ny*offset;q.x+=nx*offset;q.y+=ny*offset;
@@ -89,6 +95,7 @@ class Grains{
   }
   const pad=s*.065;
   for(const b of bodies){
+   if(b.isSensor)continue;
    const {min,max}=b.bounds;
    index(b,min.x-pad,min.y-pad,max.x+pad,max.y+pad)
   }
@@ -96,9 +103,10 @@ class Grains{
    const r=f.r+pad;index(f,f.x-r,f.y-r,f.x+r,f.y+r)
   }
   for(const p of water.drops){
+   if(p.fluid)continue;
    const r=s*.13;index(p,p.x-r,p.y-r,p.x+r,p.y+r)
   }
-  const magnets=bodies.filter(b=>b.art.targets?.has('powder'));
+  const magnets=bodies.filter(b=>b.art.active!==false&&b.art.targets?.has('powder'));
   for(let k=0;k<2;k++){
    for(const p of this.items){
     if(p.kind==='powder')for(const m of magnets){
@@ -108,22 +116,26 @@ class Grains{
       p.vx+=x*pull;p.vy+=y*pull
      }
     }
-    const drag=p.kind==='ash'?.974:.995;
+    const drag=p.kind==='ash'?.974:p.kind==='snow'?.944:p.kind==='sand'&&p.wetUntil>t?.72:.995;
     p.vx=clamp(p.vx*drag+.139*g.x,-.19*s,.19*s);
     p.vy=clamp(p.vy*drag+.139*g.y,-.19*s,.19*s);
     p.x+=p.vx*.5;p.y+=p.vy*.5
    }
-   this.separate(s*.121);
+   this.time=t;this.separate(s*.14);
    for(const p of this.items){
     const near=bins.get(key(p.x,p.y,s));
     if(near)for(const obj of near){
      if(obj.art){
-      if(water.collide(p,obj,p.r,sim,true)&&obj.label==='iron'&&obj.art.heat>.75)p.hot=true
-     }else if(p.kind==='powder'){
+      if(water.collide(p,obj,p.r,sim,true)){
+       if(obj.label==='iron'&&obj.art.heat>.75)p.hot=true;
+       if(p.kind==='snow'&&obj.speed>s*.03)p.compact=true
+      }
+     }else if(!obj.absorbed){
       const d2=(p.x-obj.x)**2+(p.y-obj.y)**2;
       if(obj.type==='flame'){
        if(d2<(obj.r+p.r)**2)p.hot=true
       }else if(d2<(s*.068+p.r)**2){
+       if(p.kind==='ash'&&p.wetUntil<=t)obj.absorbed=true;
        p.wetUntil=t+3;p.fuse=Infinity;p.houston=false
       }
      }
@@ -133,6 +145,7 @@ class Grains{
     if(p.y<r||p.y>h-r){p.y=clamp(p.y,r,h-r);p.vx*=1-Math.min(.25,Math.abs(p.vy)*1.6);p.vy=0}
    }
   }
+  if(water.drops.some(d=>d.absorbed))water.drops=water.drops.filter(d=>!d.absorbed);
   let spent=false;
   for(const p of this.items){
    if(p.kind!=='powder'||p.spent)continue;

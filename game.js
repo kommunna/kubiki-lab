@@ -1,8 +1,101 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const world=$('world'),ctx=world.getContext('2d');
-const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',sponge:'Губка',slime:'Слизь',wax:'Воск',powder:'Порох',coal:'Уголь',magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',fire:'Огонь',wind:'Ветер',water:'Вода',gold:'Золотой'};
-const groups=[['Материалы','wood',['cube','wood','ice','iron','rubber','glass','brick','sponge','slime','wax','powder','coal']],['Эффекты','fire',['fire','wind','water']],['Объекты','magnet',['magnet','spring','bomb','nail','balloon']]];
+const solids={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',clay:'Глина',sponge:'Губка',slime:'Слизь',powder:'Порох',coal:'Уголь',sand:'Песок',styro:'Пенопласт',oil:'Масло',acid:'Кислота',honey:'Мёд',stone:'Камень',snow:'Снег',plastic:'Пластилин',paper:'Бумага',ferro:'Феррожидкость',jelly:'Желе'};
+const devices={magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',rope:'Верёвка',motor:'Мотор',fan:'Вентилятор',hole:'Чёрная дыра',portal:'Портал',jet:'Двигатель',tap:'Кран',detonator:'Детонатор',hinge:'Шарнир',electro:'Электромагнит',container:'Контейнер',chute:'Парашют',extinguisher:'Огнетушитель',bubble:'Пузырь'};
+const forces={fire:'Огонь',wind:'Ветер',water:'Вода',cold:'Холод',spark:'Ток',vortex:'Вихрь',wave:'Ударная волна',foam:'Пена',rain:'Дождь',laser:'Лазер',attract:'Притяжение',repel:'Толчок',anti:'Антигравитация',cut:'Разрез'};
+const groups=[['Материалы','wood',Object.keys(solids)],['Эффекты','fire',Object.keys(forces)],['Объекты','magnet',Object.keys(devices)]];
+const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',bomb:'Бомба',fire:'Огонь',water:'Вода',wind:'Ветер',...solids,...devices,...forces,gold:'Золотой'};
+const notes={
+ rope:'Проведите от одного предмета к другому. При прочности 100% верёвка не рвётся.',
+ motor:'Нажмите на предмет, чтобы включить или снять мотор. Закрепите ось шарниром.',
+ jet:'Нажмите на предмет, чтобы запустить двигатель. Направление зависит от поворота предмета.',
+ hinge:'Нажмите в точке вращения. Повторный клик снимает шарнир.',
+ chute:'Нажмите на предмет, чтобы раскрыть или убрать парашют.',
+ bubble:'Нажмите на предмет. Пузырь поднимет его и лопнет от сильного удара.',
+ portal:'Установите два портала. Предметы и частицы сохраняют скорость при переходе.',
+ hole:'Поглощает предметы и частицы в центре. Радиус можно выбрать над полкой.',
+ tap:'Выберите жидкость и расход. Удалите кран, чтобы остановить поток.',
+ fan:'Задайте угол, мощность и дальность потока воздуха.',
+ electro:'Попеременно притягивает и отпускает железо и феррожидкость.',
+ container:'Выберите содержимое. Сильный удар разобьёт контейнер.',
+ detonator:'Выберите канал и нажмите на поле для подрыва всех бомб этого канала.',
+ extinguisher:'Ведите по огню, чтобы покрыть его пеной.',
+ clay:'Смочите глину водой и обожгите. Маленькие комочки соединяются при касании.',
+ sand:'От воды песок слипается. Нагрейте горку, чтобы получить стекло.',
+ snow:'Придавите снег тяжёлым предметом или растопите огнём.',
+ styro:'Плавает в воде и рассыпается при ударе.',oil:'Держится на воде и горит.',
+ honey:'Замедляет предметы. При нагреве становится текучим.',
+ acid:'Разъедает дерево, бумагу, железо, пенопласт и пластилин. Стекло выдержит.',
+ ferro:'Следует за магнитами и образует острые гребни.',stone:'Сильные удары превращают камень в щебень, затем в песок.',
+ plastic:'Сминается при ударе и сохраняет новую форму.',paper:'Планирует, намокает и быстро сгорает.',
+ jelly:'Дрожит и отскакивает от поверхности.',cold:'Замораживает воду и делает некоторые материалы хрупкими.',
+ spark:'Разряд проходит по воде и металлу.',laser:'Выберите угол. Стекло отражает луч.',
+ vortex:'Удерживайте, чтобы закрутить предметы вокруг курсора.',wave:'Нажмите, чтобы создать ударную волну.',
+ foam:'Пена гасит огонь и смягчает удары.',rain:'Удерживайте для дождя над курсором.',
+ attract:'Притягивает предметы к курсору.',repel:'Расталкивает предметы вокруг курсора.',
+ anti:'Удерживайте для локального разворота гравитации.',cut:'Проведите по предметам, чтобы разделить их на части.'
+};
+const angleChoices=[0,45,90,135,180,225,270,315],powerChoices=[.5,1,1.5,2,3],channels=[1,2,3,4];
+const controls={
+ bomb:{channel:['Канал',channels],remote:['Запуск',[0,1]]},detonator:{channel:['Канал',channels]},
+ fan:{angle:['Угол',angleChoices],power:['Сила',powerChoices,1],range:['Дальность',[3,5,8,12],5]},
+ hole:{range:['Радиус',[3,5,8,12],5]},laser:{angle:['Угол',angleChoices]},
+ rope:{length:['Длина',[50,75,100,125,150,200],100],tension:['Прочность',[10,25,50,75,100],75],stretch:['Растяжение',[0,10,25,50,100],25]},
+ motor:{spin:['Скорость',[-6,-3,-1,1,3,6],3]},
+ jet:{angle:['Угол',angleChoices,270],power:['Тяга',powerChoices,1],fuel:['Топливо',[1,2,4,8,16],4]},
+ tap:{fluid:['Поток',['water','oil','honey','acid','ferro','foam']],rate:['Расход',powerChoices,1]},
+ electro:{period:['Период',[.5,1,2,4,8],2]},
+ container:{cargo:['Внутри',['cube','ice','glass','wood','iron','rubber','styro','jelly','sand','snow']]}
+};
+const prefs={};
+for(const [kind,defs] of Object.entries(controls)){
+ prefs[kind]={};
+ for(const [key,[,list,val]] of Object.entries(defs))prefs[kind][key]=val??list[0]
+}
+function labOptions(kind){
+ const box=$('labOptions');box.replaceChildren();box.hidden=!controls[kind];
+ for(const [key,[title,values]] of Object.entries(controls[kind]||{})){
+  const label=document.createElement('label'),select=document.createElement('select');
+  label.textContent=title;
+  function read(b){return kind==='bomb'?Number(b.art[key]):b.art.settings?.[key]??prefs[kind][key]}
+  const current=editing.length?read(editing[0]):prefs[kind][key];
+  for(const v of values){
+   const el=document.createElement('option');el.value=v;
+   const unit=({angle:'°',fuel:' с',period:' с',stretch:'%',tension:'%',length:'%'})[key]||'';
+   el.textContent=key==='remote'?(v?'Пульт':'Таймер'):materials[v]||String(v).replace('.',',')+unit;select.append(el)
+  }
+  select.value=editing.every(b=>read(b)===current)?current:'';
+  select.onchange=()=>{
+   const v=values.find(v=>String(v)===select.value);
+   if(!editing.length)prefs[kind][key]=v;
+   for(const b of editing){
+    (b.art.settings??={})[key]=v;
+    if(key==='cargo'||key==='channel'||key==='remote')b.art[key]=v
+   }
+   if(key==='remote')$('bombOptions').hidden=!!v;
+   select.blur()
+  };
+  if(key==='remote')$('bombOptions').hidden=!!current;
+  select.onkeydown=e=>e.stopPropagation();
+  label.append(select);box.append(label)
+ }
+}
+const oneClick=['nail','balloon','wave','spark',...Lab.tools.filter(k=>k!=='extinguisher')];
+const brush=[...Lab.liquids,...Lab.loose,...Lab.effects,'extinguisher'];
+function labPlace(k,p){
+ const lab=sim.lab;
+ if(Lab.liquids.includes(k)||Lab.loose.includes(k)){lab.pour(k,p.x,p.y,Lab.loose.includes(k)?15:8);return true}
+ if(Lab.effects.includes(k)||k==='extinguisher'){lab.cast(k,p,prefs[k]);return true}
+ if(Lab.tools.includes(k)){
+  const b=sim.pick(p);
+  if(!b&&k!=='detonator')toast('Нажмите на предмет',1200);
+  else lab.attach(k,b,p,prefs[k]);
+  return true
+ }
+ return false
+}
+
 // Each permanent unlock represents a single grant, including older saves.
 const awards={
  motor:{flag:'motor',key:'kubiki-lab.motor.v1',coins:10},
@@ -19,6 +112,14 @@ function toast(message,life=2200){
  toastTimer=setTimeout(()=>$('hint').hidden=true,life)
 }
 function unlock(name){
+ if(name==='mud'){toast('Оставьте грязь в покое для роста цветка или высушите огнём.',3500);return}
+ if(name==='short'){toast('Для кирпича нужно больше глины. Соедините комочки.',3000);return}
+ if(name==='clay'||name==='brick'){
+  try{localStorage.setItem('kubiki-lab.'+name+'.v1','1')}catch{}
+  justWon=true;
+  toast(name==='clay'?'Глина открыта бесплатно. Смочите её и обожгите ещё раз.':'Кирпич открыт бесплатно',3400);
+  return
+ }
  const reward=awards[name];
  if(!reward)return;
  try{localStorage.setItem(reward.key,'1')}catch{}
@@ -27,13 +128,16 @@ function unlock(name){
  toast('★  '+$('award-'+name).textContent+'   +'+reward.coins+' монет',3200)
 }
 function restoreAwards(){
+ for(const k of ['clay','brick']){
+  try{if(localStorage.getItem('kubiki-lab.'+k+'.v1')==='1')sim[k+'Open']=true}catch{}
+ }
  for(const {flag,key} of Object.values(awards)){
   try{if(localStorage.getItem(key)==='1')sim[flag]=true}catch{}
  }
 }
 window.addEventListener('storage',()=>{
  const hadGold=sim.won,hadCoal=sim.space;
- restoreAwards();updateAward();
+ restoreAwards();updateAward();justWon=true;
  if(!hadGold&&sim.won||!hadCoal&&sim.space)justWon=true
 });
 function size(){
@@ -78,9 +182,9 @@ function dialog(id=null){
  if(id)mouse=null
 }
 const defaultOptions={strength:50,radius:6.5,seconds:3,targets:new Set(['iron'])};
-const targetKinds=['iron','bomb','spring','brick','glass','cube','wood','ice','rubber','magnet','sponge','slime','wax','powder','coal','gold'];
+const targetKinds=['iron','bomb','spring','brick','glass','cube','wood','ice','rubber','magnet','sponge','slime','clay','jelly','paper','stone','plastic','styro','powder','coal','gold'];
 function available(kind){
- return (kind!=='gold'||sim.won)&&(kind!=='coal'||sim.space)
+ return (kind!=='clay'||sim.clayOpen)&&(kind!=='brick'||sim.brickOpen||sim.vandal)&&(kind!=='gold'||sim.won)&&(kind!=='coal'||sim.space)
 }
 let contextId='',editing=[],expanded=false;
 // Preserve the bottom of the view when making room for the tool strip.
@@ -97,7 +201,7 @@ function refreshOptions(forceUpdate=false){
  if(gesture&&!forceUpdate)return;
  const kind=tool||selection.values().next().value?.label;
  const selected=tool?[]:[...selection];
- const eligible=['bomb','magnet','slime'].includes(kind)&&selected.every(b=>b.label===kind);
+ const eligible=(!!controls[kind]||['magnet','slime'].includes(kind))&&selected.every(b=>b.label===kind);
  const id=eligible?kind+':'+selected.map(b=>b.id).join(','):'';
  if(id===contextId&&!forceUpdate)return;
  if(id!==contextId)expanded=false;
@@ -109,6 +213,8 @@ function refreshOptions(forceUpdate=false){
  $('bombOptions').hidden=kind!=='bomb';
  $('magnetOptions').hidden=kind!=='magnet';
  $('slimeOptions').hidden=kind!=='slime';
+ labOptions(kind);
+ if(controls[kind]&&kind!=='bomb'){fitStrip();return}
  if(kind==='slime'){
   const value=editing[0]?.art.strength??defaultOptions.strength;
   $('strength').value=value;
@@ -182,7 +288,7 @@ let page=0,perPage=12;
 function pageSize(count){
  const w=window.innerWidth,small=w<=720,short=window.innerHeight<=540;
  const slot=small?(short?48:56):64;
- const room=w-(small?(short?102:10):w<1160?134:350);
+ const room=w-(small?(short?196:10):w<1160?242:390);
  return Math.max(2,Math.floor((room-8-(room-8<slot*count?64:0))/slot))
 }
 $('prev').onclick=()=>{page--;shelf()};
@@ -191,10 +297,10 @@ $('next').onclick=()=>{page++;shelf()};
 const shown=new Set();
 function choose(next){
  tool=next;mouse=null;dialog();if(tool)selection.clear();
- const action=['powder','slime','nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
+ const action=notes[tool]?tool:['powder','slime','nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
  if(tool&&!shown.has(action)){
   shown.add(action);
-  toast(action==='slime'?'Настройте силу связи над полкой. При 100% связь не рвётся.':
+  toast(notes[action]||(action==='slime'?'Настройте силу связи над полкой. При 100% связь не рвётся.':
     action==='powder'?'Нажмите для порции или удерживайте, чтобы сыпать порох.':
     action==='nail'?'Нажмите на предмет, чтобы закрепить его. Нажмите ещё раз, чтобы снять гвоздь.':
     action==='balloon'?'Нажмите на предмет, чтобы привязать шарик. Нажмите на шарик, чтобы лопнуть его.':
@@ -203,7 +309,7 @@ function choose(next){
     action==='magnet'?'Выберите цели магнита в меню «Притягивать».':
     action==='wind'?'Взмахните по полю. Удерживайте, чтобы ветер дул дальше.':
     action==='brick'?'Кирпич раскалывается от сильных ударов.':
-    'Нажмите или проведите по полю. Чтобы двигать кубики, нажмите на инструмент ещё раз.',2800)
+    'Нажмите или проведите по полю. Чтобы двигать кубики, нажмите на инструмент ещё раз.'),2800)
  }
  for(let b of $('shelf').children)b.setAttribute('aria-pressed',b.dataset.kind===tool);
  world.style.cursor=tool?'crosshair':'default'
@@ -222,8 +328,11 @@ function shelf(){
  [...$('groups').children].forEach((el,i)=>el.setAttribute('aria-pressed',i===category));
  $('showAll').textContent=category===-1?'Каталог':'Все';
  for(let kind of items){
-  let b=iconButton(materials[kind],kind);b.dataset.kind=kind;b.setAttribute('aria-pressed',kind===tool);
-  b.title=({sponge:'Впитывает воду, сохнет от огня и отжимается при сильном ударе',slime:'Склеивает предметы при касании',wax:'Плавится от тепла',powder:'Вспыхивает от огня, боится воды',coal:'Долго тлеет',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
+  let b=iconButton(materials[kind],kind);b.dataset.kind=kind;
+  const splitNames={ferro:'Ферро­жидкость',electro:'Электро­магнит',extinguisher:'Огне­тушитель',anti:'Анти­гравитация',fan:'Венти­лятор',attract:'Притя­жение',container:'Кон­тейнер',detonator:'Дето­натор',plastic:'Пласти­лин',styro:'Пено­пласт',jet:'Дви­гатель'};
+  if(splitNames[kind])b.children[1].textContent=splitNames[kind];
+  b.setAttribute('aria-label',materials[kind]);b.setAttribute('aria-pressed',kind===tool);
+  b.title=notes[kind]||({sponge:'Впитывает воду, сохнет от огня и отжимается при сильном ударе',slime:'Склеивает предметы при касании',powder:'Вспыхивает от огня, боится воды',coal:'Долго тлеет',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
   b.addEventListener('pointerdown',e=>{
    if(e.button!==0||gesture)return;
    dialog();b.setPointerCapture(e.pointerId);
@@ -373,7 +482,7 @@ function drawSelection(){
 let breeze={x:1,y:0,power:1};
 function puff(p){sim.wind(p.x,p.y,breeze.x,breeze.y,breeze.power)}
 function place(kind,p){
- if(!available(kind))return;
+ if(!available(kind)||labPlace(kind,p))return;
  if(kind==='nail'||kind==='balloon'){
   const b=sim.pick(p);
   if(kind==='balloon'){
@@ -387,9 +496,10 @@ function place(kind,p){
  if(kind==='water'){sim.water.pour(p.x,p.y,sim.size,8);return}
  if(kind==='wind'){puff(p);return}
  if(kind==='fire'){sim.flame(p.x,p.y,12,.24);return}
- if(!sim.add(kind,p.x,p.y,0,0,defaultOptions))toast('На поле уже 300 предметов')
+ if(!sim.add(kind,p.x,p.y,0,0,{...defaultOptions,settings:prefs[kind]}))toast('На поле уже 300 предметов')
 }
 function stroke(g,p,time){
+ if(g.kind==='laser'){g.last=p;return}
  if(g.kind==='wind'){
   const dx=p.x-g.last.x,dy=p.y-g.last.y,d=Math.hypot(dx,dy);
   if(d<1/zoom)return;
@@ -402,7 +512,7 @@ function stroke(g,p,time){
   }
   g.last=p;g.speed=speed;g.time=time;return
  }
- const dx=p.x-g.last.x,dy=p.y-g.last.y,dist=Math.hypot(dx,dy),step=sim.size*(g.kind==='powder'?.45:g.kind==='water'?.33:g.kind==='fire'?.16:g.kind==='brick'?1.29:1.04);
+ const dx=p.x-g.last.x,dy=p.y-g.last.y,dist=Math.hypot(dx,dy),step=sim.size*(brush.includes(g.kind)?.38:g.kind==='water'?.33:g.kind==='fire'?.16:g.kind==='brick'?1.29:1.04);
  for(let d=step;d<=dist;d+=step){
   g.last={x:g.last.x+step*dx/dist,y:g.last.y+step*dy/dist};
   if(inField(g.last))place(g.kind,g.last)
@@ -429,7 +539,11 @@ world.addEventListener('pointerdown',e=>{
   if(f){sim.pop(f);return}
  }
  if(tool&&!e.shiftKey){
-  if(tool==='nail'||tool==='balloon'){place(tool,p);return}
+  if(tool==='rope'){
+   if(b)gesture={id,mode:'rope',from:b,to:p};else toast('Начните на первом предмете',1200);
+   return
+  }
+  if(oneClick.includes(tool)){place(tool,p);return}
   gesture={id,mode:'paint',last:p,kind:tool,time:e.timeStamp};if(tool!=='wind')place(tool,p);return
  }
  if(e.shiftKey&&tool)choose(null);
@@ -455,6 +569,7 @@ window.addEventListener('pointermove',e=>{
  const p=point(e);mouse=inField(p)&&(gesture||e.target===world)?p:null;
  if(!gesture){if(mouse&&!tool)world.style.cursor=sim.balloonAt(p)?'pointer':sim.pick(p)?.isStatic?'default':sim.pick(p)?'grab':'default';return}
  switch(gesture.mode){
+  case 'rope':gesture.to=p;break;
   case 'shelf':gesture.over=inField(p);break;
   case 'pan':sim.expand(sim.w,sim.h,p.x-gesture.focus.x,p.y-gesture.focus.y);gesture.focus=p;break;
   case 'select':marquee(gesture,p);break;
@@ -468,8 +583,10 @@ function end(e){
  const g=gesture;gesture=null;
  if(e?.type==='pointerup'){
   const p=point(e);
-  if(g.mode==='shelf'){
-   if(inField(p)){place(g.kind,p);choose(null)}
+  if(g.mode==='rope'){
+   if(!sim.lab.connect(g.from,sim.pick(p),prefs.rope))toast('Потяните к другому предмету',1300)
+  }else if(g.mode==='shelf'){
+   if(inField(p)){if(g.kind==='rope')choose('rope');else{place(g.kind,p);choose(null)}}
    else if(!g.over)choose(tool===g.kind?null:g.kind)
   }else if(g.mode==='paint'){stroke(g,p,e.timeStamp);if(g.kind==='wind'&&inField(p))puff(p)}
   else if(g.mode==='select')marquee(g,p);
@@ -496,12 +613,17 @@ world.oncontextmenu=e=>{e.preventDefault();if(tool){end();choose(null)}else{let 
 world.onpointerleave=()=>{if(!gesture)mouse=null};
 window.addEventListener('resize',resize);
 resize();shelf();updateAward();gravity();formatForce();
+let timeScale=1;
+$('speed').onchange=()=>{timeScale=Number($('speed').value);$('speed').blur()};
+$('speed').onkeydown=e=>e.stopPropagation();
 let last=performance.now(),acc=0;
 function frame(now){
- acc+=Math.min(.075,(now-last)/1000);last=now;
+ acc+=timeScale*Math.min(.075,(now-last)/1000);last=now;
  while(acc>=1/60){
-  if(gesture?.mode==='paint'&&gesture.kind==='powder'&&mouse&&!sim.paused&&sim.t>=(gesture.flowAt||0)){
-   sim.grains.pour(sim,mouse.x,mouse.y,3);gesture.flowAt=sim.t+.05
+  if(gesture?.mode==='paint'&&brush.includes(gesture.kind)&&mouse&&!sim.paused&&sim.t>=(gesture.flowAt||0)){
+   const k=gesture.kind;
+   if(Lab.loose.includes(k)||Lab.liquids.includes(k)){sim.lab.pour(k,mouse.x,mouse.y,3);gesture.flowAt=sim.t+.05}
+   else if(!oneClick.includes(k))sim.lab.cast(k,mouse,prefs[k])
   }
   if(gesture?.mode==='paint'&&gesture.kind==='water'&&mouse&&!sim.paused)sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity);
   if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
@@ -516,6 +638,10 @@ function frame(now){
  Art.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null);
  if(tool==='magnet'&&mouse&&(!gesture||gesture.mode==='shelf'))Art.range(ctx,mouse,sim.size*defaultOptions.radius,zoom);
  for(const b of selection)if(b.label==='magnet')Art.range(ctx,b.position,sim.size*b.art.radius,zoom);
+ if(gesture?.mode==='rope'){
+  ctx.beginPath();ctx.moveTo(gesture.from.position.x,gesture.from.position.y);ctx.lineTo(gesture.to.x,gesture.to.y);
+  ctx.strokeStyle='#ad7742';ctx.lineWidth=4/zoom;ctx.stroke()
+ }
  drawSelection();
  requestAnimationFrame(frame)
 }
