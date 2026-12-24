@@ -23,6 +23,18 @@ class Water {
   }
   if(this.drops.length>limit)this.drops.splice(0,this.drops.length-limit)
  }
+ // Inject one ordered cross-section per tick. Overlapping batches used
+ // to repel each other immediately and spray sideways from the source.
+ stream(x,y,s,g){
+  const step=this.spacing=s*.135;
+  const length=Math.hypot(g.x,g.y);
+  const ax=length?g.x/length:0,ay=length?g.y/length:1;
+  for(let i=-1;i<=1;i++){
+   const off=i*step;
+   this.drops.push({x:x+ay*off,y:y-ax*off,vx:ax*step,vy:ay*step})
+  }
+  if(this.drops.length>limit)this.drops.splice(0,this.drops.length-limit)
+ }
  splash(x,y,s){
   for(const p of this.drops){
    const dx=p.x-x,dy=p.y-y,d=Math.hypot(dx,dy);

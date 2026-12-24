@@ -216,3 +216,9 @@ const slow=new Sandbox(1000,600,60);
 slow.add('cube',35,300);
 for(let i=1;i<=16;i++)slow.expand(1000-i*10,600,-5,0,true);
 assert.equal(slow.bodies.length,0);
+const jet=new Sandbox(800,600,60);
+for(let i=0;i<30;i++){
+ jet.water.stream(400,60,60,jet.engine.gravity);jet.tick()
+}
+assert.ok(jet.water.drops.every(p=>Math.abs(p.x-400)<11));
+assert.ok(jet.water.drops.some(p=>p.y>300));

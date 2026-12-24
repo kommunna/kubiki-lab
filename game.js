@@ -459,7 +459,7 @@ let last=performance.now(),acc=0;
 function frame(now){
  acc+=Math.min(.075,(now-last)/1000);last=now;
  while(acc>=1/60){
-  if(gesture?.mode==='paint'&&gesture.kind==='water'&&mouse&&!sim.paused)sim.water.pour(mouse.x,mouse.y,sim.size,3);
+  if(gesture?.mode==='paint'&&gesture.kind==='water'&&mouse&&!sim.paused)sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity);
   if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
   if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
   sim.tick();acc-=1/60
