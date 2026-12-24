@@ -92,3 +92,39 @@ drag.move({x:810,y:310},9);drag.release(10);drag.tick();
 assert.ok(victim.velocity.x>5);
 assert.ok(striker.velocity.x>5);
 console.log('OK: cursor lock, changing speed, group offsets, swift contact and release in one frame')
+
+const scene=new Sandbox(1200,600,64);
+scene.gravity(0,0);
+const timed=scene.add('bomb',400,300,0,0,{seconds:7});
+run(scene,120);assert.ok(Math.abs(timed.art.fuse-5)<.01);
+scene.configure(timed,{seconds:1});
+scene.paused=true;run(scene,90);assert.equal(timed.art.fuse,1);
+scene.paused=false;run(scene,60);assert.ok(!scene.bodies.includes(timed));
+scene.clear();
+const magnet=scene.add('magnet',300,300),metal=scene.add('iron',550,300);
+const block=scene.add('cube',300,90);
+run(scene,10);
+assert.ok(metal.position.x<540);assert.equal(block.position.y,90);
+scene.configure(magnet,{targets:['cube']});
+run(scene,6);assert.ok(block.position.y>92);
+scene.clear();
+const leaf=scene.add('wood',450,300);
+scene.paused=true;scene.wind(500,300,-1,0);run(scene,6);assert.equal(leaf.position.x,450);
+scene.paused=false;run(scene,3);assert.ok(leaf.velocity.x<0);
+scene.clear();scene.gravity(9,0);
+const pad=scene.add('spring',300,568),ball=scene.add('cube',300,350);
+run(scene,46);assert.ok(ball.velocity.y<-6);
+scene.clear();
+const bouncing=scene.add('rubber',240,400),normal=scene.add('cube',600,400);
+run(scene,58);assert.ok(bouncing.position.y<normal.position.y-35);
+scene.clear();
+const throwAt=(x,count)=>{
+ const brick=scene.add('brick',x,578);
+ for(let i=0;i<count;i++)scene.add('glass',x+(3+i*1.1)*64,568);
+ scene.hold(brick,{...brick.position},[brick],0);
+ scene.move({x:x+64,y:578},16);scene.tick();scene.release(17);run(scene,35);
+ assert.equal(scene.bodies.filter(b=>b.label==='glass').length,0);
+};
+throwAt(100,2);scene.clear();throwAt(100,1);assert.equal(scene.vandal,false);
+scene.clear();throwAt(100,3);assert.equal(scene.vandal,true);
+console.log('OK: timer reset, target filters, wind, spring, rubber, three panes per single throw')
