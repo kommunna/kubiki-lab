@@ -1,5 +1,6 @@
 'use strict';
 (function(root,M,Water,Grains){
+const Shapes=typeof require==='function'?require('./shapes.js'):root.Shapes;
 const Lab=typeof require==='function'?require('./lab.js'):root.Lab;
 const {Bodies,Body,Composite,Engine,Query,Sleeping}=M;
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
@@ -14,7 +15,7 @@ class Sandbox{
   this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;this.cooling=false;
   this.balloons=[];this.links=new Map();this.bonds=false;this.space=false;this.houston=false;
   M.Events.on(this.engine,'beforeUpdate',()=>this.lift());
-  this.lab=new Lab(this);this.grains=new Grains();this.water=new Water();this.crop=new WeakMap();
+  this.shapes=Shapes;this.lab=new Lab(this);this.grains=new Grains();this.water=new Water();this.crop=new WeakMap();
   M.Events.on(this.engine,'collisionEnd',({pairs})=>{
    for(const {bodyA,bodyB} of pairs){
     if(bodyA.isSleeping)Sleeping.set(bodyA,false);
@@ -34,7 +35,7 @@ class Sandbox{
   const width=half?.5:kind==='brick'?(stage===0?1.25:.625):1;
   const height=kind==='brick'?(stage===2?.34:.68):1;
   x=clamp(x,s*width/2,this.w-s*width/2); y=clamp(y,s*height/2,this.h-s*height/2);
-  const density=({sponge:.00042,slime:.00114,paper:.00016,styro:.00012,bead:.00012,stone:.004,clay:.0018,mud:.0015,coal:.0007,wood:.0007,iron:.0028,brick:.0032,glass:.00085,spring:.002,rubber:.0008,magnet:.006})[kind]||.001;
+  const density=({sponge:.00042,slime:.00114,stone:.004,clay:.0018,mud:.0015,coal:.0007,wood:.0007,iron:.0028,brick:.0032,glass:.00085,spring:.002,rubber:.0008,magnet:.006})[kind]||.001;
   const opt={label:kind,density,friction:kind==='ice'?.025:kind==='slime'?.98:.51,frictionStatic:kind==='ice'?.07:.8,
    restitution:kind==='rubber'?.96:kind==='bomb'?.36:kind==='slime'||kind==='sponge'?.015:.18,frictionAir:kind==='rubber'?.002:.012};
   const b=kind==='bomb'?Bodies.circle(x,y,s*.445,opt):Bodies.rectangle(x,y,s*width,s*height,{...opt,chamfer:{radius:s*Math.min(height*.45,kind==='brick'||kind==='glass'?.09:.196),quality:4}});
@@ -51,7 +52,7 @@ class Sandbox{
   Body.setAngle(b,rotation);this.contain(b);
   Composite.add(this.engine.world,b);this.bodies.push(b);
   this.lab.init(b,options);
-  if(['portal','hole','fan','tap','electro'].includes(kind))this.nail(b);
+  if(['portal','hole','fan'].includes(kind))this.nail(b);
   if(kind==='magnet'||kind==='spring')this.checkMotor();
   return b;
  }
@@ -71,7 +72,7 @@ class Sandbox{
   // Matter caches the original mass of pinned bodies. Refresh it for melting ice.
   const pinned=b.isStatic;
   if(pinned)Body.setStatic(b,false);
-  Body.scale(b,k,k);b.art.s*=k;
+  Body.scale(b,k,k);b.art.s*=k;Shapes.inertia(b);
   if(pinned)Body.setStatic(b,true)
  }
  balloon(b){
@@ -219,7 +220,7 @@ class Sandbox{
  ignite(b){
   const o=b.art;
   if(o.wetUntil>this.t||o.fire)return;
-  if(o.kind==='wood'||o.kind==='coal'||o.kind==='paper'){
+  if(o.kind==='wood'||o.kind==='coal'){
    o.fire=true;
    // The outcome is decided at ignition. Changing gravity later is harmless.
    const g=this.engine.gravity;
@@ -256,7 +257,7 @@ class Sandbox{
    return
   }
   this.remove(b);
-  this.grains.shed(this,b,o.kind==='coal'?4:Math.round(18*o.width))
+  this.grains.shed(this,b,o.kind==='coal'?4:Math.max(1,Math.round(18*(o.fuelArea??o.width))))
  }
  squeeze(b,speed){
   const o=b.art;
@@ -335,9 +336,20 @@ class Sandbox{
    for(const b of this.bodies){
     if(a===b||b.label==='slime'&&a.id>b.id||!this.strength(a,b))continue;
     const dx=b.position.x-a.position.x,dy=b.position.y-a.position.y;
-    if(Math.abs(dx)>1.65*s||Math.abs(dy)>1.65*s)continue;
+    if(a.art.mesh||b.art.mesh){
+     if(a.bounds.max.x+gap<b.bounds.min.x||b.bounds.max.x+gap<a.bounds.min.x||a.bounds.max.y+gap<b.bounds.min.y||b.bounds.max.y+gap<a.bounds.min.y)continue
+    }else if(Math.abs(dx)>1.65*s||Math.abs(dy)>1.65*s)continue;
     const key=a.id+':'+b.id;
     if(this.links.has(key))continue;
+    if(a.art.mesh||b.art.mesh){
+     const parts=p=>p.parts.length>1?p.parts.slice(1):[p];
+     const fits=(p,q)=>![...p.axes,...q.axes].some(({x,y})=>{
+      const proj=v=>x*v.x+y*v.y,A=p.vertices.map(proj),B=q.vertices.map(proj);
+      return Math.max(...A)+gap<Math.min(...B)||Math.max(...B)+gap<Math.min(...A)
+     });
+     if(parts(a).some(p=>parts(b).some(q=>fits(p,q))))this.links.set(key,{a,b,rest:Math.hypot(dx,dy)});
+     continue
+    }
     const separated=axis=>{
      const x=axis.x,y=axis.y;
      let l1=Infinity,l2=Infinity,r1=-Infinity,r2=-Infinity;
@@ -353,6 +365,7 @@ class Sandbox{
    const {a,b}=link,dx=b.position.x-a.position.x,dy=b.position.y-a.position.y;
    const d=Math.hypot(dx,dy),extension=d-link.rest;
    const strength=this.strength(a,b);
+   if(d<.0001)continue;
    if(!strength||strength<1&&extension>s*(.08+strength*1.44)){this.links.delete(key);continue}
    if(extension<=.01||a.isStatic&&b.isStatic)continue;
    const u=dx/d,v=dy/d;
@@ -371,13 +384,13 @@ class Sandbox{
   if(!this.houston){this.houston=true;this.notify('houston')}
  }
  contact(pair){
-  const {bodyA:a,bodyB:b,normal:n}=pair.collision;
+  const {parentA:a,parentB:b,normal:n}=pair.collision;
   if(a.isSensor||b.isSensor)return;
   const speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y);
   for(const [obj,other] of [[a,b],[b,a]]){
-   if(obj.art?.cushion>this.t||other.art?.cushion>this.t)continue;
+   Shapes.impact(this,obj,other,speed,pair);
    this.lab.contact(obj,other,speed);
-   if(obj.art?.frost>this.t&&speed>Math.sqrt(this.size)*.77&&['glass','rubber','plastic','jelly','iron'].includes(obj.label))obj.art.broken=true;
+   if(obj.art?.custom&&['wood','brick','glass','stone'].includes(obj.label))continue;
    if(obj.label==='sponge'&&other.label!=='balloon')this.squeeze(obj,speed);
    if(obj.label==='slime')obj.art.squash=Math.min(.25,speed/this.size);
    if(obj.label==='wood'&&speed>1.3*Math.sqrt(this.size)&&
@@ -642,11 +655,10 @@ class Sandbox{
  }
  heatAt(x,y,reach,power){
   for(let b of this.bodies){
-   const o=b.art;if(o.kind==='cube'||o.kind==='gold'||o.fire)continue;
+   const o=b.art;if(o.kind==='cube'||o.fire)continue;
    const dx=Math.abs(b.position.x-x),dy=Math.abs(b.position.y-y);
-   if(dx>o.s*.7+reach||dy>o.s*.7+reach)continue;
-   if(Math.hypot(dx,dy)>o.s*.55+reach)continue;
-   if(o.kind==='wood'||o.kind==='coal'||o.kind==='paper')this.ignite(b);
+   if(o.mesh?!Shapes.reaches(b,{x,y},reach):Math.hypot(dx,dy)>o.s*.55+reach)continue;
+   if(o.kind==='wood'||o.kind==='coal')this.ignite(b);
    if(o.kind==='sponge')o.warming=Math.min(1,o.warming+power*24);
    if(['mud','clay'].includes(o.kind))o.input=Math.min(1,(o.input||0)+power*14);
    if(o.kind==='ice'||o.kind==='iron')o.input=Math.min(1,(o.input||0)+power*14);
@@ -659,7 +671,7 @@ class Sandbox{
     o.fluxY=(o.fluxY||0)+(co*v-si*u)*weight;
     o.flux=(o.flux||0)+weight
    }
-   if(o.kind==='bomb'&&!o.remote)o.fuse=Math.min(o.fuse,.22);
+   if(o.kind==='bomb')o.fuse=Math.min(o.fuse,.22);
   }
  }
  // Heat is normalised. Cap the energy per tick so a dense brush cannot
@@ -667,7 +679,7 @@ class Sandbox{
  transferHeat(){
   for(const pair of this.engine.pairs.list){
    if(!pair.isActive)continue;
-   const a=pair.bodyA.art,b=pair.bodyB.art;
+   const a=pair.bodyA.parent.art,b=pair.bodyB.parent.art;
    const iron=a?.kind==='iron'?a:b,ice=iron===a?b:a;
    if(iron?.kind!=='iron'||!ice||iron.heat<=0)continue;
    if(['mud','clay'].includes(ice.kind)&&iron.heat>.35)ice.input=1;
@@ -707,9 +719,14 @@ class Sandbox{
   if(!o.heat)return;
   const old=o.s,side=Math.max(0,old-s*dt*.36*o.heat);
   const gone=side<s*.2;
-  const amount=gone?48:Math.floor(48*(1-(side/s)**2));
+  const mass=o.mesh?o.mesh.cells.size/(Shapes.N**2):1;
+  const amount=gone?Math.round(48*mass):Math.floor(48*mass*(1-(side/s)**2));
   for(let i=o.released||0;i<amount;i++){
    const a=b.angle+(i%4)*Math.PI/2,offset=rand(-.28,.28)*side;
+   if(o.mesh){
+    const r=o.mesh.rects[i%o.mesh.rects.length],p=Shapes.world(b,r.x-o.mesh.cx,r.y-o.mesh.cy);
+    this.water.pour(p.x,p.y,s,1);continue
+   }
    this.water.pour(x+Math.cos(a)*side*.55-Math.sin(a)*offset,
                    y+Math.sin(a)*side*.55+Math.cos(a)*offset,s,1)
   }
@@ -753,16 +770,15 @@ class Sandbox{
   for(const a of this.bodies){
    const dx=a.position.x-x,dy=a.position.y-y,d=Math.hypot(dx,dy),o=a.art;
    if(d>reach)continue;
-   if(o.kind==='container'&&d<2.5*s)o.burst=true;
    if(o.kind==='glass'&&d<s*(small?1.6:2.7)&&!o.broken){
     o.broken=true;
     if(airborne)this.awardHouston()
    }
-   if(o.kind==='wood'&&d<s*(small?1.18:1.75)&&!o.broken){
+   if(!o.custom&&o.kind==='wood'&&d<s*(small?1.18:1.75)&&!o.broken){
     this.damageWood(a);
     if(airborne&&o.broken)this.awardHouston()
    }
-   if(o.kind==='bomb'&&!o.remote){
+   if(o.kind==='bomb'){
     const delay=.065+d*.038/s;
     if(delay<o.fuse){
      o.fuse=delay;
@@ -804,7 +820,7 @@ class Sandbox{
    if(p.type!=='flame'||p.life!==p.total)continue;
    for(const b of this.bodies){
     if(b.label!=='ice'||b.art.input===1)continue;
-    if(Math.hypot(p.x-b.position.x,p.y-b.position.y)<b.art.s*.6+p.r+s*.15)
+    if(b.art.mesh?Shapes.reaches(b,p,p.r+s*.15):Math.hypot(p.x-b.position.x,p.y-b.position.y)<b.art.s*.6+p.r+s*.15)
      b.art.input=Math.min(1,(b.art.input||0)+.48)
    }
   }
@@ -821,6 +837,8 @@ class Sandbox{
   this.particles=this.particles.filter(p=>p.life>0);
   for(let b of [...this.bodies]){
    const o=b.art,{x,y}=b.position;
+   Shapes.step(this,b);
+   if(!this.bodies.includes(b))continue;
    if(o.broken){
     if(o.kind==='brick')this.fracture(b);
     else if(o.kind==='wood')this.splitWood(b);
@@ -834,12 +852,12 @@ class Sandbox{
     o.flight.slow=b.speed<s*.025?o.flight.slow+1:0;
     if(o.flight.slow>5||b.isSleeping)o.flight=null
    }
-   if(o.kind==='bomb'&&!o.remote&&(o.fuse-=dt)<1e-8){this.explode(b);continue}
+   if(o.kind==='bomb'&&(o.fuse-=dt)<1e-8){this.explode(b);continue}
    if(o.fire){
     if(o.kind==='coal'){
      const before=o.s;
      const side=Math.max(.22,Math.sqrt(Math.max(0,o.life-dt)/9))*s;
-     const released=Math.floor((1-(side/s)**2)*44*o.width);
+     const released=Math.floor((1-(side/s)**2)*44*(o.fuelArea??o.width));
      if(released>(o.released||0))this.grains.shed(this,b,released-(o.released||0));
      o.released=released;
      this.scaleSolid(b,side/before);Sleeping.set(b,false)

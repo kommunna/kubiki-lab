@@ -1,52 +1,39 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const world=$('world'),ctx=world.getContext('2d');
-const solids={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',clay:'Глина',sponge:'Губка',slime:'Слизь',powder:'Порох',coal:'Уголь',sand:'Песок',styro:'Пенопласт',oil:'Масло',acid:'Кислота',honey:'Мёд',stone:'Камень',snow:'Снег',plastic:'Пластилин',paper:'Бумага',ferro:'Феррожидкость',jelly:'Желе'};
-const devices={magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',rope:'Верёвка',motor:'Мотор',fan:'Вентилятор',hole:'Чёрная дыра',portal:'Портал',jet:'Двигатель',tap:'Кран',detonator:'Детонатор',hinge:'Шарнир',electro:'Электромагнит',container:'Контейнер',chute:'Парашют',extinguisher:'Огнетушитель',bubble:'Пузырь'};
-const forces={fire:'Огонь',wind:'Ветер',water:'Вода',cold:'Холод',spark:'Ток',vortex:'Вихрь',wave:'Ударная волна',foam:'Пена',rain:'Дождь',laser:'Лазер',attract:'Притяжение',repel:'Толчок',anti:'Антигравитация',cut:'Разрез'};
+const solids={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',clay:'Глина',sponge:'Губка',slime:'Слизь',powder:'Порох',coal:'Уголь',sand:'Песок',acid:'Кислота',honey:'Мёд',stone:'Камень',snow:'Снег',plastic:'Пластилин',ferro:'Феррожидкость',jelly:'Желе'};
+const devices={magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',rope:'Верёвка',motor:'Мотор',fan:'Вентилятор',hole:'Чёрная дыра',portal:'Портал',jet:'Двигатель',hinge:'Шарнир',bubble:'Пузырь'};
+const forces={fire:'Огонь',wind:'Ветер',water:'Вода',vortex:'Вихрь',rain:'Дождь',attract:'Притяжение',repel:'Толчок',};
 const groups=[['Материалы','wood',Object.keys(solids)],['Эффекты','fire',Object.keys(forces)],['Объекты','magnet',Object.keys(devices)]];
-const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',bomb:'Бомба',fire:'Огонь',water:'Вода',wind:'Ветер',...solids,...devices,...forces,gold:'Золотой'};
+const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',bomb:'Бомба',fire:'Огонь',water:'Вода',wind:'Ветер',...solids,...devices,...forces,};
 const notes={
  rope:'Проведите от одного предмета к другому. При прочности 100% верёвка не рвётся.',
  motor:'Нажмите на предмет, чтобы включить или снять мотор. Закрепите ось шарниром.',
  jet:'Нажмите на предмет, чтобы запустить двигатель. Направление зависит от поворота предмета.',
  hinge:'Нажмите в точке вращения. Повторный клик снимает шарнир.',
- chute:'Нажмите на предмет, чтобы раскрыть или убрать парашют.',
  bubble:'Нажмите на предмет. Пузырь поднимет его и лопнет от сильного удара.',
  portal:'Установите два портала. Предметы и частицы сохраняют скорость при переходе.',
  hole:'Поглощает предметы и частицы в центре. Радиус можно выбрать над полкой.',
- tap:'Выберите жидкость и расход. Удалите кран, чтобы остановить поток.',
  fan:'Задайте угол, мощность и дальность потока воздуха.',
- electro:'Попеременно притягивает и отпускает железо и феррожидкость.',
- container:'Выберите содержимое. Сильный удар разобьёт контейнер.',
- detonator:'Выберите канал и нажмите на поле для подрыва всех бомб этого канала.',
- extinguisher:'Ведите по огню, чтобы покрыть его пеной.',
  clay:'Смочите глину водой и обожгите. Маленькие комочки соединяются при касании.',
  sand:'От воды песок слипается. Нагрейте горку, чтобы получить стекло.',
  snow:'Придавите снег тяжёлым предметом или растопите огнём.',
- styro:'Плавает в воде и рассыпается при ударе.',oil:'Держится на воде и горит.',
  honey:'Замедляет предметы. При нагреве становится текучим.',
- acid:'Разъедает дерево, бумагу, железо, пенопласт и пластилин. Стекло выдержит.',
+ acid:'Разъедает дерево, железо и пластилин. Стекло выдержит.',
  ferro:'Следует за магнитами и образует острые гребни.',stone:'Сильные удары превращают камень в щебень, затем в песок.',
- plastic:'Сминается при ударе и сохраняет новую форму.',paper:'Планирует, намокает и быстро сгорает.',
- jelly:'Дрожит и отскакивает от поверхности.',cold:'Замораживает воду и делает некоторые материалы хрупкими.',
- spark:'Разряд проходит по воде и металлу.',laser:'Выберите угол. Стекло отражает луч.',
- vortex:'Удерживайте, чтобы закрутить предметы вокруг курсора.',wave:'Нажмите, чтобы создать ударную волну.',
- foam:'Пена гасит огонь и смягчает удары.',rain:'Удерживайте для дождя над курсором.',
+ plastic:'Сохраняет вмятину в месте удара.',
+ jelly:'Дрожит и отскакивает от поверхности.',
+ vortex:'Удерживайте, чтобы закрутить предметы вокруг курсора.',
+ rain:'Удерживайте для дождя над курсором.',
  attract:'Притягивает предметы к курсору.',repel:'Расталкивает предметы вокруг курсора.',
- anti:'Удерживайте для локального разворота гравитации.',cut:'Проведите по предметам, чтобы разделить их на части.'
 };
-const angleChoices=[0,45,90,135,180,225,270,315],powerChoices=[.5,1,1.5,2,3],channels=[1,2,3,4];
+const angleChoices=[0,45,90,135,180,225,270,315],powerChoices=[.5,1,1.5,2,3];
 const controls={
- bomb:{channel:['Канал',channels],remote:['Запуск',[0,1]]},detonator:{channel:['Канал',channels]},
  fan:{angle:['Угол',angleChoices],power:['Сила',powerChoices,1],range:['Дальность',[3,5,8,12],5]},
- hole:{range:['Радиус',[3,5,8,12],5]},laser:{angle:['Угол',angleChoices]},
+ hole:{range:['Радиус',[3,5,8,12],5]},
  rope:{length:['Длина',[50,75,100,125,150,200],100],tension:['Прочность',[10,25,50,75,100],75],stretch:['Растяжение',[0,10,25,50,100],25]},
  motor:{spin:['Скорость',[-6,-3,-1,1,3,6],3]},
  jet:{angle:['Угол',angleChoices,270],power:['Тяга',powerChoices,1],fuel:['Топливо',[1,2,4,8,16],4]},
- tap:{fluid:['Поток',['water','oil','honey','acid','ferro','foam']],rate:['Расход',powerChoices,1]},
- electro:{period:['Период',[.5,1,2,4,8],2]},
- container:{cargo:['Внутри',['cube','ice','glass','wood','iron','rubber','styro','jelly','sand','snow']]}
 };
 const prefs={};
 for(const [kind,defs] of Object.entries(controls)){
@@ -58,12 +45,12 @@ function labOptions(kind){
  for(const [key,[title,values]] of Object.entries(controls[kind]||{})){
   const label=document.createElement('label'),select=document.createElement('select');
   label.textContent=title;
-  function read(b){return kind==='bomb'?Number(b.art[key]):b.art.settings?.[key]??prefs[kind][key]}
+  function read(b){return b.art.settings?.[key]??prefs[kind][key]}
   const current=editing.length?read(editing[0]):prefs[kind][key];
   for(const v of values){
    const el=document.createElement('option');el.value=v;
    const unit=({angle:'°',fuel:' с',period:' с',stretch:'%',tension:'%',length:'%'})[key]||'';
-   el.textContent=key==='remote'?(v?'Пульт':'Таймер'):materials[v]||String(v).replace('.',',')+unit;select.append(el)
+   el.textContent=materials[v]||String(v).replace('.',',')+unit;select.append(el)
   }
   select.value=editing.every(b=>read(b)===current)?current:'';
   select.onchange=()=>{
@@ -71,25 +58,22 @@ function labOptions(kind){
    if(!editing.length)prefs[kind][key]=v;
    for(const b of editing){
     (b.art.settings??={})[key]=v;
-    if(key==='cargo'||key==='channel'||key==='remote')b.art[key]=v
    }
-   if(key==='remote')$('bombOptions').hidden=!!v;
    select.blur()
   };
-  if(key==='remote')$('bombOptions').hidden=!!current;
   select.onkeydown=e=>e.stopPropagation();
   label.append(select);box.append(label)
  }
 }
-const oneClick=['nail','balloon','wave','spark',...Lab.tools.filter(k=>k!=='extinguisher')];
-const brush=[...Lab.liquids,...Lab.loose,...Lab.effects,'extinguisher'];
+const oneClick=['nail','balloon',...Lab.tools];
+const brush=[...Lab.liquids,...Lab.loose,...Lab.effects];
 function labPlace(k,p){
  const lab=sim.lab;
  if(Lab.liquids.includes(k)||Lab.loose.includes(k)){lab.pour(k,p.x,p.y,Lab.loose.includes(k)?15:8);return true}
- if(Lab.effects.includes(k)||k==='extinguisher'){lab.cast(k,p,prefs[k]);return true}
+ if(Lab.effects.includes(k)){lab.cast(k,p,prefs[k]);return true}
  if(Lab.tools.includes(k)){
   const b=sim.pick(p);
-  if(!b&&k!=='detonator')toast('Нажмите на предмет',1200);
+  if(!b)toast('Нажмите на предмет',1200);
   else lab.attach(k,b,p,prefs[k]);
   return true
  }
@@ -123,7 +107,7 @@ function unlock(name){
  const reward=awards[name];
  if(!reward)return;
  try{localStorage.setItem(reward.key,'1')}catch{}
- if(name==='fire'||name==='space')justWon=true;
+ if(name==='space')justWon=true;
  updateAward();
  toast('★  '+$('award-'+name).textContent+'   +'+reward.coins+' монет',3200)
 }
@@ -136,9 +120,7 @@ function restoreAwards(){
  }
 }
 window.addEventListener('storage',()=>{
- const hadGold=sim.won,hadCoal=sim.space;
  restoreAwards();updateAward();justWon=true;
- if(!hadGold&&sim.won||!hadCoal&&sim.space)justWon=true
 });
 function size(){
  const w=world.clientWidth,h=world.clientHeight,s=Math.round(Math.min(w*.051,h*.099,76));
@@ -182,9 +164,9 @@ function dialog(id=null){
  if(id)mouse=null
 }
 const defaultOptions={strength:50,radius:6.5,seconds:3,targets:new Set(['iron'])};
-const targetKinds=['iron','bomb','spring','brick','glass','cube','wood','ice','rubber','magnet','sponge','slime','clay','jelly','paper','stone','plastic','styro','powder','coal','gold'];
+const targetKinds=['iron','bomb','spring','brick','glass','cube','wood','ice','rubber','magnet','sponge','slime','clay','jelly','stone','plastic','powder','coal'];
 function available(kind){
- return (kind!=='clay'||sim.clayOpen)&&(kind!=='brick'||sim.brickOpen||sim.vandal)&&(kind!=='gold'||sim.won)&&(kind!=='coal'||sim.space)
+ return (kind!=='clay'||sim.clayOpen)&&(kind!=='brick'||sim.brickOpen||sim.vandal)&&(kind!=='coal'||sim.space)
 }
 let contextId='',editing=[],expanded=false;
 // Preserve the bottom of the view when making room for the tool strip.
@@ -294,11 +276,80 @@ function pageSize(count){
 $('prev').onclick=()=>{page--;shelf()};
 $('next').onclick=()=>{page++;shelf()};
 
+// The cursor leaves the shelf in placement mode. A pencil stroke commits
+// one body on release, so gravity cannot stretch an unfinished drawing.
+let editor='pointer',ink='cube',fillShape=true;
+const widths={pencil:44,eraser:52};
+function penWidth(){return Math.max(2.6*sim.size/Shapes.N,sim.size*widths[editor]/100)}
+function syncTools(){
+ for(const k of ['pointer','pencil','eraser'])$(k).setAttribute('aria-pressed',editor===k&&(k!=='pointer'||!tool));
+ $('tipOptions').hidden=editor==='pointer';
+ $('ink').hidden=$('fillShape').hidden=editor!=='pencil';
+ $('ink').textContent=materials[ink];
+ $('diameter').value=widths[editor]||44;
+ $('sample').style.setProperty('--swatch',editor==='eraser'?'#928579':Art.ink(ink));
+ $('sample').style.setProperty('--dot',Math.max(4,(widths[editor]||44)/6)+'px');
+ for(const b of $('shelf').children)b.setAttribute('aria-pressed',editor==='pencil'?b.dataset.kind===ink:b.dataset.kind===tool);
+ world.style.cursor=editor==='eraser'?'none':tool?'crosshair':'default'
+}
+function mode(k){
+ if(gesture)return;
+ const chosen=selection.values().next().value?.label;
+ if(k==='pencil'&&Shapes.pens.has(chosen)&&available(chosen))ink=chosen;
+ editor=k;
+ if(k==='pencil'){
+  if(!available(ink))ink='cube';
+  category=0;page=0;shelf();
+  const index=groups[0][2].filter(available).indexOf(ink);
+  page=Math.floor(index/perPage);shelf();
+  choose(ink,true)
+ }else choose(null,true);
+ selection.clear();refreshOptions(true);syncTools()
+}
+for(const k of ['pointer','pencil','eraser'])$(k).onclick=()=>mode(k);
+$('diameter').oninput=()=>{widths[editor]=Number($('diameter').value);syncTools()};
+$('diameter').onkeydown=e=>e.stopPropagation();
+$('fillShape').onclick=()=>{fillShape=!fillShape;$('fillShape').setAttribute('aria-pressed',fillShape)};
+function mark(g,p){
+ p={x:bound(p.x,0,sim.w),y:bound(p.y,0,sim.h)};
+ if(g.mode==='pencil'){
+  if(Math.hypot(p.x-g.last.x,p.y-g.last.y)<.8/zoom)return;
+  g.points.push(p)
+ }else if(Shapes.erase(sim,g.last,p,g.width/2))toast('Для разделения нужно свободное место на поле');
+ g.last=p
+}
+function drawTip(){
+ if(editor==='pointer')return;
+ const g=gesture;
+ ctx.save();
+ if(g?.mode==='pencil'){
+  const points=g.points,a=points[0],last=points.at(-1);
+  ctx.strokeStyle=ctx.fillStyle=Art.ink(g.kind);
+  ctx.lineWidth=g.width;ctx.lineJoin=ctx.lineCap='round';
+  ctx.beginPath();ctx.moveTo(a.x,a.y);
+  for(const p of points)ctx.lineTo(p.x,p.y);
+  if(fillShape&&points.length>2&&Math.hypot(a.x-last.x,a.y-last.y)<g.width*1.175)ctx.fill('evenodd');
+  ctx.stroke();ctx.beginPath();ctx.arc(a.x,a.y,g.width*.5,0,Math.PI*2);ctx.fill()
+ }
+ if(mouse){
+  ctx.beginPath();ctx.arc(mouse.x,mouse.y,penWidth()/2,0,Math.PI*2);
+  ctx.fillStyle=editor==='eraser'?'#fff9':Art.ink(ink);ctx.globalAlpha=.5;ctx.fill();ctx.globalAlpha=1;
+  ctx.lineWidth=3/zoom;ctx.strokeStyle='#fff9';ctx.stroke();ctx.lineWidth=1.2/zoom;
+  ctx.strokeStyle=editor==='eraser'?'#65564b':'#604934';ctx.stroke()
+ }
+ ctx.restore()
+}
+
 const shown=new Set();
-function choose(next){
+function choose(next,keep=false){
+ if(next&&Shapes.pens.has(next))ink=next;
+ else if(!keep)editor='pointer';
+ if(editor==='pencil'&&next&&!Shapes.pens.has(next))editor='pointer';
  tool=next;mouse=null;dialog();if(tool)selection.clear();
  const action=notes[tool]?tool:['powder','slime','nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
- if(tool&&!shown.has(action)){
+ if(editor==='pencil'&&!shown.has('pencil')){
+  shown.add('pencil');toast('Рисуйте на поле. Начните на фигуре из того же материала, чтобы продолжить её.',3300)
+ }else if(editor!=='pencil'&&tool&&!shown.has(action)){
   shown.add(action);
   toast(notes[action]||(action==='slime'?'Настройте силу связи над полкой. При 100% связь не рвётся.':
     action==='powder'?'Нажмите для порции или удерживайте, чтобы сыпать порох.':
@@ -311,13 +362,11 @@ function choose(next){
     action==='brick'?'Кирпич раскалывается от сильных ударов.':
     'Нажмите или проведите по полю. Чтобы двигать кубики, нажмите на инструмент ещё раз.'),2800)
  }
- for(let b of $('shelf').children)b.setAttribute('aria-pressed',b.dataset.kind===tool);
- world.style.cursor=tool?'crosshair':'default'
+ syncTools()
 }
 function shelf(){
  let all=Object.keys(materials).filter(available);
  let items=category===-1?all:groups[category][2].filter(available);
- if(category===0&&sim.won)items.push('gold');
  perPage=pageSize(items.length);
  const pages=Math.ceil(items.length/perPage);
  page=Math.max(0,Math.min(pages-1,page));
@@ -329,7 +378,7 @@ function shelf(){
  $('showAll').textContent=category===-1?'Каталог':'Все';
  for(let kind of items){
   let b=iconButton(materials[kind],kind);b.dataset.kind=kind;
-  const splitNames={ferro:'Ферро­жидкость',electro:'Электро­магнит',extinguisher:'Огне­тушитель',anti:'Анти­гравитация',fan:'Венти­лятор',attract:'Притя­жение',container:'Кон­тейнер',detonator:'Дето­натор',plastic:'Пласти­лин',styro:'Пено­пласт',jet:'Дви­гатель'};
+  const splitNames={ferro:'Ферро­жидкость',fan:'Венти­лятор',attract:'Притя­жение',plastic:'Пласти­лин',jet:'Дви­гатель'};
   if(splitNames[kind])b.children[1].textContent=splitNames[kind];
   b.setAttribute('aria-label',materials[kind]);b.setAttribute('aria-pressed',kind===tool);
   b.title=notes[kind]||({sponge:'Впитывает воду, сохнет от огня и отжимается при сильном ударе',slime:'Склеивает предметы при касании',powder:'Вспыхивает от огня, боится воды',coal:'Долго тлеет',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
@@ -338,12 +387,14 @@ function shelf(){
    dialog();b.setPointerCapture(e.pointerId);
    gesture={id:e.pointerId,mode:'shelf',kind,over:false}
   });
-  b.addEventListener('click',e=>{if(e.detail===0)choose(kind===tool?null:kind)});
+  b.addEventListener('click',e=>{if(e.detail===0)choose(kind===tool&&editor!=='pencil'?null:kind)});
   $('shelf').append(b)
  }
 }
 function filter(i){
- page=0;category=category===i?-1:i;choose(null);shelf()
+ page=0;category=category===i?-1:i;
+ if(editor!=='pencil'||category>0)choose(null);
+ shelf();syncTools()
 }
 groups.forEach(([label,kind],i)=>{
  const b=iconButton(label,kind);b.onclick=()=>filter(i);$('groups').append(b)
@@ -451,6 +502,17 @@ function marquee(g,p){
  for(const b of g.base)if(sim.bodies.includes(b))selection.add(b);
  if(right-left+bottom-top<3/zoom)return;
  for(const b of sim.bodies){
+  if(b.art.mesh){
+   if(b.parts.slice(1).some(part=>{
+    if(part.bounds.max.x<left||part.bounds.min.x>right||part.bounds.max.y<top||part.bounds.min.y>bottom)return false;
+    return !part.axes.some(({x,y})=>{
+     const v=part.vertices.map(p=>p.x*x+p.y*y),mid=x*(left+right)/2+y*(top+bottom)/2;
+     const r=(Math.abs(x)*(right-left)+Math.abs(y)*(bottom-top))/2;
+     return mid+r<Math.min(...v)||mid-r>Math.max(...v)
+    })
+   }))selection.add(b);
+   continue
+  }
   const vs=b.vertices;
   // Separating axes of the marquee and the rotated body.
   if(b.bounds.min.x>right||b.bounds.max.x<left||b.bounds.min.y>bottom||b.bounds.max.y<top)continue;
@@ -467,6 +529,10 @@ function drawSelection(){
  for(const b of selection){
   if(!sim.bodies.includes(b)){selection.delete(b);continue}
   ctx.save();ctx.translate(b.position.x,b.position.y);ctx.rotate(b.angle);
+  if(b.art.mesh){
+   const d=b.art.s/Shapes.N;ctx.scale(d,d);ctx.lineWidth=2/zoom/d;
+   ctx.stroke(Shapes.outline(b.art.mesh));ctx.restore();continue
+  }
   const s=b.art.s+5/zoom;ctx.beginPath();
   if(b.label==='bomb')ctx.arc(0,0,s*.45,0,Math.PI*2);
   else ctx.roundRect(-s*b.art.width/2,-s*b.art.height/2,s*b.art.width,s*b.art.height,s*(b.label==='brick'||b.label==='glass'?.1:.2));
@@ -499,7 +565,6 @@ function place(kind,p){
  if(!sim.add(kind,p.x,p.y,0,0,{...defaultOptions,settings:prefs[kind]}))toast('На поле уже 300 предметов')
 }
 function stroke(g,p,time){
- if(g.kind==='laser'){g.last=p;return}
  if(g.kind==='wind'){
   const dx=p.x-g.last.x,dy=p.y-g.last.y,d=Math.hypot(dx,dy);
   if(d<1/zoom)return;
@@ -534,6 +599,12 @@ world.addEventListener('pointerdown',e=>{
  if(e.button===1||e.altKey){
   gesture={id,mode:'pan',focus:p};world.style.cursor='grabbing';return
  }
+ if(editor!=='pointer'&&!e.shiftKey){
+  gesture={id,mode:editor,kind:ink,width:penWidth(),points:[p],last:p};
+  if(editor==='eraser')mark(gesture,p);
+  return
+ }
+ if(e.shiftKey&&editor==='eraser')choose(null);
  if(!tool&&!e.shiftKey){
   const f=sim.balloonAt(p);
   if(f){sim.pop(f);return}
@@ -567,8 +638,9 @@ window.addEventListener('pointermove',e=>{
  }
  if(gesture&&e.pointerId!==gesture.id)return;
  const p=point(e);mouse=inField(p)&&(gesture||e.target===world)?p:null;
- if(!gesture){if(mouse&&!tool)world.style.cursor=sim.balloonAt(p)?'pointer':sim.pick(p)?.isStatic?'default':sim.pick(p)?'grab':'default';return}
+ if(!gesture){if(mouse&&!tool&&editor==='pointer')world.style.cursor=sim.balloonAt(p)?'pointer':sim.pick(p)?.isStatic?'default':sim.pick(p)?'grab':'default';return}
  switch(gesture.mode){
+  case 'pencil':case 'eraser':mark(gesture,p);break;
   case 'rope':gesture.to=p;break;
   case 'shelf':gesture.over=inField(p);break;
   case 'pan':sim.expand(sim.w,sim.h,p.x-gesture.focus.x,p.y-gesture.focus.y);gesture.focus=p;break;
@@ -583,23 +655,29 @@ function end(e){
  const g=gesture;gesture=null;
  if(e?.type==='pointerup'){
   const p=point(e);
-  if(g.mode==='rope'){
+  if(g.mode==='pencil'||g.mode==='eraser'){
+   mark(g,p);
+   if(g.mode==='pencil'&&!Shapes.draw(sim,g.kind,g.points,g.width,fillShape,defaultOptions))toast('На поле уже 300 предметов')
+  }else if(g.mode==='rope'){
    if(!sim.lab.connect(g.from,sim.pick(p),prefs.rope))toast('Потяните к другому предмету',1300)
   }else if(g.mode==='shelf'){
    if(inField(p)){if(g.kind==='rope')choose('rope');else{place(g.kind,p);choose(null)}}
-   else if(!g.over)choose(tool===g.kind?null:g.kind)
+   else if(!g.over)choose(tool===g.kind&&editor!=='pencil'?null:g.kind)
   }else if(g.mode==='paint'){stroke(g,p,e.timeStamp);if(g.kind==='wind'&&inField(p))puff(p)}
   else if(g.mode==='select')marquee(g,p);
   else if(g.mode==='grab')sim.move(p,e.timeStamp)
  }
  sim.release(e?.timeStamp);mouse=null;
- world.style.cursor=tool?'crosshair':'default'
+ syncTools()
 }
 window.addEventListener('pointerup',end);
 window.addEventListener('pointercancel',end);
 window.addEventListener('blur',()=>{end();mouse=null;touches.clear();pinch=null});
 window.addEventListener('keydown',e=>{
  if(e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
+ if(e.code==='KeyP')mode('pencil');
+ if(e.code==='KeyV')mode('pointer');
+ if(e.code==='KeyE')mode('eraser');
  if(e.code==='Space'){e.preventDefault();toggle()}
  if(e.code==='Escape'){end();selection.clear();choose(null)}
  if(e.code==='Delete'||e.code==='Backspace'){
@@ -609,10 +687,10 @@ window.addEventListener('keydown',e=>{
  if(e.key==='-')setZoom(zoom-.1);
  if(e.key==='0')setZoom(1)
 });
-world.oncontextmenu=e=>{e.preventDefault();if(tool){end();choose(null)}else{let b=sim.pick(point(e));if(b){if(selection.has(b)){for(const a of selection)sim.remove(a);selection.clear()}else sim.remove(b)}}};
+world.oncontextmenu=e=>{e.preventDefault();if(tool||editor!=='pointer'){end();choose(null)}else{let b=sim.pick(point(e));if(b){if(selection.has(b)){for(const a of selection)sim.remove(a);selection.clear()}else sim.remove(b)}}};
 world.onpointerleave=()=>{if(!gesture)mouse=null};
 window.addEventListener('resize',resize);
-resize();shelf();updateAward();gravity();formatForce();
+resize();shelf();syncTools();updateAward();gravity();formatForce();
 let timeScale=1;
 $('speed').onchange=()=>{timeScale=Number($('speed').value);$('speed').blur()};
 $('speed').onkeydown=e=>e.stopPropagation();
@@ -628,12 +706,13 @@ function frame(now){
   if(gesture?.mode==='paint'&&gesture.kind==='water'&&mouse&&!sim.paused)sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity);
   if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
   if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
-  sim.tick();acc-=1/60
+  if(gesture?.mode!=='pencil'&&gesture?.mode!=='eraser')sim.tick();
+  acc-=1/60
  }
  if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}
 
  refreshOptions();
- let hover=gesture?.mode==='shelf'?gesture.kind:gesture?null:tool;
+ let hover=gesture?.mode==='shelf'?gesture.kind:gesture||editor!=='pointer'?null:tool;
  ctx.setTransform(dpr*zoom,0,0,dpr*zoom,0,0);
  Art.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null);
  if(tool==='magnet'&&mouse&&(!gesture||gesture.mode==='shelf'))Art.range(ctx,mouse,sim.size*defaultOptions.radius,zoom);
@@ -642,7 +721,7 @@ function frame(now){
   ctx.beginPath();ctx.moveTo(gesture.from.position.x,gesture.from.position.y);ctx.lineTo(gesture.to.x,gesture.to.y);
   ctx.strokeStyle='#ad7742';ctx.lineWidth=4/zoom;ctx.stroke()
  }
- drawSelection();
+ drawSelection();drawTip();
  requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)

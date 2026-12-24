@@ -54,10 +54,6 @@ class Water {
      for(let j=grid.get(cell)??-1;j>=0;j=next[j]){
       const b=drops[j],dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy;
       if(d2>=range*range||d2<.000001)continue;
-      if((a.fluid==='oil')!==(b.fluid==='oil')){
-       const lighter=a.fluid==='oil'?a:b,heavier=lighter===a?b:a;
-       lighter.vx-=g.x*.18;lighter.vy-=g.y*.18;heavier.vx+=g.x*.18;heavier.vy+=g.y*.18
-      }
       if(d2>step*step){
        // A little surface tension and velocity sharing keep streams together.
        const k=(1-Math.sqrt(d2)/range)*.006;
@@ -85,12 +81,14 @@ class Water {
   let nx=u-clamp(u,round-halfX,halfX-round),ny=v-clamp(v,round-halfY,halfY-round);
   let d=Math.hypot(nx,ny);
   const target=(o.kind==='bomb'?o.s*.445:round)+r;
-  if(d>=target)return;
+  const patch=o.mesh&&sim.shapes.probe(b,u,v,r);
+  if(o.mesh?!patch:d>=target)return;
   if(!grain&&sim.lab.touch(p,b)){p.absorbed=true;return}
   if(!grain&&!p.fluid&&o.kind==='sponge'&&o.water<o.capacity&&sim.t>=o.dryUntil){
    o.water++;p.absorbed=true;return
   }
-  if(d>0){nx/=d;ny/=d}
+  if(patch){nx=patch.nx;ny=patch.ny;d=target-patch.depth}
+  else if(d>0){nx/=d;ny/=d}
   else if(halfX-Math.abs(u)<halfY-Math.abs(v)){nx=u<0?-1:1;d=round-halfX+Math.abs(u)}
   else{ny=v<0?-1:1;d=round-halfY+Math.abs(v)}
   const ax=co*nx-si*ny,ay=si*nx+co*ny;
@@ -104,7 +102,7 @@ class Water {
   }
   if(p.fluid)return;
   if(o.kind==='iron')o.coolant=1;
-  if(o.kind==='wood'||o.kind==='coal'||o.kind==='paper'){
+  if(o.kind==='wood'||o.kind==='coal'){
    o.wetUntil=sim.t+1.25;
    if(o.fire){
     o.fire=false;o.charring=false;
@@ -131,7 +129,7 @@ class Water {
   }
   for(let k=0;k<2;k++){
    for(const p of this.drops){
-    const visc=p.fluid==='honey'&&!(p.warm>sim.t)?.62:p.fluid==='foam'?.88:.999;
+    const visc=p.fluid==='honey'&&!(p.warm>sim.t)?.62:.999;
     p.vx=p.vx*visc+ax*.5;p.vy=p.vy*visc+ay*.5;
     const scale=Math.min(1,s*.29/(Math.hypot(p.vx,p.vy)||1));
     p.vx*=scale;p.vy*=scale;
@@ -158,9 +156,8 @@ class Water {
    if(f.type!=='flame')continue;
    for(const p of this.drops){
     if(Math.abs(p.x-f.x)>r+f.r||Math.abs(p.y-f.y)>r+f.r)continue;
-    if(p.fluid==='oil'){p.burning=true;continue}
     if(p.fluid==='honey'){p.warm=sim.t+2;continue}
-    if(p.fluid&&p.fluid!=='foam')continue;
+    if(p.fluid)continue;
     f.type='steam';f.vy=-s;f.vx*=.3;f.life=Math.min(f.life,.38);break
    }
   }

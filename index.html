@@ -5,14 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 <script defer src="vendor/matter.min.js"></script>
-<script defer src="water.js?v=11"></script>
-<script defer src="grains.js?v=11"></script>
-<script defer src="lab.js?v=11"></script>
-<script defer src="physics.js?v=11"></script>
-<script defer src="art.js?v=11"></script>
-<script defer src="game.js?v=11"></script>
+<script defer src="water.js?v=12"></script>
+<script defer src="grains.js?v=12"></script>
+<script defer src="lab.js?v=12"></script>
+<script defer src="shapes.js?v=12"></script>
+<script defer src="physics.js?v=12"></script>
+<script defer src="art.js?v=12"></script>
+<script defer src="game.js?v=12"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -43,6 +44,23 @@
   <button id="in" title="Приблизить" aria-label="Приблизить">+</button>
  </div>
  <canvas id="world" aria-label="Игровое поле. Выберите предмет на полке или перетащите его сюда."></canvas>
+ <div id="workbench" aria-label="Инструменты" role="toolbar">
+  <button id="pencil" title="Карандаш (P)" aria-label="Карандаш" aria-pressed="false">
+   <svg viewBox="0 0 24 24"><path d="M4 15 16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1zM14 5l5 5M4 15l5 5M7 17 17 7"/></svg>
+  </button>
+  <button id="pointer" title="Курсор (V)" aria-label="Курсор" aria-pressed="true">
+   <svg viewBox="0 0 24 24"><path d="M4 3l16 10-7 1-3 7z" fill="currentColor"/></svg>
+  </button>
+  <button id="eraser" title="Ластик (E)" aria-label="Ластик" aria-pressed="false">
+   <svg viewBox="0 0 24 24"><path d="m3 13 10-10a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3L11 21H8l-5-5a2 2 0 0 1 0-3Zm5-5 8 8m-5 5h10"/></svg>
+  </button>
+  <div id="tipOptions" hidden>
+   <span id="ink"></span>
+   <input id="diameter" type="range" min="14" max="120" step="1" value="44" title="Толщина" aria-label="Толщина инструмента">
+   <span id="sample"></span>
+   <button id="fillShape" aria-pressed="true" title="Заполнять замкнутые контуры">Заливка</button>
+  </div>
+ </div>
  <button id="award" aria-label="Достижения" title="Достижения"><svg><use href="#star"/></svg></button>
  <nav id="categories" aria-label="Каталог">
   <div id="groups"></div><button id="showAll" title="Показать все предметы">Каталог</button>
