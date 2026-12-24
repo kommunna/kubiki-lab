@@ -543,7 +543,7 @@ $('yes').onclick=()=>{end();checkpoint();selection.clear();sim.clear();dialog();
 const selection=new Set(),touches=new Map();
 // A gesture is one undo step, independent of the number of frames it took.
 // Store scene data only. Achievements, currency and pause are user state.
-const undoStack=[];
+const undoStack=[],redoStack=[];
 function captureStep(){
  const state=sim.snapshot();
  let cost=state.items.length+state.drops.length+state.particles.length;
@@ -552,22 +552,89 @@ function captureStep(){
   settings:structuredClone({prefs,defaultOptions})}
 }
 function checkpoint(entry=captureStep()){
+ redoStack.length=0;
  undoStack.push(entry);
  let total=undoStack.reduce((sum,e)=>sum+e.cost,0);
  while(undoStack.length>1&&(undoStack.length>20||total>225000))total-=undoStack.shift().cost
 }
-function undo(){
+function restoreSelection(step){
+ const ids=new Set(step.selected);
+ selection.clear();
+ for(const b of sim.bodies)if(ids.has(b.id))selection.add(b)
+}
+function undo(redo=false){
  if(gesture||pinch)return;
- const step=undoStack.pop();
- if(!step){toast('Нет действий для отмены',1000);return}
+ const source=redo?redoStack:undoStack,target=redo?undoStack:redoStack;
+ const step=source.pop();
+ if(!step){toast(redo?'Нет действий для повтора':'Нет действий для отмены',1000);return}
+ target.push(captureStep());
  sim.restore(step.state);
  angle=step.angle;force=step.force;zoom=step.zoom;
  Object.assign(defaultOptions,step.settings.defaultOptions);
  Object.assign(prefs,step.settings.prefs);
- selection.clear();
- for(const b of sim.bodies)if(step.selected.includes(b.id))selection.add(b);
+ restoreSelection(step);
  dialog();camera(zoom);formatForce();gravity();syncTools();refreshOptions(true);
- toast('Действие отменено',900)
+ toast(redo?'Действие повторено':'Действие отменено',900)
+}
+// The clipboard stays inside this tab and survives undo or clearing the field.
+let clipboard=null;
+function copySelected(){
+ const data=sim.copySelection(selection);
+ if(!data){toast('Выделите предмет для копирования',1100);return}
+ clipboard=data;toast('Скопировано',800)
+}
+function canPaste(data){
+ if(!data)return false;
+ if(sim.bodies.length+data.bodies.length>300){toast('Копия не поместится. Максимум 300 предметов');return false}
+ const {left,top,right,bottom}=data.box;
+ if(right-left>sim.w+.01||bottom-top>sim.h+.01){toast('Отдалите поле, чтобы вставить всю группу');return false}
+ return true
+}
+function selectCopy(batch){
+ selection.clear();
+ for(const b of batch.bodies)selection.add(b);
+ refreshOptions(true)
+}
+function pastePoint(data){
+ const {left,top,right,bottom}=data.box;
+ const dx=right-left+8/zoom,dy=bottom-top+8/zoom;
+ const base=mouse?sim.copyOffset(data,mouse.x-(left+right)/2,mouse.y-(top+bottom)/2):{x:0,y:0};
+ // Repeated pastes should stay visible without stacking on the original.
+ const offsets=[[0,0],[1,0],[-1,0],[0,-1],[0,1],[1,-1],[-1,-1],[1,1],[-1,1]];
+ for(let n=1;n<=5;n++)for(const [i,j] of offsets){
+  const pos=sim.copyOffset(data,base.x+i*dx*n,base.y+j*dy*n);
+  if(!sim.bodies.some(b=>b.bounds.min.x<right+pos.x&&b.bounds.max.x>left+pos.x&&
+   b.bounds.min.y<bottom+pos.y&&b.bounds.max.y>top+pos.y))return pos
+ }
+ return sim.copyOffset(data,base.x+18/zoom,base.y+18/zoom)
+}
+function pasteSelected(){
+ if(!clipboard){toast('Сначала скопируйте выделенные предметы',1100);return}
+ if(!canPaste(clipboard))return;
+ const {x,y}=pastePoint(clipboard);
+ checkpoint();choose(null);
+ const batch=sim.pasteSelection(clipboard,x,y);
+ selectCopy(batch);sim.pack();sim.checkMotor()
+}
+function dragCopy(g,p){
+ const dx=p.x-g.start.x,dy=p.y-g.start.y;
+ if(!g.batch){
+  if(g.blocked||Math.hypot(dx,dy)<2/zoom)return;
+  const data=sim.copySelection(selection);
+  if(!canPaste(data)){g.blocked=true;return}
+  if(!g.saved)checkpoint();
+  g.batch=sim.pasteSelection(data,dx,dy);
+  selectCopy(g.batch)
+ }else sim.moveCopy(g.batch,sim.copyOffset(g.batch,dx,dy))
+}
+function changeToCopy(g,p){
+ // Alt may be pressed after a normal drag has already started. Replay from
+ // its starting pose so that the original stays exactly where it was.
+ const entry=g.saved?undoStack.at(-1):g.before;
+ sim.restore(structuredClone(entry.state));
+ restoreSelection(entry);
+ g.mode='duplicate';world.style.cursor='copy';
+ dragCopy(g,p)
 }
 function trackDrag(g,p){
  if(!g.saved&&Math.hypot(p.x-g.start.x,p.y-g.start.y)>.5/zoom){
@@ -778,6 +845,10 @@ world.addEventListener('pointerdown',e=>{
  if(gesture||e.button>1)return;
  world.setPointerCapture(e.pointerId);
  const p=point(e),id=e.pointerId,b=sim.pick(p);mouse=p;
+ if(e.button===0&&e.altKey&&b&&!tool&&editor==='pointer'){
+  if(!selection.has(b)){selection.clear();selection.add(b)}
+  gesture={id,mode:'duplicate',start:p};world.style.cursor='copy';return
+ }
  if(e.button===1||e.altKey){
   gesture={id,mode:'pan',focus:p};world.style.cursor='grabbing';return
  }
@@ -843,7 +914,7 @@ window.addEventListener('pointermove',e=>{
  }
  if(gesture&&e.pointerId!==gesture.id)return;
  const p=point(e);mouse=inField(p)&&(gesture||e.target===world)?p:null;
- if(!gesture){if(mouse&&!tool&&editor==='pointer')world.style.cursor=handleAt(p)?.cursor||(sim.balloonAt(p)?'pointer':sim.pick(p)?'grab':'default');return}
+ if(!gesture){if(mouse&&!tool&&editor==='pointer')world.style.cursor=e.altKey&&sim.pick(p)?'copy':handleAt(p)?.cursor||(sim.balloonAt(p)?'pointer':sim.pick(p)?'grab':'default');return}
  switch(gesture.mode){
   case 'rectangle':case 'ellipse':gesture.box=boxAt(gesture,p,e.shiftKey);gesture.last=p;break;
   case 'rotate':trackDrag(gesture,p);turnSelection(gesture,p,e.shiftKey);break;
@@ -854,7 +925,8 @@ window.addEventListener('pointermove',e=>{
   case 'shelf':gesture.over=inField(p);break;
   case 'pan':sim.expand(sim.w,sim.h,p.x-gesture.focus.x,p.y-gesture.focus.y);gesture.focus=p;break;
   case 'select':marquee(gesture,p);break;
-  case 'grab':dragSelection(gesture,p,e.timeStamp);break;
+  case 'duplicate':dragCopy(gesture,p);break;
+  case 'grab':if(e.altKey)changeToCopy(gesture,p);else dragSelection(gesture,p,e.timeStamp);break;
   case 'paint':stroke(gesture,p,e.timeStamp);break
  }
 });
@@ -883,8 +955,12 @@ function end(e){
    else if(!g.over)choose(tool===g.kind&&!drawing(editor)?null:g.kind)
   }else if(g.mode==='paint'){stroke(g,p,e.timeStamp);if(g.kind==='wind'&&inField(p))puff(p)}
   else if(g.mode==='select')marquee(g,p);
-  else if(g.mode==='grab')dragSelection(g,p,e.timeStamp)
+  else if(g.mode==='duplicate')dragCopy(g,p);
+  else if(g.mode==='grab'){
+   if(e.altKey)changeToCopy(g,p);else dragSelection(g,p,e.timeStamp)
+  }
  }
+ if(g.batch)sim.checkMotor();
  sim.release(e?.timeStamp);sim.carry();sim.pack();mouse=null;
  syncTools()
 }
@@ -892,9 +968,18 @@ window.addEventListener('pointerup',end);
 window.addEventListener('pointercancel',end);
 window.addEventListener('blur',()=>{end();mouse=null;touches.clear();pinch=null});
 window.addEventListener('keydown',e=>{
- if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&(e.code==='KeyZ'||e.key==='z')){
-  if(e.target?.isContentEditable||['INPUT','TEXTAREA'].includes(e.target?.tagName))return;
-  e.preventDefault();if(!e.repeat)undo();return
+ if((e.ctrlKey||e.metaKey)&&!e.altKey){
+  if(e.target?.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return;
+  const code=e.code||'Key'+e.key?.toUpperCase();
+  if(code==='KeyZ'||!e.shiftKey&&['KeyC','KeyV'].includes(code)){
+   if(gesture||pinch||!$('progress').hidden||!$('confirm').hidden)return;
+   e.preventDefault();
+   if(e.repeat)return;
+   if(code==='KeyZ')undo(!!e.shiftKey);
+   else if(code==='KeyC')copySelected();
+   else pasteSelected()
+  }
+  return
  }
  if(e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
  if(e.code==='KeyR')mode('rectangle');
@@ -927,7 +1012,7 @@ function frame(now){
   if(gesture?.mode==='paint'&&gesture.kind==='water'&&mouse&&!sim.paused)sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity);
   if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
   if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
-  if(!drawing(gesture?.mode)&&!['resize','rotate','eraser','swing'].includes(gesture?.mode))sim.tick();
+  if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing'].includes(gesture?.mode))sim.tick();
   acc-=1/60
  }
  if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}

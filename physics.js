@@ -485,6 +485,81 @@ class Sandbox{
   }
   Composite.remove(this.engine.world,b);let i=this.bodies.indexOf(b);if(i>=0){this.bodies.splice(i,1);this.wakeStack()}
  }
+ // Copy only the selected construction. A rope needs both endpoints, while
+ // a nail, balloon or a piece inside jelly belongs to its owner.
+ copySelection(selected){
+  const include=new Set(selected);
+  for(const b of this.bodies)if(b.pocket&&include.has(b.pocket.host))include.add(b);
+  const bodies=this.bodies.filter(b=>include.has(b));
+  if(!bodies.length)return null;
+  const joints=this.lab.joints.filter(j=>include.has(j.bodyB)&&(!j.bodyA||include.has(j.bodyA)));
+  const balloons=this.balloons.filter(f=>include.has(f.owner));
+  const links=[...this.links.values()].filter(l=>include.has(l.a)&&include.has(l.b));
+  const data=structuredClone({bodies,joints,balloons,links,t:this.t});
+  const kept=new Set(data.bodies);
+  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+  for(const b of data.bodies){
+   if(b.art.partner&&!kept.has(b.art.partner))b.art.partner=null;
+   if(b.pocket&&!kept.has(b.pocket.host))this.unpack(b);
+   for(const v of b.vertices){
+    left=Math.min(left,v.x);right=Math.max(right,v.x);
+    top=Math.min(top,v.y);bottom=Math.max(bottom,v.y)
+   }
+  }
+  data.box={left,top,right,bottom};
+  return data
+ }
+ copyOffset(data,x,y){
+  const {left,top,right,bottom}=data.box;
+  return {x:clamp(x,-left,this.w-right),y:clamp(y,-top,this.h-bottom)}
+ }
+ moveCopy(batch,offset){
+  const delta={x:offset.x-batch.offset.x,y:offset.y-batch.offset.y};
+  if(!delta.x&&!delta.y)return;
+  for(const b of batch.bodies)Body.translate(b,delta);
+  for(const f of batch.balloons)Body.translate(f.orb,delta);
+  for(const j of batch.joints)if(!j.bodyA){
+   j.pointA.x+=delta.x;j.pointA.y+=delta.y
+  }
+  batch.offset=offset
+ }
+ pasteSelection(data,x,y){
+  if(!data||this.bodies.length+data.bodies.length>300)return null;
+  const batch=structuredClone(data);
+  const {bodies,balloons,joints,links}=batch;
+  const elapsed=this.t-data.t;
+  // Matter uses part IDs as collision keys. Every paste needs a new set.
+  function reset(b){
+   for(const part of b.parts)part.id=M.Common.nextId();
+   Sleeping.set(b,false);
+   Body.setVelocity(b,{x:0,y:0});Body.setAngularVelocity(b,0);
+   b.force.x=b.force.y=b.torque=0;
+   b.positionImpulse.x=b.positionImpulse.y=0;
+   b.constraintImpulse.x=b.constraintImpulse.y=b.constraintImpulse.angle=0;
+   b.totalContacts=0
+  }
+  for(const b of bodies){
+   reset(b);
+   const o=b.art;
+   o.flight=null;
+   if(b.portalAt!=null)b.portalAt+=elapsed;
+   for(const k of ['wetUntil','dryUntil','ready','nextDrip','dryAt','sticky','nextImpact','steamAt','biteAt']){
+    if(o[k]!=null)o[k]+=elapsed
+   }
+   for(let r=o.relax;r;r=r.next)r.at+=elapsed
+  }
+  for(const {orb,rope} of balloons){reset(orb);rope.id=M.Common.nextId()}
+  for(const j of joints)j.id=M.Common.nextId();
+  batch.offset={x:0,y:0};
+  this.moveCopy(batch,this.copyOffset(data,x,y));
+  this.bodies.push(...bodies);this.lab.joints.push(...joints);this.balloons.push(...balloons);
+  for(const link of links){
+   if(link.b.label==='slime'&&link.a.id>link.b.id)[link.a,link.b]=[link.b,link.a];
+   this.links.set(link.a.id+':'+link.b.id,link)
+  }
+  Composite.add(this.engine.world,[...bodies,...joints,...balloons.flatMap(f=>[f.orb,f.rope])]);
+  return batch
+ }
  // Store the graph as a unit so body references in ropes, portals and
  // compound parts still point at the same bodies after undo.
  snapshot(){
