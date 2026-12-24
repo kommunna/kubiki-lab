@@ -35,6 +35,7 @@ for(let x of [160,480,840])t.flame(x,665,14);
 run(t,45);
 assert.equal(t.count,1);assert.ok(!t.bodies.includes(ice));assert.ok(t.bodies.includes(cube));
 run(t,360);
+assert.ok(t.water.drops.length>0);t.water.clear(); // Test the next ignition on a dry floor.
 for(let x of [160,470]){t.add('wood',x,665);t.flame(x,665,12)}
 run(t,8);assert.equal(t.count,2);assert.equal(t.won,false);
 t.clear();t.paused=true;
@@ -128,3 +129,45 @@ const throwAt=(x,count)=>{
 throwAt(100,2);scene.clear();throwAt(100,1);assert.equal(scene.vandal,false);
 scene.clear();throwAt(100,3);assert.equal(scene.vandal,true);
 console.log('OK: timer reset, target filters, wind, spring, rubber, three panes per single throw')
+
+// An unsupported stack must fall even after every block has gone to sleep.
+const stackTest=new Sandbox(900,600,60);
+const support=stackTest.add('ice',450,570);
+const middle=stackTest.add('cube',450,510),top=stackTest.add('cube',450,450);
+run(stackTest,380);const y=top.position.y;
+support.art.heat=1;run(stackTest,70);
+assert.ok(top.position.y>y+40);assert.ok(middle.position.y>560);
+stackTest.remove(middle);run(stackTest,90);assert.ok(top.position.y>560);
+const awards=[];
+const motor=new Sandbox(900,600,60,x=>awards.push(x));
+motor.paused=true;
+const m=motor.add('magnet',150,300,0,0,{radius:2,targets:['spring']});
+assert.equal(motor.motor,false);
+const spring=motor.add('spring',420,300);
+assert.equal(motor.motor,true);
+motor.gravity(0,0);motor.paused=false;
+run(motor,12);assert.equal(spring.position.x,420);
+motor.configure(m,{radius:6});run(motor,12);assert.ok(spring.position.x<408);
+motor.add('spring',600,100);assert.deepEqual(awards,['motor']);
+const late=new Sandbox(900,600,60);
+late.add('spring',600,300);const magnet2=late.add('magnet',200,300);
+assert.equal(late.motor,false);late.configure(magnet2,{targets:['iron','spring']});assert.equal(late.motor,true);
+const split=new Sandbox(1200,600,60);
+split.add('brick',500,60);
+run(split,95);assert.deepEqual(split.bodies.map(b=>b.art.stage),[1,1]);
+for(let stage=2;stage<=3;stage++){
+ split.bodies.forEach((b,i)=>{split.hold(b,{...b.position});split.paused=true;
+  split.move({x:200+i*200,y:80},100);split.release();split.paused=false});
+ run(split,95);assert.equal(split.bodies.length,stage===2?4:0)
+}
+const rain=new Sandbox(800,600,60);
+const wood=rain.add('wood',400,570);wood.art.fire=true;
+rain.paused=true;rain.water.pour(400,370,60,30);
+const stationary=JSON.stringify(rain.water.drops);run(rain,40);
+assert.equal(JSON.stringify(rain.water.drops),stationary);
+rain.paused=false;run(rain,85);assert.equal(wood.art.fire,false);
+assert.ok(rain.water.drops.some(d=>d.y>560));
+rain.gravity(9,-90);run(rain,120);
+assert.ok(rain.water.drops.every(d=>Number.isFinite(d.x)&&d.x>=0&&d.x<800));
+rain.clear();assert.equal(rain.water.drops.length,0);
+console.log('OK: unsupported stack, magnet radius, motor in both orders, 1/2/4/0 brick, water and fire')

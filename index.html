@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 <script defer src="vendor/matter.min.js"></script>
-<script defer src="physics.js?v=4"></script>
-<script defer src="art.js?v=4"></script>
-<script defer src="game.js?v=4"></script>
+<script defer src="water.js?v=5"></script>
+<script defer src="physics.js?v=5"></script>
+<script defer src="art.js?v=5"></script>
+<script defer src="game.js?v=5"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -46,8 +47,12 @@
    <input type="number" step="1" min="1" max="60" id="seconds" placeholder="—" value="3">
    <button id="longer" aria-label="Увеличить время">+</button>
   </div>
-  <div id="magnetOptions" hidden>Притягивать
+  <div id="magnetOptions" hidden>
+   <span id="targetTitle">Притягивать</span>
    <button id="targetToggle" aria-expanded="false" aria-controls="targetList">Железо</button>
+   <label id="radiusLabel" for="radius">Радиус</label>
+   <input type="range" min="1.5" max="12" step=".5" value="6.5" id="radius" aria-label="Радиус магнита в сторонах кубика">
+   <output id="radiusValue" for="radius" title="В сторонах кубика">6,5</output>
    <div id="targetList" hidden></div>
   </div>
   <button id="leave" aria-label="Завершить выбор">×</button>
@@ -59,6 +64,9 @@
  <section id="progress" hidden aria-label="Достижения">
    <button id="close" aria-label="Закрыть">×</button>
    <div class="kicker">Достижения <span id="score"></span></div>
+   <h2>Вечный двигатель</h2>
+   <p>Выберите пружину в целях магнита и поместите оба предмета на поле.</p>
+   <strong id="motorCount"></strong>
    <h2>Вандал</h2>
    <p>Разбейте три стекла одним броском кирпича.</p>
    <div id="shards"><i></i><i></i><i></i></div>

@@ -204,3 +204,50 @@ p{margin-bottom:10px}
  #shelf button span{font-size:10px}
  #scale{bottom:80px}
 }
+/* The property strip has its own space between the canvas and the shelf. */
+#stage{--strip:0px}
+#stage:has(#properties:not([hidden])){--strip:50px}
+#floor{height:calc(var(--foot) + var(--strip))}
+#world{height:calc(100% - var(--foot) - var(--strip))}
+#properties{bottom:calc(var(--foot) + 4px);height:42px;width:max-content;max-width:98vw;padding:5px 7px 5px 14px;gap:8px;box-shadow:0 2px 6px #4f392511}
+#magnetOptions{gap:7px;min-width:0}
+#radiusLabel{border-left:1px solid #e6d9cd;padding-left:14px;margin-left:6px}
+#radius{appearance:none;cursor:pointer;height:26px;width:clamp(100px,13vw,186px);background:transparent;margin:0;padding:0}
+#radius::-webkit-slider-runnable-track{background:#e5d7c6;height:5px;border-radius:10px}
+#radius::-webkit-slider-thumb{appearance:none;background:var(--red);width:15px;height:15px;border-radius:100%;margin-top:-5px}
+#radius::-moz-range-track{height:5px;border-radius:10px;background:#e5d7c6}
+#radius::-moz-range-thumb{background:var(--red);border:none;width:15px;height:15px;border-radius:100%}
+#radiusValue{color:var(--red);font-variant-numeric:tabular-nums;min-width:30px;text-align:center}
+#properties.choosing :is(#targetTitle,#radiusLabel,#radius,#radiusValue,#scope,#leave){display:none}
+#properties.choosing{padding:3px 6px 3px 3px}
+#properties.choosing #targetToggle{order:1;background:var(--red);color:white;flex:none;margin:0}
+#targetToggle[aria-expanded=true]:after{content:none}
+#targetList{position:static;transform:none;width:auto;display:flex;align-items:center;padding:0;gap:3px;background:none;border-radius:9px;box-shadow:none;overflow-x:auto;overscroll-behavior:contain;touch-action:pan-x;scrollbar-width:thin}
+#targetList *{touch-action:pan-x}
+#targetList button{width:63px;height:36px;font-size:11px;gap:0;flex:none}
+#targetList canvas{width:21px}
+#motorCount{font-size:13px;color:var(--red)}
+#progress h2:not(:first-of-type){border-top:1px solid #efe5dc;padding-top:11px}
+@media(min-width:721px) and (max-width:1159px){
+ #scale{bottom:calc(var(--foot) + var(--strip) + 9px)}
+}
+@media(max-width:720px){
+ #properties{padding:4px 5px 4px 9px;font-size:12px;gap:4px}
+ #targetTitle{display:none}
+ #properties #targetToggle{font-size:12px;padding:0 6px;margin:0}
+ #radiusLabel{margin-left:1px;padding-left:6px}
+ #radius{width:21vw;min-width:36px}
+ #magnetOptions{gap:4px}
+ #radiusValue{min-width:26px}
+ #categories{bottom:calc(var(--foot) + var(--strip) + 4px)}
+ #targetList{scrollbar-width:none}
+ #properties.choosing{width:97vw}
+}
+@media(max-height:540px){
+ #scale{bottom:calc(80px + var(--strip))}
+ #categories{bottom:calc(var(--foot) + var(--strip) + 2px)}
+}
+@media(max-height:370px){
+ #groups button{height:34px}
+ #groups button canvas{width:20px}
+}
