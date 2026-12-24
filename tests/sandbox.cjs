@@ -24,7 +24,7 @@ assert.ok(sim.bodies.includes(bomb));
 sim.paused=true;run(sim,300);assert.ok(sim.bodies.includes(bomb));
 sim.paused=false;run(sim,70);assert.ok(!sim.bodies.includes(bomb));
 run(sim,360);
-assert.equal(sim.bodies.length,0);
+assert.deepEqual(sim.bodies.map(b=>b.label),['ash','ash','ash']);
 assert.equal(sim.particles.length,0);
 assert.equal(sim.won,true);
 const t=new Sandbox(1100,700,70);
@@ -277,3 +277,73 @@ assert.ok(Math.abs(weightless.position.y-380)<1);
 rig.remove(weightless);assert.equal(rig.balloons.length,0);
 assert.equal(rig.engine.world.bodies.length,4);
 console.log('OK: strong brick, water beyond 1200, local heating, pins, ropes, balloon lift and cleanup')
+
+const Matter=require('../vendor/matter.min.js');
+const boons=[];
+const workshop=new Sandbox(900,600,60,k=>boons.push(k));
+assert.equal(workshop.add('coal',300,300),null);
+const board=workshop.add('wood',450,65);
+run(workshop,105);assert.ok(board.art.cracked);
+function dropAgain(body,x){
+ Matter.Body.setPosition(body,{x,y:65});Matter.Sleeping.set(body,false)
+}
+dropAgain(board,450);run(workshop,105);
+assert.deepEqual(workshop.bodies.map(b=>b.art.width),[.5,.5]);
+workshop.bodies.forEach((b,i)=>dropAgain(b,300+200*i));run(workshop,110);
+assert.equal(workshop.bodies.length,2);
+workshop.clear();
+const log=workshop.add('wood',400,570);
+workshop.flame(400,570);
+run(workshop,2);workshop.gravity(0,0);run(workshop,315);
+assert.equal(workshop.bodies[0].label,'ash');
+assert.equal(workshop.space,false);
+workshop.clear();
+const zero=workshop.add('wood',400,300);
+workshop.flame(400,300);run(workshop,110);
+assert.equal(zero.label,'coal');assert.equal(workshop.space,true);
+assert.ok(workshop.add('coal',550,300));assert.deepEqual(boons,['space']);
+workshop.clear();assert.ok(workshop.add('coal',300,300));
+workshop.flame(300,300);run(workshop,360);assert.ok(workshop.bodies[0].art.fire);
+run(workshop,240);assert.equal(workshop.bodies[0].label,'ash');
+workshop.clear();
+for(const x of [300,390,480,570])workshop.add('powder',x,300);
+workshop.flame(300,300);run(workshop,120);assert.equal(workshop.bodies.length,0);
+workshop.clear();
+const wet=workshop.add('powder',400,300);
+workshop.water.pour(400,300,60,8);run(workshop,2);workshop.water.clear();
+workshop.flame(400,300);run(workshop,80);assert.equal(wet.art.fuse,Infinity);
+workshop.clear();workshop.gravity(9,0);
+const pad9=workshop.add('sponge',450,570),dryMass=pad9.mass;
+workshop.water.pour(450,570,60,30);run(workshop,2);
+assert.equal(pad9.art.water,30);assert.ok(pad9.mass>dryMass);
+assert.equal(workshop.water.drops.length,0);dropAgain(pad9,450);run(workshop,75);
+assert.equal(workshop.water.drops.length,30);assert.equal(pad9.art.water,0);
+workshop.clear();
+const jelly=workshop.add('slime',440,240);workshop.nail(jelly);
+const payload=workshop.add('cube',440,302);
+run(workshop,95);assert.ok(payload.position.y<315);assert.equal(workshop.links.size,1);
+dropAgain(payload,180);run(workshop,95);assert.equal(workshop.links.size,0);
+workshop.clear();
+const wax=workshop.add('wax',500,570);
+for(let i=0;i<60;i++){workshop.flame(500,570,3);workshop.tick()}
+assert.ok(wax.art.s<55);assert.ok(workshop.bodies.some(b=>b.art.stage===1));
+assert.equal(workshop.water.drops.length,0);
+console.log('OK: wood damage, ash, coal lock and burn, sponge, slime, wax, wet and dry powder')
+
+function launch({balloon=true,target='glass',duration=3}={}){
+ const notices=[],s=new Sandbox(1200,700,60,k=>notices.push(k));
+ const b=s.add('bomb',400,660,0,0,{seconds:duration});
+ if(balloon)s.balloon(b);
+ if(target){
+  const victim=s.add(target,505,duration===1?490:120);
+  s.nail(victim)
+ }
+ run(s,220);return notices
+}
+assert.deepEqual(launch(),['houston']);
+assert.deepEqual(launch({target:'powder'}),['houston']);
+assert.deepEqual(launch({target:'cube'}),[]);
+assert.deepEqual(launch({target:null}),[]);
+assert.deepEqual(launch({duration:1}),[]);
+assert.deepEqual(launch({balloon:false}),[]);
+console.log('OK: Houston requires a suspended bomb, height and actual destruction')

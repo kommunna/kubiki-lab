@@ -11,7 +11,7 @@ class Sandbox{
   this.bodies=[];this.walls=[];this.particles=[];this.rings=[];
   this.t=0;this.paused=false;this.grab=null;this.notify=notify;this.count=0;this.won=false;
   this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;this.cooling=false;
-  this.balloons=[];
+  this.balloons=[];this.links=new Map();this.space=false;this.houston=false;
   M.Events.on(this.engine,'beforeUpdate',()=>this.lift());
   this.water=new Water();this.crop=new WeakMap();
   M.Events.on(this.engine,'collisionEnd',({pairs})=>{
@@ -24,17 +24,24 @@ class Sandbox{
   this.resize(w,h,size);
  }
  add(kind,x,y,color=0,rotation=0,options={}){
-  if(this.bodies.length>=300)return null;
+  if(this.bodies.length>=300||kind==='coal'&&!this.space)return null;
   let s=this.size;
   const stage=options.stage||0;
-  const width=kind==='brick'?(stage===0?1.25:.625):1;
-  const height=kind==='brick'?(stage===2?.34:.68):1;
+  const half=stage&&(kind==='wood'||kind==='coal');
+  const width=half?.5:kind==='ash'?(stage?.4:.8):kind==='wax'&&stage?.42:kind==='brick'?(stage===0?1.25:.625):1;
+  const height=kind==='ash'?.18:kind==='wax'&&stage?.2:kind==='brick'?(stage===2?.34:.68):1;
   x=clamp(x,s*width/2,this.w-s*width/2); y=clamp(y,s*height/2,this.h-s*height/2);
-  const density=({wood:.0007,iron:.0028,brick:.0032,glass:.00085,spring:.002,rubber:.0008,magnet:.006})[kind]||.001;
-  const opt={label:kind,density,friction:kind==='ice'?.025:.51,frictionStatic:kind==='ice'?.07:.8,
-   restitution:kind==='rubber'?.96:kind==='bomb'?.36:.18,frictionAir:kind==='rubber'?.002:.012};
-  const b=kind==='bomb'?Bodies.circle(x,y,s*.445,opt):Bodies.rectangle(x,y,s*width,s*height,{...opt,chamfer:{radius:s*(kind==='brick'||kind==='glass'?.09:.196),quality:4}});
+  const density=({sponge:.00042,slime:.00114,wax:.00087,powder:.0008,coal:.0007,ash:.00016,wood:.0007,iron:.0028,brick:.0032,glass:.00085,spring:.002,rubber:.0008,magnet:.006})[kind]||.001;
+  const opt={label:kind,density,friction:kind==='ice'?.025:kind==='slime'?.98:.51,frictionStatic:kind==='ice'?.07:.8,
+   restitution:kind==='rubber'?.96:kind==='bomb'?.36:kind==='slime'||kind==='sponge'?.015:.18,frictionAir:kind==='rubber'?.002:.012};
+  const b=kind==='bomb'?Bodies.circle(x,y,s*.445,opt):Bodies.rectangle(x,y,s*width,s*height,{...opt,chamfer:{radius:s*Math.min(height*.45,kind==='brick'||kind==='glass'?.09:.196),quality:4}});
   b.art={kind,s,color,width,height,life:4.7,fire:false,heat:0,smoke:0};
+  if(kind==='sponge')Object.assign(b.art,{water:0,dryUntil:0});
+  if(kind==='slime')b.art.squash=0;
+  if(kind==='wood')Object.assign(b.art,{stage,ready:0,cracked:false});
+  if(kind==='wax')Object.assign(b.art,{stage,soft:stage?.65:0,released:0});
+  if(kind==='coal')b.art.life=9;
+  if(kind==='powder')b.art.fuse=Infinity;
   if(kind==='brick')Object.assign(b.art,{stage,ready:this.t+(stage?.23:0)});
   if(kind==='bomb')this.configure(b,{seconds:options.seconds??3});
   if(kind==='magnet')this.configure(b,{targets:options.targets??['iron'],radius:options.radius??6.5});
@@ -52,6 +59,7 @@ class Sandbox{
   const co=Math.cos(b.angle),si=Math.sin(b.angle);
   b.art.pin=b.isStatic?null:{x:dx*co+dy*si,y:dy*co-dx*si};
   Body.setStatic(b,!!b.art.pin);
+  if(b.label==='sponge')this.spongeMass(b);
   b.art.flight=null;
   this.wakeStack()
  }
@@ -193,10 +201,143 @@ class Sandbox{
   }
   this.gusts.length=0
  }
+ ignite(b){
+  const o=b.art;
+  if(o.wetUntil>this.t||o.fire)return;
+  if(o.kind==='powder'){
+   o.fuse=Math.min(o.fuse,.16);
+  }else if(o.kind==='wood'||o.kind==='coal'){
+   o.fire=true;
+   // The outcome is decided at ignition. Changing gravity later is harmless.
+   const g=this.engine.gravity;
+   o.charring=o.kind==='wood'&&g.x===0&&g.y===0;
+   if(o.charring)o.charTime=1.6
+  }
+ }
+ damageWood(b){
+  const o=b.art;
+  if(o.stage||o.broken||this.t<o.ready)return;
+  if(o.cracked)o.broken=true;
+  else{o.cracked=true;o.ready=this.t+.28}
+ }
+ splitWood(b){
+  const {x,y}=b.position,o=b.art,a=b.angle,s=o.s;
+  this.remove(b);
+  for(const sign of [-1,1]){
+   const u=sign*Math.cos(a),v=sign*Math.sin(a);
+   const child=this.add('wood',x+u*s*.25,y+v*s*.25,0,a,{stage:1});
+   if(!child)continue;
+   for(const k of ['life','fire','smoke','wetUntil','charring','charTime'])child.art[k]=o[k];
+   Body.setVelocity(child,{x:b.velocity.x*.6+u*s*.028,y:b.velocity.y*.6+v*s*.028});
+   Body.setAngularVelocity(child,sign*.038)
+  }
+  for(let i=0;i<9;i++)this.particle(x,y,rand(-2,2)*s,rand(-2,.4)*s,s*.052,.43,'chip')
+ }
+ burnout(b){
+  const o=b.art,{x,y}=b.position,s=o.s;
+  if(o.charring){
+   // Keep the original rigid body, pins, strings and momentum.
+   b.label=o.kind='coal';o.life=9;o.fire=o.charring=o.cracked=false;
+   o.wetUntil=this.t+1.15;
+   if(!this.space){this.space=true;this.notify('space')}
+   return
+  }
+  this.remove(b);
+  const a=this.add('ash',x,y,0,b.angle,{stage:o.stage});
+  if(a)Body.setVelocity(a,{x:b.velocity.x*.4,y:b.velocity.y*.4});
+  for(let i=0;i<15;i++)this.particle(x,y,rand(-1,1)*s,rand(-2,0)*s,s*.07,.67,'ash')
+ }
+ squeeze(b){
+  const o=b.art;
+  if(!o.water||o.dryUntil>this.t)return;
+  const {x,y}=b.position,s=o.s;
+  o.dryUntil=this.t+.95;
+  for(let i=0;i<o.water;i++){
+   const a=rand(0,2*Math.PI),u=Math.cos(a),v=Math.sin(a);
+   this.water.pour(x+u*s*.67,y+v*s*.67,s,1);
+   const p=this.water.drops.at(-1),v0=rand(.026,.092)*s;
+   p.vx=u*v0;p.vy=v*v0
+  }
+  o.water=0;
+  this.spongeMass(b)
+ }
+ spongeMass(b){
+  if(!b.isStatic){
+   Body.setDensity(b,.00042+b.art.water*.000019);
+   Sleeping.set(b,false)
+  }
+ }
+ stick(){
+  const s=this.size;
+  // Catch near contacts between rounded corners too, including a row
+  // painted while paused. Use shape projections to reject diagonal gaps.
+  const gap=s*.075;
+  for(const a of this.bodies){
+   if(a.label!=='slime')continue;
+   for(const b of this.bodies){
+    if(a===b||b.label==='slime'&&a.id>b.id)continue;
+    const dx=b.position.x-a.position.x,dy=b.position.y-a.position.y;
+    if(Math.abs(dx)>1.65*s||Math.abs(dy)>1.65*s)continue;
+    const key=a.id+':'+b.id;
+    if(this.links.has(key))continue;
+    const separated=axis=>{
+     const x=axis.x,y=axis.y;
+     let l1=Infinity,l2=Infinity,r1=-Infinity,r2=-Infinity;
+     for(const v of a.vertices){const u=x*v.x+y*v.y;l1=Math.min(u,l1);r1=Math.max(u,r1)}
+     for(const v of b.vertices){const u=x*v.x+y*v.y;l2=Math.min(u,l2);r2=Math.max(u,r2)}
+     return r1+gap<l2||r2+gap<l1
+    };
+    if(a.axes.some(separated)||b.axes.some(separated))continue;
+    this.links.set(key,{a,b,rest:Math.max(s*.64,Math.hypot(dx,dy))})
+   }
+  }
+  for(const [key,link] of this.links){
+   const {a,b}=link,dx=b.position.x-a.position.x,dy=b.position.y-a.position.y;
+   const d=Math.hypot(dx,dy),extension=d-link.rest;
+   if(extension>s*.8){this.links.delete(key);continue}
+   if(extension<=.01||a.isStatic&&b.isStatic)continue;
+   const u=dx/d,v=dy/d;
+   const separation=(b.velocity.x-a.velocity.x)*u+(b.velocity.y-a.velocity.y)*v;
+   const dv=clamp(extension*.13+separation*.22,0,s*.14);
+   const share=a.inverseMass/(a.inverseMass+b.inverseMass);
+   for(const [body,k] of [[a,share],[b,share-1]]){
+    if(body.isStatic||k===0)continue;
+    Sleeping.set(body,false);
+    Body.setVelocity(body,{x:body.velocity.x+u*k*dv,y:body.velocity.y+v*k*dv})
+   }
+  }
+ }
+ meltWax(b){
+  const o=b.art,s=this.size,{x,y}=b.position;
+  o.heat=clamp(o.heat+dt*((o.input||0)*4-1.6),0,1);o.input=0;
+  if(o.stage){
+   o.soft=Math.max(0,o.soft-dt);
+   if(o.heat>.9)this.remove(b);
+   return
+  }
+  if(!o.heat)return;
+  const side=o.s-dt*s*.27*o.heat;
+  if(side<s*.2){this.remove(b);return}
+  this.scaleSolid(b,side/o.s);
+  Sleeping.set(b,false);
+  if(side/s<.89-o.released*.19){
+   const g=this.engine.gravity,n=Math.hypot(g.x,g.y)||1;
+   const u=g.y/n||(!g.x?1:0),v=-g.x/n,sign=o.released++%2?-1:1;
+   const drop=this.add('wax',x+sign*u*(side*.5+s*.22),y+sign*v*(side*.5+s*.22),0,0,{stage:1});
+   if(drop)Body.setVelocity(drop,{x:sign*u*s*.014,y:sign*v*s*.014})
+  }
+ }
+ awardHouston(){
+  if(!this.houston){this.houston=true;this.notify('houston')}
+ }
  contact(pair){
   const {bodyA:a,bodyB:b,normal:n}=pair.collision;
   const speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y);
   for(const [obj,other] of [[a,b],[b,a]]){
+   if(obj.label==='sponge'&&speed>.8*Math.sqrt(this.size))this.squeeze(obj);
+   if(obj.label==='slime')obj.art.squash=Math.min(.25,speed/this.size);
+   if(obj.label==='wood'&&speed>1.3*Math.sqrt(this.size)&&
+      !['rubber','balloon','spring','sponge','slime','ash','glass'].includes(other.label))this.damageWood(obj);
    if(obj.label==='spring'&&!other.isStatic&&other.art&&other.label!=='spring'){
     const ux=Math.sin(obj.angle),uy=-Math.cos(obj.angle);
     const top=(other.position.x-obj.position.x)*ux+(other.position.y-obj.position.y)*uy;
@@ -207,7 +348,7 @@ class Sandbox{
    // Normal impact only. Soft targets absorb the blow and loose light
    // objects yield more easily than a wall or a nailed-down slab.
    if(obj.label==='brick'&&this.t>=obj.art.ready&&
-      !['glass','rubber','spring','balloon'].includes(other.label)){
+      !['glass','rubber','spring','balloon','sponge','slime','ash'].includes(other.label)){
     const factor=other.isStatic?1:obj.isStatic?Math.min(1,Math.sqrt(other.mass/(this.size**2*.001))):
      Math.min(1,Math.sqrt(1.65*other.mass/(obj.mass+other.mass)));
     if(speed*factor>1.53*Math.sqrt(this.size))obj.art.broken=true
@@ -261,6 +402,7 @@ class Sandbox{
   this.remove(b)
  }
  remove(b){
+  for(const [key,link] of this.links)if(link.a===b||link.b===b)this.links.delete(key);
   for(const f of [...this.balloons])if(f.owner===b)this.pop(f);
   for(const key of ['grab','finalSweep']){
    if(!this[key])continue;
@@ -271,7 +413,7 @@ class Sandbox{
  }
  clear(){
   for(const f of [...this.balloons])this.pop(f);
-  this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
+  this.links.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
   this.bodies.length=this.particles.length=this.rings.length=this.gusts.length=0;this.launches.clear();this.count=0;
  }
  setWalls(w,h){
@@ -455,7 +597,8 @@ class Sandbox{
    const dx=Math.abs(b.position.x-x),dy=Math.abs(b.position.y-y);
    if(dx>o.s*.7+reach||dy>o.s*.7+reach)continue;
    if(Math.hypot(dx,dy)>o.s*.55+reach)continue;
-   if(o.kind==='wood'&&!(o.wetUntil>this.t))o.fire=true;
+   if(o.kind==='wood'||o.kind==='coal'||o.kind==='powder')this.ignite(b);
+   if(o.kind==='wax')o.input=Math.min(1,(o.input||0)+power*14);
    if(o.kind==='ice'||o.kind==='iron')o.input=Math.min(1,(o.input||0)+power*14);
    if(o.kind==='iron'){
     // Store the flame centroid in the rotating local coordinates of the plate.
@@ -476,7 +619,10 @@ class Sandbox{
    if(!pair.isActive)continue;
    const a=pair.bodyA.art,b=pair.bodyB.art;
    const iron=a?.kind==='iron'?a:b,ice=iron===a?b:a;
-   if(iron?.kind!=='iron'||ice?.kind!=='ice'||iron.heat<=0)continue;
+   if(iron?.kind!=='iron'||!ice||iron.heat<=0)continue;
+   if(ice.kind==='wax'&&iron.heat>.35)ice.input=1;
+   if(ice.kind==='powder'&&iron.heat>.75)this.ignite(iron===a?pair.bodyB:pair.bodyA);
+   if(ice.kind!=='ice')continue;
    iron.coolant=1;
    ice.input=Math.min(1,(ice.input||0)+Math.min(1,iron.heat*2))
   }
@@ -526,7 +672,7 @@ class Sandbox{
  // Shrinking a shape may separate a sleeping stack without collisionEnd.
  // Keep its entire chain of contacts awake while the support changes.
  wakeMeltingStacks(){
-  const moving=new Set(this.bodies.filter(b=>b.label==='ice'&&b.art.heat>0));
+  const moving=new Set(this.bodies.filter(b=>(b.label==='ice'||b.label==='wax')&&b.art.heat>0));
   if(!moving.size)return;
   for(const base of moving){
    const {min,max}=base.bounds;
@@ -539,30 +685,53 @@ class Sandbox{
   }
  }
  explode(b){
-  const {x,y}=b.position,s=this.size;this.remove(b);
-  this.rings.push({x,y,t:0});this.water.splash(x,y,s);
-  for(let a of this.bodies){
-   let dx=a.position.x-x,dy=a.position.y-y,d=Math.hypot(dx,dy);
-   if(d>s*4.8||a.isStatic)continue;
-   let k=Math.pow(1-d/(s*4.8),1.25)*s*.39;
+  const {x,y}=b.position,s=this.size,small=b.label==='powder';
+  const airborne=!small&&!b.isStatic&&y<this.h/3&&
+   !this.grab?.parts.some(p=>p.b===b)&&this.balloons.some(f=>{
+    if(f.owner!==b||f.age<.35)return false;
+    const dx=f.orb.position.x-x,dy=f.orb.position.y-y;
+    return dy<0&&Math.hypot(dx,dy)>s*1.35
+   });
+  if(b.art.houstonSource)this.awardHouston();
+  this.remove(b);
+  this.rings.push({x,y,t:0});this.water.splash(x,y,small?s*.56:s);
+  const reach=s*(small?2.45:4.8);
+  for(const a of this.bodies){
+   const dx=a.position.x-x,dy=a.position.y-y,d=Math.hypot(dx,dy),o=a.art;
+   if(d>reach)continue;
+   if(o.kind==='glass'&&d<s*(small?1.6:2.7)&&!o.broken){
+    o.broken=true;
+    if(airborne)this.awardHouston()
+   }
+   if(o.kind==='wood'&&d<s*(small?1.18:1.75)&&!o.broken){
+    this.damageWood(a);
+    if(airborne&&o.broken)this.awardHouston()
+   }
+   if(o.kind==='bomb'||o.kind==='powder'&&!(o.wetUntil>this.t)){
+    const delay=.065+d*.038/s;
+    if(delay<o.fuse){
+     o.fuse=delay;
+     if(airborne)o.houstonSource=true
+    }
+   }
+   if(a.isStatic)continue;
+   const k=Math.pow(1-d/reach,1.25)*s*(small?.22:.39);
    Sleeping.set(a,false);
    Body.setVelocity(a,{x:a.velocity.x*.65+dx/(d||1)*k,y:a.velocity.y*.55+(dy/(d||1)-.55)*k});
    Body.setAngularVelocity(a,rand(-.19,.19));
-   if(a.label==='glass'&&d<s*2.7)a.art.broken=true;
    if(a.label==='brick')a.art.flight=null;
-   if(a.art.kind==='bomb')a.art.fuse=Math.min(a.art.fuse,.07+d*.045/s);
   }
-  for(let i=0;i<38;i++){
+  for(let i=0;i<(small?21:38);i++){
    const t=rand(0,6.283),v=rand(1,8)*s;
    this.particle(x,y,v*Math.sin(t),v*Math.cos(t),rand(.04,.18)*s,rand(.25,.78),i%4?'spark':'ash');
   }
-  this.flame(x,y,12,.52);
+  this.flame(x,y,small?6:12,.52);
  }
  tick(){
   if(this.paused)return;
   this.t+=dt;
   const s=this.size;
-  this.inflate();this.pull();this.blow();
+  this.inflate();this.pull();this.blow();this.stick();
   this.integrate();
   for(const {orb} of this.balloons){
    if(orb.speed>s*.42)Body.setSpeed(orb,s*.42);
@@ -597,25 +766,35 @@ class Sandbox{
   this.particles=this.particles.filter(p=>p.life>0);
   for(let b of [...this.bodies]){
    const o=b.art,{x,y}=b.position;
-   if(o.broken){if(o.kind==='brick')this.fracture(b);else this.shatter(b);continue}
+   if(o.broken){
+    if(o.kind==='brick')this.fracture(b);
+    else if(o.kind==='wood')this.splitWood(b);
+    else this.shatter(b);
+    continue
+   }
+   if(o.kind==='slime')o.squash*=.84;
+   if(o.kind==='wax'){this.meltWax(b);if(!this.bodies.includes(b))continue}
    if(o.flight){
     o.flight.slow=b.speed<s*.025?o.flight.slow+1:0;
     if(o.flight.slow>5||b.isSleeping)o.flight=null
    }
-   if(o.kind==='bomb'&&(o.fuse-=dt)<1e-8){this.explode(b);continue}
+   if((o.kind==='bomb'||o.kind==='powder')&&(o.fuse-=dt)<1e-8){this.explode(b);continue}
    if(o.fire){
-    if((o.life-=dt)<=0){
-     this.remove(b);for(let i=0;i<12;i++)this.particle(x,y,rand(-1,1)*s,rand(-2,0)*s,s*.07,.57,'ash');
-     continue
+    if(o.charring?(o.charTime-=dt)<=0:(o.life-=dt)<=0){
+     this.burnout(b);continue
     }
-    if((o.smoke-=dt)<=0){this.flame(x+rand(-.34,.34)*s,y-.27*s,3);o.smoke=.045}
+    if(!o.charring&&(o.smoke-=dt)<=0){
+     const coal=o.kind==='coal';
+     this.flame(x+rand(-.34,.34)*s*o.width,y-.27*s,coal?1:3);
+     o.smoke=coal?.13:.045
+    }
    }
    if(o.kind==='ice'||o.kind==='iron')this.temperature(b);
    if(b.speed>s*.38)Body.setSpeed(b,s*.38);
    this.contain(b)
   }
   this.wakeMeltingStacks();
-  this.count=this.bodies.filter(b=>b.art.fire).length;
+  this.count=this.bodies.filter(b=>b.label==='wood'&&b.art.fire).length;
   if(this.count>=3&&!this.won){this.won=true;this.notify('fire')}
  }
 }

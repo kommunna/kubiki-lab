@@ -1,13 +1,15 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const world=$('world'),ctx=world.getContext('2d');
-const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',fire:'Огонь',wind:'Ветер',water:'Вода',gold:'Золотой'};
-const groups=[['Материалы','wood',['cube','wood','ice','iron','rubber','glass','brick']],['Эффекты','fire',['fire','wind','water']],['Объекты','magnet',['magnet','spring','bomb','nail','balloon']]];
+const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',sponge:'Губка',slime:'Слизь',wax:'Воск',powder:'Порох',coal:'Уголь',magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',fire:'Огонь',wind:'Ветер',water:'Вода',gold:'Золотой'};
+const groups=[['Материалы','wood',['cube','wood','ice','iron','rubber','glass','brick','sponge','slime','wax','powder','coal']],['Эффекты','fire',['fire','wind','water']],['Объекты','magnet',['magnet','spring','bomb','nail','balloon']]];
 // Each permanent unlock represents a single grant, including older saves.
 const awards={
  motor:{flag:'motor',key:'kubiki-lab.motor.v1',coins:10},
  vandal:{flag:'vandal',key:'kubiki-lab.vandal.v1',coins:10},
  fire:{flag:'won',key:'kubiki-lab.triple-fire.v1',coins:10},
+ houston:{flag:'houston',key:'kubiki-lab.houston.v1',coins:10},
+ space:{flag:'space',key:'kubiki-lab.space.v1',coins:10},
  cooling:{flag:'cooling',key:'kubiki-lab.cooling.v1',coins:10}
 };
 let sim,tool=null,category=-1,gesture=null,mouse=null,toastTimer,view,justWon=false;
@@ -19,7 +21,7 @@ function unlock(name){
  const reward=awards[name];
  if(!reward)return;
  try{localStorage.setItem(reward.key,'1')}catch{}
- if(name==='fire')justWon=true;
+ if(name==='fire'||name==='space')justWon=true;
  updateAward();
  toast('★  '+$('award-'+name).textContent+'   +'+reward.coins+' монет',3200)
 }
@@ -29,9 +31,9 @@ function restoreAwards(){
  }
 }
 window.addEventListener('storage',()=>{
- const hadGold=sim.won;
+ const hadGold=sim.won,hadCoal=sim.space;
  restoreAwards();updateAward();
- if(!hadGold&&sim.won)justWon=true
+ if(!hadGold&&sim.won||!hadCoal&&sim.space)justWon=true
 });
 function size(){
  const w=world.clientWidth,h=world.clientHeight,s=Math.round(Math.min(w*.051,h*.099,76));
@@ -75,7 +77,10 @@ function dialog(id=null){
  if(id)mouse=null
 }
 const defaultOptions={radius:6.5,seconds:3,targets:new Set(['iron'])};
-const targetKinds=['iron','bomb','spring','brick','glass','cube','wood','ice','rubber','magnet','gold'];
+const targetKinds=['iron','bomb','spring','brick','glass','cube','wood','ice','rubber','magnet','sponge','slime','wax','powder','coal','gold'];
+function available(kind){
+ return (kind!=='gold'||sim.won)&&(kind!=='coal'||sim.space)
+}
 let contextId='',editing=[],expanded=false;
 // Preserve the bottom of the view when making room for the tool strip.
 function fitStrip(){
@@ -120,7 +125,7 @@ function refreshOptions(forceUpdate=false){
  $('targetList').hidden=!expanded;
  $('targetList').replaceChildren();
  for(const kind of targetKinds){
-  if(kind==='gold'&&!sim.won)continue;
+  if(!available(kind))continue;
   const btn=iconButton(materials[kind],kind);
   const all=sets.every(t=>t.has(kind));
   btn.setAttribute('aria-pressed',all?'true':sets.some(t=>t.has(kind))?'mixed':'false');
@@ -187,8 +192,8 @@ function choose(next){
  world.style.cursor=tool?'crosshair':'default'
 }
 function shelf(){
- let all=Object.keys(materials).filter(k=>k!=='gold'||sim.won);
- let items=category===-1?all:[...groups[category][2]];
+ let all=Object.keys(materials).filter(available);
+ let items=category===-1?all:groups[category][2].filter(available);
  if(category===0&&sim.won)items.push('gold');
  perPage=pageSize(items.length);
  const pages=Math.ceil(items.length/perPage);
@@ -201,7 +206,7 @@ function shelf(){
  $('showAll').textContent=category===-1?'Каталог':'Все';
  for(let kind of items){
   let b=iconButton(materials[kind],kind);b.dataset.kind=kind;b.setAttribute('aria-pressed',kind===tool);
-  b.title=({nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
+  b.title=({sponge:'Впитывает воду и отдаёт её при ударе',slime:'Склеивает предметы при касании',wax:'Плавится от тепла',powder:'Вспыхивает от огня, боится воды',coal:'Долго тлеет',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
   b.addEventListener('pointerdown',e=>{
    if(e.button!==0||gesture)return;
    dialog();b.setPointerCapture(e.pointerId);
@@ -351,6 +356,7 @@ function drawSelection(){
 let breeze={x:1,y:0,power:1};
 function puff(p){sim.wind(p.x,p.y,breeze.x,breeze.y,breeze.power)}
 function place(kind,p){
+ if(!available(kind))return;
  if(kind==='nail'||kind==='balloon'){
   const b=sim.pick(p);
   if(kind==='balloon'){
@@ -482,7 +488,7 @@ function frame(now){
   if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
   sim.tick();acc-=1/60
  }
- if(justWon&&!gesture){shelf();justWon=false}
+ if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}
 
  refreshOptions();
  let hover=gesture?.mode==='shelf'?gesture.kind:gesture?null:tool;
