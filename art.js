@@ -36,11 +36,37 @@ function paint(c,kind,x,y,size,variant=0,t=0){
   stroke('M13 38Q10 10 41 13',8,'#fff8');
   if(kind==='plastic')stroke('M34 46Q48 25 66 44T60 76Q44 84 44 61T56 60',6,'#8044ab');
   else stroke('M16 73Q25 60 43 72T86 66',9,'#ffb1cf')
- }else if(kind==='portal'||kind==='hole'||kind==='vortex'){
-  const col=kind==='portal'?['#6292f1','#c384fa','#22aca4','#fb8453','#e95c86'][variant%5]:kind==='hole'?'#765197':'#70c8d8';
-  circle(50,50,48,col);circle(50,50,39,kind==='hole'?'#201b32':'#fff6');
-  stroke('M16 52Q20 11 62 19C95 27 81 86 41 74C18 67 34 31 55 42Q68 48 52 58',7,kind==='hole'?'#9988df':'#fff');
-  if(kind==='hole')circle(50,50,24,'#171624')
+ }else if(kind==='hole'){
+  // A tilted disk passes behind the dark core and returns in front.
+  c.save();c.translate(50,50);c.rotate(-.34);
+  const halo=c.createRadialGradient(0,0,23,0,0,50);
+  halo.addColorStop(0,'#ffb685');halo.addColorStop(.38,'#fe7951bf');halo.addColorStop(1,'#ff875500');
+  circle(0,0,50,halo);
+  const rim=c.createLinearGradient(-24,-35,19,32);
+  rim.addColorStop(0,'#ffedab');rim.addColorStop(.55,'#ff9152');rim.addColorStop(1,'#bf395d');
+  const disk=c.createLinearGradient(-51,0,51,0);
+  disk.addColorStop(0,'#ec5651');disk.addColorStop(.33,'#ffad42');
+  disk.addColorStop(.63,'#fff6b8');disk.addColorStop(1,'#ff7239');
+  const band='M-51 0C-51 -19 51 -19 51 0C46 -10 -46 -10 -51 0';
+  path(band,disk);
+  circle(0,0,35,rim);
+  circle(0,0,31,'#362443');
+  circle(0,0,28.5,'#141225');
+  stroke('M-29 -11 Q-19 -37 11 -29',2.2,'#fff6c1');
+  path('M-51 -1C-44 11 44 11 51 -1C51 24 -51 24 -51 -1',disk);
+  stroke('M-46 2C-29 12 30 12 46 2',2.2,'#fff8c4');
+  stroke('M-38 12Q-9 23 27 16',1.8,'#e66c58');
+  for(let i=0;i<8;i++){
+   const a=t*(1.15+.13*(i%3))+i*2.4,r=39+3*(i%3);
+   c.beginPath();c.arc(0,0,r,a,a+.12+.085*(i%3));
+   c.lineWidth=i%2?1.9:2.5;c.strokeStyle=i%2?'#ff9b50':'#da5a5a';c.stroke();
+   circle(Math.cos(a+.44)*r,Math.sin(a+.44)*r,1.65,i%2?'#ffe89a':'#d55257')
+  }
+  c.restore();
+ }else if(kind==='portal'||kind==='vortex'){
+  const col=kind==='portal'?['#6292f1','#c384fa','#22aca4','#fb8453','#e95c86'][variant%5]:'#70c8d8';
+  circle(50,50,48,col);circle(50,50,39,'#fff6');
+  stroke('M16 52Q20 11 62 19C95 27 81 86 41 74C18 67 34 31 55 42Q68 48 52 58',7,'#fff');
  }else if(kind==='rope'){
   stroke('M13 20C79 -10 12 95 59 80S32 19 55 61L90 88',14,'#905938');
   stroke('M13 17C79 -13 12 92 59 77S32 16 55 58L90 85',7,'#e1ae67')
@@ -398,12 +424,79 @@ function material(c,b,t){
 }
 const ashColors=['#776e6a','#948a82','#aba399','#bfb8ae'];
 const powderColors=['#352e43','#50455d','#655a73','#453d56'];
+const sandColors=['#e6b365','#efc282','#dfac62','#ffc85d'];
+function grainColor(p,t){
+ if(p.kind==='sand')return p.wetUntil>t?'#b18a51':sandColors[p.shade];
+ if(p.kind==='snow')return p.shade===1?'#b5dbef':'#ffffff';
+ if(p.kind==='ash')return ashColors[p.shade];
+ return p.wetUntil>t?'#477996':p.fuse<Infinity?'#ff8b38':powderColors[p.shade]
+}
+// For large clouds, stamp small shaded disks into one transparent layer.
+// Cache coverage by half-pixel radius, not by particle. No Canvas path
+// allocation or draw call is needed for an individual grain.
+let grainLayer;
+function stamp(layer,r,color,glint){
+ const key=color+':'+r+':'+glint;
+ let disk=layer.cache.get(key);
+ if(disk)return disk;
+ const span=Math.ceil(r+.5),n=parseInt(color.slice(1),16);
+ const red=n>>16,green=n>>8&255,blue=n&255;
+ const values=[],offsets=[];
+ for(let y=-span;y<=span;y++)for(let x=-span;x<=span;x++){
+  const alpha=Math.min(1,r+.5-Math.hypot(x,y));
+  if(alpha<=0)continue;
+  const light=glint?Math.max(0,Math.min(1,r*.22+.5-Math.hypot(x+r*.24,y+r*.32)))*.36:0;
+  const a=Math.round(255*alpha),b=Math.round(blue+(255-blue)*light),
+   g=Math.round(green+(251-green)*light),c=Math.round(red+(255-red)*light);
+  offsets.push(y*layer.w+x);
+  values.push((a<<24)|(b<<16)|(g<<8)|c)
+ }
+ disk={values:Uint32Array.from(values),offsets:Int32Array.from(offsets),span};
+ layer.cache.set(key,disk);return disk
+}
+function grainCloud(c,sim,items){
+ const scale=Math.min(Math.abs(c.getTransform()?.a),1600/sim.w,1100/sim.h,175/sim.size);
+ const w=Math.ceil(sim.w*scale),h=Math.ceil(sim.h*scale);
+ if(!w||!h||typeof OffscreenCanvas==='undefined'&&typeof document==='undefined')return false;
+ if(!grainLayer||grainLayer.w!==w||grainLayer.h!==h){
+  const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(w,h):document.createElement('canvas');
+  canvas.width=w;canvas.height=h;
+  const ctx=canvas.getContext('2d');
+  if(!ctx?.createImageData)return false;
+  const image=ctx.createImageData(w,h);
+  grainLayer={canvas,w,h,ctx,image,pixels:new Uint32Array(image.data.buffer),cache:new Map()}
+ }
+ const layer=grainLayer,{pixels}=layer;
+ let left=w,right=0,top=h,bottom=0;
+ for(const p of items){
+  const x=Math.floor(p.x*scale),y=Math.floor(p.y*scale);
+  const r=Math.max(1,Math.round(p.r*scale*2)*.5);
+  const {span,offsets,values}=stamp(layer,r,grainColor(p,sim.t),p.kind!=='ash'&&p.r>2.2);
+  const pos=x+y*w,edge=x<span||x+span>=w;
+  left=Math.min(left,x-span);right=Math.max(right,x+span+1);
+  top=Math.min(top,y-span);bottom=Math.max(bottom,y+span+1);
+  for(let i=0;i<values.length;i++){
+   const j=pos+offsets[i],value=values[i];
+   if(edge&&Math.abs(j%w-x)>span)continue;
+   if((value>>>24)>=(pixels[j]>>>24))pixels[j]=value
+  }
+ }
+ left=Math.max(left,0);right=Math.min(right,w);top=Math.max(top,0);bottom=Math.min(bottom,h);
+ const width=right-left,height=bottom-top;
+ if(width>0&&height>0){
+  layer.ctx.putImageData(layer.image,0,0,left,top,width,height);
+  c.drawImage(layer.canvas,left,top,width,height,left/scale,top/scale,width/scale,height/scale);
+  for(let y=top;y<bottom;y++)pixels.fill(0,y*w+left,y*w+right)
+ }
+ return true
+}
 function grains(c,sim){
- for(const p of sim.grains.items){
-  const ash=p.kind==='ash';
-  c.fillStyle=p.kind==='sand'?(p.wetUntil>sim.t?'#b18a51':['#e6b365','#efc282','#dfac62','#ffc85d'][p.shade]):p.kind==='snow'?(p.shade===1?'#b5dbef':'#fff'):ash?ashColors[p.shade]:p.wetUntil>sim.t?'#477996':p.fuse<Infinity?'#ff8b38':powderColors[p.shade];
+ const list=sim.grains.items;
+ if(list.length>420&&c.getTransform&&grainCloud(c,sim,list))return;
+ for(const p of list){
+  c.fillStyle=grainColor(p,sim.t);
   c.beginPath();c.arc(p.x,p.y,p.r,0,2*Math.PI);c.fill();
-  if(!ash&&p.r>2.2){
+  if(p.kind!=='ash'&&p.r>2.2){
    c.fillStyle='#fffbff58';c.beginPath();c.arc(p.x-p.r*.24,p.y-p.r*.32,p.r*.22,0,2*Math.PI);c.fill()
   }
  }

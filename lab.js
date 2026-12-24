@@ -77,7 +77,7 @@ class Lab{
  }
  init(b,opt){
   const sim=this.sim,o=b.art,k=b.label;
-  if(opt.settings)o.settings={...opt.settings};
+  if(k!=='hole'&&opt.settings)o.settings={...opt.settings};
   if(k==='mud'||k==='clay'){
    o.units=opt.units??amount;o.water=k==='mud'?3:0;o.rest=0;o.bake=0;
    this.lump(b)
@@ -101,7 +101,7 @@ class Lab{
  // Gather wet ash locally, and combine small lumps without counting a grain twice.
  settle(){
   const sim=this.sim,list=sim.grains.items,s=sim.size;
-  let changed=false;
+  let changed=false,collect;
   for(const p of list){
    if(p.spent)continue;
    if(p.kind==='snow'&&p.hot){
@@ -112,10 +112,11 @@ class Lab{
     p.kind==='sand'&&p.heat>=32?'glass':p.kind==='snow'&&p.compact?'ice':null;
    if(!product||sim.bodies.length>=300)continue;
    const batch=[];
-   for(const q of list){
-    if(q.kind===p.kind&&!q.spent&&near(p,q,s*(product==='mud'?1.25:.72)))batch.push(q);
-    if(batch.length===(product==='mud'?16:24))break
-   }
+   collect??=sim.grains.neighbourhood(sim);
+   collect(p.x,p.y,s*(product==='mud'?1.25:.72),q=>{
+    if(q.kind===p.kind)batch.push(q);
+    return batch.length===(product==='mud'?16:24)
+   });
    if(product!=='mud'&&batch.length<8)continue;
    const b=sim.add(product,p.x,p.y,0,0,{units:batch.length});
    if(!b)continue;
@@ -309,12 +310,17 @@ class Lab{
        }
       }
      }
-     if(fixed||r>=(opt.range??5))continue;
-     const f=.04/(r*r+.1);
-     if(obj.position){
-      if(r<radius*1.6)Body.setVelocity(obj,{x:obj.velocity.x*.74,y:obj.velocity.y*.74});
-      push(obj,dx*f,dy*f)
-     }else{obj.vx+=dx*f;obj.vy+=dy*f}
+     if(fixed||!r)continue;
+     // Inward pull extends across the field. Add clockwise acceleration
+     // and bleed angular momentum near the mouth so orbits spiral inward.
+     const nx=dx/(s*r),ny=dy/(s*r);
+     const vx=obj.position?obj.velocity.x:obj.vx,vy=obj.position?obj.velocity.y:obj.vy;
+     const pull=s*(.0058+.04*r/(r*r+.16));
+     const turn=pull*.45*Math.min(1,r/2.5)-(vx*ny-vy*nx)*(.024+.13/(1+r*r));
+     const brake=r<radius*1.65 ? .27 : .008;
+     const ax=nx*pull+ny*turn-vx*brake,ay=ny*pull-nx*turn-vy*brake;
+     if(obj.position)push(obj,ax,ay);
+     else{obj.vx+=ax;obj.vy+=ay}
     }
    }
    if(k==='hole'){

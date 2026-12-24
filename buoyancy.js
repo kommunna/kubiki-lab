@@ -55,6 +55,7 @@ class Buoyancy {
   const dx=this.dx=s*2.35,dz=this.dz=s*1.65;
   const x0=this.x0=Math.min(0,gy*sim.w)-Math.max(0,gx*sim.h);
   const z0=this.z0=Math.min(0,gx*sim.w)+Math.min(0,gy*sim.h);
+  this.floor=Math.max(0,gx*sim.w)+Math.max(0,gy*sim.h);
   const cols=this.cols=Math.ceil((Math.abs(gy)*sim.w+Math.abs(gx)*sim.h)/dx)+1;
   const rows=this.rows=Math.ceil((Math.abs(gx)*sim.w+Math.abs(gy)*sim.h)/dz)+1;
   const n=cols*rows;
@@ -121,7 +122,7 @@ class Buoyancy {
   let contact=false;
   const flank=(col,sign)=>{
    let first;
-   for(let k=0;k<14;k++,col+=sign){
+   for(let k=0;k<this.cols;k++,col+=sign){
     if(col<0||col>=this.cols)break;
     const here=this.column(col,low,high,s);
     if(k===0&&here)contact=true;
@@ -131,7 +132,7 @@ class Buoyancy {
      if(blocked.b.isStatic)break;
      continue
     }
-    if(!here)break;
+    if(!here){if(!first&&k===0)continue;break}
     if(!first){first=here;continue}
     const mix=first.y>here.y ? .75 : .25;
     return {col:first.col+(col-first.col)*mix,y:first.y+(here.y-first.y)*mix,
@@ -140,20 +141,37 @@ class Buoyancy {
    return first
   };
   let a=flank(l,-1),c=flank(r,1);
-  if(!contact||(!a&&!c)){
-   let middle;
-   for(let j=l+1;j<r;j++){
-    const inside=this.column(j,low,high,s);
-    if(inside&&(!middle||inside.y<middle.y))middle=inside
+  // Columns through a raft contain two runs: liquid over the top and
+  // liquid below the keel. The upper end of the lower run is not the
+  // free surface. A layer covering the deck means complete immersion.
+  let middle,covered=0,under=0,samples=0;
+  const start=Math.max(0,Math.floor((left-this.x0)/this.dx));
+  const stop=Math.min(this.cols-1,Math.floor((right-this.x0)/this.dx));
+  for(let j=start;j<=stop;j++){
+   const center=this.x0+(j+.5)*this.dx;
+   if((center<left||center>right)&&start!==stop)continue;
+   samples++;
+   const above=this.column(j,low-3*s,low,s);
+   if(above&&above.y<low-s*.6)covered++;
+   // Include several rows below the keel. With just the first row
+   // the five-drop spray filter can reject a real pool beneath a raft.
+   const inside=this.column(j,low,high+3*s,s);
+   if(inside&&inside.y<=high+s){
+    under++;
+    if(!middle||inside.y<middle.y)middle=inside
    }
-   if(!middle)return;
-   if(!a&&!c)a=middle
+  }
+  if(!contact&&!under&&!(covered&&high>=this.floor-s))return;
+  const flooded=covered&&covered*2>=samples;
+  if(!a&&!c){
+   if(!middle&&!flooded)return;
+   a=middle||{col:l,y:low,vx:0,vy:0}
   }
   a??=c;c??=a;
   const span=(c.col-a.col)*this.dx;
   const slope=span?clamp((c.y-a.y)/span,-.85,.85):0;
   const level=(a.y+c.y)*.5-z+slope*(u-this.x0-(a.col+c.col+1)*this.dx*.5);
-  const wet=submerged(b,gx,gy,level,slope);
+  const wet=flooded ? {area:b.area,x:b.position.x,y:b.position.y} : submerged(b,gx,gy,level,slope);
   if(!wet)return;
   const displaced=Math.min(b.area,wet.area)*WATER;
   const lift=gravity*displaced;

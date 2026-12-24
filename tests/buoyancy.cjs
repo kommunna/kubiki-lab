@@ -77,3 +77,20 @@ function surface(sim){
  sim.gravity(9,90);solver.prepare(sim);assert.equal(solver.forces.length,0)
 }
 console.log('OK: flotation, sinking, wave torque, resurfacing, gravity direction and water-only forces');
+
+// A continuous row hides most of the free surface. The narrow layer
+// visible immediately below each block must still count as water.
+{
+ const w=1365,h=805,s=70,sim=new Sandbox(w,h,s),step=s*.135,cols=Math.floor(w/step);
+ for(let i=0;i<1900;i++){
+  sim.water.pour(20,20,s,1);
+  Object.assign(sim.water.drops.at(-1),{x:step*(i%cols+.5),y:h-step*(.5+Math.floor(i/cols)*.89),vx:0,vy:0})
+ }
+ run(sim,70);
+ const row=Array.from({length:10},(_,i)=>sim.add('wood',s*(i*1.03+2),s));
+ run(sim,400);
+ const exposed=sim.water.drops.filter(p=>p.x>1000);
+ const level=Math.min(...exposed.map(p=>p.y));
+ assert.ok(row.every(b=>b.position.y<level+s*.5),'no block should remain under the raft');
+ console.log('OK: adjacent wooden blocks float together')
+}

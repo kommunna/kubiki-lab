@@ -12,7 +12,7 @@ const notes={
  jet:'Нажмите на предмет, чтобы запустить двигатель. Направление зависит от поворота предмета.',
  bubble:'Нажмите на предмет. Пузырь поднимет его и лопнет от сильного удара.',
  portal:'Установите два портала. Предметы и частицы сохраняют скорость при переходе.',
- hole:'Притягивает предметы и постепенно разъедает их при касании. Радиус можно выбрать над полкой.',
+ hole:'Закручивает предметы и частицы со всего поля. При касании постепенно поглощает материал.',
  fan:'Задайте угол, мощность и дальность потока воздуха.',
  clay:'Смочите глину водой и обожгите. Маленькие комочки соединяются при касании.',
  sand:'От воды песок слипается. Нагрейте горку, чтобы получить стекло.',
@@ -29,7 +29,6 @@ const notes={
 const angleChoices=[0,45,90,135,180,225,270,315],powerChoices=[.5,1,1.5,2,3];
 const controls={
  fan:{angle:['Угол',angleChoices],power:['Сила',powerChoices,1],range:['Дальность',[3,5,8,12],5]},
- hole:{range:['Радиус',[3,5,8,12],5]},
  rope:{length:['Длина',[50,75,100,125,150,200],100],tension:['Прочность',[10,25,50,75,100],75],stretch:['Растяжение',[0,10,25,50,100],25]},
  motor:{spin:['Скорость',[-6,-3,-1,1,3,6],3]},
  jet:{angle:['Угол',angleChoices,270],power:['Тяга',powerChoices,1],fuel:['Топливо',[1,2,4,8,16],4]},
@@ -1001,13 +1000,15 @@ world.onpointerleave=()=>{if(!gesture)mouse=null};
 window.addEventListener('resize',resize);
 resize();shelf();syncTools();updateAward();gravity();formatForce();
 let last=performance.now(),acc=0;
+// A background tab should not simulate minutes of missed input on return.
+document.addEventListener?.('visibilitychange',()=>{last=performance.now();acc=0});
 function frame(now){
- // Do not turn one expensive fluid frame into a long queue of catch-up
- // ticks. Retain the fractional step, and always use the same physics dt.
- const busy=sim.water.drops.length>=1500;
- const start=busy?performance.now():0;
- acc+=Math.min(busy?2/60:.075,(now-last)/1000);last=now;
- while(acc>=1/60){
+ const elapsed=Math.max(0,now-last);last=now;
+ // Keep the entire elapsed time, including slow frames. Split long queues
+ // over successive renders without discarding any fixed physics steps.
+ acc+=elapsed/1000;
+ let remaining=6;
+ while(acc+1e-10>=1/60&&remaining-- > 0){
   if(gesture?.mode==='paint'&&brush.includes(gesture.kind)&&mouse&&!sim.paused&&sim.t>=(gesture.flowAt||0)){
    const k=gesture.kind;
    if(Lab.loose.includes(k)||Lab.liquids.includes(k)){sim.lab.pour(k,mouse.x,mouse.y,3);gesture.flowAt=sim.t+.05}
@@ -1018,7 +1019,6 @@ function frame(now){
   if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
   if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing'].includes(gesture?.mode))sim.tick();
   acc-=1/60;
-  if(busy&&acc>=1/60&&performance.now()-start>9)acc%=1/60;
  }
  if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}
 
