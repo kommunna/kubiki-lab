@@ -33,7 +33,7 @@ const ice=t.add('ice',480,665);
 const cube=t.add('cube',840,665);
 for(let x of [160,480,840])t.flame(x,665,14);
 run(t,45);
-assert.equal(t.count,1);assert.ok(!t.bodies.includes(ice));assert.ok(t.bodies.includes(cube));
+assert.equal(t.count,1);assert.ok(t.bodies.includes(ice)&&ice.art.s<70&&ice.art.s>35);assert.ok(t.water.drops.length>0);assert.ok(t.bodies.includes(cube));
 run(t,360);
 assert.ok(t.water.drops.length>0);t.water.clear(); // Test the next ignition on a dry floor.
 for(let x of [160,470]){t.add('wood',x,665);t.flame(x,665,12)}
@@ -135,7 +135,11 @@ const stackTest=new Sandbox(900,600,60);
 const support=stackTest.add('ice',450,570);
 const middle=stackTest.add('cube',450,510),top=stackTest.add('cube',450,450);
 run(stackTest,380);const y=top.position.y;
-support.art.heat=1;run(stackTest,70);
+const melt=()=>{stackTest.flame(support.position.x,support.position.y,3);stackTest.tick()};
+for(let i=0;i<80;i++)melt();
+assert.ok(top.position.y>y+16&&stackTest.bodies.includes(support));
+for(let i=0;i<145&&stackTest.bodies.includes(support);i++)melt();
+assert.equal(stackTest.water.drops.length,48);run(stackTest,70);
 assert.ok(top.position.y>y+40);assert.ok(middle.position.y>560);
 stackTest.remove(middle);run(stackTest,90);assert.ok(top.position.y>560);
 const awards=[];
@@ -171,3 +175,44 @@ rain.gravity(9,-90);run(rain,120);
 assert.ok(rain.water.drops.every(d=>Number.isFinite(d.x)&&d.x>=0&&d.x<800));
 rain.clear();assert.equal(rain.water.drops.length,0);
 console.log('OK: unsupported stack, magnet radius, motor in both orders, 1/2/4/0 brick, water and fire')
+
+// Both coolants work, but wetting cold metal or just leaving it alone does not.
+for(const method of ['ice','water','air']){
+ const rewards=[];
+ const hot=new Sandbox(800,600,60,k=>rewards.push(k));
+ const iron=hot.add('iron',400,570);
+ const burn=()=>{hot.flame(400,570,3);hot.tick()};
+ for(let i=0;i<50;i++)burn();
+ assert.ok(iron.art.heat>0&&iron.art.heat<.76);
+ for(let i=0;i<80;i++)burn();
+ assert.ok(iron.art.heat>.95&&hot.bodies.includes(iron));
+ if(method==='water')hot.water.pour(400,470,60,24);
+ if(method==='ice')hot.add('ice',400,510);
+ const heat=iron.art.heat;hot.paused=true;run(hot,140);assert.equal(iron.art.heat,heat);
+ hot.paused=false;run(hot,method==='air'?1500:140);
+ assert.ok(iron.art.heat<=.25);
+ hot.water.pour(400,570,60,20);run(hot,120);
+ assert.deepEqual(rewards,method==='air'?[]:['cooling'])
+}
+const viewport=new Sandbox(1000,600,60);
+const left=viewport.add('cube',80,560),inside=viewport.add('iron',500,540),high=viewport.add('glass',550,100);
+const edge=viewport.add('wood',240,540,0,.7);
+viewport.water.pour(900,400,60,5);
+viewport.paused=true;
+viewport.expand(500,300,-250,-300,true);
+assert.deepEqual(viewport.bodies.map(b=>b.label),['iron','wood']);
+assert.equal(viewport.water.drops.length,0);
+assert.ok(edge.vertices.every(v=>v.x>=-1e-6));
+viewport.expand(1000,600);
+assert.equal(viewport.bodies.length,2);
+assert.equal(inside.position.x,500);
+viewport.paused=false;
+for(const a of [90,-90,180,0]){
+ viewport.gravity(140,a);run(viewport,70);
+ for(const b of viewport.bodies)for(const v of b.vertices)assert.ok(v.x>=-.001&&v.y>=-.001&&v.x<=viewport.w+.001&&v.y<=viewport.h+.001)
+}
+console.log('OK: progressive melt, quenching with ice or water, ambient cooling, viewport and walls')
+const slow=new Sandbox(1000,600,60);
+slow.add('cube',35,300);
+for(let i=1;i<=16;i++)slow.expand(1000-i*10,600,-5,0,true);
+assert.equal(slow.bodies.length,0);

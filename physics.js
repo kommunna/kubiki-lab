@@ -10,8 +10,8 @@ class Sandbox{
   this.engine.gravity.y=.9;
   this.bodies=[];this.walls=[];this.particles=[];this.rings=[];
   this.t=0;this.paused=false;this.grab=null;this.notify=notify;this.count=0;this.won=false;
-  this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;
-  this.water=new Water();
+  this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;this.cooling=false;
+  this.water=new Water();this.crop=new WeakMap();
   M.Events.on(this.engine,'collisionEnd',({pairs})=>{
    for(const {bodyA,bodyB} of pairs){
     if(bodyA.isSleeping)Sleeping.set(bodyA,false);
@@ -37,7 +37,7 @@ class Sandbox{
   if(kind==='bomb')this.configure(b,{seconds:options.seconds??3});
   if(kind==='magnet')this.configure(b,{targets:options.targets??['iron'],radius:options.radius??6.5});
   if(kind==='spring'){b.art.ready=0;Body.setInertia(b,Infinity)}
-  Body.setAngle(b,rotation);
+  Body.setAngle(b,rotation);this.contain(b);
   Composite.add(this.engine.world,b);this.bodies.push(b);
   if(kind==='magnet'||kind==='spring')this.checkMotor();
   return b;
@@ -201,17 +201,46 @@ class Sandbox{
   this.w=w;this.h=h;this.size=size;
  }
  pick(p){return Query.point(this.bodies,p).at(-1)}
- // Enlarge the playable area without changing the existing scene or its momentum.
- expand(w,h){
-  const dx=(w-this.w)/2,dy=h-this.h;
-  if(!dx&&!dy)return;
+ // Use the rotated shape, not Matter's velocity-expanded broadphase bounds.
+ contain(b,cull=false){
+  let l=Infinity,r=-Infinity,t=Infinity,d=-Infinity;
+  for(const v of b.vertices){
+   l=Math.min(l,v.x);r=Math.max(r,v.x);t=Math.min(t,v.y);d=Math.max(d,v.y)
+  }
+  if(cull&&(l>=this.w||r<=0||t>=this.h||d<=0)){this.remove(b);return}
+  const x=l<0?-l:r>this.w?this.w-r:0,y=t<0?-t:d>this.h?this.h-d:0;
+  if(x||y){
+   Body.translate(b,{x,y});
+   const v=b.velocity;
+   if(v.x*x<0||v.y*y<0)Body.setVelocity(b,{x:v.x*x<0?-v.x*b.restitution:v.x,y:v.y*y<0?-v.y*b.restitution:v.y})
+  }
+ }
+ // Camera transforms change the walls too. Only intentional zoom can delete objects.
+ expand(w,h,dx=(w-this.w)/2,dy=h-this.h,cull=false){
+  if(w===this.w&&h===this.h&&!dx&&!dy)return;
   this.setWalls(w,h);this.wakeStack();
-  for(const b of this.bodies)Body.translate(b,{x:dx,y:dy});
-  for(const arr of [this.particles,this.rings,this.gusts,this.water.drops])for(const p of arr){p.x+=dx;p.y+=dy}
+  this.w=w;this.h=h;
+  for(const b of [...this.bodies]){
+   // Carry partial clipping through small trackpad/pinch events. Without
+   // it a slow zoom would push every edge object along with the wall.
+   const offset=cull&&this.crop.get(b);
+   Body.translate(b,{x:dx+(offset?.x||0),y:dy+(offset?.y||0)});
+   const {x,y}=b.position;
+   this.contain(b,cull);
+   if(cull)this.crop.set(b,{x:x-b.position.x,y:y-b.position.y})
+  }
+  for(const arr of [this.particles,this.rings,this.gusts,this.water.drops]){
+   let n=0;
+   for(const p of arr){
+    p.x+=dx;p.y+=dy;
+    if(cull&&(p.x<0||p.x>w||p.y<0||p.y>h))continue;
+    p.x=clamp(p.x,0,w);p.y=clamp(p.y,0,h);arr[n++]=p
+   }
+   arr.length=n
+  }
   if(this.finalSweep){
    const g=this.finalSweep;g.x+=dx;g.fromX+=dx;g.y+=dy;g.fromY+=dy
   }
-  this.w=w;this.h=h;
  }
  gravity(force,angle){
   const rad=angle*Math.PI/180;
@@ -318,8 +347,71 @@ class Sandbox{
    if(dx>o.s*.7+reach||dy>o.s*.7+reach)continue;
    if(Math.hypot(dx,dy)>o.s*.55+reach)continue;
    if(o.kind==='wood'&&!(o.wetUntil>this.t))o.fire=true;
-   if(o.kind==='ice')o.heat=Math.min(1,o.heat+power);
+   if(o.kind==='ice'||o.kind==='iron')o.input=Math.min(1,(o.input||0)+power*14);
    if(o.kind==='bomb')o.fuse=Math.min(o.fuse,.22);
+  }
+ }
+ // Heat is normalised. Cap the energy per tick so a dense brush cannot
+ // melt a block instantly. Heat exchanged at rest also works for sleeping pairs.
+ transferHeat(){
+  for(const pair of this.engine.pairs.list){
+   if(!pair.isActive)continue;
+   const a=pair.bodyA.art,b=pair.bodyB.art;
+   const iron=a?.kind==='iron'?a:b,ice=iron===a?b:a;
+   if(iron?.kind!=='iron'||ice?.kind!=='ice'||iron.heat<=0)continue;
+   iron.coolant=1;
+   ice.input=Math.min(1,(ice.input||0)+Math.min(1,iron.heat*2))
+  }
+ }
+ temperature(b){
+  const o=b.art,s=this.size,{x,y}=b.position;
+  const input=o.input||0;
+  o.input=0;
+  if(o.kind==='iron'){
+   const old=o.heat;
+   const coolant=o.coolant||0;o.coolant=0;
+   const loss=coolant?1.65*coolant:input?0:.048;
+   o.heat=clamp(old+(input*.52-loss)*dt,0,1);
+   if(o.heat>=.76)o.glowing=true;
+   if(coolant&&old>.12&&this.t>=(o.steamAt||0)){
+    o.steamAt=this.t+.065;
+    for(let i=0;i<3;i++)this.particle(x+rand(-.48,.48)*s,y-s*.45,rand(-.6,.6)*s,rand(-2,-.8)*s,s*rand(.09,.2),rand(.4,.8),'steam')
+   }
+   if(o.heat<=.25){
+    if(coolant&&o.glowing&&!this.cooling){this.cooling=true;this.notify('cooling')}
+    o.glowing=false
+   }
+   return
+  }
+  // Heat in the ice drives a short melt after the flame moves on.
+  o.heat=clamp(o.heat+dt*(input*6-1.25),0,1);
+  if(!o.heat)return;
+  const old=o.s,side=Math.max(0,old-s*dt*.36*o.heat);
+  const gone=side<s*.2;
+  const amount=gone?48:Math.floor(48*(1-(side/s)**2));
+  for(let i=o.released||0;i<amount;i++){
+   const a=b.angle+(i%4)*Math.PI/2,offset=rand(-.28,.28)*side;
+   this.water.pour(x+Math.cos(a)*side*.55-Math.sin(a)*offset,
+                   y+Math.sin(a)*side*.55+Math.cos(a)*offset,s,1)
+  }
+  o.released=amount;
+  if(gone){this.remove(b);return}
+  Body.scale(b,side/old,side/old);o.s=side;
+  Sleeping.set(b,false);
+ }
+ // Shrinking a shape may separate a sleeping stack without collisionEnd.
+ // Keep its entire chain of contacts awake while the support changes.
+ wakeMeltingStacks(){
+  const moving=new Set(this.bodies.filter(b=>b.label==='ice'&&b.art.heat>0));
+  if(!moving.size)return;
+  for(const base of moving){
+   const {min,max}=base.bounds;
+   for(const b of this.bodies){
+    if(moving.has(b))continue;
+    const r=b.bounds;
+    if(r.max.x<min.x-2||r.min.x>max.x+2||r.max.y<min.y-2||r.min.y>max.y+2)continue;
+    Sleeping.set(b,false);moving.add(b)
+   }
   }
  }
  explode(b){
@@ -354,7 +446,17 @@ class Sandbox{
    Body.setVelocity(other,{x:ux*v+other.velocity.x*.12,y:uy*v+other.velocity.y*.12});
   }
   this.launches.clear();
-  this.water.step(this);
+  // Heat at the point of application reaches ice even as meltwater
+  // extinguishes the travelling flame. Paused strokes wait for this tick.
+  for(const p of this.particles){
+   if(p.type!=='flame'||p.life!==p.total)continue;
+   for(const b of this.bodies){
+    if(b.label!=='ice'||b.art.input===1)continue;
+    if(Math.hypot(p.x-b.position.x,p.y-b.position.y)<b.art.s*.6+p.r+s*.15)
+     b.art.input=Math.min(1,(b.art.input||0)+.48)
+   }
+  }
+  this.water.step(this);this.transferHeat();
   this.rings=this.rings.filter(p=>(p.t+=dt)<.39);
   for(let p of this.particles){
    p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;
@@ -380,13 +482,11 @@ class Sandbox{
     }
     if((o.smoke-=dt)<=0){this.flame(x+rand(-.34,.34)*s,y-.27*s,3);o.smoke=.045}
    }
-   if(o.heat>=1&&!b.isStatic){
-    this.remove(b);this.water.pour(x,y,s,36);for(let i=0;i<14;i++)this.particle(x+rand(-.47,.47)*s,y,rand(-.5,.5)*s,rand(-1.6,-.6)*s,s*rand(.08,.27),rand(.32,.83),'steam');
-    continue;
-   }
+   if(o.kind==='ice'||o.kind==='iron')this.temperature(b);
    if(b.speed>s*.38)Body.setSpeed(b,s*.38);
-   if(x<0||x>this.w||y>this.h||y<0)Body.setPosition(b,{x:clamp(x,s*.5,this.w-s*.5),y:clamp(y,s*.5,this.h-s*.5)});
+   this.contain(b)
   }
+  this.wakeMeltingStacks();
   this.count=this.bodies.filter(b=>b.art.fire).length;
   if(this.count>=3&&!this.won){this.won=true;this.notify('fire')}
  }

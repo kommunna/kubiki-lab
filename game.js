@@ -3,20 +3,36 @@ const $=id=>document.getElementById(id);
 const world=$('world'),ctx=world.getContext('2d');
 const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',magnet:'Магнит',spring:'Пружина',bomb:'Бомба',fire:'Огонь',wind:'Ветер',water:'Вода',gold:'Золотой'};
 const groups=[['Материалы','wood',['cube','wood','ice','iron','rubber','glass','brick']],['Эффекты','fire',['fire','wind','water']],['Объекты','magnet',['magnet','spring','bomb']]];
-const motorKey='kubiki-lab.motor.v1';
-const vandalKey='kubiki-lab.vandal.v1';
-const key='kubiki-lab.triple-fire.v1';
+// Each permanent unlock represents a single grant, including older saves.
+const awards={
+ motor:{flag:'motor',key:'kubiki-lab.motor.v1',coins:10},
+ vandal:{flag:'vandal',key:'kubiki-lab.vandal.v1',coins:10},
+ fire:{flag:'won',key:'kubiki-lab.triple-fire.v1',coins:10},
+ cooling:{flag:'cooling',key:'kubiki-lab.cooling.v1',coins:10}
+};
 let sim,tool=null,category=-1,gesture=null,mouse=null,toastTimer,view,justWon=false;
 function toast(message,life=2200){
  clearTimeout(toastTimer);$('hint').textContent=message;$('hint').hidden=false;
  toastTimer=setTimeout(()=>$('hint').hidden=true,life)
 }
 function unlock(name){
- try{localStorage.setItem(name==='motor'?motorKey:name==='vandal'?vandalKey:key,'1')}catch{}
- if(name==='motor'){updateAward();toast('★  Вечный двигатель! Магнит и пружина',3800);return}
- if(name==='vandal'){updateAward();toast('★  Вандал! Три стекла одним броском',3800);return}
- justWon=true;updateAward();toast('Тройной огонь! Открыт золотой кубик',3800)
+ const reward=awards[name];
+ if(!reward)return;
+ try{localStorage.setItem(reward.key,'1')}catch{}
+ if(name==='fire')justWon=true;
+ updateAward();
+ toast('★  '+$('award-'+name).textContent+'   +'+reward.coins+' монет',3200)
 }
+function restoreAwards(){
+ for(const {flag,key} of Object.values(awards)){
+  try{if(localStorage.getItem(key)==='1')sim[flag]=true}catch{}
+ }
+}
+window.addEventListener('storage',()=>{
+ const hadGold=sim.won;
+ restoreAwards();updateAward();
+ if(!hadGold&&sim.won)justWon=true
+});
 function size(){
  const w=world.clientWidth,h=world.clientHeight,s=Math.round(Math.min(w*.051,h*.099,76));
  return [w,h,Math.max(29,s)]
@@ -27,7 +43,7 @@ function resize(){
  view=world.getBoundingClientRect();
  if(sim){end();camera(zoom);shelf()}else{
   sim=new Sandbox(w,h,s,unlock);
-  try{sim.won=localStorage.getItem(key)==='1';sim.vandal=localStorage.getItem(vandalKey)==='1';sim.motor=localStorage.getItem(motorKey)==='1'}catch{}
+  restoreAwards();
   const cx=w*.54,cy=h-s*.5;
   // Nine pieces. The three wood faces can be reached with one brush stroke.
   const layout=[[-1.95,0,'cube',1],[-.93,0,'wood'],[.09,0,'cube',2],[1.11,0,'wood'],[2.13,0,'cube',0],
@@ -37,18 +53,17 @@ function resize(){
  mouse=null
 }
 function updateAward(){
- $('award').classList.toggle('unlocked',sim.won||sim.vandal||sim.motor);
- $('score').textContent=(Number(sim.won)+Number(sim.vandal)+Number(sim.motor))+' / 3';
- const hasSpring=sim.bodies.some(b=>b.label==='spring');
- const hasMagnet=sim.bodies.some(b=>b.label==='magnet'&&b.art.targets.has('spring'));
- $('motorCount').textContent=sim.motor?'Получено':hasMagnet?'Осталось добавить пружину':hasSpring?'Нужен магнит с целью «Пружина»':'Пока не открыто';
- let hits=sim.vandal?3:0;
- for(const b of sim.bodies)hits=Math.max(hits,b.art.flight?.hits||0);
- $('vandalCount').textContent=sim.vandal?'Получено':'Одним броском — '+hits+' из 3';
- Array.from($('shards').children).forEach((el,i)=>el.classList.toggle('lit',i<hits));
- $('prizeText').textContent=sim.won?'В каталоге':'Награда';
- $('counter').textContent=sim.won?'Получено':'Горит сейчас — '+sim.count+' из 3';
- Array.from($('meters').children).forEach((el,i)=>el.classList.toggle('lit',sim.won||i<sim.count))
+ let count=0,balance=0;
+ for(const [name,{flag,coins}] of Object.entries(awards)){
+  const done=sim[flag],row=$('award-'+name);
+  if(done){count++;balance+=coins}
+  row.classList.toggle('earned',done);
+  row.setAttribute('aria-label',row.textContent+(done?' — открыто':' — закрыто'))
+ }
+ $('award').classList.toggle('unlocked',count>0);
+ $('score').textContent=count+' / '+Object.keys(awards).length;
+ $('balance').textContent=String(balance);
+ $('wallet').setAttribute('aria-label','Монеты: '+balance)
 }
 function iconButton(label,kind){
  const b=document.createElement('button'),c=document.createElement('canvas'),s=document.createElement('span');
@@ -69,8 +84,7 @@ function fitStrip(){
  if(h===Math.round(oldHeight))return;
  world.height=Math.round(h*dpr);
  view=world.getBoundingClientRect();
- camY=bound(camY+(oldHeight-h)/zoom,0,Math.max(0,sim.h-h/zoom));
- if(h/zoom>sim.h)camera(zoom);
+ camera(zoom);
  mouse=null
 }
 function refreshOptions(forceUpdate=false){
@@ -164,7 +178,7 @@ function choose(next){
     action==='bomb'?'Настройте таймер на полке. Пауза остановит отсчёт.':
     action==='magnet'?'Выберите цели магнита в меню «Притягивать».':
     action==='wind'?'Взмахните по полю. Удерживайте, чтобы ветер дул дальше.':
-    action==='brick'?'Бросьте кирпич в три стекла, чтобы получить «Вандала».':
+    action==='brick'?'Кирпич раскалывается от сильных ударов.':
     'Нажмите или проведите по полю. Чтобы двигать кубики, нажмите на инструмент ещё раз.',2800)
  }
  for(let b of $('shelf').children)b.setAttribute('aria-pressed',b.dataset.kind===tool);
@@ -185,7 +199,7 @@ function shelf(){
  $('showAll').textContent=category===-1?'Каталог':'Все';
  for(let kind of items){
   let b=iconButton(materials[kind],kind);b.dataset.kind=kind;b.setAttribute('aria-pressed',kind===tool);
-  b.title=({water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Разбейте три стекла одним броском'})[kind]||materials[kind];
+  b.title=({water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
   b.addEventListener('pointerdown',e=>{
    if(e.button!==0||gesture)return;
    dialog();b.setPointerCapture(e.pointerId);
@@ -215,19 +229,24 @@ $('award').onclick=()=>{updateAward();dialog($('progress').hidden?'progress':nul
 $('close').onclick=$('cancel').onclick=()=>dialog();
 $('clear').onclick=()=>dialog($('confirm').hidden?'confirm':null);
 $('yes').onclick=()=>{end();selection.clear();sim.clear();dialog();choose(null)};
-Art.badge($('progress').querySelector('canvas'),'gold');
+
 const selection=new Set(),touches=new Map();
-let zoom=1,camX=0,camY=0,dpr=1,pinch=null,angle=0,force=9;
+let zoom=1,dpr=1,pinch=null,angle=0,force=9;
 const bound=(v,a,b)=>Math.max(a,Math.min(v,b));
+let lastCrop=-Infinity;
 function camera(z,focus,screen){
  const w=world.clientWidth,h=world.clientHeight;
- const oldW=sim.w,oldH=sim.h;
+ const prev=zoom;
  zoom=bound(Math.round(z*100)/100,.5,2);
- sim.expand(Math.max(oldW,w/zoom),Math.max(oldH,h/zoom));
- const anchor=focus||{x:oldW/2,y:oldH};
- const pivot=screen||{x:w/2,y:h};
- camX=bound(anchor.x+(sim.w-oldW)/2-pivot.x/zoom,0,sim.w-w/zoom);
- camY=bound(anchor.y+(sim.h-oldH)-pivot.y/zoom,0,sim.h-h/zoom);
+ const width=w/zoom,height=h/zoom;
+ // Keep the floor in view, and zoom horizontally around the pointer.
+ const dx=focus?screen.x/zoom-focus.x:(width-sim.w)/2;
+ const dy=height-sim.h;
+ const now=performance.now();
+ if(zoom<prev||now-lastCrop>450)sim.crop=new WeakMap();
+ lastCrop=now;
+ sim.expand(width,height,dx,dy,zoom>prev);
+ for(const b of selection)if(!sim.bodies.includes(b))selection.delete(b);
  $('ratio').textContent=Math.round(zoom*100)+'%';
  $('in').disabled=zoom>=2;$('out').disabled=zoom<=.5;
  mouse=null;
@@ -236,7 +255,7 @@ function setZoom(z){if(!gesture)camera(z)}
 $('in').onclick=()=>setZoom(zoom+.1);
 $('out').onclick=()=>setZoom(zoom-.1);
 $('ratio').onclick=()=>setZoom(1);
-$('ratio').ondblclick=()=>setZoom(Math.min(world.clientWidth/sim.w,world.clientHeight/sim.h));
+
 world.addEventListener('wheel',e=>{
  e.preventDefault();if(gesture)return;
  const focus=point(e),screen=local(e);
@@ -288,9 +307,9 @@ input.onkeydown=e=>{
  if(e.key==='Enter'||e.key==='Escape')input.blur()
 };
 function local(e){return {x:(e.clientX-view.left)*world.clientWidth/view.width,y:(e.clientY-view.top)*world.clientHeight/view.height}}
-function toWorld(p){return {x:camX+p.x/zoom,y:camY+p.y/zoom}}
+function toWorld(p){return {x:p.x/zoom,y:p.y/zoom}}
 function point(e){return toWorld(local(e))}
-function inField(p){return p.x>=camX&&p.x<=camX+world.clientWidth/zoom&&p.y>=camY&&p.y<camY+world.clientHeight/zoom}
+function inField(p){return p.x>=0&&p.x<=sim.w&&p.y>=0&&p.y<sim.h}
 function marquee(g,p){
  g.to=p;
  const left=Math.min(g.start.x,p.x),top=Math.min(g.start.y,p.y);
@@ -388,7 +407,7 @@ world.addEventListener('pointerdown',e=>{
 window.addEventListener('pointermove',e=>{
  if(touches.has(e.pointerId))touches.set(e.pointerId,local(e));
  if(pinch){
-  if(touches.size===2){let m=pinchMetrics();camera(pinch.z*m.d/pinch.d,pinch.focus,m)}
+  if(touches.size===2){let m=pinchMetrics();camera(pinch.z*m.d/pinch.d,pinch.focus,m);pinch.focus=toWorld(m)}
   return
  }
  if(gesture&&e.pointerId!==gesture.id)return;
@@ -396,7 +415,7 @@ window.addEventListener('pointermove',e=>{
  if(!gesture){if(mouse&&!tool)world.style.cursor=sim.pick(p)?'grab':'default';return}
  switch(gesture.mode){
   case 'shelf':gesture.over=inField(p);break;
-  case 'pan':camera(zoom,gesture.focus,local(e));break;
+  case 'pan':sim.expand(sim.w,sim.h,p.x-gesture.focus.x,p.y-gesture.focus.y);gesture.focus=p;break;
   case 'select':marquee(gesture,p);break;
   case 'grab':sim.move(p,e.timeStamp);break;
   case 'paint':stroke(gesture,p,e.timeStamp);break
@@ -446,10 +465,10 @@ function frame(now){
   sim.tick();acc-=1/60
  }
  if(justWon&&!gesture){shelf();justWon=false}
- if(!$('progress').hidden)updateAward();
+
  refreshOptions();
  let hover=gesture?.mode==='shelf'?gesture.kind:gesture?null:tool;
- ctx.setTransform(dpr*zoom,0,0,dpr*zoom,-camX*dpr*zoom,-camY*dpr*zoom);
+ ctx.setTransform(dpr*zoom,0,0,dpr*zoom,0,0);
  Art.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null);
  if(tool==='magnet'&&mouse&&(!gesture||gesture.mode==='shelf'))Art.range(ctx,mouse,sim.size*defaultOptions.radius,zoom);
  for(const b of selection)if(b.label==='magnet')Art.range(ctx,b.position,sim.size*b.art.radius,zoom);

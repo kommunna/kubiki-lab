@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 <script defer src="vendor/matter.min.js"></script>
-<script defer src="water.js?v=5"></script>
-<script defer src="physics.js?v=5"></script>
-<script defer src="art.js?v=5"></script>
-<script defer src="game.js?v=5"></script>
+<script defer src="water.js?v=6"></script>
+<script defer src="physics.js?v=6"></script>
+<script defer src="art.js?v=6"></script>
+<script defer src="game.js?v=6"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -20,14 +20,24 @@
 </defs></svg>
 <main id="stage">
  <div id="floor"></div>
- <div class="brand">КУБИКИ</div>
+ <div class="brand">КУБИКИ
+  <div id="wallet" role="status" aria-label="Монеты">
+   <svg viewBox="0 0 32 32" aria-hidden="true">
+    <circle cx="16" cy="17" r="14" fill="#d88a26"/>
+    <circle cx="16" cy="15" r="14" fill="#ffcf54"/>
+    <circle cx="16" cy="15" r="10.6" fill="#f3a927" stroke="#ffdf81" stroke-width="1.6"/>
+    <path d="M16 6Q17.5 13.5 24 15Q17.5 16.5 16 24Q14.5 16.5 8 15Q14.5 13.5 16 6" fill="#fff3b7"/>
+   </svg>
+   <span id="balance">0</span>
+  </div>
+ </div>
  <div id="gravity">
   <button id="dial" aria-label="Направление гравитации" title="Поверните стрелку. Двойной щелчок — вниз"><span>↓</span></button>
   <input id="force" inputmode="decimal" value="9" maxlength="7" aria-label="Сила гравитации в м/с²" title="Сила притяжения, м/с²">
  </div>
  <div id="scale" role="group" aria-label="Масштаб поля">
   <button id="out" title="Отдалить" aria-label="Отдалить">−</button>
-  <button id="ratio" title="Нажмите для 100%, дважды — показать всё поле">100%</button>
+  <button id="ratio" title="Вернуть 100%">100%</button>
   <button id="in" title="Приблизить" aria-label="Приблизить">+</button>
  </div>
  <canvas id="world" aria-label="Игровое поле. Выберите предмет на полке или перетащите его сюда."></canvas>
@@ -64,18 +74,12 @@
  <section id="progress" hidden aria-label="Достижения">
    <button id="close" aria-label="Закрыть">×</button>
    <div class="kicker">Достижения <span id="score"></span></div>
-   <h2>Вечный двигатель</h2>
-   <p>Выберите пружину в целях магнита и поместите оба предмета на поле.</p>
-   <strong id="motorCount"></strong>
-   <h2>Вандал</h2>
-   <p>Разбейте три стекла одним броском кирпича.</p>
-   <div id="shards"><i></i><i></i><i></i></div>
-   <strong id="vandalCount"></strong>
-   <h2>Тройной огонь</h2>
-   <p>Подожгите три деревянных кубика, чтобы они горели одновременно.</p>
-   <div id="meters"><i></i><i></i><i></i></div>
-   <strong id="counter"></strong>
-   <div class="prize"><canvas width="128" height="128"></canvas><div><small id="prizeText"></small>Золотой кубик</div></div>
+   <ul id="awards">
+    <li id="award-motor">Вечный двигатель</li>
+    <li id="award-vandal">Вандал</li>
+    <li id="award-fire">Тройной огонь</li>
+    <li id="award-cooling">Остужение</li>
+   </ul>
  </section>
  <div id="confirm" hidden><strong>Очистить поле?</strong><div><button id="cancel">Отмена</button><button id="yes">Очистить</button></div></div>
 </main>

@@ -36,14 +36,21 @@ class Water {
  separate(step){
   const {drops,grid,next}=this;
   grid.clear();
-  const stride=65536;
+  const stride=65536,range=step*1.52;
   for(let i=0;i<drops.length;i++){
-   const a=drops[i],key=Math.floor(a.x/step)+Math.floor(a.y/step)*stride;
+   const a=drops[i],key=Math.floor(a.x/range)+Math.floor(a.y/range)*stride;
    for(let row=key-stride;row<=key+stride;row+=stride){
     for(let cell=row-1;cell<=row+1;cell++){
      for(let j=grid.get(cell)??-1;j>=0;j=next[j]){
       const b=drops[j],dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy;
-      if(d2>=step*step||d2<.000001)continue;
+      if(d2>=range*range||d2<.000001)continue;
+      if(d2>step*step){
+       // A little surface tension and velocity sharing keep streams together.
+       const k=(1-Math.sqrt(d2)/range)*.026;
+       const ix=(dx+b.vx-a.vx)*k,iy=(dy+b.vy-a.vy)*k;
+       a.vx+=ix;a.vy+=iy;b.vx-=ix;b.vy-=iy;
+       continue
+      }
       const q=.43*(step/Math.sqrt(d2)-1),sx=dx*q,sy=dy*q;
       a.x-=sx;a.y-=sy;b.x+=sx;b.y+=sy;
       const kx=(b.vx-a.vx)*.045,ky=(b.vy-a.vy)*.045;
@@ -72,6 +79,7 @@ class Water {
   p.x+=ax*(target-d);p.y+=ay*(target-d);
   const relative=(p.vx-b.velocity.x)*ax+(p.vy-b.velocity.y)*ay;
   if(relative<0){p.vx-=relative*ax*1.04;p.vy-=relative*ay*1.04}
+  if(o.kind==='iron')o.coolant=1;
   if(o.kind==='wood'){
    o.wetUntil=sim.t+1.25;
    if(o.fire){
