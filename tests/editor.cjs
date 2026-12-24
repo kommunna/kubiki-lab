@@ -97,4 +97,18 @@ world.pointerdown(alt(400,700));assert.equal(gesture.mode,'pan');window.pointeru
 window.keydown({ctrlKey:true,code:'KeyV',target:{tagName:'INPUT'},preventDefault(){throw Error('intercepted text')}});
 console.log('OK: independent clipboard, group offsets, attachments, Alt drag, undo/redo and branching');
 
+
+sim.clear();mode('pointer');sim.paused=true;undoStack.length=redoStack.length=0;
+sim.water.pour(540,370,sim.size,2300);
+sim.lab.pour('ferro',970,180,4);frame(last+20);
+const wet=sim.water.snapshot();
+$('yes').onclick();frame(last+20);assert.equal(sim.water.drops.length,0);
+undoKey();assert.equal(sim.water.drops.length,wet.length);
+assert.equal(sim.water.drops.at(-1).fluid,'ferro');
+assert.equal(sim.water.drops[3].x,wet.xyv[12]);
+shortcut('KeyZ',true);assert.equal(sim.water.drops.length,0);
+undoKey();sim.paused=false;
+const t0=sim.t;frame(last+1000);
+assert.ok(sim.t>t0&&sim.t-t0<=2/60+.00001);
+console.log('OK: paused mixed liquids, undo/redo and bounded catch-up');
 `,env);

@@ -565,9 +565,10 @@ class Sandbox{
  snapshot(){
   const {t,w,h,bodies,balloons,particles,rings,gusts,links,count}=this;
   const {queue,joints}=this.lab;
-  return structuredClone({t,w,h,bodies,balloons,particles,rings,gusts,links,count,
-   queue,joints,items:this.grains.items,drops:this.water.drops,
-   gravity:this.engine.gravity,clock:this.engine.timing.timestamp})
+  const snapshot=structuredClone({t,w,h,bodies,balloons,particles,rings,gusts,links,count,
+   queue,joints,items:this.grains.items,
+   gravity:this.engine.gravity,clock:this.engine.timing.timestamp});
+  snapshot.drops=this.water.snapshot();return snapshot
  }
  restore(state){
   this.clear();Engine.clear(this.engine);
@@ -577,7 +578,7 @@ class Sandbox{
   this.crop=new WeakMap();this.engine.timing.timestamp=state.clock;
   Object.assign(this.engine.gravity,state.gravity);
   this.lab.queue=state.queue;this.lab.joints=state.joints;
-  this.water.drops=state.drops;this.grains.items=state.items;
+  this.water.restore(state.drops);this.grains.items=state.items;
   Composite.add(this.engine.world,[...bodies,...state.joints,...balloons.flatMap(f=>[f.orb,f.rope])])
  }
  // A jelly pocket stores real bodies, including live fuses and their settings.
@@ -675,7 +676,7 @@ class Sandbox{
  // Camera transforms change the walls too. Only intentional zoom can delete objects.
  expand(w,h,dx=(w-this.w)/2,dy=h-this.h,cull=false){
   if(w===this.w&&h===this.h&&!dx&&!dy)return;
-  this.lab.shift(dx,dy);this.setWalls(w,h);this.wakeStack();
+  this.water.revision++;this.lab.shift(dx,dy);this.setWalls(w,h);this.wakeStack();
   this.w=w;this.h=h;
   for(const b of [...this.bodies]){
    // Carry partial clipping through small trackpad/pinch events. Without

@@ -102,10 +102,6 @@ class Grains{
   for(const f of sim.particles)if(f.type==='flame'){
    const r=f.r+pad;index(f,f.x-r,f.y-r,f.x+r,f.y+r)
   }
-  for(const p of water.drops){
-   if(p.fluid&&p.fluid!=='acid')continue;
-   const r=s*.13;index(p,p.x-r,p.y-r,p.x+r,p.y+r)
-  }
   const magnets=bodies.filter(b=>b.art.active!==false&&b.art.targets?.has('powder'));
   for(let k=0;k<2;k++){
    for(const p of this.items){
@@ -130,20 +126,17 @@ class Grains{
        if(obj.label==='iron'&&obj.art.heat>.75)p.hot=true;
        if(p.kind==='snow'&&obj.speed>s*.03)p.compact=true
       }
-     }else if(obj.fluid==='acid'){
-      if(!obj.absorbed&&!p.spent&&Math.hypot(p.x-obj.x,p.y-obj.y)<p.r+s*.08){
-       p.spent=obj.absorbed=true;break
-      }
-     }else if(!obj.absorbed){
-      const d2=(p.x-obj.x)**2+(p.y-obj.y)**2;
-      if(obj.type==='flame'){
-       if(d2<(obj.r+p.r)**2)p.hot=true
-      }else if(d2<(s*.068+p.r)**2){
-       if(p.kind==='ash'&&p.wetUntil<=t)obj.absorbed=true;
-       p.wetUntil=t+3;p.fuse=Infinity;p.houston=false
-      }
-     }
+     }else if((p.x-obj.x)**2+(p.y-obj.y)**2<(obj.r+p.r)**2)p.hot=true
     }
+    if(water.drops.length)water.nearby(p.x,p.y,p.r+s*.08,obj=>{
+     const d2=(p.x-obj.x)**2+(p.y-obj.y)**2;
+     if(obj.fluid==='acid'){
+      if(!p.spent&&d2<(p.r+s*.08)**2){p.spent=obj.absorbed=true;return true}
+     }else if(!obj.fluid&&d2<(s*.068+p.r)**2){
+      if(p.kind==='ash'&&p.wetUntil<=t)obj.absorbed=true;
+      p.wetUntil=t+3;p.fuse=Infinity;p.houston=false
+     }
+    });
     const r=p.r;
     if(p.x<r||p.x>w-r){p.x=clamp(p.x,r,w-r);p.vy*=1-Math.min(.25,Math.abs(p.vx)*1.6);p.vx=0}
     if(p.y<r||p.y>h-r){p.y=clamp(p.y,r,h-r);p.vx*=1-Math.min(.25,Math.abs(p.vy)*1.6);p.vy=0}

@@ -1002,7 +1002,11 @@ window.addEventListener('resize',resize);
 resize();shelf();syncTools();updateAward();gravity();formatForce();
 let last=performance.now(),acc=0;
 function frame(now){
- acc+=Math.min(.075,(now-last)/1000);last=now;
+ // Do not turn one expensive fluid frame into a long queue of catch-up
+ // ticks. Retain the fractional step, and always use the same physics dt.
+ const busy=sim.water.drops.length>=1500;
+ const start=busy?performance.now():0;
+ acc+=Math.min(busy?2/60:.075,(now-last)/1000);last=now;
  while(acc>=1/60){
   if(gesture?.mode==='paint'&&brush.includes(gesture.kind)&&mouse&&!sim.paused&&sim.t>=(gesture.flowAt||0)){
    const k=gesture.kind;
@@ -1013,7 +1017,8 @@ function frame(now){
   if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
   if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
   if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing'].includes(gesture?.mode))sim.tick();
-  acc-=1/60
+  acc-=1/60;
+  if(busy&&acc>=1/60&&performance.now()-start>9)acc%=1/60;
  }
  if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}
 

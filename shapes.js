@@ -239,19 +239,46 @@ function boundary(m){
  }
  Object.defineProperty(m,'edges',{value:edges});return edges
 }
+// A full rectangle has four faces even if its mask has thousands of cells.
+function rectangleHit(u,v,hw,hh,r){
+ const x=Math.abs(u)-hw,y=Math.abs(v)-hh;
+ const sx=u<0?-1:1,sy=v<0?-1:1;
+ if(x>=r||y>=r)return;
+ if(x>0&&y>0){
+  const n=Math.sqrt(x*x+y*y);
+  if(n<r)return {nx:sx*x/n,ny:sy*y/n,depth:r-n};
+  return
+ }
+ return x>y?{nx:sx,ny:0,depth:r-x}:{nx:0,ny:sy,depth:r-y}
+}
+// Cache nearby unit edges in local coordinates. Rotation needs no rebuild.
+// Every bucket includes a three-cell margin for small particle contacts.
+function localEdges(m,x,y){
+ if(!m.edgeBuckets){
+  const map=new Map();
+  for(const edge of boundary(m)){
+   const [u,v]=edge;
+   for(let j=Math.floor((v-4)/8);j<=Math.floor((v+4)/8);j++)
+    for(let i=Math.floor((u-4)/8);i<=Math.floor((u+4)/8);i++){
+     const id=key(i,j);
+     if(!map.has(id))map.set(id,[]);
+     map.get(id).push(edge)
+    }
+  }
+  Object.defineProperty(m,'edgeBuckets',{value:map})
+ }
+ return m.edgeBuckets.get(key(Math.floor(x/8),Math.floor(y/8)))
+}
 function probe(b,u,v,r){
  const m=b.art.mesh,d=b.art.s/N,x=u/d+m.cx,y=v/d+m.cy;
  if(x<m.left-r/d||y<m.top-r/d||x>m.right+r/d||y>m.bottom+r/d)return;
+ if(m.rects.length===1)return rectangleHit(u,v,(m.right-m.left)*d/2,(m.bottom-m.top)*d/2,r);
  const inside=m.cells.has(key(Math.floor(x),Math.floor(y)));
  let best=inside?Infinity:sq(r/d),hit;
- // Only test nearby cell edges for exterior particles in a large bounding box.
- if(!inside){
-  let close=false;
-  for(let i=Math.floor(x-r/d);i<=x+r/d&&!close;i++)
-   for(let j=Math.floor(y-r/d);j<=y+r/d;j++)if(m.cells.has(key(i,j))){close=true;break}
-  if(!close)return
- }
- for(const [x0,y0,x1,y1] of boundary(m)){
+ const edges=boundary(m);
+ const candidates=!inside&&r<=3*d&&edges.length>100?localEdges(m,x,y):edges;
+ if(!candidates)return;
+ for(const [x0,y0,x1,y1] of candidates){
   const a=x1-x0,c=y1-y0,t=Math.min(1,Math.max(0,(x-x0)*a+(y-y0)*c));
   const dx=x-x0-a*t,dy=y-y0-c*t,d2=dx*dx+dy*dy;
   if(d2>=best)continue;

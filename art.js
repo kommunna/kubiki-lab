@@ -204,11 +204,12 @@ function fragment(c,o){
 // A smooth density field with one contour per connected body of water.
 // Each crossing belongs to one grid edge, shared between neighbouring cells.
 let field;
-function waterLayer(c,water,tint){
- if(!water.drops.length)return;
- const step=water.spacing,cell=step/3,pad=7;
+function surface(drops,step,detail,tint){
+ // The smoothing radius stays constant in world coordinates. Only the
+ // sampling grid changes, not the physical particle radius or volume.
+ const cell=step/detail,pad=7;
  let x0=Infinity,y0=Infinity,x1=0,y1=0;
- for(const p of water.drops){
+ for(const p of drops){
   x0=Math.min(p.x,x0);x1=Math.max(p.x,x1);y0=Math.min(p.y,y0);y1=Math.max(p.y,y1)
  }
  x0=Math.floor(x0/cell)-pad;y0=Math.floor(y0/cell)-pad;
@@ -218,9 +219,9 @@ function waterLayer(c,water,tint){
   field={v:new Float32Array(cap),links:new Int32Array(2*cap),starts:[],cells:[]}
  }
  const {v,links,starts,cells}=field;
- const radius=5.8,inv=1/(radius*radius),level=.69;
+ const radius=5.8*detail/3,inv=1/(radius*radius),level=.69;
  // Record occupied cells to avoid a full-screen pixel pass on large displays.
- for(const p of water.drops){
+ for(const p of drops){
   const u=p.x/cell-x0,t=p.y/cell-y0;
   for(let y=Math.ceil(t-radius);y<=t+radius;y++){
    const k=1-(y-t)*(y-t)*inv;
@@ -234,11 +235,11 @@ function waterLayer(c,water,tint){
   }
  }
  const path=new Path2D();
+ function link(a,b){links[a]=b;starts.push(a)}
  for(const i of cells){
   const code=(v[i]>=level?1:0)|(v[i+1]>=level?2:0)|(v[i+w+1]>=level?4:0)|(v[i+w]>=level?8:0);
   if(!code||code===15)continue;
   const top=i*2,left=top+1,right=left+2,bottom=top+2*w;
-  function link(a,b){links[a]=b;starts.push(a)}
   switch(code){
    case 1:link(left,top);break;
    case 2:link(top,right);break;
@@ -270,8 +271,11 @@ function waterLayer(c,water,tint){
  }
  for(const i of cells)v[i]=0;
  starts.length=cells.length=0;
+ return {path,top:y0*cell,bottom:y1,step,tint}
+}
+function waterLayer(c,{path,top,bottom,step,tint}){
  c.save();
- const blue=c.createLinearGradient(0,y0*cell,0,y1);
+ const blue=c.createLinearGradient(0,top,0,bottom);
  blue.addColorStop(0,tint?.[0]||'#83e3fbbf');blue.addColorStop(1,tint?.[1]||'#329ee7ce');
  c.fillStyle=blue;c.fill(path,'evenodd');
  c.clip(path,'evenodd');c.lineJoin='round';
@@ -446,16 +450,32 @@ function joints(c,sim){
  c.restore()
 }
 const colors={honey:['#ffb023ee','#c87919ee','#ffe487'],acid:['#cde65ac9','#80bd31df','#efffa6'],ferro:['#657385','#232739','#8f9daa']};
+// Pause, editing gestures and high refresh displays can show a simulation
+// step repeatedly. Keep its contours, including separate liquid colours.
+const contours=new WeakMap();
 function fluids(c,water){
- if(!water.drops.some(d=>d.fluid)){waterLayer(c,water);return}
- const groups=new Map();
- for(const d of water.drops){
-  const k=d.fluid||'water';
-  if(!groups.has(k))groups.set(k,[]);
-  groups.get(k).push(d)
+ const n=water.drops.length;
+ if(!n){contours.delete(water);return}
+ let cache=contours.get(water);
+ if(!cache||cache.revision!==water.revision||cache.count!==n){
+  const layers=[],detail=n<2000?3:n<8000?2:1.65;
+  cache={revision:water.revision,count:n,layers,ferro:[]};
+  if(!water.drops.some(d=>d.fluid)){
+   layers.push(surface(water.drops,water.spacing,detail))
+  }else{
+   const groups=new Map();
+   for(const d of water.drops){
+    const k=d.fluid||'water';
+    if(!groups.has(k))groups.set(k,[]);
+    groups.get(k).push(d)
+   }
+   for(const [k,drops] of groups)layers.push(surface(drops,water.spacing,drops.length<256?3:detail,colors[k]));
+   cache.ferro=groups.get('ferro')||[]
+  }
+  contours.set(water,cache)
  }
- for(const [k,drops] of groups)waterLayer(c,{spacing:water.spacing,drops},colors[k]);
- for(const d of groups.get('ferro')||[])if(d.spike){
+ for(const layer of cache.layers)waterLayer(c,layer);
+ for(const d of cache.ferro)if(d.spike){
   c.save();c.translate(d.x,d.y);c.rotate(d.dir);c.scale(water.spacing,water.spacing);
   c.fillStyle='#38394c';c.beginPath();c.moveTo(0,-.52);c.lineTo(d.spike*(1.3+Math.sin(d.x)*.5),0);c.lineTo(0,.52);c.fill();c.restore()
  }

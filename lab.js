@@ -335,7 +335,6 @@ class Lab{
      }
     }
    }
-   sim.water.drops=sim.water.drops.filter(d=>!d.absorbed)
   }
  }
 }

@@ -3,33 +3,39 @@
 // measured per fixed simulation tick, including the impulses from wind.
 (function(root){
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
+const types=[null,'acid','ferro','honey'];
+function drop(x,y,vx,vy,fluid=null){
+ return {x,y,vx,vy,fluid,freeX:0,freeY:0,absorbed:false}
+}
 class Water {
  constructor(){
   this.drops=[];
-  this.grid=new Map();
+  this.revision=0;this.first=new Int32Array(0);this.bins=[];
   this.next=new Int32Array(256);
  }
- clear(){this.drops.length=0;this.grid.clear()}
- resize(dx,dy){for(const p of this.drops){p.x*=dx;p.y*=dy}}
+ clear(){this.drops.length=0;this.bins.length=0;this.revision++}
+ resize(dx,dy){this.revision++;for(const p of this.drops){p.x*=dx;p.y*=dy}}
  pour(x,y,s,count=6,fluid=null){
+  this.revision++;
   const step=this.spacing=s*.135;
   const cols=Math.ceil(Math.sqrt(count));
   for(let i=0;i<count;i++){
    const off=i%cols-(cols-1)/2;
-   this.drops.push({fluid,ttl:3,life:1.6,x:x+(off+Math.random()*.22)*step,
-    y:y+(Math.floor(i/cols)-(cols-1)/2+Math.random()*.2)*step,
-    vx:off*.13+Math.random()-.5,vy:Math.random()-.5})
+   this.drops.push(drop(x+(off+Math.random()*.22)*step,
+    y+(Math.floor(i/cols)-(cols-1)/2+Math.random()*.2)*step,
+    off*.13+Math.random()-.5,Math.random()-.5,fluid))
   }
  }
  // Inject one ordered cross-section per tick. Overlapping batches used
  // to repel each other immediately and spray sideways from the source.
  stream(x,y,s,g){
+  this.revision++;
   const step=this.spacing=s*.135;
   const length=Math.hypot(g.x,g.y);
   const ax=length?g.x/length:0,ay=length?g.y/length:1;
   for(let i=-1;i<=1;i++){
    const off=i*step;
-   this.drops.push({x:x+ay*off,y:y-ax*off,vx:ax*step,vy:ay*step})
+   this.drops.push(drop(x+ay*off,y-ax*off,ax*step,ay*step))
   }
  }
  splash(x,y,s){
@@ -41,24 +47,69 @@ class Water {
    }
   }
  }
- // Hash neighbouring drops, then relax close pairs to maintain volume.
- separate(step,g){
-  if(this.next.length<this.drops.length)this.next=new Int32Array(this.drops.length*2);
-  const {drops,grid,next}=this;
-  grid.clear();
-  const stride=65536,range=step*1.18;
+ // Keep checkpoints independent of the working grid. Store exact positions
+ // and velocities, plus optional channels only for drops that need them.
+ snapshot(){
+  const length=this.drops.length,xyv=new Float64Array(4*length),type=new Uint8Array(length);
+  let warm,portal,spikes;
+  for(let i=0;i<length;i++){
+   const p=this.drops[i],j=i*4;
+   xyv[j]=p.x;xyv[j+1]=p.y;xyv[j+2]=p.vx;xyv[j+3]=p.vy;
+   if(p.fluid)type[i]=types.indexOf(p.fluid);
+   if(p.warm!=null)(warm??=new Float64Array(length))[i]=p.warm;
+   if(p.portalAt!=null)(portal??=new Float64Array(length))[i]=p.portalAt;
+   if(p.spike){
+    spikes??=new Float64Array(2*length);
+    spikes[i*2]=p.spike;spikes[i*2+1]=p.dir
+   }
+  }
+  return {length,xyv,type,warm,portal,spikes,spacing:this.spacing}
+ }
+ restore({length,xyv,type,warm,portal,spikes,spacing}){
+  this.spacing=spacing;this.revision++;
+  this.drops=new Array(length);
+  for(let i=0;i<length;i++){
+   const j=i*4,p=drop(xyv[j],xyv[j+1],xyv[j+2],xyv[j+3],types[type[i]]);
+   if(warm?.[i])p.warm=warm[i];
+   if(portal?.[i])p.portalAt=portal[i];
+   if(spikes?.[2*i]){p.spike=spikes[2*i];p.dir=spikes[2*i+1]}
+   this.drops[i]=p
+  }
+ }
+ // Direct-address grid with one empty border and room for off-screen
+ // injection. The linked lists reuse storage across all substeps.
+ prepare(w,h,range){
+  this.range=range;
+  this.stride=Math.ceil(w/range)+6;this.rows=Math.ceil(h/range)+6;
+  const cells=this.rows*this.stride;
+  if(this.first.length<cells)this.first=new Int32Array(Math.ceil(cells*1.25));
+  if(this.next.length<this.drops.length)this.next=new Int32Array(this.drops.length*2)
+ }
+ separate(step){
+  const {drops,first,next,stride,rows,range}=this;
+  first.fill(-1,0,rows*stride);
+  const limit=range*range,rest=step*step;
   for(let i=0;i<drops.length;i++){
-   const a=drops[i],key=Math.floor(a.x/range)+Math.floor(a.y/range)*stride;
+   const a=drops[i];
+   const key=clamp(Math.floor(a.x/range)+3,1,stride-2)+clamp(Math.floor(a.y/range)+3,1,rows-2)*stride;
    for(let row=key-stride;row<=key+stride;row+=stride){
     for(let cell=row-1;cell<=row+1;cell++){
-     for(let j=grid.get(cell)??-1;j>=0;j=next[j]){
+     // A paused brush can put thousands of drops at the very same point.
+     // Bound work per cell during compression without deleting any drops.
+     let budget=32;
+     for(let j=first[cell];j>=0&&budget-- > 0;j=next[j]){
       const b=drops[j],dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy;
-      if(d2>=range*range||d2<.000001)continue;
-      if(!a.absorbed&&!b.absorbed&&((a.fluid==='acid'&&['ferro','honey'].includes(b.fluid))||
-         (b.fluid==='acid'&&['ferro','honey'].includes(a.fluid)))){
+      if(d2>=limit)continue;
+      if(!a.absorbed&&!b.absorbed&&((a.fluid==='acid'&&(b.fluid==='ferro'||b.fluid==='honey'))||
+         (b.fluid==='acid'&&(a.fluid==='ferro'||a.fluid==='honey')))){
        a.absorbed=b.absorbed=true;continue
       }
-      if(d2>step*step){
+      if(d2<.000001){
+       const offset=(i&1?1:-1)*step*.04;
+       if(i&2){a.x+=offset;b.x-=offset}else{a.y+=offset;b.y-=offset}
+       continue
+      }
+      if(d2>rest){
        // A little surface tension and velocity sharing keep streams together.
        const k=(1-Math.sqrt(d2)/range)*.006;
        const ix=(dx+b.vx-a.vx)*k,iy=(dy+b.vy-a.vy)*k;
@@ -72,9 +123,32 @@ class Water {
      }
     }
    }
-   next[i]=grid.get(key)??-1;grid.set(key,i)
+   next[i]=first[key];first[key]=i
   }
  }
+ // Re-index after wall contacts and absorption. The separation lists above
+ // contain earlier positions and no longer match the compacted array.
+ indexContacts(){
+  const {first,next,drops,range,stride,rows}=this;
+  first.fill(-1,0,rows*stride);
+  for(let i=drops.length-1;i>=0;i--){
+   const p=drops[i],key=Math.floor(p.x/range)+3+(Math.floor(p.y/range)+3)*stride;
+   next[i]=first[key];first[key]=i
+  }
+ }
+ nearby(x,y,r,visit){
+  if(!this.drops.length)return;
+  const {first,next,drops,range,stride,rows}=this;
+  const left=Math.max(0,Math.floor((x-r)/range)+3),right=Math.min(stride-1,Math.floor((x+r)/range)+3);
+  const top=Math.max(0,Math.floor((y-r)/range)+3),bottom=Math.min(rows-1,Math.floor((y+r)/range)+3);
+  for(let row=top;row<=bottom;row++)for(let col=left;col<=right;col++){
+   for(let i=first[row*stride+col];i>=0;i=next[i]){
+    const p=drops[i];
+    if(!p.absorbed&&Math.abs(p.x-x)<=r&&Math.abs(p.y-y)<=r&&visit(p))return
+   }
+  }
+ }
+
  collide(p,b,r,sim,grain=false){
   const {x,y}=b.position,o=b.art;
   const dx=p.x-x,dy=p.y-y;
@@ -95,8 +169,20 @@ class Water {
   else if(d>0){nx/=d;ny/=d}
   else if(halfX-Math.abs(u)<halfY-Math.abs(v)){nx=u<0?-1:1;d=round-halfX+Math.abs(u)}
   else{ny=v<0?-1:1;d=round-halfY+Math.abs(v)}
-  const ax=co*nx-si*ny,ay=si*nx+co*ny;
-  p.x+=ax*(target-d);p.y+=ay*(target-d);
+  let ax=co*nx-si*ny,ay=si*nx+co*ny,depth=target-d;
+  // If pressure pushes a drop inside a rectangle at a sealed corner,
+  // resolve along the nearest face that actually has room for the drop.
+  if(!grain&&patch&&o.mesh.rects.length===1&&depth>r&&
+     (p.x+ax*depth<r||p.x+ax*depth>sim.w-r||p.y+ay*depth<r||p.y+ay*depth>sim.h-r)){
+   let best=Infinity;
+   for(const [tx,ty,dist] of [[co,si,halfX-u+r],[-co,-si,halfX+u+r],
+                             [-si,co,halfY-v+r],[si,-co,halfY+v+r]]){
+    const px=p.x+tx*dist,py=p.y+ty*dist;
+    if(dist>=best||px<r||px>sim.w-r||py<r||py>sim.h-r)continue;
+    ax=tx;ay=ty;best=depth=dist
+   }
+  }
+  p.x+=ax*depth;p.y+=ay*depth;
   const relative=(p.vx-b.velocity.x)*ax+(p.vy-b.velocity.y)*ay;
   if(relative<0){p.vx-=relative*ax*1.015;p.vy-=relative*ay*1.015}
   if(grain){
@@ -114,57 +200,71 @@ class Water {
    }
   }
  }
+ contain(p,w,h,r){
+  if(p.x<r||p.x>w-r){p.x=clamp(p.x,r,w-r);p.vx*=-.1;p.vy*=.995}
+  if(p.y<r||p.y>h-r){p.y=clamp(p.y,r,h-r);p.vy*=-.1;p.vx*=.995}
+ }
  step(sim){
   if(!this.drops.length)return;
   const {w,h,size:s,bodies}=sim,g=sim.engine.gravity;
   const step=this.spacing=s*.135,r=.46*step;
   const ax=g.x*.278,ay=g.y*.278;
-  const bins=new Map(),stride=Math.ceil(w/s)+2;
+  this.revision++;
+  this.prepare(w,h,step*1.18);
+  const bins=this.bins,stride=Math.ceil(w/s)+3,rows=Math.ceil(h/s)+3;
+  for(const bin of bins)if(bin)bin.length=0;
+  let solids=false;
   for(const b of bodies){
    if(b.isSensor)continue;
+   solids=true;
    const {min,max}=b.bounds;
-   for(let j=Math.floor((min.y-r)/s);j<=Math.floor((max.y+r)/s);j++){
-    for(let i=Math.floor((min.x-r)/s);i<=Math.floor((max.x+r)/s);i++){
-     const id=i+stride*j;
-     if(!bins.has(id))bins.set(id,[]);
-     bins.get(id).push(b)
+   for(let j=Math.max(-1,Math.floor((min.y-r)/s));j<=Math.min(rows-2,Math.floor((max.y+r)/s));j++){
+    for(let i=Math.max(-1,Math.floor((min.x-r)/s));i<=Math.min(stride-2,Math.floor((max.x+r)/s));i++){
+     const id=i+1+stride*(j+1);
+     (bins[id]??=[]).push(b)
     }
    }
   }
+  const maxSpeed=s*.29;
   for(let k=0;k<2;k++){
    for(const p of this.drops){
     const visc=p.fluid==='honey'&&!(p.warm>sim.t)?.62:.999;
     p.vx=p.vx*visc+ax*.5;p.vy=p.vy*visc+ay*.5;
-    const scale=Math.min(1,s*.29/(Math.hypot(p.vx,p.vy)||1));
-    p.vx*=scale;p.vy*=scale;
+    if(p.vx*p.vx+p.vy*p.vy>maxSpeed*maxSpeed){
+     const scale=maxSpeed/Math.hypot(p.vx,p.vy);
+     p.vx*=scale;p.vy*=scale
+    }
     p.x+=p.vx*.5;p.y+=p.vy*.5;
     p.freeX=p.x;p.freeY=p.y
    }
-   this.separate(step,g);
+   this.separate(step);
+   let remaining=0;
    for(const p of this.drops){
     if(p.absorbed)continue;
     p.vx+=(p.x-p.freeX)*.76;p.vy+=(p.y-p.freeY)*.76;
-    const near=bins.get(Math.floor(p.x/s)+stride*Math.floor(p.y/s));
+    // Keep pressurised water inside the viewport before testing obstacles
+    // so it cannot bypass a wall through a gap narrower than its radius.
+    this.contain(p,w,h,r);
+    const near=solids&&bins[Math.floor(p.x/s)+1+stride*(Math.floor(p.y/s)+1)];
     if(near)for(const b of near){
      if(p.x<b.bounds.min.x-r||p.x>b.bounds.max.x+r||p.y<b.bounds.min.y-r||p.y>b.bounds.max.y+r)continue;
      this.collide(p,b,r,sim);if(p.absorbed)break
     }
-    if(p.x<r||p.x>w-r){p.x=clamp(p.x,r,w-r);p.vx*=-.1;p.vy*=.995}
-    if(p.y<r||p.y>h-r){p.y=clamp(p.y,r,h-r);p.vy*=-.1;p.vx*=.995}
+    if(near?.length)this.contain(p,w,h,r);
+    if(!p.absorbed)this.drops[remaining++]=p
    }
-   let remaining=0;
-   for(const p of this.drops)if(!p.absorbed)this.drops[remaining++]=p;
    this.drops.length=remaining
   }
-  // Suppress flame particles inside the liquid before they can reignite wood.
+  let indexed=false;
+  if(sim.grains.items.length){this.indexContacts();indexed=true}
   for(const f of sim.particles){
    if(f.type!=='flame')continue;
-   for(const p of this.drops){
-    if(Math.abs(p.x-f.x)>r+f.r||Math.abs(p.y-f.y)>r+f.r)continue;
-    if(p.fluid==='honey'){p.warm=sim.t+2;continue}
-    if(p.fluid)continue;
-    f.type='steam';f.vy=-s;f.vx*=.3;f.life=Math.min(f.life,.38);break
-   }
+   if(!indexed){this.indexContacts();indexed=true}
+   this.nearby(f.x,f.y,r+f.r,p=>{
+    if(p.fluid==='honey')p.warm=sim.t+2;
+    if(p.fluid)return;
+    f.type='steam';f.vy=-s;f.vx*=.3;f.life=Math.min(f.life,.38);return true
+   })
   }
  }
 }
