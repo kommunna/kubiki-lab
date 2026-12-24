@@ -54,6 +54,10 @@ class Water {
      for(let j=grid.get(cell)??-1;j>=0;j=next[j]){
       const b=drops[j],dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy;
       if(d2>=range*range||d2<.000001)continue;
+      if(!a.absorbed&&!b.absorbed&&((a.fluid==='acid'&&['ferro','honey'].includes(b.fluid))||
+         (b.fluid==='acid'&&['ferro','honey'].includes(a.fluid)))){
+       a.absorbed=b.absorbed=true;continue
+      }
       if(d2>step*step){
        // A little surface tension and velocity sharing keep streams together.
        const k=(1-Math.sqrt(d2)/range)*.006;
@@ -77,10 +81,10 @@ class Water {
   const co=Math.cos(b.angle),si=Math.sin(b.angle);
   const u=co*dx+si*dy,v=co*dy-si*dx;
   const halfX=o.s*o.width/2,halfY=o.s*o.height/2;
-  const round=o.kind==='bomb'?halfX:Math.min(halfY*.9,o.kind==='brick'||o.kind==='glass'?o.s*.09:o.s*.196);
+  const round=o.kind==='bomb'?Math.min(halfX,halfY):Math.min(halfY*.9,o.kind==='brick'||o.kind==='glass'?o.s*.09:o.s*.196);
   let nx=u-clamp(u,round-halfX,halfX-round),ny=v-clamp(v,round-halfY,halfY-round);
   let d=Math.hypot(nx,ny);
-  const target=(o.kind==='bomb'?o.s*.445:round)+r;
+  const target=(o.kind==='bomb'?round*.89:round)+r;
   const patch=o.mesh&&sim.shapes.probe(b,u,v,r);
   if(o.mesh?!patch:d>=target)return;
   if(!grain&&sim.lab.touch(p,b)){p.absorbed=true;return}
@@ -138,6 +142,7 @@ class Water {
    }
    this.separate(step,g);
    for(const p of this.drops){
+    if(p.absorbed)continue;
     p.vx+=(p.x-p.freeX)*.76;p.vy+=(p.y-p.freeY)*.76;
     const near=bins.get(Math.floor(p.x/s)+stride*Math.floor(p.y/s));
     if(near)for(const b of near){

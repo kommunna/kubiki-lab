@@ -103,7 +103,7 @@ class Grains{
    const r=f.r+pad;index(f,f.x-r,f.y-r,f.x+r,f.y+r)
   }
   for(const p of water.drops){
-   if(p.fluid)continue;
+   if(p.fluid&&p.fluid!=='acid')continue;
    const r=s*.13;index(p,p.x-r,p.y-r,p.x+r,p.y+r)
   }
   const magnets=bodies.filter(b=>b.art.active!==false&&b.art.targets?.has('powder'));
@@ -130,6 +130,10 @@ class Grains{
        if(obj.label==='iron'&&obj.art.heat>.75)p.hot=true;
        if(p.kind==='snow'&&obj.speed>s*.03)p.compact=true
       }
+     }else if(obj.fluid==='acid'){
+      if(!obj.absorbed&&!p.spent&&Math.hypot(p.x-obj.x,p.y-obj.y)<p.r+s*.08){
+       p.spent=obj.absorbed=true;break
+      }
      }else if(!obj.absorbed){
       const d2=(p.x-obj.x)**2+(p.y-obj.y)**2;
       if(obj.type==='flame'){
@@ -146,7 +150,7 @@ class Grains{
    }
   }
   if(water.drops.some(d=>d.absorbed))water.drops=water.drops.filter(d=>!d.absorbed);
-  let spent=false;
+  let spent=this.items.some(p=>p.spent);
   for(const p of this.items){
    if(p.kind!=='powder'||p.spent)continue;
    if(p.hot&&p.wetUntil<=t)p.fuse=Math.min(p.fuse,.115);

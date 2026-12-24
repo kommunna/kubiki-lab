@@ -44,13 +44,12 @@ function paint(c,kind,x,y,size,variant=0,t=0){
  }else if(kind==='rope'){
   stroke('M13 20C79 -10 12 95 59 80S32 19 55 61L90 88',14,'#905938');
   stroke('M13 17C79 -13 12 92 59 77S32 16 55 58L90 85',7,'#e1ae67')
- }else if(kind==='fan'||kind==='motor'||kind==='hinge'){
+ }else if(kind==='fan'||kind==='motor'){
   rect(1,1,98,98,22,grad('#c4d2da','#8196a6'));circle(50,50,40,'#566379');
   if(kind==='fan'){
    c.save();c.translate(50,50);c.rotate(t*7);
    for(let i=0;i<4;i++){path('M0 0Q-25 -37 6 -37Q30 -35 0 0','#b8ecfc');c.rotate(Math.PI/2)}c.restore()
-  }else if(kind==='motor')stroke('M25 57A26 26 0 1 1 59 75L68 62M59 75L74 79',7,'#ffd164');
-  else{circle(50,50,29,'#c3d6e0');stroke('M34 34L66 66',7,'#516579')}
+  }else stroke('M25 57A26 26 0 1 1 59 75L68 62M59 75L74 79',7,'#ffd164');
   circle(50,50,9,'#f8c857')
  }else if(kind==='jet'){
   path('M33 65L10 87L15 51L40 31M67 65L90 87L85 51L60 31','#cf4846');
@@ -432,7 +431,14 @@ function joints(c,sim){
  c.save();c.lineCap='round';
  for(const j of sim.lab.joints){
   const a=j.bodyA?.position||j.pointA,b=j.bodyB.position;
-  if(!j.bodyA){paint(c,'hinge',a.x,a.y,sim.size*.3);continue}
+  if(!j.bodyA){
+   const r=sim.size*.11;
+   c.save();c.translate(a.x,a.y);
+   c.beginPath();c.arc(0,0,r,0,Math.PI*2);
+   const face=c.createLinearGradient(-r,-r,r,r);face.addColorStop(0,'#fff');face.addColorStop(1,'#8190a4');
+   c.fillStyle=face;c.fill();c.strokeStyle='#4b5360';c.lineWidth=r*.19;c.stroke();
+   c.beginPath();c.moveTo(-r*.45,r*.4);c.lineTo(r*.45,-r*.4);c.lineWidth=r*.26;c.stroke();c.restore();continue
+  }
   c.beginPath();c.moveTo(a.x,a.y);c.quadraticCurveTo((a.x+b.x)/2,(a.y+b.y)/2+Math.min(sim.size,Math.max(0,j.length-Math.hypot(a.x-b.x,a.y-b.y))*.65),b.x,b.y);
   c.lineWidth=sim.size*.092;c.strokeStyle='#895537';c.stroke();c.lineWidth*=.54;c.strokeStyle='#eab66e';c.stroke()
  }
@@ -539,12 +545,12 @@ function draw(c,sim,preview){
 
   if(o.mesh)shaped(c,b,sim.t);
   else if(o.kind==='bomb'){
-   let d=o.s*.89;c.save();c.translate(0,0);c.scale(d/73,d/73);paint(c,'bomb',7,-11,100,0,sim.t);c.restore();
+   c.scale(o.width,o.height);let d=o.s*.89;c.save();c.translate(0,0);c.scale(d/73,d/73);paint(c,'bomb',7,-11,100,0,sim.t);c.restore();
   }else if(['sponge','slime','coal','wood'].includes(o.kind))material(c,b,sim.t);
   else if(o.kind==='iron'&&o.heat>0)heated(c,o,sim.t);
   else if(o.kind==='brick'&&o.stage)fragment(c,o);
   else if(o.kind==='brick')paint(c,o.kind,0,0,o.s);
-  else if(o.kind==='spring')paint(c,o.kind,0,0,o.s,Math.max(0,(o.ready-sim.t)/.22));
+  else if(o.kind==='spring'){c.scale(o.width,o.height);paint(c,o.kind,0,0,o.s,Math.max(0,(o.ready-sim.t)/.22))}
   else{
    const wobble=(o.wobble||0)*Math.cos(sim.t*25);
    if(o.active===false)c.globalAlpha=.5;
@@ -554,6 +560,7 @@ function draw(c,sim,preview){
   if(!o.mesh||o.jet||o.bubble||o.motor||b.label==='soil')detail(c,b,sim);
   c.restore();
   if(o.kind==='bomb'){
+   const s=o.s*Math.min(o.width,o.height);
    c.lineWidth=.043*s;c.lineCap='round';c.strokeStyle=o.fuse<1?'#ff7850':'#f6c559';
    c.beginPath();c.arc(x,y,s*.31,-Math.PI/2,Math.PI*(o.fuse*2/o.duration-.5));c.stroke();
    c.textAlign='center';c.textBaseline='middle';c.font='900 '+s*.33+'px Nunito, sans-serif';c.fillStyle='#fffcf3';c.fillText(Math.ceil(o.fuse),x,y+1);
@@ -569,6 +576,12 @@ function draw(c,sim,preview){
  for(let p of particles){
   const f=p.life/p.total,rad=p.r*(.28+f*.8);
   c.globalAlpha=Math.min(1,f*3)*.84;
+  if(p.type==='splinter'){
+   c.save();c.translate(p.x,p.y);c.rotate(Math.atan2(p.vy,p.vx)+p.life*9);
+   c.beginPath();c.moveTo(-rad*1.6,0);c.lineTo(-rad,-rad*.36);c.lineTo(rad*1.45,-rad*.1);c.lineTo(rad*.8,rad*.34);c.closePath();
+   c.fillStyle='#c37b37';c.fill();c.beginPath();c.moveTo(-rad,0);c.lineTo(rad,-rad*.08);
+   c.lineWidth=rad*.23;c.strokeStyle='#f7c972';c.stroke();c.restore();continue
+  }
   if(p.type==='shard'){
    c.save();c.translate(p.x,p.y);c.rotate(p.life*11+p.r);
    c.beginPath();c.moveTo(-rad,-rad);c.lineTo(rad,-rad*.4);c.lineTo(0,rad*1.6);c.closePath();

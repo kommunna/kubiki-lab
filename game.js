@@ -2,15 +2,14 @@
 const $=id=>document.getElementById(id);
 const world=$('world'),ctx=world.getContext('2d');
 const solids={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',clay:'Глина',sponge:'Губка',slime:'Слизь',powder:'Порох',coal:'Уголь',sand:'Песок',acid:'Кислота',honey:'Мёд',stone:'Камень',snow:'Снег',plastic:'Пластилин',ferro:'Феррожидкость',jelly:'Желе'};
-const devices={magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',rope:'Верёвка',motor:'Мотор',fan:'Вентилятор',hole:'Чёрная дыра',portal:'Портал',jet:'Двигатель',hinge:'Шарнир',bubble:'Пузырь'};
+const devices={magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',rope:'Верёвка',motor:'Мотор',fan:'Вентилятор',hole:'Чёрная дыра',portal:'Портал',jet:'Двигатель',bubble:'Пузырь'};
 const forces={fire:'Огонь',wind:'Ветер',water:'Вода',vortex:'Вихрь',rain:'Дождь',attract:'Притяжение',repel:'Толчок',};
 const groups=[['Материалы','wood',Object.keys(solids)],['Эффекты','fire',Object.keys(forces)],['Объекты','magnet',Object.keys(devices)]];
 const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',bomb:'Бомба',fire:'Огонь',water:'Вода',wind:'Ветер',...solids,...devices,...forces,};
 const notes={
  rope:'Проведите от одного предмета к другому. При прочности 100% верёвка не рвётся.',
- motor:'Нажмите на предмет, чтобы включить или снять мотор. Закрепите ось шарниром.',
+ motor:'Нажмите на предмет, чтобы включить или снять мотор. Закрепите ось гвоздём.',
  jet:'Нажмите на предмет, чтобы запустить двигатель. Направление зависит от поворота предмета.',
- hinge:'Нажмите в точке вращения. Повторный клик снимает шарнир.',
  bubble:'Нажмите на предмет. Пузырь поднимет его и лопнет от сильного удара.',
  portal:'Установите два портала. Предметы и частицы сохраняют скорость при переходе.',
  hole:'Поглощает предметы и частицы в центре. Радиус можно выбрать над полкой.',
@@ -19,9 +18,9 @@ const notes={
  sand:'От воды песок слипается. Нагрейте горку, чтобы получить стекло.',
  snow:'Придавите снег тяжёлым предметом или растопите огнём.',
  honey:'Замедляет предметы. При нагреве становится текучим.',
- acid:'Разъедает дерево, железо и пластилин. Стекло выдержит.',
+ acid:'Растворяет материал в месте контакта.',
  ferro:'Следует за магнитами и образует острые гребни.',stone:'Сильные удары превращают камень в щебень, затем в песок.',
- plastic:'Сохраняет вмятину в месте удара.',
+ plastic:'Слипается при касании и сохраняет вмятины.',
  jelly:'Дрожит и отскакивает от поверхности.',
  vortex:'Удерживайте, чтобы закрутить предметы вокруг курсора.',
  rain:'Удерживайте для дождя над курсором.',
@@ -279,25 +278,79 @@ $('next').onclick=()=>{page++;shelf()};
 // The cursor leaves the shelf in placement mode. A pencil stroke commits
 // one body on release, so gravity cannot stretch an unfinished drawing.
 let editor='pointer',ink='cube',fillShape=true;
+const shapeMode=k=>k==='rectangle'||k==='ellipse';
+const drawing=k=>k==='pencil'||shapeMode(k);
+const tools=['pointer','pencil','eraser','rectangle','ellipse'];
+function boxAt(g,p,shift){
+ const start=g.points[0],x=bound(p.x,0,sim.w),y=bound(p.y,0,sim.h);
+ const dx=x-start.x,dy=y-start.y;
+ if(Math.hypot(dx,dy)<4/zoom){
+  return {x:bound(start.x-sim.size/2,0,sim.w-sim.size),y:bound(start.y-sim.size/2,0,sim.h-sim.size),w:sim.size,h:sim.size}
+ }
+ let w=Math.max(sim.size/6,Math.abs(dx)),h=Math.max(sim.size/6,Math.abs(dy));
+ if(shift)w=h=Math.min(Math.max(w,h),dx<0?start.x:sim.w-start.x,dy<0?start.y:sim.h-start.y);
+ return {x:dx<0?start.x-w:start.x,y:dy<0?start.y-h:start.y,w,h}
+}
+function measurement(p,w,h){
+ const txt=Math.round(w)+' × '+Math.round(h);
+ ctx.save();ctx.translate(bound(p.x,53/zoom,sim.w-53/zoom),bound(p.y-27/zoom,14/zoom,sim.h-15/zoom));
+ ctx.scale(1/zoom,1/zoom);ctx.fillStyle='#267bc9';ctx.beginPath();ctx.roundRect(-46,-11,92,22,7);ctx.fill();
+ ctx.fillStyle='white';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='800 12px Nunito, sans-serif';ctx.fillText(txt,0,1);ctx.restore()
+}
+function handleAt(p,pad=9){
+ if(tool||editor!=='pointer')return;
+ let nearest=null,r=pad/zoom;
+ for(const b of selection){
+  if(!sim.bodies.includes(b))continue;
+  const {x,y,w,h}=Shapes.bounds(b),q=Shapes.local(b,p),d=b.art.s/Shapes.N;
+  for(const sx of [-1,1])for(const sy of [-1,1]){
+   const dist=Math.hypot(q.x*d-x-(sx>0?w:0),q.y*d-y-(sy>0?h:0));
+   if(dist>r)continue;
+   const a=Math.round((b.angle+Math.atan2(sy,sx))*4/Math.PI);
+   nearest={b,sx,sy,cursor:['ew-resize','nwse-resize','ns-resize','nesw-resize'][(a%4+4)%4]};r=dist
+  }
+ }
+ return nearest
+}
+function drawHandles(b){
+ const {x,y,w,h}=Shapes.bounds(b),u=1/zoom;
+ ctx.save();ctx.translate(b.position.x,b.position.y);ctx.rotate(b.angle);
+ ctx.strokeStyle='#239bfb';ctx.lineWidth=u;ctx.strokeRect(x,y,w,h);
+ ctx.fillStyle='white';ctx.lineWidth=1.5*u;
+ for(const left of [x,x+w])for(const top of [y,y+h]){
+  ctx.beginPath();ctx.roundRect(left-4*u,top-4*u,8*u,8*u,1.3*u);ctx.fill();ctx.stroke()
+ }
+ ctx.restore()
+}
+function swing(g,p){
+ const j=g.pin,b=j.bodyB,now=Math.atan2(p.y-j.pointA.y,p.x-j.pointA.x);
+ const da=now-g.previous;
+ g.previous=now;g.spin=bound(Math.atan2(Math.sin(da),Math.cos(da)),-.25,.25);
+ Matter.Body.rotate(b,da,j.pointA);sim.lab.bind(j,b);Matter.Body.setVelocity(b,{x:0,y:0});
+ Matter.Body.setAngularVelocity(b,0);Matter.Sleeping.set(b,false)
+}
+
 const widths={pencil:44,eraser:52};
 function penWidth(){return Math.max(2.6*sim.size/Shapes.N,sim.size*widths[editor]/100)}
 function syncTools(){
- for(const k of ['pointer','pencil','eraser'])$(k).setAttribute('aria-pressed',editor===k&&(k!=='pointer'||!tool));
+ for(const k of tools)$(k).setAttribute('aria-pressed',editor===k&&(k!=='pointer'||!tool));
  $('tipOptions').hidden=editor==='pointer';
- $('ink').hidden=$('fillShape').hidden=editor!=='pencil';
+ $('ink').hidden=!drawing(editor);
+ $('fillShape').hidden=editor!=='pencil';
+ $('diameter').hidden=shapeMode(editor);
  $('ink').textContent=materials[ink];
  $('diameter').value=widths[editor]||44;
  $('sample').style.setProperty('--swatch',editor==='eraser'?'#928579':Art.ink(ink));
  $('sample').style.setProperty('--dot',Math.max(4,(widths[editor]||44)/6)+'px');
- for(const b of $('shelf').children)b.setAttribute('aria-pressed',editor==='pencil'?b.dataset.kind===ink:b.dataset.kind===tool);
+ for(const b of $('shelf').children)b.setAttribute('aria-pressed',drawing(editor)?b.dataset.kind===ink:b.dataset.kind===tool);
  world.style.cursor=editor==='eraser'?'none':tool?'crosshair':'default'
 }
 function mode(k){
  if(gesture)return;
  const chosen=selection.values().next().value?.label;
- if(k==='pencil'&&Shapes.pens.has(chosen)&&available(chosen))ink=chosen;
+ if(drawing(k)&&Shapes.pens.has(chosen)&&available(chosen))ink=chosen;
  editor=k;
- if(k==='pencil'){
+ if(drawing(k)){
   if(!available(ink))ink='cube';
   category=0;page=0;shelf();
   const index=groups[0][2].filter(available).indexOf(ink);
@@ -306,7 +359,7 @@ function mode(k){
  }else choose(null,true);
  selection.clear();refreshOptions(true);syncTools()
 }
-for(const k of ['pointer','pencil','eraser'])$(k).onclick=()=>mode(k);
+for(const k of tools)$(k).onclick=()=>mode(k);
 $('diameter').oninput=()=>{widths[editor]=Number($('diameter').value);syncTools()};
 $('diameter').onkeydown=e=>e.stopPropagation();
 $('fillShape').onclick=()=>{fillShape=!fillShape;$('fillShape').setAttribute('aria-pressed',fillShape)};
@@ -322,6 +375,18 @@ function drawTip(){
  if(editor==='pointer')return;
  const g=gesture;
  ctx.save();
+ if(shapeMode(editor)){
+  if(shapeMode(g?.mode)){
+   const {x,y,w,h}=g.box;
+   ctx.fillStyle=Art.ink(g.kind);ctx.globalAlpha=.78;ctx.beginPath();
+   if(g.mode==='ellipse')ctx.ellipse(x+w/2,y+h/2,w/2,h/2,0,0,Math.PI*2);
+   else ctx.roundRect(x,y,w,h,4/zoom);
+   ctx.fill();ctx.globalAlpha=1;
+   ctx.strokeStyle='#239bfb';ctx.lineWidth=1/zoom;ctx.strokeRect(x,y,w,h);
+   measurement(g.last,w,h)
+  }
+  ctx.restore();return
+ }
  if(g?.mode==='pencil'){
   const points=g.points,a=points[0],last=points.at(-1);
   ctx.strokeStyle=ctx.fillStyle=Art.ink(g.kind);
@@ -344,16 +409,18 @@ const shown=new Set();
 function choose(next,keep=false){
  if(next&&Shapes.pens.has(next))ink=next;
  else if(!keep)editor='pointer';
- if(editor==='pencil'&&next&&!Shapes.pens.has(next))editor='pointer';
+ if(drawing(editor)&&next&&!Shapes.pens.has(next))editor='pointer';
  tool=next;mouse=null;dialog();if(tool)selection.clear();
  const action=notes[tool]?tool:['powder','slime','nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
- if(editor==='pencil'&&!shown.has('pencil')){
+ if(shapeMode(editor)&&!shown.has('shapes')){
+  shown.add('shapes');toast('Потяните по полю. Shift сохраняет равные стороны. Клик создаёт квадрат или круг.',3200)
+ }else if(editor==='pencil'&&!shown.has('pencil')){
   shown.add('pencil');toast('Рисуйте на поле. Начните на фигуре из того же материала, чтобы продолжить её.',3300)
- }else if(editor!=='pencil'&&tool&&!shown.has(action)){
+ }else if(!drawing(editor)&&tool&&!shown.has(action)){
   shown.add(action);
   toast(notes[action]||(action==='slime'?'Настройте силу связи над полкой. При 100% связь не рвётся.':
     action==='powder'?'Нажмите для порции или удерживайте, чтобы сыпать порох.':
-    action==='nail'?'Нажмите на предмет, чтобы закрепить его. Нажмите ещё раз, чтобы снять гвоздь.':
+    action==='nail'?'Один гвоздь даёт вращение, два фиксируют. Чтобы вынуть гвоздь, нажмите на шляпку.':
     action==='balloon'?'Нажмите на предмет, чтобы привязать шарик. Нажмите на шарик, чтобы лопнуть его.':
     action==='water'?'Удерживайте, чтобы лить воду. Вода тушит дерево.':action==='fire'?'Зажмите кнопку мыши или ведите пальцем, чтобы рисовать огнём':
     action==='bomb'?'Настройте таймер на полке. Пауза остановит отсчёт.':
@@ -387,13 +454,13 @@ function shelf(){
    dialog();b.setPointerCapture(e.pointerId);
    gesture={id:e.pointerId,mode:'shelf',kind,over:false}
   });
-  b.addEventListener('click',e=>{if(e.detail===0)choose(kind===tool&&editor!=='pencil'?null:kind)});
+  b.addEventListener('click',e=>{if(e.detail===0)choose(kind===tool&&!drawing(editor)?null:kind)});
   $('shelf').append(b)
  }
 }
 function filter(i){
  page=0;category=category===i?-1:i;
- if(editor!=='pencil'||category>0)choose(null);
+ if(!drawing(editor)||category>0)choose(null);
  shelf();syncTools()
 }
 groups.forEach(([label,kind],i)=>{
@@ -534,9 +601,14 @@ function drawSelection(){
    ctx.stroke(Shapes.outline(b.art.mesh));ctx.restore();continue
   }
   const s=b.art.s+5/zoom;ctx.beginPath();
-  if(b.label==='bomb')ctx.arc(0,0,s*.45,0,Math.PI*2);
+  if(b.label==='bomb')ctx.ellipse(0,0,s*.45*b.art.width,s*.45*b.art.height,0,0,Math.PI*2);
   else ctx.roundRect(-s*b.art.width/2,-s*b.art.height/2,s*b.art.width,s*b.art.height,s*(b.label==='brick'||b.label==='glass'?.1:.2));
   ctx.stroke();ctx.restore()
+ }
+ if(!tool&&editor==='pointer')for(const b of selection)drawHandles(b);
+ if(gesture?.mode==='resize'){
+  const box=Shapes.bounds(gesture.session.b);
+  measurement(gesture.last,box.w,box.h)
  }
  if(gesture?.mode==='select'){
   const {start,to}=gesture;
@@ -550,6 +622,10 @@ function puff(p){sim.wind(p.x,p.y,breeze.x,breeze.y,breeze.power)}
 function place(kind,p){
  if(!available(kind)||labPlace(kind,p))return;
  if(kind==='nail'||kind==='balloon'){
+  if(kind==='nail'){
+   const old=sim.lab.joints.find(j=>!j.bodyA&&Math.hypot(p.x-j.pointA.x,p.y-j.pointA.y)<sim.size*.145);
+   if(old){sim.lab.unhook(old);return}
+  }
   const b=sim.pick(p);
   if(kind==='balloon'){
    const f=sim.balloonAt(p);
@@ -562,7 +638,9 @@ function place(kind,p){
  if(kind==='water'){sim.water.pour(p.x,p.y,sim.size,8);return}
  if(kind==='wind'){puff(p);return}
  if(kind==='fire'){sim.flame(p.x,p.y,12,.24);return}
- if(!sim.add(kind,p.x,p.y,0,0,{...defaultOptions,settings:prefs[kind]}))toast('На поле уже 300 предметов')
+ const placed=sim.add(kind,p.x,p.y,0,0,{...defaultOptions,settings:prefs[kind]});
+ if(!placed)toast('На поле уже 300 предметов');
+ else if(Shapes.pens.has(kind))Shapes.overlap(sim,placed)
 }
 function stroke(g,p,time){
  if(g.kind==='wind'){
@@ -599,6 +677,15 @@ world.addEventListener('pointerdown',e=>{
  if(e.button===1||e.altKey){
   gesture={id,mode:'pan',focus:p};world.style.cursor='grabbing';return
  }
+ const corner=handleAt(p,e.pointerType==='touch'?15:9);
+ if(corner){
+  gesture={id,mode:'resize',session:Shapes.startResize(sim,corner.b,corner.sx,corner.sy),last:p,start:p};
+  world.style.cursor=corner.cursor;return
+ }
+ if(shapeMode(editor)){
+  gesture={id,mode:editor,kind:ink,points:[p],last:p};
+  gesture.box=boxAt(gesture,p,e.shiftKey);return
+ }
  if(editor!=='pointer'&&!e.shiftKey){
   gesture={id,mode:editor,kind:ink,width:penWidth(),points:[p],last:p};
   if(editor==='eraser')mark(gesture,p);
@@ -623,6 +710,14 @@ world.addEventListener('pointerdown',e=>{
    if(selection.has(b))selection.delete(b);else selection.add(b);return
   }
   if(!selection.has(b)){selection.clear();selection.add(b)}
+  const nails=sim.lab.nails(b);
+  if(nails.length){
+   if(nails.length===1){
+    const pin=nails[0];
+    gesture={id,mode:'swing',pin,previous:Math.atan2(p.y-pin.pointA.y,p.x-pin.pointA.x),spin:0}
+   }
+   return
+  }
   if(b.isStatic){toast('Чтобы освободить предмет, нажмите на него инструментом «Гвоздь»');return}
   gesture={id,mode:'grab'};sim.hold(b,p,selection,e.timeStamp);world.style.cursor='grabbing'
  }else{
@@ -638,8 +733,11 @@ window.addEventListener('pointermove',e=>{
  }
  if(gesture&&e.pointerId!==gesture.id)return;
  const p=point(e);mouse=inField(p)&&(gesture||e.target===world)?p:null;
- if(!gesture){if(mouse&&!tool&&editor==='pointer')world.style.cursor=sim.balloonAt(p)?'pointer':sim.pick(p)?.isStatic?'default':sim.pick(p)?'grab':'default';return}
+ if(!gesture){if(mouse&&!tool&&editor==='pointer')world.style.cursor=handleAt(p)?.cursor||(sim.balloonAt(p)?'pointer':sim.pick(p)?.isStatic?'default':sim.pick(p)?'grab':'default');return}
  switch(gesture.mode){
+  case 'rectangle':case 'ellipse':gesture.box=boxAt(gesture,p,e.shiftKey);gesture.last=p;break;
+  case 'resize':gesture.last=p;Shapes.resize(sim,gesture.session,p,e.shiftKey);break;
+  case 'swing':swing(gesture,p);break;
   case 'pencil':case 'eraser':mark(gesture,p);break;
   case 'rope':gesture.to=p;break;
   case 'shelf':gesture.over=inField(p);break;
@@ -655,14 +753,20 @@ function end(e){
  const g=gesture;gesture=null;
  if(e?.type==='pointerup'){
   const p=point(e);
-  if(g.mode==='pencil'||g.mode==='eraser'){
+  if(shapeMode(g.mode)){
+   if(!Shapes.create(sim,g.kind,g.mode,boxAt(g,p,e.shiftKey),defaultOptions))toast('На поле уже 300 предметов')
+  }else if(g.mode==='resize'){
+   if(Math.hypot(p.x-g.start.x,p.y-g.start.y)>.5/zoom)Shapes.resize(sim,g.session,p,e.shiftKey)
+  }else if(g.mode==='swing'){
+   if(!sim.paused)Matter.Body.setAngularVelocity(g.pin.bodyB,g.spin)
+  }else if(g.mode==='pencil'||g.mode==='eraser'){
    mark(g,p);
    if(g.mode==='pencil'&&!Shapes.draw(sim,g.kind,g.points,g.width,fillShape,defaultOptions))toast('На поле уже 300 предметов')
   }else if(g.mode==='rope'){
    if(!sim.lab.connect(g.from,sim.pick(p),prefs.rope))toast('Потяните к другому предмету',1300)
   }else if(g.mode==='shelf'){
    if(inField(p)){if(g.kind==='rope')choose('rope');else{place(g.kind,p);choose(null)}}
-   else if(!g.over)choose(tool===g.kind&&editor!=='pencil'?null:g.kind)
+   else if(!g.over)choose(tool===g.kind&&!drawing(editor)?null:g.kind)
   }else if(g.mode==='paint'){stroke(g,p,e.timeStamp);if(g.kind==='wind'&&inField(p))puff(p)}
   else if(g.mode==='select')marquee(g,p);
   else if(g.mode==='grab')sim.move(p,e.timeStamp)
@@ -675,6 +779,8 @@ window.addEventListener('pointercancel',end);
 window.addEventListener('blur',()=>{end();mouse=null;touches.clear();pinch=null});
 window.addEventListener('keydown',e=>{
  if(e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
+ if(e.code==='KeyR')mode('rectangle');
+ if(e.code==='KeyO')mode('ellipse');
  if(e.code==='KeyP')mode('pencil');
  if(e.code==='KeyV')mode('pointer');
  if(e.code==='KeyE')mode('eraser');
@@ -691,12 +797,9 @@ world.oncontextmenu=e=>{e.preventDefault();if(tool||editor!=='pointer'){end();ch
 world.onpointerleave=()=>{if(!gesture)mouse=null};
 window.addEventListener('resize',resize);
 resize();shelf();syncTools();updateAward();gravity();formatForce();
-let timeScale=1;
-$('speed').onchange=()=>{timeScale=Number($('speed').value);$('speed').blur()};
-$('speed').onkeydown=e=>e.stopPropagation();
 let last=performance.now(),acc=0;
 function frame(now){
- acc+=timeScale*Math.min(.075,(now-last)/1000);last=now;
+ acc+=Math.min(.075,(now-last)/1000);last=now;
  while(acc>=1/60){
   if(gesture?.mode==='paint'&&brush.includes(gesture.kind)&&mouse&&!sim.paused&&sim.t>=(gesture.flowAt||0)){
    const k=gesture.kind;
@@ -706,7 +809,7 @@ function frame(now){
   if(gesture?.mode==='paint'&&gesture.kind==='water'&&mouse&&!sim.paused)sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity);
   if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
   if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
-  if(gesture?.mode!=='pencil'&&gesture?.mode!=='eraser')sim.tick();
+  if(!drawing(gesture?.mode)&&!['resize','eraser','swing'].includes(gesture?.mode))sim.tick();
   acc-=1/60
  }
  if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}

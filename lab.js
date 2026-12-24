@@ -7,7 +7,7 @@ const near=(a,b,r)=>Math.abs(a.x-b.x)<r&&Math.abs(a.y-b.y)<r&&dist(a,b)<r;
 const liquids=['acid','honey','ferro'];
 const loose=['sand','snow','powder'];
 const ports=['portal','hole'];
-const tools=['rope','motor','jet','hinge','bubble'];
+const tools=['rope','motor','jet','bubble'];
 const effects=['vortex','rain','attract','repel'];
 const amount=8;
 function push(b,x,y){
@@ -36,6 +36,40 @@ class Lab{
    if(j.bodyA!==b&&j.bodyB!==b)return true;
    Composite.remove(this.sim.engine.world,j);return false
   })
+ }
+ nails(b){
+  return this.joints.filter(j=>!j.bodyA&&j.bodyB===b)
+ }
+ unhook(j){
+  const i=this.joints.indexOf(j);
+  if(i<0)return;
+  this.joints.splice(i,1);Composite.remove(this.sim.engine.world,j);
+  if(j.bodyB)Sleeping.set(j.bodyB,false)
+ }
+ bind(j,b,point=j.pointA){
+  j.bodyB=b;j.angleB=b.angle;j.pointA={...point};
+  j.pointB={x:point.x-b.position.x,y:point.y-b.position.y};
+  b.constraintImpulse.x=b.constraintImpulse.y=b.constraintImpulse.angle=0;
+  Sleeping.set(b,false)
+ }
+ pin(b,point){
+  const old=this.nails(b).find(j=>dist(j.pointA,point)<this.sim.size*.145);
+  if(old){this.unhook(old);return}
+  const j=Constraint.create({pointA:{...point},bodyB:b,pointB:{x:point.x-b.position.x,y:point.y-b.position.y},length:0,stiffness:1});
+  this.bind(j,b);
+  Composite.add(this.sim.engine.world,j);this.joints.push(j);
+  return j
+ }
+ // A merged body inherits the fasteners and attached devices of its sources.
+ transfer(src,b){
+  for(const j of [...this.joints]){
+   if(!j.bodyA&&j.bodyB===src){this.bind(j,b);continue}
+   if(j.bodyA===src)j.bodyA=b;
+   if(j.bodyB===src)j.bodyB=b;
+   if(j.bodyA===j.bodyB)this.unhook(j)
+  }
+  for(const f of this.sim.balloons)if(f.owner===src){f.owner=b;f.rope.bodyA=b}
+  for(const k of ['motor','jet','bubble'])if(src.art[k]&&!b.art[k])b.art[k]=src.art[k]
  }
  shift(dx,dy){
   for(const j of this.joints)if(!j.bodyA){j.pointA.x+=dx;j.pointA.y+=dy}
@@ -137,8 +171,8 @@ class Lab{
  touch(p,b){
   const sim=this.sim,o=b.art,k=b.label;
   if(p.fluid){
-   if(p.fluid==='acid'&&['wood','iron','plastic'].includes(k)){
-    o.corrosion=(o.corrosion||0)+1;return true
+   if(p.fluid==='acid'&&(sim.shapes.pens.has(k)||k==='mud'||k==='soil')){
+    (o.acidHits??=[]).push({x:p.x,y:p.y});return true
    }
    if(p.fluid==='honey'&&!(p.warm>sim.t))o.sticky=sim.t+.1;
    return false
@@ -170,11 +204,6 @@ class Lab{
  stepBody(b){
   const sim=this.sim,o=b.art,k=b.label,{x,y}=b.position,s=sim.size,g=sim.engine.gravity;
   if(o.burst){this.burst(b);return true}
-  if(o.corrosion>=10){
-   o.corrosion=0;
-   if(o.s<s*.36){sim.remove(b);return true}
-   sim.scaleSolid(b,.83);sim.wakeStack()
-  }
   if(k==='mud'||k==='soil'||k==='clay')this.earth(b);
   if(o.sticky>sim.t)Body.setVelocity(b,{x:b.velocity.x*.78,y:b.velocity.y*.78});
   if(o.bubble)push(b,-.42*g.x,-.42*g.y);
@@ -200,14 +229,6 @@ class Lab{
   if(k==='motor')o.motor=o.motor?0:opt.spin??3;
   if(k==='jet')o.jet=o.jet?.fuel>0?null:{angle:-90,power:1,fuel:4,...opt};
   if(k==='bubble')o[k]=!o[k];
-  if(k==='hinge'){
-   const old=this.joints.find(j=>!j.bodyA&&j.bodyB===b);
-   if(old){this.joints.splice(this.joints.indexOf(old),1);Composite.remove(sim.engine.world,old)}
-   else{
-    const j=Constraint.create({pointA:{...p},bodyB:b,pointB:{x:p.x-b.position.x,y:p.y-b.position.y},length:0,stiffness:1});
-    Composite.add(sim.engine.world,j);this.joints.push(j)
-   }
-  }
   Sleeping.set(b,false)
  }
  pour(kind,x,y,n=8){
@@ -259,7 +280,7 @@ class Lab{
    for(const group of [sim.bodies.slice(),sim.water.drops,sim.grains.items]){
     for(const obj of group){
      const q=obj.position||obj;
-     if(obj===b||obj.isStatic||obj.isSensor||obj.portalAt>sim.t)continue;
+     if(obj===b||obj.isStatic||obj.isSensor||obj.portalAt>sim.t||obj.art&&this.nails(obj).length)continue;
      const r=dist(p,q)/s;
      if(k==='portal'){
       if(r>.64)continue;

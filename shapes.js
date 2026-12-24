@@ -25,7 +25,7 @@ function stock(b){
   const u=Math.abs(x+.5-cx),v=Math.abs(y+.5-cy);
   if(b.label==='bomb'?u*u+v*v<sq(N*.445):sq(Math.max(0,u-cx+r))+sq(Math.max(0,v-cy+r))<=r*r)cells.add(key(x,y))
  }
- return {cells,cx,cy}
+ return {cells,cx,cy,left:0,top:0,right:w,bottom:h}
 }
 function geometry(cells){
  const rows=new Map(),rects=[];
@@ -101,8 +101,13 @@ function inertia(b){
 function rebuild(sim,b,mesh,pos,angle,velocity,spin){
  const pin=b.isStatic,o=b.art,d=o.s/N;
  if(pin)Body.setStatic(b,false);
- const parts=mesh.rects.map(r=>Bodies.rectangle((r.x+r.w/2-mesh.cx)*d,(r.y+r.h/2-mesh.cy)*d,r.w*d,r.h*d,
-  {density:b.density,friction:b.friction,restitution:b.restitution,label:b.label,isSensor:b.isSensor}));
+ const opts={density:b.density,friction:b.friction,restitution:b.restitution,label:b.label,isSensor:b.isSensor};
+ let parts=mesh.rects.map(r=>Bodies.rectangle((r.x+r.w/2-mesh.cx)*d,(r.y+r.h/2-mesh.cy)*d,r.w*d,r.h*d,
+  opts));
+ if(mesh.primitive==='ellipse'){
+  const oval=Bodies.polygon(0,0,40,(mesh.right-mesh.left)*d/2,opts);
+  Body.scale(oval,1,(mesh.bottom-mesh.top)/(mesh.right-mesh.left));parts=[oval]
+ }
  Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0});b.circleRadius=0;
  Body.setParts(b,parts);
  o.mesh=mesh;o.width=(mesh.right-mesh.left)/N;o.height=(mesh.bottom-mesh.top)/N;
@@ -115,12 +120,11 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin){
 }
 function replace(sim,b,source,groups,mode){
  const o=b.art,a=b.angle,v={...b.velocity},spin=b.angularVelocity,ratio=source.cells.size;
- const pin=o.pin,where=pin&&key(Math.floor(source.cx+pin.x*N),Math.floor(source.cy+pin.y*N));
  if(!groups.length){sim.remove(b);return []}
- if(pin){
-  const index=groups.findIndex(group=>group.has(where));
-  if(index<0)sim.nail(b);else if(index>0)groups.unshift(...groups.splice(index,1))
- }
+ const anchors=sim.lab.nails(b).map(j=>{
+  const q=local(b,j.pointA),at=key(Math.floor(q.x+source.cx),Math.floor(q.y+source.cy));
+  return {j,index:groups.findIndex(part=>part.has(at))}
+ });
  const meshes=groups.map(geometry);
  const places=meshes.map(m=>world(b,m.cx-source.cx,m.cy-source.cy));
  const old={...o},result=[];
@@ -130,15 +134,6 @@ function replace(sim,b,source,groups,mode){
   if(!body)continue;
   if(i)Object.assign(body.art,old,{pin:null,jet:null,bubble:false,motor:0,targets:old.targets&&new Set(old.targets)});
   const art=body.art;
-  if(!i&&art.pin){
-   art.pin.x+=(source.cx-m.cx)/N;art.pin.y+=(source.cy-m.cy)/N
-  }
-  if(!i)for(const j of sim.lab.joints){
-   if(!j.bodyA&&j.bodyB===b){
-    j.pointB.x+=b.position.x-p.x;
-    j.pointB.y+=b.position.y-p.y
-   }
-  }
   if(mode==='edit'){
    art.relax=null;art.impact=null;art.custom=true;
    const f=m.cells.size/ratio;
@@ -149,6 +144,9 @@ function replace(sim,b,source,groups,mode){
    if(['wood','coal'].includes(art.kind))art.fuelArea=m.cells.size/(N*N);
   }
   rebuild(sim,body,m,p,a,v,spin);result.push(body)
+ }
+ for(const {j,index} of anchors){
+  if(result[index])sim.lab.bind(j,result[index]);else sim.lab.unhook(j)
  }
  sim.wakeStack();return result
 }
@@ -171,7 +169,7 @@ function draw(sim,kind,points,width,solid=true,settings={}){
   b.art.custom=true;
   rebuild(sim,b,mesh,world(b,mesh.cx,mesh.cy),0,{x:0,y:0},0)
  }else replace(sim,b,m,[cells],'edit');
- return b
+ return overlap(sim,b)
 }
 function erase(sim,a,z,r){
  const ax=Math.min(a.x,z.x)-r,bx=Math.max(a.x,z.x)+r,ay=Math.min(a.y,z.y)-r,by=Math.max(a.y,z.y)+r;
@@ -184,15 +182,44 @@ function erase(sim,a,z,r){
   let count=0;for(const p of arr)if(!touches(p))arr[count++]=p;arr.length=count
  }
  for(const f of [...sim.balloons])if(touches(f.orb.position,f.orb.circleRadius))sim.pop(f);
+ for(const j of [...sim.lab.joints]){
+  if(!j.bodyA){
+   if(touches(j.pointA,sim.size*.1))sim.lab.unhook(j);
+   continue
+  }
+  const a=j.bodyA.position,b=j.bodyB.position;
+  const bow=Math.min(sim.size,Math.max(0,j.length-Math.hypot(a.x-b.x,a.y-b.y))*.65);
+  const steps=Math.ceil(Math.hypot(a.x-b.x,a.y-b.y)/r)+1;
+  for(let n=0;n<=steps;n++){
+   const t=n/steps;
+   if(touches({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t+2*t*(1-t)*bow},sim.size*.05)){sim.lab.unhook(j);break}
+  }
+ }
  let limited=false;
  for(const b of [...sim.bodies]){
+  if(b.art.bubble&&touches(b.position,b.art.s*.74))b.art.bubble=false;
+  if(b.art.motor&&touches(b.position,b.art.s*.22))b.art.motor=0;
+  if(b.art.jet){
+   const angle=b.angle+b.art.jet.angle*Math.PI/180;
+   if(touches({x:b.position.x-Math.cos(angle)*b.art.s*.4,y:b.position.y-Math.sin(angle)*b.art.s*.4},b.art.s*.25))b.art.jet=null
+  }
   if(b.bounds.min.x>bx||b.bounds.max.x<ax||b.bounds.min.y>by||b.bounds.max.y<ay)continue;
-  if(b.isSensor){if(touches(b.position,b.art.s*.46))sim.remove(b);continue}
+  if(!pens.has(b.label)&&!['mud','soil'].includes(b.label)){
+   const count=1+Math.ceil(Math.hypot(dx,dy)/r);
+   for(let i=0;i<=count;i++){
+    const q=local(b,{x:a.x+dx*i/count,y:a.y+dy*i/count});
+    const half=b.art.s/2,rx=half*b.art.width,ry=half*b.art.height,u=Math.abs(q.x*b.art.s/N),v=Math.abs(q.y*b.art.s/N);
+    const hit=b.label==='bomb'||b.isSensor?Math.hypot(u/(rx*.91+r),v/(ry*.91+r))<=1:
+     Math.hypot(Math.max(0,u-rx),Math.max(0,v-ry))<=r;
+    if(hit){sim.remove(b);break}
+   }
+   continue
+  }
   const m=b.art.mesh||stock(b),cells=new Set(m.cells),p=local(b,a),q=local(b,z);
   for(const v of [p,q]){v.x+=m.cx;v.y+=m.cy}
   if(!stamp(cells,p,q,Math.max(1,r*N/b.art.s),true))continue;
   let groups=split(cells).filter(g=>g.size>=4);
-  if(!pens.has(b.label)&&!['mud','soil'].includes(b.label))groups=groups.slice(0,1);
+
   if(groups.length+sim.bodies.length>301){limited=true;continue}
   replace(sim,b,m,groups,'edit')
  }
@@ -258,6 +285,9 @@ function simplify(points){
 function outline(m){
  if(m.path)return m.path;
  const edges=new Map(),path=new Path2D();
+ if(m.primitive==='ellipse'){
+  path.ellipse(0,0,(m.right-m.left)/2,(m.bottom-m.top)/2,0,0,Math.PI*2);return m.path=path
+ }
  for(const [x,y,u,v] of boundary(m)){
   const k=key(x,y);if(!edges.has(k))edges.set(k,[]);edges.get(k).push(key(u,v))
  }
@@ -302,7 +332,11 @@ function step(sim,b){
   const info=o.relax;
   o.relax=info.next;
   const mass=b.mass;
-  replace(sim,b,o.mesh,[info.cells],'recover');
+  if(info.primitive){
+   const m=geometry(info.cells);m.primitive=info.primitive;
+   rebuild(sim,b,m,world(b,m.cx-o.mesh.cx,m.cy-o.mesh.cy),b.angle,{...b.velocity},b.angularVelocity);
+   for(const j of sim.lab.nails(b))sim.lab.bind(j,b)
+  }else replace(sim,b,o.mesh,[info.cells],'recover');
   if(!b.isStatic){Body.setMass(b,mass);inertia(b)}
   if(!o.relax)o.nextImpact=sim.t+.07;
   return
@@ -334,7 +368,7 @@ function step(sim,b){
  if(profile[2]){
   const mid=new Set(changed);
   for(const i of removed)if((X(i)+.5-cx)*x+(Y(i)+.5-cy)*y>depth*.32)mid.add(i);
-  o.relax={cells:mid,at:sim.t+profile[2]*.55,next:{cells:m.cells,at:sim.t+profile[2],next:null}}
+  o.relax={cells:mid,at:sim.t+profile[2]*.55,next:{cells:m.cells,primitive:m.primitive,at:sim.t+profile[2],next:null}}
  }else{
   // Displace plastic material into two short ridges beside the indent.
   for(let pass=0,left=removed.length;pass<4&&left;pass++){
@@ -351,6 +385,213 @@ function step(sim,b){
  replace(sim,b,m,[changed],'deform');
  if(!b.isStatic){Body.setMass(b,mass);inertia(b)}
 }
-const Shapes={draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+// Editor primitives and material unions use the same local coordinates as
+// the eraser. A pure ellipse gets a smooth convex collider until edited.
+function primitive(type,w,h){
+ const cells=new Set(),ellipse=type==='ellipse';
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  if(!ellipse||sq((x+.5)*2/w-1)+sq((y+.5)*2/h-1)<=1)cells.add(key(x,y))
+ }
+ const m=geometry(cells);m.primitive=type;
+ return m
+}
+function create(sim,kind,type,box,settings={}){
+ if(!pens.has(kind))return;
+ const {x,y,w,h}=box;
+ const b=sim.add(kind,x+w/2,y+h/2,0,0,settings);
+ if(!b)return;
+ const m=primitive(type,Math.max(3,Math.round(w*N/sim.size)),Math.max(3,Math.round(h*N/sim.size)));
+ const area=m.cells.size/(N*N);
+ Object.assign(b.art,{custom:true,fuelArea:area});
+ if(kind==='clay')b.art.units=area*8;
+ if(kind==='sponge')b.art.capacity=Math.max(1,Math.round(area*216));
+ rebuild(sim,b,m,{x:x+w/2,y:y+h/2},0,{x:0,y:0},0);
+ return overlap(sim,b)
+}
+function project(m,b,a,base,contact,sim){
+ // Resample the incoming mask in the receiving body's local grid. Sampling
+ // backwards keeps solid areas filled even when the objects are rotated.
+ const d=b.art.s/a.art.s,c=Math.cos(b.angle-a.angle)*d,s=Math.sin(b.angle-a.angle)*d;
+ const off=local(a,b.position),ox=base.cx+off.x,oy=base.cy+off.y;
+ const out=new Set();
+ // Plastic flows sideways as it is pressed into the contact. Keep the
+ // contact stationary, and skip distortion of parts pinned to the world.
+ let press=1,nx=0,ny=0,px=0,py=0;
+ if(contact?.nx!=null&&!sim.lab.nails(b).length){
+  const co=Math.cos(a.angle),si=Math.sin(a.angle);
+  nx=co*contact.nx+si*contact.ny;
+  ny=co*contact.ny-si*contact.nx;
+  const speed=Math.abs((a.velocity.x-b.velocity.x)*contact.nx+(a.velocity.y-b.velocity.y)*contact.ny);
+  press=1-Math.min(.31,speed/sim.size*1.35);
+  const p=local(a,contact);px=p.x+base.cx;py=p.y+base.cy
+ }
+ function warp(x,y,k){
+  if(k===1)return [x,y];
+  const along=((x-px)*nx+(y-py)*ny)*k,side=((y-py)*nx-(x-px)*ny)/k;
+  return [px+along*nx-side*ny,py+along*ny+side*nx]
+ }
+ const pts=[[m.left,m.top],[m.right,m.top],[m.left,m.bottom],[m.right,m.bottom]].map(([x,y])=>
+  warp(ox+(x-m.cx)*c-(y-m.cy)*s,oy+(x-m.cx)*s+(y-m.cy)*c,press));
+ const xx=pts.map(p=>p[0]),yy=pts.map(p=>p[1]);
+ const x0=Math.floor(Math.min(...xx)),x1=Math.ceil(Math.max(...xx)),y0=Math.floor(Math.min(...yy)),y1=Math.ceil(Math.max(...yy));
+ for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+  const [rx,ry]=warp(x+.5,y+.5,1/press),u=rx-ox,v=ry-oy;
+  const i=key(Math.floor(m.cx+(u*c+v*s)/(d*d)),Math.floor(m.cy+(v*c-u*s)/(d*d)));
+  if(m.cells.has(i))out.add(key(x,y))
+ }
+ return out
+}
+function join(sim,a,b,contact){
+ if(a===b||!sim.bodies.includes(a)||!sim.bodies.includes(b)||a.label!==b.label)return false;
+ const base=a.art.mesh||stock(a),other=b.art.mesh||stock(b),part=project(other,b,a,base,contact,sim);
+ let shared=false;
+ for(const i of part)if(base.cells.has(i)){shared=true;break}
+ if(!shared&&!contact)return false;
+ const cells=new Set(base.cells);
+ for(const i of part)cells.add(i);
+ if(contact){
+  const p=local(a,contact),center={x:p.x+base.cx,y:p.y+base.cy};
+  stamp(cells,center,center,2.1,false)
+ }
+ const v={x:(a.velocity.x*a.mass+b.velocity.x*b.mass)/(a.mass+b.mass),
+          y:(a.velocity.y*a.mass+b.velocity.y*b.mass)/(a.mass+b.mass)};
+ const water=(a.art.water||0)+(b.art.water||0),heat=Math.max(a.art.heat,b.art.heat);
+ const fire=a.art.fire||b.art.fire;
+ replace(sim,a,base,[cells],'edit');
+ if(a.art.capacity)a.art.water=Math.min(a.art.capacity,water);
+ if(fire&&!a.art.fire)sim.ignite(a);
+ a.art.heat=heat;
+ sim.lab.transfer(b,a);
+ sim.remove(b);
+ Body.setVelocity(a,v);
+ return true
+}
+function overlap(sim,b){
+ if(!b||!pens.has(b.label))return b;
+ for(const a of [...sim.bodies]){
+  if(a===b||a.label!==b.label||a.bounds.min.x>b.bounds.max.x||a.bounds.max.x<b.bounds.min.x||
+   a.bounds.min.y>b.bounds.max.y||a.bounds.max.y<b.bounds.min.y)continue;
+  join(sim,b,a)
+ }
+ return b
+}
+function bounds(b){
+ const o=b.art,m=o.mesh,d=o.s/N;
+ if(m)return {x:(m.left-m.cx)*d,y:(m.top-m.cy)*d,w:(m.right-m.left)*d,h:(m.bottom-m.top)*d};
+ const k=b.label==='bomb'?.89:1;
+ const w=o.width*o.s*k,h=o.height*o.s*k;
+ return {x:-w/2,y:-h/2,w,h}
+}
+function startResize(sim,b,sx,sy){
+ const box=bounds(b),o=b.art;
+ const fixed={x:box.x+(sx<0?box.w:0),y:box.y+(sy<0?box.h:0)};
+ const anchor=world(b,fixed.x*N/o.s,fixed.y*N/o.s);
+ const pins=sim.lab.nails(b).map(j=>({j,p:local(b,j.pointA)}));
+ return {b,sx,sy,box,anchor,fixed,pins,angle:b.angle,
+  art:{...o},mask:o.mesh||stock(b)}
+}
+function resize(sim,session,p,locked){
+ const {b,sx,sy,box,anchor,fixed,pins,angle,art,mask}=session;
+ const co=Math.cos(angle),si=Math.sin(angle),dx=p.x-anchor.x,dy=p.y-anchor.y;
+ const min=sim.size*.17;
+ let w=Math.max(min,Math.min(sim.w,sx*(dx*co+dy*si))),h=Math.max(min,Math.min(sim.h,sy*(dy*co-dx*si)));
+ if(locked){
+  const f=Math.min(Math.max(w/box.w,h/box.h),sim.w/box.w,sim.h/box.h);
+  w=box.w*f;h=box.h*f
+ }
+ const kx=w/box.w,ky=h/box.h;
+ const at=(x,y)=>({x:anchor.x+x*co-y*si,y:anchor.y+x*si+y*co});
+ const o=b.art;
+ if(pens.has(b.label)||['soil','mud'].includes(b.label)){
+  const nx=Math.max(3,Math.round(w*N/o.s)),ny=Math.max(3,Math.round(h*N/o.s));
+  let mesh;
+  if(mask.primitive)mesh=primitive(mask.primitive,nx,ny);
+  else{
+   const x0=mask.left,y0=mask.top;
+   const cols=mask.right-x0;
+   const rows=mask.bottom-y0;
+   const cells=new Set();
+   for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+    const source=key(x0+Math.floor((i+.5)*cols/nx),y0+Math.floor((j+.5)*rows/ny));
+    if(mask.cells.has(source))cells.add(key(i,j))
+   }
+   if(!cells.size)return;
+   mesh=geometry(cells)
+  }
+  const pos=at((mesh.cx-(sx<0?nx:0))*o.s/N,(mesh.cy-(sy<0?ny:0))*o.s/N);
+  o.custom=true;o.relax=o.impact=null;
+  o.fuelArea=mesh.cells.size/(N*N);
+  for(const k of ['units','capacity','released'])if(art[k])o[k]=Math.max(1,Math.round(art[k]*kx*ky));
+  if(o.capacity)o.water=Math.min(art.water,o.capacity);
+  rebuild(sim,b,mesh,pos,angle,{x:0,y:0},0)
+ }else{
+  const pin=b.isStatic;
+  if(pin)Body.setStatic(b,false);
+  Body.setAngle(b,0);Body.scale(b,art.width*kx/o.width,art.height*ky/o.height);
+  o.width=art.width*kx;o.height=art.height*ky;
+  Body.setAngle(b,angle);Body.setPosition(b,at(sx*w/2,sy*h/2));
+  Body.setVelocity(b,{x:0,y:0});Body.setAngularVelocity(b,0);
+  if(b.label==='spring')Body.setInertia(b,Infinity);
+  if(pin)Body.setStatic(b,true);
+  sim.contain(b)
+ }
+ for(const {j,p:q} of pins){
+  const goal=at((q.x*o.s/N-fixed.x)*kx,(q.y*o.s/N-fixed.y)*ky);
+  sim.lab.bind(j,b,goal)
+ }
+ sim.wakeStack()
+}
+function corrode(sim,b,hits){
+ const m=b.art.mesh||stock(b),cells=new Set(m.cells);
+ for(const p of hits){
+  const q=local(b,p);q.x+=m.cx;q.y+=m.cy;
+  stamp(cells,q,q,2.05,true)
+ }
+ if(cells.size===m.cells.size)return;
+ const groups=split(cells).filter(g=>g.size>=4).slice(0,301-sim.bodies.length);
+ replace(sim,b,m,groups,'edit')
+}
+function blastDamage(sim,b,center,small){
+ const m=b.art.mesh||stock(b),p=local(b,center),s=b.art.s;
+ const cx=p.x+m.cx,cy=p.y+m.cy;
+ let min=Infinity,hit;
+ for(const [x,y,u,v] of boundary(m)){
+  const a=(x+u)/2,b=(y+v)/2,d=sq(a-cx)+sq(b-cy);
+  if(d<min){min=d;hit={x:a,y:b,nx:y-v,ny:u-x}}
+ }
+ const distance=Math.sqrt(min)*s/N,range=sim.size*(small?1.12:2.55);
+ if(distance>range)return false;
+ const power=1-distance/range,wood=b.label==='wood';
+ const radius=(wood?.76:.27)*N*(.68+power)*(small?.78:1);
+ const result=new Set(),debris=[];
+ for(const i of m.cells){
+  const x=X(i)+.5-hit.x,y=Y(i)+.5-hit.y;
+  const along=x*hit.nx+y*hit.ny,across=x*hit.ny-y*hit.nx;
+  if(wood){
+   if(sq(x)+sq(y)<radius*radius*(.75+Math.random()*.6))debris.push(i);else result.add(i)
+  }else{
+   const weight=Math.max(0,1-sq(across/radius))*Math.max(0,1-Math.max(0,along)/(radius*1.95));
+   const shift=along>=-.6?Math.round(weight*radius*.68):0;
+   result.add(key(X(i)+shift*hit.nx,Y(i)+shift*hit.ny))
+  }
+ }
+ if(wood){
+  for(let n=0;n<Math.min(32,Math.ceil(debris.length/6));n++){
+   const i=debris[Math.floor(n*debris.length/Math.min(32,Math.ceil(debris.length/6)))];
+   const q=world(b,X(i)+.5-m.cx,Y(i)+.5-m.cy);
+   const a=Math.atan2(q.y-center.y,q.x-center.x)+(Math.random()-.5)*2.6,k=sim.size*(2+Math.random()*7);
+   sim.particle(q.x,q.y,k*Math.cos(a),k*Math.sin(a)-sim.size*2,sim.size*(.07+.15*Math.random()),.65+Math.random()*.7,'splinter')
+  }
+  const groups=split(result).filter(group=>group.size>=14).slice(0,Math.min(8,301-sim.bodies.length));
+  replace(sim,b,m,groups,'edit');
+  return !groups.length||groups.length>1
+ }
+ const mass=b.mass;
+ replace(sim,b,m,[result],'deform');
+ if(!b.isStatic){Body.setMass(b,mass);inertia(b)}
+ return false
+}
+
+const Shapes={create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

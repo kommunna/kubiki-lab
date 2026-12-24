@@ -10,7 +10,7 @@ assert.ok(frame.parts.length>1);assert.equal(sim.pick(at(450,280)),undefined);
 assert.equal(sim.pick(at(302,280)),frame);
 sim.heatAt(450,280,15,1);assert.ok(!frame.art.input);
 sim.heatAt(300,280,15,1);assert.ok(frame.art.input);
-sim.nail(frame,at(300,280));sim.add('cube',450,240);sim.water.pour(400,200,72,10);ticks(150);
+sim.nail(frame,at(300,280));sim.nail(frame,at(600,280));sim.add('cube',450,240);sim.water.pour(400,200,72,10);ticks(150);
 assert.ok(sim.bodies[1].position.y<360);assert.ok(sim.water.drops.every(p=>p.y<400));
 sim.clear();
 frame=Shapes.draw(sim,'plastic',ring,30,true);
@@ -29,7 +29,7 @@ let stick=Shapes.draw(sim,'wood',[at(220,280),at(480,280)],28);
 Shapes.draw(sim,'wood',[at(310,280),at(310,390)],28);
 assert.equal(sim.bodies.length,1);assert.equal(sim.pick(at(310,375)),stick);
 sim.nail(stick,at(237,280));Shapes.erase(sim,at(275,230),at(275,330),10);
-assert.ok(sim.pick(at(237,280)).isStatic);assert.ok(!sim.pick(at(420,280)).isStatic);
+stick=sim.pick(at(237,280));assert.equal(sim.lab.nails(stick).length,1);assert.equal(sim.lab.nails(sim.pick(at(420,280))).length,0);
 ticks(90);assert.equal(sim.pick(at(237,280)),stick);
 sim.clear();
 const plastic=sim.add('plastic',370,104);
@@ -46,3 +46,62 @@ sim.clear();sim.paused=true;
 Shapes.draw(sim,'ice',[at(420,260),at(475,235),at(525,150)],34);
 Shapes.erase(sim,at(0,0),at(900,600),550);assert.equal(sim.bodies.length,0);
 console.log('OK: open and filled outlines, holes, contacts, pin, rotation, split, local dents, elastic recovery')
+
+const scene=new Sandbox(900,600,60);
+const run=n=>{while(n--)scene.tick()};
+const rect=(kind,x,y,w,h)=>Shapes.create(scene,kind,'rectangle',{x,y,w,h});
+const beam=rect('wood',200,230,380,52);
+for(const x of [230,550])scene.nail(beam,at(x,260));
+run(60);assert.ok(Math.abs(beam.angle)<.01);
+Shapes.erase(scene,at(380,200),at(380,325),14);
+run(90);assert.equal(scene.bodies.length,2);
+for(const part of scene.bodies){
+ const pins=scene.lab.nails(part);
+ assert.equal(pins.length,1);assert.ok(Math.abs(part.angle)>.6);
+ assert.ok(scene.pick(pins[0].pointA)===part)
+}
+scene.clear();scene.gravity(0,0);
+const oval=Shapes.create(scene,'iron','ellipse',{x:300,y:200,w:100,h:80});
+assert.ok(!scene.pick(at(301,201)));assert.ok(scene.pick(at(350,240))===oval);
+Body.setAngle(oval,.53);
+const drag=Shapes.startResize(scene,oval,1,1);
+Shapes.resize(scene,drag,at(530,420),true);
+const scaled=Shapes.startResize(scene,oval,1,1);
+assert.ok(Math.hypot(scaled.anchor.x-drag.anchor.x,scaled.anchor.y-drag.anchor.y)<.1);
+assert.ok(scaled.box.w>150&&Math.abs(scaled.box.w/scaled.box.h-1.25)<.04);
+scene.clear();
+scene.add('wood',200,300);scene.add('wood',400,300);
+rect('wood',210,290,180,20);rect('ice',230,290,80,40);
+assert.equal(scene.bodies.length,2);
+assert.ok(scene.pick(at(180,300))===scene.pick(at(420,300)));
+scene.clear();
+scene.add('plastic',220,300);scene.add('plastic',278,300);run(1);
+assert.equal(scene.bodies.length,1);assert.ok(scene.pick(at(197,300))&&scene.pick(at(300,300)));
+scene.clear();
+scene.add('plastic',220,300);
+const lump=scene.add('plastic',285,300);
+Body.setVelocity(lump,{x:-10,y:0});run(2);
+assert.equal(scene.bodies.length,1);
+assert.ok(Shapes.bounds(scene.bodies[0]).h>65);
+scene.clear();
+for(const k of ['bomb','fan','hole','portal','magnet','spring']){
+ const device=scene.add(k,300,300);
+ Shapes.resize(scene,Shapes.startResize(scene,device,1,1),at(410,340),false);
+ assert.ok(Shapes.bounds(device).w>100);
+ Shapes.erase(scene,at(405,270),at(405,345),10);
+ assert.equal(scene.bodies.length,0,k)
+}
+scene.space=true;
+for(const kind of Shapes.pens){
+ const part=rect(kind,300,200,200,80);
+ Shapes.corrode(scene,part,[at(345,230)]);
+ assert.ok(!scene.pick(at(345,230))&&scene.pick(at(395,230))===part,kind);
+ scene.clear()
+}
+const block=scene.add('iron',400,300);
+scene.blast(320,300,false,false);
+assert.ok(block.art.mesh&&!scene.pick(at(376,300))&&scene.pick(at(420,300)));
+scene.clear();scene.add('wood',400,300);scene.blast(320,300,false,false);
+assert.ok(scene.particles.some(p=>p.type==='splinter'));
+console.log('OK: split pendulums, shape handles, unions, plastic contact, devices, corrosion and blasts')
+

@@ -8,11 +8,11 @@ const rand=(a,b)=>a+(b-a)*Math.random();
 const dt=1/60;
 class Sandbox{
  constructor(w,h,size,notify=()=>{}){
-  this.engine=Engine.create({enableSleeping:true,positionIterations:9,velocityIterations:7});
+  this.engine=Engine.create({enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
   this.engine.gravity.y=.9;
   this.bodies=[];this.walls=[];this.particles=[];this.rings=[];
   this.t=0;this.paused=false;this.grab=null;this.notify=notify;this.count=0;this.won=false;
-  this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;this.cooling=false;
+  this.fusions=[];this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;this.cooling=false;
   this.balloons=[];this.links=new Map();this.bonds=false;this.space=false;this.houston=false;
   M.Events.on(this.engine,'beforeUpdate',()=>this.lift());
   this.shapes=Shapes;this.lab=new Lab(this);this.grains=new Grains();this.water=new Water();this.crop=new WeakMap();
@@ -52,7 +52,7 @@ class Sandbox{
   Body.setAngle(b,rotation);this.contain(b);
   Composite.add(this.engine.world,b);this.bodies.push(b);
   this.lab.init(b,options);
-  if(['portal','hole','fan'].includes(kind))this.nail(b);
+  if(['portal','hole','fan'].includes(kind)){Body.setStatic(b,true);b.art.pin={x:0,y:0}}
   if(kind==='magnet'||kind==='spring')this.checkMotor();
   return b;
  }
@@ -60,10 +60,11 @@ class Sandbox{
   if(!this.bodies.includes(b))return;
   Sleeping.set(b,false);
   Body.setVelocity(b,{x:0,y:0});Body.setAngularVelocity(b,0);
-  const dx=(point.x-b.position.x)/b.art.s,dy=(point.y-b.position.y)/b.art.s;
-  const co=Math.cos(b.angle),si=Math.sin(b.angle);
-  b.art.pin=b.isStatic?null:{x:dx*co+dy*si,y:dy*co-dx*si};
-  Body.setStatic(b,!!b.art.pin);
+  if(b.isStatic){
+   Body.setStatic(b,false);b.art.pin=null;
+   if(Math.hypot(point.x-b.position.x,point.y-b.position.y)<this.size*.15)return
+  }
+  this.lab.pin(b,point);
   if(b.label==='sponge')this.spongeMass(b);
   b.art.flight=null;
   this.wakeStack()
@@ -73,6 +74,7 @@ class Sandbox{
   const pinned=b.isStatic;
   if(pinned)Body.setStatic(b,false);
   Body.scale(b,k,k);b.art.s*=k;Shapes.inertia(b);
+  for(const j of this.lab.nails(b)){j.pointB.x*=k;j.pointB.y*=k}
   if(pinned)Body.setStatic(b,true)
  }
  balloon(b){
@@ -236,11 +238,13 @@ class Sandbox{
  }
  splitWood(b){
   const {x,y}=b.position,o=b.art,a=b.angle,s=o.s;
+  const anchors=this.lab.nails(b).map(j=>j.pointA);
   this.remove(b);
   for(const sign of [-1,1]){
    const u=sign*Math.cos(a),v=sign*Math.sin(a);
    const child=this.add('wood',x+u*s*.25,y+v*s*.25,0,a,{stage:1});
    if(!child)continue;
+   for(const p of anchors)if(Query.point([child],p).length)this.nail(child,p);
    for(const k of ['life','fire','smoke','wetUntil','charring','charTime'])child.art[k]=o[k];
    Body.setVelocity(child,{x:b.velocity.x*.6+u*s*.028,y:b.velocity.y*.6+v*s*.028});
    Body.setAngularVelocity(child,sign*.038)
@@ -386,6 +390,11 @@ class Sandbox{
  contact(pair){
   const {parentA:a,parentB:b,normal:n}=pair.collision;
   if(a.isSensor||b.isSensor)return;
+  if(a.label==='plastic'&&b.label==='plastic'){
+   const {supports,supportCount}=pair.collision,p=supports[0],q=supportCount>1?supports[1]:p;
+   this.fusions.push({a,b,p:{x:(p.x+q.x)/2,y:(p.y+q.y)/2,nx:n.x,ny:n.y}});
+   pair.isSensor=true;return
+  }
   const speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y);
   for(const [obj,other] of [[a,b],[b,a]]){
    Shapes.impact(this,obj,other,speed,pair);
@@ -432,6 +441,7 @@ class Sandbox{
   const {s,width,height,stage}=b.art;
   const {x,y}=b.position,angle=b.angle;
   const vx=b.velocity.x,vy=b.velocity.y;
+  const anchors=this.lab.nails(b).map(j=>j.pointA);
   this.remove(b);
   for(let i=0;i<(stage===2?14:6);i++){
    this.particle(x+rand(-.16,.16)*s,y,rand(-2,2)*s,rand(-2,.4)*s,rand(.028,.075)*s,rand(.22,.58),'dust')
@@ -443,6 +453,7 @@ class Sandbox{
    const u=sign*Math.cos(axis),v=sign*Math.sin(axis);
    const child=this.add('brick',x+u*step,y+v*step,0,angle,{stage:stage+1});
    if(!child)continue;
+   for(const p of anchors)if(Query.point([child],p).length)this.nail(child,p);
    Body.setVelocity(child,{x:vx*.58+u*s*.029,y:vy*.58+v*s*.029});
    Body.setAngularVelocity(child,b.angularVelocity*.5+sign*.043);
   }
@@ -472,7 +483,7 @@ class Sandbox{
  }
  clear(){
   for(const f of [...this.balloons])this.pop(f);
-  this.lab.clear();this.links.clear();this.grains.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
+  this.fusions.length=0;this.lab.clear();this.links.clear();this.grains.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
   this.bodies.length=this.particles.length=this.rings.length=this.gusts.length=0;this.launches.clear();this.count=0;
  }
  setWalls(w,h){
@@ -558,8 +569,8 @@ class Sandbox{
  hold(b,p,group=[b],time){
   this.release();this.wakeStack();
   this.finalSweep=null;
-  if(b.isStatic)return;
-  const parts=Array.from(group).filter(a=>!a.isStatic).map(b=>{
+  if(b.isStatic||this.lab.nails(b).length)return;
+  const parts=Array.from(group).filter(a=>!a.isStatic&&!this.lab.nails(a).length).map(b=>{
    Sleeping.set(b,false);
    Body.setAngularVelocity(b,0);
    Body.setVelocity(b,{x:0,y:0});
@@ -767,16 +778,16 @@ class Sandbox{
   this.rings.push({x,y,t:0});this.water.splash(x,y,small?s*.56:s);
   const reach=s*(small?2.45:4.8);
   this.grains.blast(this,x,y,reach,airborne);
-  for(const a of this.bodies){
+  for(const a of [...this.bodies]){
    const dx=a.position.x-x,dy=a.position.y-y,d=Math.hypot(dx,dy),o=a.art;
+   if(o.kind==='iron'||o.kind==='wood'){
+    if(Shapes.blastDamage(this,a,{x,y},small)&&airborne)this.awardHouston();
+    if(!this.bodies.includes(a))continue
+   }
    if(d>reach)continue;
    if(o.kind==='glass'&&d<s*(small?1.6:2.7)&&!o.broken){
     o.broken=true;
     if(airborne)this.awardHouston()
-   }
-   if(!o.custom&&o.kind==='wood'&&d<s*(small?1.18:1.75)&&!o.broken){
-    this.damageWood(a);
-    if(airborne&&o.broken)this.awardHouston()
    }
    if(o.kind==='bomb'){
     const delay=.065+d*.038/s;
@@ -804,6 +815,18 @@ class Sandbox{
   const s=this.size;
   this.lab.before();this.inflate();this.pull();this.blow();this.stick();
   this.integrate();
+  if(this.fusions.length){
+   const merged=new Map();
+   for(const hit of this.fusions){
+    let {a,b,p}=hit;
+    while(merged.has(a))a=merged.get(a);
+    while(merged.has(b))b=merged.get(b);
+    if(a===b)continue;
+    if(this.grab?.parts.some(part=>part.b===b))[a,b]=[b,a];
+    if(Shapes.join(this,a,b,p))merged.set(b,a)
+   }
+   this.fusions.length=0
+  }
   for(const {orb} of this.balloons){
    if(orb.speed>s*.42)Body.setSpeed(orb,s*.42);
    this.contain(orb)
@@ -837,6 +860,11 @@ class Sandbox{
   this.particles=this.particles.filter(p=>p.life>0);
   for(let b of [...this.bodies]){
    const o=b.art,{x,y}=b.position;
+   if(o.acidHits){
+    const hits=o.acidHits;o.acidHits=null;
+    Shapes.corrode(this,b,hits);
+    if(!this.bodies.includes(b))continue
+   }
    Shapes.step(this,b);
    if(!this.bodies.includes(b))continue;
    if(o.broken){
