@@ -46,6 +46,37 @@ for(const [kind,angle,count] of [['sand',0,1900],['powder',90,1900],['ash',0,190
  sim.grains.clear();run(sim,85);
  assert.ok(Math.abs(gap())<3,kind+' left invisible support')
 }
+// Compare identical beds so surface roughness cannot mask impact depth.
+function sandBed(count){
+ seed=21;
+ const sim=new S(900,600,60);
+ for(let i=0;i<count;i++)sim.grains.put(sim,'sand',40+(i%125)*6.5,50+Math.floor(i/125)*7);
+ run(sim,160);return sim
+}
+function landing(kind,speed){
+ const sim=sandBed(2400),b=sim.add(kind,450,460);
+ Body.setVelocity(b,{x:0,y:speed});
+ run(sim,100);
+ const bottom=b.bounds.max.y;run(sim,80);
+ assert.ok(Math.abs(bottom-b.bounds.max.y)<5,'settled blocks must stop sinking');
+ assert.equal(sim.grains.items.length,2400);
+ return bottom
+}
+const light=landing('wood',18),heavy=landing('iron',18),gentle=landing('iron',0);
+assert.ok(heavy>light+12&&heavy>gentle+12&&heavy<570,'impact speed and mass affect sand');
+for(const [dir,steps] of [[1,100],[-1,60],[1,1]]){
+ const sim=sandBed(680),start=450-dir*330,b=sim.add('cube',start,570);
+ sim.hold(b,b.position,[b],0);
+ for(let i=1;i<=steps;i++){
+  sim.move({x:start+dir*390*i/steps,y:570},i*16);sim.tick()
+ }
+ run(sim,60);
+ const pile=sim.grains.items;
+ const ahead=pile.filter(p=>dir*(p.x-b.position.x)>25&&dir*(p.x-b.position.x)<170);
+ assert.equal(pile.length,680);
+ assert.ok(ahead.length>220&&ahead.some(p=>p.y<540),'sand must build up in front');
+ assert.ok(pile.filter(p=>Math.abs(p.x-450+dir*135)<155).length<75,'clear the swept strip')
+}
 Math.random=original;
 {
  const sim=new S(1365,805,70);sim.gravity(0,0);
@@ -59,4 +90,4 @@ Math.random=original;
  run(sim,320);
  assert.ok(!sim.bodies.includes(b)&&sim.bodies.includes(hole));
 }
-console.log('OK: dense pile depth, shelf, removal, rotated gravity, chain ignition, full-field spiral');
+console.log('OK: sand landing and plowing, dense pile depth, shelf, removal, rotated gravity, chain ignition, full-field spiral');

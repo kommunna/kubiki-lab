@@ -774,6 +774,7 @@ class Sandbox{
   // Replay the pointer displacement in one tick. Short steps preserve contacts
   // even when a whole row was crossed between two animation frames.
   const dx=g.x-g.fromX,dy=g.y-g.fromY;
+  if(this.grains.items.length)for(const {b} of g.parts)this.grains.plow(this,b,dx,dy);
   if(this.water.drops.length){
    const k=Math.min(1,this.size*.32/(Math.hypot(dx,dy)||1));
    for(const {b} of g.parts)this.water.motion.set(b,{x:dx*k,y:dy*k})

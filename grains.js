@@ -9,9 +9,77 @@ const key=(x,y,s)=>Math.floor(x/s)+stride*Math.floor(y/s);
 class Grains{
  constructor(){
   this.items=[];this.first=new Int32Array(0);this.next=new Int32Array(0);
-  this.bins=new Map()
+  this.bins=new Map();this.tracks=new WeakMap()
  }
- clear(){this.items.length=0;this.bins.clear()}
+ clear(){this.items.length=0;this.bins.clear();this.tracks=new WeakMap()}
+ // Sweep the leading faces through the whole pointer path, even if a quick
+ // drag crosses the heap between two grain updates. Keep the same grains.
+ plow(sim,b,dx,dy){
+  const length=Math.hypot(dx,dy),s=sim.size;
+  if(!length||b.isSensor||!this.items.length)return;
+  const {x:gx,y:gy}=sim.engine.gravity,g=Math.hypot(gx,gy);
+  const ax=dx/length,ay=dy/length;
+  if(!g||Math.abs(ax*gy-ay*gx)<.45*g)return;
+  const {min,max}=b.bounds,pad=s*.06;
+  const left=min.x-Math.max(0,dx)-pad,right=max.x-Math.min(0,dx)+pad;
+  const top=min.y-Math.max(0,dy)-pad,base=max.y-Math.min(0,dy)+pad;
+  const push=Math.min(s*.077,length*.72);
+  let touched=false;
+  for(const p of this.items){
+   if(p.kind!=='sand'||p.x<left||p.x>right||p.y<top||p.y>base)continue;
+   // Intersect a ray parallel to the drag with each convex part.
+   let reach=0;
+   for(let j=b.parts.length>1?1:0;j<b.parts.length;j++){
+    const vs=b.parts[j].vertices;
+    let a=vs[vs.length-1],d=(a.y-p.y)*ax-(a.x-p.x)*ay,front=-Infinity;
+    for(const e of vs){
+     const h=(e.y-p.y)*ax-(e.x-p.x)*ay;
+     if((h<0)!==(d<0)){
+      const t=d/(d-h);
+      front=Math.max(front,(a.x-p.x+t*(e.x-a.x))*ax+(a.y-p.y+t*(e.y-a.y))*ay)
+     }
+     d=h;a=e
+    }
+    if(front<=length+p.r)reach=Math.max(reach,front+p.r)
+   }
+   if(!reach)continue;
+   touched=true;
+   p.x+=ax*reach;p.y+=ay*reach;
+   const kick=Math.max(0,push-(p.vx*ax+p.vy*ay));
+   p.vx+=ax*kick-gx/g*kick*.045;p.vy+=ay*kick-gy/g*kick*.045;
+   p.rest=false;p.support=0
+  }
+  if(!touched)return;
+  // Pass pressure along short rows ahead of the blade. Slight compression
+  // lets excess sand rise into a berm instead of translating the whole bed.
+  const side=Math.abs(gx)>Math.abs(gy),u=side?'y':'x',v=side?'x':'y';
+  const dir=Math.sign(side?dy:dx),edge=dir>0?max[u]:min[u];
+  const rows=[],pitch=s*.097;
+  for(const p of this.items){
+   if(p.kind!=='sand'||p[v]<min[v]||p[v]>max[v])continue;
+   const d=(p[u]-edge)*dir;
+   if(d< -pitch||d>s*3)continue;
+   const j=Math.floor((p[v]-min[v])/pitch);
+   (rows[j]??=[]).push(p)
+  }
+  for(const row of rows){
+   if(!row)continue;
+   row.sort((a,b)=>dir*(a[u]-b[u]));
+   let limit=0;
+   for(const p of row){
+    const d=(p[u]-edge)*dir;
+    if(d>limit+pitch*1.6)break;
+    const shift=clamp(limit+p.r-d,0,pitch*1.5);
+    if(shift>0){
+     p[u]+=dir*shift;
+     const rise=Math.min(shift*.03,pitch*.035);
+     p[side?'vx':'vy']-=Math.sign(side?gx:gy)*rise;
+     p[side?'vy':'vx']+=dir*Math.min(push*.28,shift*.23)
+    }
+    limit=d+shift+p.r*.74
+   }
+  }
+ }
  put(sim,kind,x,y,vx=0,vy=0){
   const r=sim.size*(kind==='ash'?.039:.053)*(.87+Math.random()*.24);
   const p={kind,r,x:clamp(x,r,sim.w-r),y:clamp(y,r,sim.h-r),vx,vy,
@@ -258,7 +326,7 @@ class Grains{
     }
    }
    const speed=sign*b.velocity[v],sweep=Math.max(0,speed)+pitch*3;
-   let load=0,moment=0,hits=0,peak=0;
+   let load=0,moment=0,hits=0,peak=0,sandDepth=0,sandHits=0;
    for(let c=lo;c<=hi;c++){
     let i=surface[c],overlap=bed[c]-bottom[c];
     while(i>=0&&(foundation[i]===b.id+1||overlap>sweep)){
@@ -267,11 +335,53 @@ class Grains{
     }
     contacts[c]=i;
     if(i<0||overlap<=0)continue;
+    if(items[i].kind==='sand'){
+     sandHits++;sandDepth+=base-sign*items[i][v]+items[i].r
+    }
     hits++;peak=Math.max(peak,overlap);load+=overlap;moment+=overlap*((c+.5)*pitch-b.position[u])
    }
    if(!hits||speed<-.1*pitch)continue;
    const coverage=Math.min(1,hits/Math.min(4,Math.max(1,(hi-lo+1)*.4)));
-   const lift=(peak*.6+.4*load/hits)*coverage;
+   let lift=(peak*.6+.4*load/hits)*coverage;
+   if(sandHits){
+    // A landing has a finite compaction budget. Estimate pressure per
+    // footprint width and add impact energy, without accumulating gravity
+    // as a new impact on every resting frame.
+    const center=base-sign*b.position[v],across=b.position[u];
+    let track=this.tracks.get(b);
+    if(!track||track.axis!==v||track.sign!==sign||sim.t-track.time>.18||
+       Math.abs(track.x-across)>s*.55||center>track.start+s*.18){
+     const footprint=Math.max(pitch,b.bounds.max[u]-b.bounds.min[u]-Math.abs(b.velocity[u]));
+     const pressure=b.mass/(.001*s*footprint);
+     const gravity=Math.hypot(gx,gy);
+     const energy=Math.max(0,speed)**2/s;
+     const depth=s*(1-Math.exp(-pressure*(.092*gravity+.063*energy)));
+     const start=center+lift;
+     const sink=Math.min(depth,s*.68,sandDepth/sandHits*.46)*sandHits/hits;
+     track={axis:v,sign,start,x:across,target:start-sink};
+     this.tracks.set(b,track)
+    }
+    track.time=sim.t;
+    const remaining=center+lift-track.target;
+    if(remaining>0){
+     const travel=Math.min(remaining,pitch*.88);
+     lift-=travel;
+     // Eject only grains displaced by the descending face. Lower layers
+     // remain load-bearing even after a heavy impact.
+     for(let c=lo;c<=hi;c++){
+      const p=items[contacts[c]];
+      if(!p||p.kind!=='sand'||base-sign*p[v]-bottom[c]<lift-p.r*.35)continue;
+      const dir=p[u]<across?-1:1;
+      const edge=dir<0?b.bounds.min[u]:b.bounds.max[u];
+      const out=edge+dir*p.r*(2+p.shade);
+      if(out<p.r||out>width-p.r)continue;
+      p[u]=out;
+      p[side?'vy':'vx']=dir*Math.min(pitch,travel*.65);
+      p[side?'vx':'vy']=-sign*Math.min(pitch,travel*.85);
+      p.rest=false;p.support=0
+     }
+    }
+   }
    const arm=(side?1:-1)*sign*moment/load;
    const impulse=Math.max(0,speed-arm*b.angularVelocity);
    const spin=arm*b.mass*b.inverseInertia;
