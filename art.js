@@ -538,9 +538,13 @@ function draw(c,sim,preview){
   c.beginPath();c.moveTo(a.position.x,a.position.y);c.lineTo(b.position.x,b.position.y);c.stroke();
   c.strokeStyle='#99e7ae';c.lineWidth*=.42;c.stroke();c.restore()
  }
- for(let b of bodies){
+ // Render jelly as a translucent skin above its contents.
+ const filled=new Set(bodies.filter(b=>b.pocket).map(b=>b.pocket.host));
+ const ordered=filled.size?[...bodies.filter(b=>!filled.has(b)),...filled]:bodies;
+ for(let b of ordered){
   const {x,y}=b.position,o=b.art;
   c.save();c.translate(x,y);c.rotate(b.angle);
+  if(filled.has(b))c.globalAlpha=.44;
   if(o.kind==='ice')c.globalAlpha=1-o.heat*.14;
 
   if(o.mesh)shaped(c,b,sim.t);
@@ -558,6 +562,14 @@ function draw(c,sim,preview){
    paint(c,o.kind,0,0,o.s,o.pair??o.color,sim.t);c.restore()
   }
   if(!o.mesh||o.jet||o.bubble||o.motor||b.label==='soil')detail(c,b,sim);
+  if(filled.has(b)){
+   c.globalAlpha=1;c.lineWidth=2;c.strokeStyle='#c8306cab';
+   if(o.mesh){
+    const d=o.s/Shapes.N;c.scale(d,d);c.lineWidth=2/d;c.stroke(Shapes.outline(o.mesh))
+   }else{
+    c.beginPath();c.roundRect(-o.s*.5,-o.s*.5,o.s,o.s,o.s*.25);c.stroke()
+   }
+  }
   c.restore();
   if(o.kind==='bomb'){
    const s=o.s*Math.min(o.width,o.height);

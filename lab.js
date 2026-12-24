@@ -280,21 +280,41 @@ class Lab{
    for(const group of [sim.bodies.slice(),sim.water.drops,sim.grains.items]){
     for(const obj of group){
      const q=obj.position||obj;
-     if(obj===b||obj.isStatic||obj.isSensor||obj.portalAt>sim.t||obj.art&&this.nails(obj).length)continue;
+     if(obj===b||obj.pocket||obj.isSensor||obj.portalAt>sim.t)continue;
+     const fixed=obj.isStatic||obj.art&&this.nails(obj).length;
+     if(fixed&&k==='portal')continue;
      const r=dist(p,q)/s;
      if(k==='portal'){
-      if(r>.64)continue;
+      if(r>.64*Math.max(o.width,o.height))continue;
       const v=obj.velocity||{x:obj.vx,y:obj.vy},d=Math.hypot(v.x,v.y)||1;
       const dest={x:o.partner.position.x+v.x/d*s*.86,y:o.partner.position.y+v.y/d*s*.86};
       if(obj.position){Body.setPosition(obj,dest);Sleeping.set(obj,false)}else Object.assign(obj,dest);
       obj.portalAt=sim.t+.38
-     }else if(r<.46){
-      if(obj.position)sim.remove(obj);else obj.absorbed=obj.spent=true
-     }else if(r<(opt.range??5)){
-      const f=.04/(r*r+.1);
-      const dx=(p.x-q.x)*f,dy=(p.y-q.y)*f;
-      if(obj.position)push(obj,dx,dy);else{obj.vx+=dx;obj.vy+=dy}
+      continue
      }
+     const radius=.48*Math.max(o.width,o.height);
+     if(!obj.position&&r<radius){obj.absorbed=obj.spent=true;continue}
+     let dx=p.x-q.x,dy=p.y-q.y;
+     if(obj.position){
+      const R=radius*s,{min,max}=obj.bounds;
+      if(min.x<=p.x+R&&max.x>=p.x-R&&min.y<=p.y+R&&max.y>=p.y-R){
+       if(!(obj.art.biteAt>sim.t)){
+        obj.art.biteAt=sim.t+.049;
+        const eaten=sim.shapes.consume(sim,obj,b);
+        if(!sim.bodies.includes(obj))continue;
+        if(!eaten&&r<radius&&!fixed){
+         // Pull a hollow rim past the mouth, even on a perfectly centred drop.
+         push(obj,s*.026,0)
+        }
+       }
+      }
+     }
+     if(fixed||r>=(opt.range??5))continue;
+     const f=.04/(r*r+.1);
+     if(obj.position){
+      if(r<radius*1.6)Body.setVelocity(obj,{x:obj.velocity.x*.74,y:obj.velocity.y*.74});
+      push(obj,dx*f,dy*f)
+     }else{obj.vx+=dx*f;obj.vy+=dy*f}
     }
    }
    if(k==='hole'){

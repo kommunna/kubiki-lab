@@ -59,7 +59,7 @@ sim.remove(portal);assert.ok(!sim.bodies[0].art.partner);
 sim.clear();
 const mag=sim.add('magnet',260,230);
 lab.pour('ferro',450,230,1);run(12);assert.ok(sim.water.drops[0].x<435);
-sim.clear();sim.add('hole',250,400);sim.add('iron',250,400);run(1);
+sim.clear();sim.add('hole',250,400);const food=sim.add('iron',250,400);run(1);assert.ok(sim.bodies.includes(food)&&food.art.mesh);run(120);
 assert.equal(sim.bodies.length,1);
 sim.clear();
 const pane=sim.add('glass',400,300);
@@ -68,3 +68,39 @@ sim.clear();const iron=sim.add('iron',400,300);
 lab.pour('acid',400,300,16);run(10);assert.ok(iron.art.mesh&&!sim.pick({x:400,y:300}));
 sim.clear();
 console.log('OK: attachments, portals, fluids and hole')
+
+for(const type of ['hole','portal']){
+ sim.clear();sim.gravity(9,0);
+ const sensor=sim.add(type,300,200);
+ assert.ok(!sensor.art.pin&&!lab.nails(sensor).length);
+ sim.nail(sensor);run(20);sim.nail(sensor);run(20);
+ assert.ok(sensor.isStatic&&sensor.position.y===200&&!lab.nails(sensor).length);
+ sim.hold(sensor,sensor.position,[sensor],0);sim.move({x:470,y:280},40);sim.release(50);run(40);
+ assert.ok(sensor.position.x===470&&sensor.position.y===280)
+}
+sim.clear();sim.gravity(0,0);
+const host=sim.shapes.create(sim,'jelly','rectangle',{x:200,y:200,w:420,h:180});
+const first=sim.add('wood',260,270),copy=sim.add('wood',350,270);
+sim.add('iron',440,270);run(5);
+assert.ok(!sim.omnom&&first.pocket&&copy.pocket);
+const spring=sim.add('spring',750,270);
+sim.hold(spring,spring.position,[spring],0);sim.move({x:530,y:270},30);run(2);
+sim.release(50);run(3);
+assert.ok(sim.omnom&&spring.pocket?.host===host);
+Body.translate(host,{x:40,y:20});sim.carry();
+assert.equal(spring.position.x,570);
+const stored=sim.snapshot();
+sim.remove(host);assert.ok(!spring.pocket&&spring.collisionFilter.mask);
+sim.restore(stored);run(5);
+assert.ok(sim.bodies[1].pocket.host===sim.bodies[0]);
+assert.equal(events.filter(x=>x==='omnom').length,1);
+sim.clear();
+const wood=sim.add('wood',360,310);
+sim.nail(wood);sim.balloon(wood);sim.water.pour(500,500,60,8);
+sim.add('portal',150,250);sim.add('portal',720,250);
+const graph=sim.snapshot();sim.clear();sim.restore(graph);
+assert.ok(sim.bodies[1].art.partner===sim.bodies[2]);
+assert.ok(lab.nails(sim.bodies[0]).length===1&&sim.balloons[0].owner===sim.bodies[0]);
+assert.equal(sim.water.drops.length,8);run(5);
+console.log('OK: floating portals, gradual consumption, jelly capture, achievement and undo')
+

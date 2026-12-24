@@ -12,7 +12,7 @@ const notes={
  jet:'Нажмите на предмет, чтобы запустить двигатель. Направление зависит от поворота предмета.',
  bubble:'Нажмите на предмет. Пузырь поднимет его и лопнет от сильного удара.',
  portal:'Установите два портала. Предметы и частицы сохраняют скорость при переходе.',
- hole:'Поглощает предметы и частицы в центре. Радиус можно выбрать над полкой.',
+ hole:'Притягивает предметы и постепенно разъедает их при касании. Радиус можно выбрать над полкой.',
  fan:'Задайте угол, мощность и дальность потока воздуха.',
  clay:'Смочите глину водой и обожгите. Маленькие комочки соединяются при касании.',
  sand:'От воды песок слипается. Нагрейте горку, чтобы получить стекло.',
@@ -21,7 +21,7 @@ const notes={
  acid:'Растворяет материал в месте контакта.',
  ferro:'Следует за магнитами и образует острые гребни.',stone:'Сильные удары превращают камень в щебень, затем в песок.',
  plastic:'Слипается при касании и сохраняет вмятины.',
- jelly:'Дрожит и отскакивает от поверхности.',
+ jelly:'Перетащите предмет целиком внутрь желе. Потяните за него снова, чтобы достать.',
  vortex:'Удерживайте, чтобы закрутить предметы вокруг курсора.',
  rain:'Удерживайте для дождя над курсором.',
  attract:'Притягивает предметы к курсору.',repel:'Расталкивает предметы вокруг курсора.',
@@ -53,6 +53,7 @@ function labOptions(kind){
   }
   select.value=editing.every(b=>read(b)===current)?current:'';
   select.onchange=()=>{
+   checkpoint();
    const v=values.find(v=>String(v)===select.value);
    if(!editing.length)prefs[kind][key]=v;
    for(const b of editing){
@@ -81,6 +82,7 @@ function labPlace(k,p){
 
 // Each permanent unlock represents a single grant, including older saves.
 const awards={
+ omnom:{flag:'omnom',key:'kubiki-lab.omnom.v1',coins:10},
  motor:{flag:'motor',key:'kubiki-lab.motor.v1',coins:10},
  vandal:{flag:'vandal',key:'kubiki-lab.vandal.v1',coins:10},
  fire:{flag:'won',key:'kubiki-lab.triple-fire.v1',coins:10},
@@ -225,21 +227,25 @@ function refreshOptions(forceUpdate=false){
   const all=sets.every(t=>t.has(kind));
   btn.setAttribute('aria-pressed',all?'true':sets.some(t=>t.has(kind))?'mixed':'false');
   btn.onclick=()=>{
-   for(const set of sets)if(all)set.delete(kind);else set.add(kind);
+   checkpoint();for(const set of sets)if(all)set.delete(kind);else set.add(kind);
    sim.checkMotor();refreshOptions(true);
   };
   $('targetList').append(btn)
  }
  fitStrip()
 }
+$('strength').onchange=()=>{$('strength').tracking=false};
 $('strength').oninput=()=>{
+ if(!$('strength').tracking){checkpoint();$('strength').tracking=true}
  const strength=Number($('strength').value);
  if(editing.length)for(const b of editing)sim.configure(b,{strength});
  else defaultOptions.strength=strength;
  $('strengthValue').textContent=strength+'%'
 };
 $('strength').onkeydown=e=>{if(e.key!=='Escape')e.stopPropagation()};
+$('radius').onchange=()=>{$('radius').tracking=false};
 $('radius').oninput=()=>{
+ if(!$('radius').tracking){checkpoint();$('radius').tracking=true}
  const radius=Number($('radius').value);
  if(editing.length)for(const b of editing)sim.configure(b,{radius});
  else defaultOptions.radius=radius;
@@ -248,6 +254,7 @@ $('radius').oninput=()=>{
 $('radius').onkeydown=e=>{if(e.key!=='Escape')e.stopPropagation()};
 $('targetToggle').onclick=()=>{expanded=!expanded;refreshOptions(true)};
 function timer(delta=0){
+ checkpoint();
  const field=$('seconds');
  const n=Number(field.value||editing[0]?.art.duration||defaultOptions.seconds);
  const seconds=Math.max(1,Math.min(60,Math.round(n+delta)));
@@ -292,25 +299,77 @@ function boxAt(g,p,shift){
  return {x:dx<0?start.x-w:start.x,y:dy<0?start.y-h:start.y,w,h}
 }
 function measurement(p,w,h){
- const txt=Math.round(w)+' × '+Math.round(h);
+ const txt=h==null?w:Math.round(w)+' × '+Math.round(h);
  ctx.save();ctx.translate(bound(p.x,53/zoom,sim.w-53/zoom),bound(p.y-27/zoom,14/zoom,sim.h-15/zoom));
  ctx.scale(1/zoom,1/zoom);ctx.fillStyle='#267bc9';ctx.beginPath();ctx.roundRect(-46,-11,92,22,7);ctx.fill();
  ctx.fillStyle='white';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='800 12px Nunito, sans-serif';ctx.fillText(txt,0,1);ctx.restore()
 }
+const turnPointers=new Map();
+function rotationCursor(sx,sy,angle){
+ const degree=Math.round((angle+Math.atan2(sy,sx)+Math.PI/2)*12/Math.PI)*15;
+ if(!turnPointers.has(degree)){
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><g transform="rotate('+degree+' 16 16)" stroke-linejoin="round" stroke-linecap="round" fill="none">'+
+   ['white','#322c28'].map((color,i)=>'<path d="M5 18Q16 3 27 18 M5 12V18H11 M27 12V18H21" stroke="'+color+'" stroke-width="'+(i?2:4.5)+'"/>').join('')+'</g></svg>';
+  turnPointers.set(degree,'url("data:image/svg+xml,'+encodeURIComponent(svg)+'") 16 16, grab')
+ }
+ return turnPointers.get(degree)
+}
 function handleAt(p,pad=9){
  if(tool||editor!=='pointer')return;
- let nearest=null,r=pad/zoom;
+ let nearest,outer,r=pad/zoom,reach=(pad+16)/zoom;
  for(const b of selection){
   if(!sim.bodies.includes(b))continue;
   const {x,y,w,h}=Shapes.bounds(b),q=Shapes.local(b,p),d=b.art.s/Shapes.N;
   for(const sx of [-1,1])for(const sy of [-1,1]){
-   const dist=Math.hypot(q.x*d-x-(sx>0?w:0),q.y*d-y-(sy>0?h:0));
-   if(dist>r)continue;
-   const a=Math.round((b.angle+Math.atan2(sy,sx))*4/Math.PI);
-   nearest={b,sx,sy,cursor:['ew-resize','nwse-resize','ns-resize','nesw-resize'][(a%4+4)%4]};r=dist
+   const u=(q.x*d-x-(sx>0?w:0))*sx,v=(q.y*d-y-(sy>0?h:0))*sy;
+   const dist=Math.hypot(u,v);
+   if(dist<=r){
+    const a=Math.round((b.angle+Math.atan2(sy,sx))*4/Math.PI);
+    nearest={b,sx,sy,cursor:['ew-resize','nwse-resize','ns-resize','nesw-resize'][(a%4+4)%4]};r=dist
+   }else if(dist<reach&&Math.min(u,v)>=-4/zoom){
+    outer={b,sx,sy,rotate:true,cursor:rotationCursor(sx,sy,b.angle)};reach=dist
+   }
   }
  }
- return nearest
+ return nearest||outer
+}
+function startTurn(id,p){
+ const parts=[...selection].filter(b=>sim.bodies.includes(b)&&!selection.has(b.pocket?.host)).map(b=>{
+  sim.unpack(b);
+  return {b,pos:{...b.position},angle:b.angle,pins:sim.lab.nails(b).map(j=>({j,p:{...j.pointA}}))}
+ });
+ const first=parts[0],pivot={...first.pos};
+ if(parts.length===1&&first.pins.length===1)Object.assign(pivot,first.pins[0].p);
+ if(parts.length>1){
+  for(const k of ['x','y']){
+   const values=parts.flatMap(({b})=>b.vertices.map(v=>v[k]));
+   pivot[k]=(Math.min(...values)+Math.max(...values))/2
+  }
+ }
+ return {id,mode:'rotate',parts,pivot,start:p,last:p,previous:Math.atan2(p.y-pivot.y,p.x-pivot.x),total:0,degrees:0}
+}
+function turnSelection(g,p,snap){
+ const {pivot,parts}=g,now=Math.atan2(p.y-pivot.y,p.x-pivot.x),diff=now-g.previous;
+ g.total+=Math.atan2(Math.sin(diff),Math.cos(diff));g.previous=now;g.last=p;
+ const step=Math.PI/12,base=parts.length===1?parts[0].angle:0;
+ const a=snap?Math.round((base+g.total)/step)*step-base:g.total;
+ g.degrees=Math.round((base+a)*180/Math.PI)%360;
+ const co=Math.cos(a),si=Math.sin(a);
+ function rotate(q){
+  const u=q.x-pivot.x,v=q.y-pivot.y;
+  return {x:pivot.x+co*u-si*v,y:pivot.y+si*u+co*v}
+ }
+ for(const {b,pos,angle,pins} of parts){
+  const center=rotate(pos);
+  Matter.Body.setAngle(b,angle+a);Matter.Body.setPosition(b,center);
+  Matter.Body.setVelocity(b,{x:0,y:0});Matter.Body.setAngularVelocity(b,0);
+  Matter.Sleeping.set(b,false);sim.contain(b);
+  for(const {j,p} of pins){
+   const q=rotate(p);q.x+=b.position.x-center.x;q.y+=b.position.y-center.y;
+   sim.lab.bind(j,b,q)
+  }
+ }
+ sim.carry()
 }
 function drawHandles(b){
  const {x,y,w,h}=Shapes.bounds(b),u=1/zoom;
@@ -479,9 +538,52 @@ $('pause').onclick=$('paused').onclick=toggle;
 $('award').onclick=()=>{updateAward();dialog($('progress').hidden?'progress':null)};
 $('close').onclick=$('cancel').onclick=()=>dialog();
 $('clear').onclick=()=>dialog($('confirm').hidden?'confirm':null);
-$('yes').onclick=()=>{end();selection.clear();sim.clear();dialog();choose(null)};
+$('yes').onclick=()=>{end();checkpoint();selection.clear();sim.clear();dialog();choose(null)};
 
 const selection=new Set(),touches=new Map();
+// A gesture is one undo step, independent of the number of frames it took.
+// Store scene data only. Achievements, currency and pause are user state.
+const undoStack=[];
+function captureStep(){
+ const state=sim.snapshot();
+ let cost=state.items.length+state.drops.length+state.particles.length;
+ for(const b of state.bodies)cost+=40+b.parts.length*25+(b.art.mesh?.cells.size||0)*.35;
+ return {state,cost,force,angle,zoom,selected:[...selection].map(b=>b.id),
+  settings:structuredClone({prefs,defaultOptions})}
+}
+function checkpoint(entry=captureStep()){
+ undoStack.push(entry);
+ let total=undoStack.reduce((sum,e)=>sum+e.cost,0);
+ while(undoStack.length>1&&(undoStack.length>20||total>225000))total-=undoStack.shift().cost
+}
+function undo(){
+ if(gesture||pinch)return;
+ const step=undoStack.pop();
+ if(!step){toast('Нет действий для отмены',1000);return}
+ sim.restore(step.state);
+ angle=step.angle;force=step.force;zoom=step.zoom;
+ Object.assign(defaultOptions,step.settings.defaultOptions);
+ Object.assign(prefs,step.settings.prefs);
+ selection.clear();
+ for(const b of sim.bodies)if(step.selected.includes(b.id))selection.add(b);
+ dialog();camera(zoom);formatForce();gravity();syncTools();refreshOptions(true);
+ toast('Действие отменено',900)
+}
+function trackDrag(g,p){
+ if(!g.saved&&Math.hypot(p.x-g.start.x,p.y-g.start.y)>.5/zoom){
+  g.saved=true;
+  checkpoint(g.before);g.before=null
+ }
+}
+function beginGrab(id,b,p,time){
+ // Hold immediately. A click without movement only changes the selection.
+ gesture={id,mode:'grab',start:p,before:captureStep()};
+ sim.hold(b,p,selection,time)
+}
+function dragSelection(g,p,time){
+ trackDrag(g,p);
+ if(g.saved)sim.move(p,time)
+}
 let zoom=1,dpr=1,pinch=null,angle=0,force=9;
 const bound=(v,a,b)=>Math.max(a,Math.min(v,b));
 let lastCrop=-Infinity;
@@ -530,13 +632,13 @@ function turn(e){
 }
 $('dial').onpointerdown=e=>{
  if(e.button!==0)return;
- $('dial').setPointerCapture(e.pointerId);turn(e)
+ checkpoint();$('dial').setPointerCapture(e.pointerId);turn(e)
 };
 $('dial').onpointermove=e=>{if($('dial').hasPointerCapture(e.pointerId))turn(e)};
-$('dial').ondblclick=()=>{angle=0;gravity()};
+$('dial').ondblclick=()=>{checkpoint();angle=0;gravity()};
 $('dial').onkeydown=e=>{
  if(['ArrowLeft','ArrowRight','Home'].includes(e.key)){
-  e.preventDefault();angle=e.key==='Home'?0:angle+(e.key==='ArrowRight'?-5:5);gravity()
+  e.preventDefault();checkpoint();angle=e.key==='Home'?0:angle+(e.key==='ArrowRight'?-5:5);gravity()
  }
 };
 const input=$('force');
@@ -548,7 +650,8 @@ input.oninput=()=>input.style.width=(input.value.length+1.1)+'ch';
 input.onblur=()=>{
  const raw=input.value.trim().replace(',','.');
  if(raw&&Number.isFinite(Number(raw))){
-  force=bound(Math.round(Number(raw)*100)/100,0,1000);gravity()
+  const next=bound(Math.round(Number(raw)*100)/100,0,1000);
+  if(next!==force){checkpoint();force=next;gravity()}
  }
  formatForce()
 };
@@ -606,6 +709,7 @@ function drawSelection(){
   ctx.stroke();ctx.restore()
  }
  if(!tool&&editor==='pointer')for(const b of selection)drawHandles(b);
+ if(gesture?.mode==='rotate')measurement(gesture.last,gesture.degrees+'°');
  if(gesture?.mode==='resize'){
   const box=Shapes.bounds(gesture.session.b);
   measurement(gesture.last,box.w,box.h)
@@ -640,7 +744,7 @@ function place(kind,p){
  if(kind==='fire'){sim.flame(p.x,p.y,12,.24);return}
  const placed=sim.add(kind,p.x,p.y,0,0,{...defaultOptions,settings:prefs[kind]});
  if(!placed)toast('На поле уже 300 предметов');
- else if(Shapes.pens.has(kind))Shapes.overlap(sim,placed)
+ else sim.pack()
 }
 function stroke(g,p,time){
  if(g.kind==='wind'){
@@ -679,28 +783,34 @@ world.addEventListener('pointerdown',e=>{
  }
  const corner=handleAt(p,e.pointerType==='touch'?15:9);
  if(corner){
-  gesture={id,mode:'resize',session:Shapes.startResize(sim,corner.b,corner.sx,corner.sy),last:p,start:p};
+  const before=captureStep();
+  if(corner.rotate){
+   gesture=startTurn(id,p);gesture.before=before;world.style.cursor=corner.cursor;return
+  }
+  sim.unpack(corner.b);
+  gesture={id,mode:'resize',before,session:Shapes.startResize(sim,corner.b,corner.sx,corner.sy),last:p,start:p};
   world.style.cursor=corner.cursor;return
  }
  if(shapeMode(editor)){
-  gesture={id,mode:editor,kind:ink,points:[p],last:p};
+  checkpoint();gesture={id,mode:editor,kind:ink,points:[p],last:p};
   gesture.box=boxAt(gesture,p,e.shiftKey);return
  }
  if(editor!=='pointer'&&!e.shiftKey){
-  gesture={id,mode:editor,kind:ink,width:penWidth(),points:[p],last:p};
+  checkpoint();gesture={id,mode:editor,kind:ink,width:penWidth(),points:[p],last:p};
   if(editor==='eraser')mark(gesture,p);
   return
  }
  if(e.shiftKey&&editor==='eraser')choose(null);
  if(!tool&&!e.shiftKey){
   const f=sim.balloonAt(p);
-  if(f){sim.pop(f);return}
+  if(f){checkpoint();sim.pop(f);return}
  }
  if(tool&&!e.shiftKey){
   if(tool==='rope'){
-   if(b)gesture={id,mode:'rope',from:b,to:p};else toast('Начните на первом предмете',1200);
+   if(b){checkpoint();gesture={id,mode:'rope',from:b,to:p}}else toast('Начните на первом предмете',1200);
    return
   }
+  checkpoint();
   if(oneClick.includes(tool)){place(tool,p);return}
   gesture={id,mode:'paint',last:p,kind:tool,time:e.timeStamp};if(tool!=='wind')place(tool,p);return
  }
@@ -714,12 +824,12 @@ world.addEventListener('pointerdown',e=>{
   if(nails.length){
    if(nails.length===1){
     const pin=nails[0];
-    gesture={id,mode:'swing',pin,previous:Math.atan2(p.y-pin.pointA.y,p.x-pin.pointA.x),spin:0}
+    gesture={id,mode:'swing',pin,start:p,previous:Math.atan2(p.y-pin.pointA.y,p.x-pin.pointA.x),spin:0}
    }
    return
   }
-  if(b.isStatic){toast('Чтобы освободить предмет, нажмите на него инструментом «Гвоздь»');return}
-  gesture={id,mode:'grab'};sim.hold(b,p,selection,e.timeStamp);world.style.cursor='grabbing'
+  if(b.isStatic&&!b.isSensor){toast('Чтобы освободить предмет, нажмите на него инструментом «Гвоздь»');return}
+  beginGrab(id,b,p,e.timeStamp);world.style.cursor='grabbing'
  }else{
   if(!e.shiftKey)selection.clear();
   gesture={id,mode:'select',base:[...selection],start:p,to:p}
@@ -733,17 +843,18 @@ window.addEventListener('pointermove',e=>{
  }
  if(gesture&&e.pointerId!==gesture.id)return;
  const p=point(e);mouse=inField(p)&&(gesture||e.target===world)?p:null;
- if(!gesture){if(mouse&&!tool&&editor==='pointer')world.style.cursor=handleAt(p)?.cursor||(sim.balloonAt(p)?'pointer':sim.pick(p)?.isStatic?'default':sim.pick(p)?'grab':'default');return}
+ if(!gesture){if(mouse&&!tool&&editor==='pointer')world.style.cursor=handleAt(p)?.cursor||(sim.balloonAt(p)?'pointer':sim.pick(p)?'grab':'default');return}
  switch(gesture.mode){
   case 'rectangle':case 'ellipse':gesture.box=boxAt(gesture,p,e.shiftKey);gesture.last=p;break;
-  case 'resize':gesture.last=p;Shapes.resize(sim,gesture.session,p,e.shiftKey);break;
-  case 'swing':swing(gesture,p);break;
+  case 'rotate':trackDrag(gesture,p);turnSelection(gesture,p,e.shiftKey);break;
+  case 'resize':trackDrag(gesture,p);gesture.last=p;Shapes.resize(sim,gesture.session,p,e.shiftKey);sim.carry();break;
+  case 'swing':trackDrag(gesture,p);swing(gesture,p);sim.carry();break;
   case 'pencil':case 'eraser':mark(gesture,p);break;
   case 'rope':gesture.to=p;break;
   case 'shelf':gesture.over=inField(p);break;
   case 'pan':sim.expand(sim.w,sim.h,p.x-gesture.focus.x,p.y-gesture.focus.y);gesture.focus=p;break;
   case 'select':marquee(gesture,p);break;
-  case 'grab':sim.move(p,e.timeStamp);break;
+  case 'grab':dragSelection(gesture,p,e.timeStamp);break;
   case 'paint':stroke(gesture,p,e.timeStamp);break
  }
 });
@@ -753,8 +864,11 @@ function end(e){
  const g=gesture;gesture=null;
  if(e?.type==='pointerup'){
   const p=point(e);
+  if(g.mode==='rotate'||g.mode==='resize')trackDrag(g,p);
   if(shapeMode(g.mode)){
    if(!Shapes.create(sim,g.kind,g.mode,boxAt(g,p,e.shiftKey),defaultOptions))toast('На поле уже 300 предметов')
+  }else if(g.mode==='rotate'){
+   turnSelection(g,p,e.shiftKey)
   }else if(g.mode==='resize'){
    if(Math.hypot(p.x-g.start.x,p.y-g.start.y)>.5/zoom)Shapes.resize(sim,g.session,p,e.shiftKey)
   }else if(g.mode==='swing'){
@@ -765,19 +879,23 @@ function end(e){
   }else if(g.mode==='rope'){
    if(!sim.lab.connect(g.from,sim.pick(p),prefs.rope))toast('Потяните к другому предмету',1300)
   }else if(g.mode==='shelf'){
-   if(inField(p)){if(g.kind==='rope')choose('rope');else{place(g.kind,p);choose(null)}}
+   if(inField(p)){if(g.kind==='rope')choose('rope');else{checkpoint();place(g.kind,p);choose(null)}}
    else if(!g.over)choose(tool===g.kind&&!drawing(editor)?null:g.kind)
   }else if(g.mode==='paint'){stroke(g,p,e.timeStamp);if(g.kind==='wind'&&inField(p))puff(p)}
   else if(g.mode==='select')marquee(g,p);
-  else if(g.mode==='grab')sim.move(p,e.timeStamp)
+  else if(g.mode==='grab')dragSelection(g,p,e.timeStamp)
  }
- sim.release(e?.timeStamp);mouse=null;
+ sim.release(e?.timeStamp);sim.carry();sim.pack();mouse=null;
  syncTools()
 }
 window.addEventListener('pointerup',end);
 window.addEventListener('pointercancel',end);
 window.addEventListener('blur',()=>{end();mouse=null;touches.clear();pinch=null});
 window.addEventListener('keydown',e=>{
+ if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&(e.code==='KeyZ'||e.key==='z')){
+  if(e.target?.isContentEditable||['INPUT','TEXTAREA'].includes(e.target?.tagName))return;
+  e.preventDefault();if(!e.repeat)undo();return
+ }
  if(e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
  if(e.code==='KeyR')mode('rectangle');
  if(e.code==='KeyO')mode('ellipse');
@@ -787,13 +905,13 @@ window.addEventListener('keydown',e=>{
  if(e.code==='Space'){e.preventDefault();toggle()}
  if(e.code==='Escape'){end();selection.clear();choose(null)}
  if(e.code==='Delete'||e.code==='Backspace'){
-  e.preventDefault();end();for(const b of selection)sim.remove(b);selection.clear()
+  e.preventDefault();end();if(selection.size)checkpoint();for(const b of selection)sim.remove(b);selection.clear()
  }
  if(e.key==='+'||e.key==='=')setZoom(zoom+.1);
  if(e.key==='-')setZoom(zoom-.1);
  if(e.key==='0')setZoom(1)
 });
-world.oncontextmenu=e=>{e.preventDefault();if(tool||editor!=='pointer'){end();choose(null)}else{let b=sim.pick(point(e));if(b){if(selection.has(b)){for(const a of selection)sim.remove(a);selection.clear()}else sim.remove(b)}}};
+world.oncontextmenu=e=>{e.preventDefault();if(tool||editor!=='pointer'){end();choose(null)}else{let b=sim.pick(point(e));if(b){checkpoint();if(selection.has(b)){for(const a of selection)sim.remove(a);selection.clear()}else sim.remove(b)}}};
 world.onpointerleave=()=>{if(!gesture)mouse=null};
 window.addEventListener('resize',resize);
 resize();shelf();syncTools();updateAward();gravity();formatForce();
@@ -809,7 +927,7 @@ function frame(now){
   if(gesture?.mode==='paint'&&gesture.kind==='water'&&mouse&&!sim.paused)sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity);
   if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
   if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
-  if(!drawing(gesture?.mode)&&!['resize','eraser','swing'].includes(gesture?.mode))sim.tick();
+  if(!drawing(gesture?.mode)&&!['resize','rotate','eraser','swing'].includes(gesture?.mode))sim.tick();
   acc-=1/60
  }
  if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}

@@ -237,7 +237,7 @@ function boundary(m){
   if(!m.cells.has(i+stride))edges.push([x+1,y+1,x,y+1]);
   if(!m.cells.has(i-1))edges.push([x,y+1,x,y])
  }
- return m.edges=edges
+ Object.defineProperty(m,'edges',{value:edges});return edges
 }
 function probe(b,u,v,r){
  const m=b.art.mesh,d=b.art.s/N,x=u/d+m.cx,y=v/d+m.cy;
@@ -286,7 +286,7 @@ function outline(m){
  if(m.path)return m.path;
  const edges=new Map(),path=new Path2D();
  if(m.primitive==='ellipse'){
-  path.ellipse(0,0,(m.right-m.left)/2,(m.bottom-m.top)/2,0,0,Math.PI*2);return m.path=path
+  path.ellipse(0,0,(m.right-m.left)/2,(m.bottom-m.top)/2,0,0,Math.PI*2);Object.defineProperty(m,'path',{value:path});return path
  }
  for(const [x,y,u,v] of boundary(m)){
   const k=key(x,y);if(!edges.has(k))edges.set(k,[]);edges.get(k).push(key(u,v))
@@ -307,7 +307,7 @@ function outline(m){
   }
   path.closePath()
  }
- return m.path=path
+ Object.defineProperty(m,'path',{value:path});return path
 }
 function impact(sim,b,other,speed,pair){
  const o=b.art;
@@ -592,6 +592,38 @@ function blastDamage(sim,b,center,small){
  return false
 }
 
-const Shapes={create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+// A bite removes only cells inside the visible mouth, in order of distance.
+// Limit the rate even if the hole appears directly on top of a small object.
+function consume(sim,b,hole){
+ const p=local(b,hole.position),o=b.art,h=hole.art;
+ const r=h.s*.48*N/o.s,angle=b.angle-hole.angle;
+ const co=Math.cos(angle),si=Math.sin(angle);
+ const metric=(u,v)=>sq((u*co-v*si)/h.width)+sq((u*si+v*co)/h.height);
+ if(!pens.has(b.label)&&!['soil','mud'].includes(b.label)){
+  const dx=Math.max(0,Math.abs(p.x)-o.width*N*.46)*Math.sign(p.x);
+  const dy=Math.max(0,Math.abs(p.y)-o.height*N*.46)*Math.sign(p.y);
+  if(metric(dx,dy)>r*r)return false;
+  o.consumed=(o.consumed||0)+1;
+  if(o.consumed>=12)sim.remove(b);
+  else sim.scaleSolid(b,.865);
+  return true
+ }
+ const m=o.mesh||stock(b),cx=p.x+m.cx,cy=p.y+m.cy;
+ const hits=[];
+ for(const i of m.cells){
+  const d=metric(X(i)+.5-cx,Y(i)+.5-cy);
+  if(d<=r*r)hits.push({i,d})
+ }
+ if(!hits.length)return false;
+ hits.sort((a,b)=>a.d-b.d);
+ const count=Math.max(3,Math.min(Math.ceil(m.cells.size*.24),Math.round(18*h.width*h.height)));
+ const cells=new Set(m.cells);
+ for(const {i} of hits.slice(0,count))cells.delete(i);
+ const groups=split(cells).filter(g=>g.size>=4).slice(0,301-sim.bodies.length);
+ replace(sim,b,m,groups,'edit');
+ return true
+}
+
+const Shapes={consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

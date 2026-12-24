@@ -13,7 +13,7 @@ class Sandbox{
   this.bodies=[];this.walls=[];this.particles=[];this.rings=[];
   this.t=0;this.paused=false;this.grab=null;this.notify=notify;this.count=0;this.won=false;
   this.fusions=[];this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;this.cooling=false;
-  this.balloons=[];this.links=new Map();this.bonds=false;this.space=false;this.houston=false;
+  this.balloons=[];this.links=new Map();this.bonds=false;this.space=false;this.houston=false;this.omnom=false;
   M.Events.on(this.engine,'beforeUpdate',()=>this.lift());
   this.shapes=Shapes;this.lab=new Lab(this);this.grains=new Grains();this.water=new Water();this.crop=new WeakMap();
   M.Events.on(this.engine,'collisionEnd',({pairs})=>{
@@ -52,7 +52,9 @@ class Sandbox{
   Body.setAngle(b,rotation);this.contain(b);
   Composite.add(this.engine.world,b);this.bodies.push(b);
   this.lab.init(b,options);
-  if(['portal','hole','fan'].includes(kind)){Body.setStatic(b,true);b.art.pin={x:0,y:0}}
+  if(kind==='jelly')b.collisionFilter.category=2;
+  if(b.isSensor)Body.setStatic(b,true);
+  if(kind==='fan'){Body.setStatic(b,true);b.art.pin={x:0,y:0}}
   if(kind==='magnet'||kind==='spring')this.checkMotor();
   return b;
  }
@@ -60,7 +62,8 @@ class Sandbox{
   if(!this.bodies.includes(b))return;
   Sleeping.set(b,false);
   Body.setVelocity(b,{x:0,y:0});Body.setAngularVelocity(b,0);
-  if(b.isStatic){
+  this.unpack(b);
+  if(b.isStatic&&!b.isSensor){
    Body.setStatic(b,false);b.art.pin=null;
    if(Math.hypot(point.x-b.position.x,point.y-b.position.y)<this.size*.15)return
   }
@@ -470,6 +473,7 @@ class Sandbox{
   this.remove(b)
  }
  remove(b){
+  if(b.label==='jelly')for(const c of this.bodies)if(c.pocket?.host===b)this.unpack(c);
   this.lab.remove(b);
   if(b.art?.partner){b.art.partner.art.partner=null;b.art.partner=null}
   for(const [key,link] of this.links)if(link.a===b||link.b===b)this.links.delete(key);
@@ -480,6 +484,70 @@ class Sandbox{
    if(!this[key].parts.length)this[key]=null
   }
   Composite.remove(this.engine.world,b);let i=this.bodies.indexOf(b);if(i>=0){this.bodies.splice(i,1);this.wakeStack()}
+ }
+ // Store the graph as a unit so body references in ropes, portals and
+ // compound parts still point at the same bodies after undo.
+ snapshot(){
+  const {t,w,h,bodies,balloons,particles,rings,gusts,links,count}=this;
+  const {queue,joints}=this.lab;
+  return structuredClone({t,w,h,bodies,balloons,particles,rings,gusts,links,count,
+   queue,joints,items:this.grains.items,drops:this.water.drops,
+   gravity:this.engine.gravity,clock:this.engine.timing.timestamp})
+ }
+ restore(state){
+  this.clear();Engine.clear(this.engine);
+  const {t,w,h,bodies,balloons,particles,rings,gusts,links,count}=state;
+  if(this.w!==w||this.h!==h)this.setWalls(w,h);
+  Object.assign(this,{t,w,h,bodies,balloons,particles,rings,gusts,links,count});
+  this.crop=new WeakMap();this.engine.timing.timestamp=state.clock;
+  Object.assign(this.engine.gravity,state.gravity);
+  this.lab.queue=state.queue;this.lab.joints=state.joints;
+  this.water.drops=state.drops;this.grains.items=state.items;
+  Composite.add(this.engine.world,[...bodies,...state.joints,...balloons.flatMap(f=>[f.orb,f.rope])])
+ }
+ // A jelly pocket stores real bodies, including live fuses and their settings.
+ // Its contents travel with the jelly and can be pulled back out individually.
+ unpack(b){
+  if(!b.pocket)return;
+  b.collisionFilter.mask=b.pocket.mask;
+  delete b.pocket;Sleeping.set(b,false)
+ }
+ fits(j,b){
+  const a=j.bounds,r=b.bounds;
+  if(r.min.x>a.max.x||r.max.x<a.min.x||r.min.y>a.max.y||r.max.y<a.min.y)return false;
+  const inside=p=>Query.point([j],p).length>0;
+  if(!inside(b.position))return false;
+  // Sample just inside the rim to allow a snug fit at a shared boundary.
+  return b.vertices.every(v=>inside({x:v.x*.97+b.position.x*.03,y:v.y*.97+b.position.y*.03}))
+ }
+ carry(){
+  for(const b of this.bodies){
+   const f=b.pocket;if(!f)continue;
+   const j=f.host;
+   const pos=Shapes.world(j,f.x,f.y);
+   Body.setAngle(b,j.angle+f.angle);Body.setPosition(b,pos);
+   Body.setVelocity(b,j.velocity);Body.setAngularVelocity(b,j.angularVelocity);
+   if(!this.fits(j,b))this.unpack(b)
+  }
+ }
+ pack(){
+  const hosts=this.bodies.filter(b=>b.label==='jelly');
+  if(!hosts.length)return;
+  for(const j of hosts){
+   const contents=this.bodies.filter(b=>b.pocket?.host===j);
+   for(const b of this.bodies){
+    if(b.pocket||b.label==='jelly'||b.isStatic||b.isSensor||this.grab?.parts.some(p=>p.b===b))continue;
+    if(!this.fits(j,b)||this.lab.joints.some(c=>c.bodyA===b||c.bodyB===b)||this.balloons.some(f=>f.owner===b))continue;
+    if(Query.collides(b,contents).length)continue;
+    b.pocket={host:j,...Shapes.local(j,b.position),angle:b.angle-j.angle,mask:b.collisionFilter.mask};
+    b.collisionFilter.mask=0;contents.push(b);
+    b.art.impact=null;j.art.impact=null;
+    Body.setVelocity(b,j.velocity);Body.setAngularVelocity(b,j.angularVelocity)
+   }
+   if(!this.omnom&&new Set(contents.map(b=>b.label)).size>=3){
+    this.omnom=true;this.notify('omnom')
+   }
+  }
  }
  clear(){
   for(const f of [...this.balloons])this.pop(f);
@@ -511,7 +579,10 @@ class Sandbox{
   }
   this.w=w;this.h=h;this.size=size;
  }
- pick(p){return Query.point(this.bodies,p).at(-1)}
+ pick(p){
+  const hits=Query.point(this.bodies,p);
+  return hits.findLast(b=>b.pocket)||hits.at(-1)
+ }
  // Use the rotated shape, not Matter's velocity-expanded broadphase bounds.
  contain(b,cull=false){
   let l=Infinity,r=-Infinity,t=Infinity,d=-Infinity;
@@ -569,8 +640,10 @@ class Sandbox{
  hold(b,p,group=[b],time){
   this.release();this.wakeStack();
   this.finalSweep=null;
-  if(b.isStatic||this.lab.nails(b).length)return;
-  const parts=Array.from(group).filter(a=>!a.isStatic&&!this.lab.nails(a).length).map(b=>{
+  if((b.isStatic&&!b.isSensor)||this.lab.nails(b).length)return;
+  const all=Array.from(group);
+  const parts=all.filter(a=>(!a.isStatic||a.isSensor)&&!this.lab.nails(a).length&&!all.includes(a.pocket?.host)).map(b=>{
+   this.unpack(b);
    Sleeping.set(b,false);
    Body.setAngularVelocity(b,0);
    Body.setVelocity(b,{x:0,y:0});
@@ -605,7 +678,7 @@ class Sandbox{
   g.vx+=(1000*dt*(x-g.x)/elapsed-g.vx)*mix;
   g.vy+=(1000*dt*(y-g.y)/elapsed-g.vy)*mix;
   g.x=x;g.y=y;g.last=time;
-  this.anchor(g,x,y);
+  this.anchor(g,x,y);this.carry();
   if(this.paused){
    for(const f of this.balloons)if(g.parts.some(p=>p.b===f.owner)){
     Body.translate(f.orb,{x:x-g.fromX,y:y-g.fromY});this.contain(f.orb)
@@ -620,6 +693,12 @@ class Sandbox{
   // even when a whole row was crossed between two animation frames.
   const dx=g.x-g.fromX,dy=g.y-g.fromY;
   const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/(this.size*.28)));
+  // Let a dragged object enter jelly without pushing the host away.
+  for(const part of g.parts){
+   const b=part.b;
+   part.mask=b.collisionFilter.mask;
+   if(b.label!=='jelly')b.collisionFilter.mask&=~2
+  }
   this.anchor(g,g.fromX,g.fromY);
   for(let i=1;i<=steps;i++){
    for(const {b} of g.parts){
@@ -629,6 +708,7 @@ class Sandbox{
    Engine.update(this.engine,1000*dt/steps);
    this.anchor(g,g.fromX+dx*i/steps,g.fromY+dy*i/steps);
   }
+  for(const part of g.parts)part.b.collisionFilter.mask=part.mask;
   g.fromX=g.x;g.fromY=g.y;
   if(g===this.finalSweep){
    this.finalSweep=null;this.throwGroup(g,g.throwScale)
@@ -636,6 +716,7 @@ class Sandbox{
  }
  throwGroup(g,k){
   for(const {b} of g.parts){
+   if(b.isStatic||b.pocket)continue;
    Body.setAngularVelocity(b,0);
    Body.setVelocity(b,{x:g.vx*k,y:g.vy*k})
   }
@@ -648,6 +729,9 @@ class Sandbox{
    if(b.label==='brick'&&speed*k>this.size*.05)b.art.flight={hits:0,slow:0}
   }
   this.grab=null;
+  this.pack();
+  g.parts=g.parts.filter(part=>!part.b.pocket);
+  if(!g.parts.length)return;
   if(!this.paused&&Number.isFinite(time)&&(g.x!==g.fromX||g.y!==g.fromY)){
    // A flick can end before the next simulation frame.
    g.throwScale=k;this.finalSweep=g
@@ -813,8 +897,8 @@ class Sandbox{
   if(this.paused)return;
   this.t+=dt;
   const s=this.size;
-  this.lab.before();this.inflate();this.pull();this.blow();this.stick();
-  this.integrate();
+  this.pack();this.lab.before();this.inflate();this.pull();this.blow();this.stick();
+  this.integrate();this.carry();
   if(this.fusions.length){
    const merged=new Map();
    for(const hit of this.fusions){
@@ -903,7 +987,7 @@ class Sandbox{
    if(b.speed>s*.38)Body.setSpeed(b,s*.38);
    this.contain(b)
   }
-  this.wakeMeltingStacks();
+  this.carry();this.wakeMeltingStacks();
   this.count=this.bodies.filter(b=>b.label==='wood'&&b.art.fire).length;
   if(this.count>=3&&!this.won){this.won=true;this.notify('fire')}
  }
