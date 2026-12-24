@@ -624,6 +624,24 @@ function blastDamage(sim,b,center,small){
  return false
 }
 
+// Rasterise connected drops in world space, including the thin bridges
+// between adjacent drops. Build a single editable body at the melt's pose.
+function castGlass(sim,batch){
+ if(sim.bodies.length>=300)return false;
+ const d=sim.size/N,cells=new Set();
+ let vx=0,vy=0;
+ for(const {p,parent} of batch){
+  const a={x:p.x/d,y:p.y/d},b=parent?{x:parent.x/d,y:parent.y/d}:a;
+  stamp(cells,a,b,1.42,false);
+  vx+=p.vx;vy+=p.vy
+ }
+ const mesh=geometry(cells),pos={x:mesh.cx*d,y:mesh.cy*d};
+ const body=sim.add('glass',pos.x,pos.y);
+ if(!body)return false;
+ body.art.custom=true;body.art.heat=.24;
+ rebuild(sim,body,mesh,pos,0,{x:vx/batch.length,y:vy/batch.length},0);
+ return true
+}
 // A bite removes only cells inside the visible mouth, in order of distance.
 // Limit the rate even if the hole appears directly on top of a small object.
 function consume(sim,b,hole){
@@ -641,21 +659,49 @@ function consume(sim,b,hole){
   return true
  }
  const m=o.mesh||stock(b),cx=p.x+m.cx,cy=p.y+m.cy;
- const hits=[];
+ // Process shells inside out: cells at the rim fill vacancies left by
+ // the preceding shell. This moves real material into a hollow centre.
+ const mobile=!b.isStatic&&!sim.lab.nails(b).length;
+ const shells=[],reach=r+N*sim.size/o.s*.85;
+ const inside=p.x+m.cx>=m.left&&p.x+m.cx<=m.right&&p.y+m.cy>=m.top&&p.y+m.cy<=m.bottom;
+ let nearest=Infinity;
  for(const i of m.cells){
   const d=metric(X(i)+.5-cx,Y(i)+.5-cy);
-  if(d<=r*r)hits.push({i,d})
+  if(!inside&&d>reach*reach)continue;
+  const band=Math.floor(Math.sqrt(d)*2);
+  (shells[band]??=[]).push(i);
+  nearest=Math.min(nearest,d)
  }
- if(!hits.length)return false;
- hits.sort((a,b)=>a.d-b.d);
- const count=Math.max(3,Math.min(Math.ceil(m.cells.size*.24),Math.round(18*h.width*h.height)));
+ if(!Number.isFinite(nearest)||(!mobile&&nearest>r*r))return false;
  const cells=new Set(m.cells);
- for(const {i} of hits.slice(0,count))cells.delete(i);
+ let quota=Math.max(3,Math.min(Math.ceil(m.cells.size*.24),
+  Math.round((18+Math.min(64,m.cells.size/100))*h.width*h.height)));
+ let changed=false;
+ for(const layer of shells){
+  if(!layer)continue;
+  for(const i of layer){
+   const dx=cx-X(i)-.5,dy=cy-Y(i)-.5,d=metric(dx,dy);
+   if(d<=r*r&&quota>0){
+    cells.delete(i);quota--;changed=true;continue
+   }
+   if(!mobile||d<1)continue;
+   const sx=Math.sign(dx),sy=Math.sign(dy)*stride;
+   const major=Math.abs(dx)>Math.abs(dy)?sx:sy,minor=major===sx?sy:sx;
+   // Prefer axial moves to keep the surface connected. A diagonal move
+   // is useful at an oblique edge when both axial neighbours are full.
+   const delta=!cells.has(i+major)?major:
+    Math.min(Math.abs(dx),Math.abs(dy))>.5&&!cells.has(i+minor)?minor:
+    Math.min(Math.abs(dx),Math.abs(dy))>.5&&!cells.has(i+sx+sy)?sx+sy:0;
+   if(!delta)continue;
+   cells.delete(i);cells.add(i+delta);changed=true
+  }
+ }
+ if(!changed)return false;
  const groups=split(cells).filter(g=>g.size>=4).slice(0,301-sim.bodies.length);
  replace(sim,b,m,groups,'edit');
  return true
 }
 
-const Shapes={contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

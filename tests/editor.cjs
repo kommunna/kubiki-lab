@@ -8,6 +8,15 @@ const store=new Map([['kubiki-lab.vandal.v1','1'],['kubiki-lab.motor.v1','1']]);
 const env={structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},assert,console,Sandbox:require(process.cwd()+'/physics.js'),Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
 vm.runInNewContext(["vendor/matter.min.js","lab.js","shapes.js","art.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
 frame(last+20);
+const storePreview=$('shop'),wallet=$('balance').textContent;
+storePreview.showModal=()=>storePreview.open=true;
+storePreview.close=()=>storePreview.open=false;
+$('catalogs').onclick();
+const shownAt=sim.t;
+frame(last+100);assert.equal(sim.t,shownAt);
+for(let i=0;i<3;i++){previewBook(i);assert.equal($('samples').children.length,groups[i][2].length)}
+$('closeShop').onclick();assert.equal($('balance').textContent,wallet);
+assert.ok(!storePreview.open&&!sim.paused);
 sim.paused=true;
 const pointer=(x,y)=>({clientX:x,clientY:y,pointerId:1,button:0,type:'pointerup',target:world});
 sim.clear();sim.paused=true;mode('ellipse');choose('iron');

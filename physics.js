@@ -834,13 +834,10 @@ class Sandbox{
  }
  heatAt(x,y,reach,power){
   for(let b of this.bodies){
-   const o=b.art;if(o.kind==='cube'||o.fire)continue;
+   const o=b.art;if(b.isSensor||o.fire)continue;
    const dx=Math.abs(b.position.x-x),dy=Math.abs(b.position.y-y);
    if(o.mesh?!Shapes.reaches(b,{x,y},reach):Math.hypot(dx,dy)>o.s*.55+reach)continue;
-   if(o.kind==='wood'||o.kind==='coal')this.ignite(b);
-   if(o.kind==='sponge')o.warming=Math.min(1,o.warming+power*24);
-   if(['mud','clay'].includes(o.kind))o.input=Math.min(1,(o.input||0)+power*14);
-   if(o.kind==='ice'||o.kind==='iron')o.input=Math.min(1,(o.input||0)+power*14);
+   o.input=Math.min(1,(o.input||0)+power*14);
    if(o.kind==='iron'){
     // Store the flame centroid in the rotating local coordinates of the plate.
     const u=(x-b.position.x)/o.s,v=(y-b.position.y)/o.s;
@@ -850,7 +847,7 @@ class Sandbox{
     o.fluxY=(o.fluxY||0)+(co*v-si*u)*weight;
     o.flux=(o.flux||0)+weight
    }
-   if(o.kind==='bomb')o.fuse=Math.min(o.fuse,.22);
+
   }
  }
  // Heat is normalised. Cap the energy per tick so a dense brush cannot
@@ -869,21 +866,24 @@ class Sandbox{
  }
  temperature(b){
   const o=b.art,s=this.size,{x,y}=b.position;
-  const input=o.input||0;
+  const input=o.input||0,prior=o.heat||0;
   o.input=0;
+  // Coolant removes heat after the source moves away. While the source
+  // is present it limits the rate rather than blocking heat altogether.
+  const coolant=o.coolant||0;
+  o.coolant=Math.max(0,coolant-dt*1.35);
+  const energy=input*(1-.53*coolant);
   if(o.kind==='iron'){
-   const old=o.heat;
-   const coolant=o.coolant||0;o.coolant=0;
-   const loss=coolant?1.65*coolant:input?0:.115;
-   const mix=o.flux?(old>.025?.18:1):.027;
+   const loss=input?0:.095+.86*coolant;
+   const mix=o.flux?(prior>.025?.18:1):.027;
    const targetX=o.flux?clamp(o.fluxX/o.flux*1.35,-.49,.49):0;
    const targetY=o.flux?clamp(o.fluxY/o.flux*1.35,-.49,.49):0;
    o.hotX=(o.hotX||0)*(1-mix)+targetX*mix;
    o.hotY=(o.hotY||0)*(1-mix)+targetY*mix;
    o.flux=o.fluxX=o.fluxY=0;
-   o.heat=clamp(old+(input*.52-loss)*dt,0,1);
+   o.heat=clamp(prior+(energy*.41-loss)*dt,0,1);
    if(o.heat>=.76)o.glowing=true;
-   if(coolant&&old>.12&&this.t>=(o.steamAt||0)){
+   if(coolant&&prior>.12&&this.t>=(o.steamAt||0)){
     o.steamAt=this.t+.065;
     for(let i=0;i<3;i++)this.particle(x+rand(-.48,.48)*s,y-s*.45,rand(-.6,.6)*s,rand(-2,-.8)*s,s*rand(.09,.2),rand(.4,.8),'steam')
    }
@@ -893,8 +893,19 @@ class Sandbox{
    }
    return
   }
-  // Heat in the ice drives a short melt after the flame moves on.
-  o.heat=clamp(o.heat+dt*(input*6-1.25),0,1);
+  if(o.kind!=='ice'){
+   const rate=o.kind==='wood'||o.kind==='coal'?1.1:.67;
+   o.heat=clamp(prior+dt*(o.fire ? .45 : input ? energy*rate : -.16-coolant*.62),0,1);
+   if(o.kind==='wood'||o.kind==='coal'){
+    if(input&&o.heat>=.19)this.ignite(b)
+   }
+   if(o.kind==='bomb'&&o.heat>.12)o.fuse=Math.min(o.fuse,.22);
+   if(o.kind==='sponge')o.warming=Math.min(1,o.heat*3);
+   if(o.kind==='mud'||o.kind==='clay')o.input=o.heat>.13?o.heat:0;
+   return
+  }
+  // Heat retained by ice continues melting it after the flame moves on.
+  o.heat=clamp(prior+dt*(input?energy*2.7:-.8),0,1);
   if(!o.heat)return;
   const old=o.s,side=Math.max(0,old-s*dt*.36*o.heat);
   const gone=side<s*.2;
@@ -1005,22 +1016,14 @@ class Sandbox{
    Body.setVelocity(other,{x:ux*v+other.velocity.x*.12,y:uy*v+other.velocity.y*.12});
   }
   this.launches.clear();
-  // Heat at the point of application reaches ice even as meltwater
-  // extinguishes the travelling flame. Paused strokes wait for this tick.
-  for(const p of this.particles){
-   if(p.type!=='flame'||p.life!==p.total)continue;
-   for(const b of this.bodies){
-    if(b.label!=='ice'||b.art.input===1)continue;
-    if(b.art.mesh?Shapes.reaches(b,p,p.r+s*.15):Math.hypot(p.x-b.position.x,p.y-b.position.y)<b.art.s*.6+p.r+s*.15)
-     b.art.input=Math.min(1,(b.art.input||0)+.48)
-   }
-  }
+  // Transfer energy before a water contact turns a flame into steam.
+  for(const p of this.particles)if(p.type==='flame')this.heatAt(p.x,p.y,p.r*.86,.011);
   this.water.step(this);this.grains.step(this);if(this.grains.items.length||this.bodies.some(b=>b.art.units))this.lab.settle();this.transferHeat();
   this.rings=this.rings.filter(p=>(p.t+=dt)<.39);
   for(let p of this.particles){
    p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;
    if(p.type==='flame'){
-    p.vx*=.976;p.vy-=s*dt*2;this.heatAt(p.x,p.y,p.r*.86,.011);
+    p.vx*=.976;p.vy-=s*dt*2;
    }else if(p.type==='air'){p.vx*=.98;p.vy*=.98}
    else if(p.type==='steam'){p.vy-=s*dt*.5}
    else p.vy+=s*dt*7;
@@ -1041,6 +1044,8 @@ class Sandbox{
     else this.shatter(b);
     continue
    }
+   if(!b.isSensor)this.temperature(b);
+   if(!this.bodies.includes(b))continue;
    if(o.kind==='sponge')this.spongeStep(b);
    if(o.kind==='slime')o.squash*=.84;
    if(this.lab.stepBody(b))continue
@@ -1067,7 +1072,7 @@ class Sandbox{
      o.smoke=coal?.13:.045
     }
    }
-   if(o.kind==='ice'||o.kind==='iron')this.temperature(b);
+
    if(b.speed>s*.38)Body.setSpeed(b,s*.38);
    this.contain(b)
   }

@@ -15,7 +15,7 @@ const notes={
  hole:'Закручивает предметы и частицы со всего поля. При касании постепенно поглощает материал.',
  fan:'Задайте угол, мощность и дальность потока воздуха.',
  clay:'Смочите глину водой и обожгите. Маленькие комочки соединяются при касании.',
- sand:'От воды песок слипается. Нагрейте горку, чтобы получить стекло.',
+ sand:'От воды песок слипается. Расплавьте песок огнём. После остывания лужица станет стеклом.',
  snow:'Придавите снег тяжёлым предметом или растопите огнём.',
  honey:'Замедляет предметы. При нагреве становится текучим.',
  acid:'Растворяет материал в месте контакта.',
@@ -275,7 +275,7 @@ let page=0,perPage=12;
 function pageSize(count){
  const w=window.innerWidth,small=w<=720,short=window.innerHeight<=540;
  const slot=small?(short?48:56):64;
- const room=w-(small?(short?196:10):w<1160?242:390);
+ const room=w-74-(small?(short?128:10):w<1160?184:300);
  return Math.max(2,Math.floor((room-8-(room-8<slot*count?64:0))/slot))
 }
 $('prev').onclick=()=>{page--;shelf()};
@@ -500,7 +500,7 @@ function shelf(){
  items=items.slice(page*perPage,(page+1)*perPage);
  $('shelf').replaceChildren();$('shelf').style.setProperty('--count',items.length);
  [...$('groups').children].forEach((el,i)=>el.setAttribute('aria-pressed',i===category));
- $('showAll').textContent=category===-1?'Каталог':'Все';
+ $('showAll').textContent=category===-1?'Полка':'Все';
  for(let kind of items){
   let b=iconButton(materials[kind],kind);b.dataset.kind=kind;
   const splitNames={ferro:'Ферро­жидкость',fan:'Венти­лятор',attract:'Притя­жение',plastic:'Пласти­лин',jet:'Дви­гатель'};
@@ -525,6 +525,37 @@ groups.forEach(([label,kind],i)=>{
  const b=iconButton(label,kind);b.onclick=()=>filter(i);$('groups').append(b)
 });
 $('showAll').onclick=()=>filter(-1);
+// The storefront previews collections only. It never writes to the
+// wallet, the achievement flags, or the inventory on the active shelf.
+const shop=$('shop'),covers=['wood','fire','magnet'];
+function previewBook(index){
+ const samples=$('samples');
+ samples.replaceChildren();samples.hidden=index<0;
+ for(let i=0;i<groups.length;i++)$('book'+i).setAttribute('aria-expanded',i===index);
+ if(index<0)return;
+ for(const kind of groups[index][2]){
+  const item=document.createElement('span'),canvas=document.createElement('canvas');
+  canvas.width=canvas.height=128;canvas.setAttribute('aria-hidden','true');
+  Art.badge(canvas,kind);item.append(canvas,materials[kind]);samples.append(item)
+ }
+}
+for(const [i,kind] of covers.entries()){
+ const book=$('book'+i);
+ book.onclick=()=>previewBook(book.getAttribute('aria-expanded')==='true'?-1:i)
+}
+$('catalogs').onclick=()=>{
+ end();dialog();mouse=null;previewBook(-1);
+ $('funds').textContent=$('balance').textContent;
+ for(const [i,kind] of covers.entries())Art.badge($('cover'+i),kind);
+ shop.showModal()
+};
+$('closeShop').onclick=()=>shop.close();
+shop.onclick=e=>{
+ if(e.target!==shop)return;
+ const r=shop.getBoundingClientRect();
+ if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)shop.close()
+};
+shop.onclose=()=>{last=performance.now();acc=0;$('catalogs').focus()};
 function toggle(){
  sim.paused=!sim.paused;dialog();
  $('pause').setAttribute('aria-pressed',sim.paused);
@@ -967,6 +998,7 @@ window.addEventListener('pointerup',end);
 window.addEventListener('pointercancel',end);
 window.addEventListener('blur',()=>{end();mouse=null;touches.clear();pinch=null});
 window.addEventListener('keydown',e=>{
+ if(shop.open)return;
  if((e.ctrlKey||e.metaKey)&&!e.altKey){
   if(e.target?.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return;
   const code=e.code||'Key'+e.key?.toUpperCase();
@@ -1004,6 +1036,7 @@ let last=performance.now(),acc=0;
 document.addEventListener?.('visibilitychange',()=>{last=performance.now();acc=0});
 function frame(now){
  const elapsed=Math.max(0,now-last);last=now;
+ if(shop.open){requestAnimationFrame(frame);return}
  // Keep the entire elapsed time, including slow frames. Split long queues
  // over successive renders without discarding any fixed physics steps.
  acc+=elapsed/1000;

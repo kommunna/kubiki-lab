@@ -426,6 +426,7 @@ const ashColors=['#776e6a','#948a82','#aba399','#bfb8ae'];
 const powderColors=['#352e43','#50455d','#655a73','#453d56'];
 const sandColors=['#e6b365','#efc282','#dfac62','#ffc85d'];
 function grainColor(p,t){
+ if(p.heat>.12)return ['#dc914b','#f08132','#ff6b25','#ff9632','#ffbc42','#ffdc78'][Math.min(5,Math.floor(p.heat*6))];
  if(p.kind==='sand')return p.wetUntil>t?'#b18a51':sandColors[p.shade];
  if(p.kind==='snow')return p.shade===1?'#b5dbef':'#ffffff';
  if(p.kind==='ash')return ashColors[p.shade];
@@ -554,11 +555,11 @@ function joints(c,sim){
  for(const p of sim.lab.queue)paint(c,p.kind,p.x,p.y,sim.size*.34);
  c.restore()
 }
-const colors={honey:['#ffb023ee','#c87919ee','#ffe487'],acid:['#cde65ac9','#80bd31df','#efffa6'],ferro:['#657385','#232739','#8f9daa']};
+const colors={melt:['#ffda65fa','#ee5226ff','#fff3ad'],honey:['#ffb023ee','#c87919ee','#ffe487'],acid:['#cde65ac9','#80bd31df','#efffa6'],ferro:['#657385','#232739','#8f9daa']};
 // Pause, editing gestures and high refresh displays can show a simulation
 // step repeatedly. Keep its contours, including separate liquid colours.
 const contours=new WeakMap();
-function fluids(c,water){
+function fluids(c,water,time=0){
  const n=water.drops.length;
  if(!n){contours.delete(water);return}
  let cache=contours.get(water);
@@ -574,7 +575,19 @@ function fluids(c,water){
     if(!groups.has(k))groups.set(k,[]);
     groups.get(k).push(d)
    }
-   for(const [k,drops] of groups)layers.push(surface(drops,water.spacing,drops.length<256?3:detail,colors[k]));
+   for(const [k,drops] of groups){
+    let tint=colors[k];
+    if(tint){
+     const heat=drops.reduce((sum,p)=>sum+Math.max(0,(p.warm||0)-time),0)/drops.length;
+     const melt=k==='melt',mix=melt?Math.max(0,1-heat/2.6):Math.min(.5,heat*.25);
+     if(mix>0)tint=tint.map((color,i)=>{
+      const target=melt?['#c4f6ffba','#81c9e6d0','#f4faff'][i]:'#ff8a2c';
+      const channel=(hex,j)=>j>=hex.length?255:parseInt(hex.slice(j,j+2),16);
+      return '#'+[1,3,5,7].map(j=>Math.round(channel(color,j)*(1-mix)+channel(target,j)*mix).toString(16).padStart(2,'0')).join('')
+     })
+    }
+    layers.push(surface(drops,water.spacing,drops.length<256?3:detail,tint))
+   }
    cache.ferro=groups.get('ferro')||[]
   }
   contours.set(water,cache)
@@ -657,7 +670,7 @@ function draw(c,sim,preview){
  }
  // The smoothed surface can extend slightly past the collision boundary.
  // Opaque solids cover it, including rotated and partially erased shapes.
- fluids(c,sim.water);
+ fluids(c,sim.water,sim.t);
  for(const {a,b,rest} of sim.links.values()){
   const x=b.position.x-a.position.x,y=b.position.y-a.position.y;
   const d=Math.hypot(x,y);
@@ -670,6 +683,7 @@ function draw(c,sim,preview){
  const filled=new Set(bodies.filter(b=>b.pocket).map(b=>b.pocket.host));
  const ordered=filled.size?[...bodies.filter(b=>!filled.has(b)),...filled]:bodies;
  for(let b of ordered){
+  if(b.label==='hole')continue;
   const {x,y}=b.position,o=b.art;
   c.save();c.translate(x,y);c.rotate(b.angle);
   if(filled.has(b))c.globalAlpha=.44;
@@ -688,6 +702,16 @@ function draw(c,sim,preview){
    if(o.active===false)c.globalAlpha=.5;
    c.save();c.scale(o.width*(1+wobble),o.height*(1-wobble));
    paint(c,o.kind,0,0,o.s,o.pair??o.color,sim.t);c.restore()
+  }
+  if(o.heat>.02&&o.kind!=='iron'&&o.kind!=='ice'&&!o.fire){
+   c.save();c.globalAlpha=.52*o.heat;c.fillStyle='#ff5a17';
+   if(o.mesh){
+    c.scale(o.s/Shapes.N,o.s/Shapes.N);c.fill(Shapes.outline(o.mesh),'evenodd')
+   }else{
+    const w=o.width*o.s,h=o.height*o.s;
+    c.beginPath();c.roundRect(-w/2,-h/2,w,h,Math.min(w,h)*.18);c.fill()
+   }
+   c.restore()
   }
   if(!o.mesh||o.jet||o.bubble||o.motor||b.label==='soil')detail(c,b,sim);
   if(filled.has(b)){
@@ -708,6 +732,10 @@ function draw(c,sim,preview){
  }
  grains(c,sim);
  attachments(c,sim);
+ for(const b of bodies)if(b.label==='hole'){
+  c.save();c.translate(b.position.x,b.position.y);c.rotate(b.angle);
+  c.scale(b.art.width,b.art.height);paint(c,'hole',0,0,b.art.s,0,sim.t);c.restore()
+ }
  joints(c,sim);
  for(const r of rings){
   c.strokeStyle='rgba(255,154,38,'+(.65-r.t*1.65)+')';c.lineWidth=2+s*(.39-r.t)*.32;

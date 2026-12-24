@@ -16,6 +16,7 @@ assert.equal(bomb.art.fuse,3);
 assert.equal(sim.count,0);
 sim.paused=false;
 run(sim,1);
+assert.equal(sim.count,0);assert.ok(row.every(b=>b.art.heat>0));run(sim,14);
 assert.equal(sim.count,3);
 assert.equal(notices,1);
 run(sim,120);
@@ -37,7 +38,7 @@ assert.equal(t.count,1);assert.ok(t.bodies.includes(ice)&&ice.art.s<70&&ice.art.
 run(t,360);
 assert.ok(t.water.drops.length>0);t.clear(); // Free-flowing meltwater can now reach and extinguish the first log.
 for(let x of [160,470]){t.add('wood',x,665);t.flame(x,665,12)}
-run(t,8);assert.equal(t.count,2);assert.equal(t.won,false);
+run(t,16);assert.equal(t.count,2);assert.equal(t.won,false);
 t.clear();t.paused=true;
 const stack=[];
 for(let i=0;i<60;i++)stack.push(t.add('bomb',100+i%10*78,70+Math.floor(i/10)*78));
@@ -184,7 +185,7 @@ for(const method of ['ice','water','air']){
  const burn=()=>{hot.flame(400,570,3);hot.tick()};
  for(let i=0;i<50;i++)burn();
  assert.ok(iron.art.heat>0&&iron.art.heat<.76);
- for(let i=0;i<80;i++)burn();
+ for(let i=0;i<110;i++)burn();
  assert.ok(iron.art.heat>.95&&hot.bodies.includes(iron));
  if(method==='water')hot.water.pour(400,470,60,24);
  if(method==='ice')hot.add('ice',400,510);
@@ -245,7 +246,7 @@ for(let i=0;i<100;i++){plate.heatAt(428,300,5,.1);plate.tick()}
 assert.ok(steel.art.hotY<-.4&&Math.abs(steel.art.hotX)<.01);
 for(let i=0;i<30;i++){plate.heatAt(372,300,5,.1);plate.tick()}
 assert.ok(steel.art.hotY>.4);
-run(plate,550);assert.equal(steel.art.heat,0);assert.equal(plate.cooling,false);
+run(plate,610);assert.equal(steel.art.heat,0);assert.equal(plate.cooling,false);
 
 const rise=(label,n)=>{
  const s=new Sandbox(900,700,60),b=s.add(label,450,670);
@@ -294,7 +295,7 @@ assert.equal(workshop.bodies.length,2);
 workshop.clear();
 const log=workshop.add('wood',400,570);
 workshop.flame(400,570);
-run(workshop,2);workshop.gravity(0,0);run(workshop,315);
+run(workshop,16);workshop.gravity(0,0);run(workshop,315);
 assert.equal(workshop.bodies.length,0);assert.ok(workshop.grains.items.length>0&&workshop.grains.items.every(g=>g.kind==='ash'));
 assert.equal(workshop.space,false);
 workshop.clear();

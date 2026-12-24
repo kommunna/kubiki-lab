@@ -104,12 +104,14 @@ class Lab{
   let changed=false,collect;
   for(const p of list){
    if(p.spent)continue;
-   if(p.kind==='snow'&&p.hot){
+   if(p.kind==='snow'&&p.heat>=.32){
     sim.water.pour(p.x,p.y,s,1);p.spent=changed=true;continue
    }
-   if(p.kind==='sand'&&p.hot){p.heat=(p.heat||0)+1;p.hot=false}
+   if(p.kind==='sand'&&p.heat>=1){
+    sim.water.molten(sim,p);p.spent=changed=true;continue
+   }
    const product=p.kind==='ash'&&p.wetUntil>sim.t?'mud':
-    p.kind==='sand'&&p.heat>=32?'glass':p.kind==='snow'&&p.compact?'ice':null;
+    p.kind==='snow'&&p.compact?'ice':null;
    if(!product||sim.bodies.length>=300)continue;
    const batch=[];
    collect??=sim.grains.neighbourhood(sim);
@@ -175,7 +177,7 @@ class Lab{
    if(p.fluid==='acid'&&(sim.shapes.pens.has(k)||k==='mud'||k==='soil')){
     (o.acidHits??=[]).push({x:p.x,y:p.y});return true
    }
-   if(p.fluid==='honey'&&!(p.warm>sim.t))o.sticky=sim.t+.1;
+   if(p.fluid==='honey'&&!(p.warm>sim.t+.65))o.sticky=sim.t+.1;
    return false
   }
   if((k==='mud'||k==='clay'&&!(o.dryAt>sim.t))&&o.water<8){
@@ -297,11 +299,16 @@ class Lab{
      if(!obj.position&&r<radius){obj.absorbed=obj.spent=true;continue}
      let dx=p.x-q.x,dy=p.y-q.y;
      if(obj.position){
-      const R=radius*s,{min,max}=obj.bounds;
+      const R=radius*s+(fixed?0:s*.55),{min,max}=obj.bounds;
       if(min.x<=p.x+R&&max.x>=p.x-R&&min.y<=p.y+R&&max.y>=p.y-R){
        if(!(obj.art.biteAt>sim.t)){
         obj.art.biteAt=sim.t+.049;
         const eaten=sim.shapes.consume(sim,obj,b);
+        if(eaten&&!fixed&&sim.bodies.includes(obj)){
+         // Keep a wide body engaged long enough to feed its centre.
+         Body.setVelocity(obj,{x:obj.velocity.x*.52,y:obj.velocity.y*.52});
+         Body.setAngularVelocity(obj,obj.angularVelocity*.72)
+        }
         if(!sim.bodies.includes(obj))continue;
         if(!eaten&&r<radius&&!fixed){
          // Pull a hollow rim past the mouth, even on a perfectly centred drop.

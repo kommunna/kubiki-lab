@@ -5,17 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=22">
 <script defer src="vendor/matter.min.js"></script>
-<script defer src="flip.js?v=19"></script>
-<script defer src="water.js?v=19"></script>
-<script defer src="grains.js?v=21"></script>
-<script defer src="lab.js?v=21"></script>
-<script defer src="shapes.js?v=19"></script>
-<script defer src="buoyancy.js?v=21"></script>
-<script defer src="physics.js?v=20"></script>
-<script defer src="art.js?v=21"></script>
-<script defer src="game.js?v=21"></script>
+<script defer src="flip.js?v=22"></script>
+<script defer src="water.js?v=22"></script>
+<script defer src="grains.js?v=22"></script>
+<script defer src="lab.js?v=22"></script>
+<script defer src="shapes.js?v=22"></script>
+<script defer src="buoyancy.js?v=22"></script>
+<script defer src="physics.js?v=22"></script>
+<script defer src="art.js?v=22"></script>
+<script defer src="game.js?v=22"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -62,6 +62,7 @@
   <button id="ellipse" title="Эллипс (O) · Shift для круга" aria-label="Эллипс" aria-pressed="false">
    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>
   </button>
+  <button id="pause" title="Пауза (пробел)" aria-label="Пауза" aria-pressed="false"><svg><use href="#stop"/></svg></button>
   <div id="tipOptions" hidden>
    <span id="ink"></span>
    <input id="diameter" type="range" min="14" max="120" step="1" value="44" title="Толщина" aria-label="Толщина инструмента">
@@ -71,9 +72,15 @@
  </div>
  <button id="award" aria-label="Достижения" title="Достижения"><svg><use href="#star"/></svg></button>
  <nav id="categories" aria-label="Каталог">
-  <div id="groups"></div><button id="showAll" title="Показать все предметы">Каталог</button>
+  <div id="groups"></div><button id="showAll" title="Показать все предметы">Все предметы</button>
  </nav>
  <div id="dock">
+  <button id="catalogs" title="Открыть витрину каталогов" aria-haspopup="dialog" aria-controls="shop">
+   <svg viewBox="0 0 52 42" aria-hidden="true">
+    <g transform="rotate(-12 25 21)"><rect x="7" y="5" width="26" height="32" fill="#5473bf" rx="3"/><rect x="11" y="3" width="26" height="33" fill="#f3b843" rx="3"/></g>
+    <g transform="rotate(10 27 21)"><rect x="16" y="4" width="27" height="34" fill="#aa3334" rx="3"/><rect x="17" y="31" width="25" height="5" fill="#fff1ce" rx="2"/><rect x="16" y="3" width="27" height="30" fill="#da5250" rx="3"/><path stroke="#b53a37" stroke-width="2" d="M21 3v30"/><path fill="#fff4d8" d="M32 9q0 8 8 9-8 1-8 9-1-8-8-9 7-1 8-9"/></g>
+   </svg>Каталоги
+  </button>
   <button id="prev" hidden aria-label="Предыдущие предметы">‹</button>
   <div id="shelf" role="toolbar" aria-label="Полка предметов"></div>
   <button id="next" hidden aria-label="Следующие предметы">›</button>
@@ -101,7 +108,6 @@
   </div>
   <button id="leave" aria-label="Завершить выбор">×</button>
  </section>
- <button id="pause" class="corner" title="Пауза (пробел)" aria-label="Пауза" aria-pressed="false"><svg><use href="#stop"/></svg></button>
  <button id="clear" class="corner" title="Очистить поле" aria-label="Очистить поле"><img alt="" src="vendor/trash.svg"></button>
  <button id="paused" hidden>На паузе <span>Продолжить</span></button>
  <div id="hint" role="status" hidden></div>
@@ -120,5 +126,27 @@
    </ul>
  </section>
  <div id="confirm" hidden><strong>Очистить поле?</strong><div><button id="cancel">Отмена</button><button id="yes">Очистить</button></div></div>
+ <dialog id="shop" aria-labelledby="shopTitle">
+  <header><h2 id="shopTitle">Каталоги</h2><span id="funds"></span><button id="closeShop" aria-label="Закрыть витрину" autofocus>×</button></header>
+  <div class="books">
+   <button class="volume" id="book0" aria-expanded="false" aria-controls="samples">
+    <small>№ 01</small><strong>Материалы</strong>
+    <canvas width="256" height="256" id="cover0" aria-hidden="true"></canvas>
+    <span>КУБИКИ</span>
+   </button>
+   <button class="volume" id="book1" aria-expanded="false" aria-controls="samples">
+    <small>№ 02</small><strong>Эффекты</strong>
+    <canvas width="256" height="256" id="cover1" aria-hidden="true"></canvas>
+    <span>КУБИКИ</span>
+   </button>
+   <button class="volume" id="book2" aria-expanded="false" aria-controls="samples">
+    <small>№ 03</small><strong>Объекты</strong>
+    <canvas width="256" height="256" id="cover2" aria-hidden="true"></canvas>
+    <span>КУБИКИ</span>
+   </button>
+  </div>
+  <div id="samples" hidden></div>
+  <p>Пока каталоги можно только листать. Покупки появятся позже.</p>
+ </dialog>
 </main>
 </body></html>

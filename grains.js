@@ -215,7 +215,7 @@ class Grains{
    const {min,max}=b.bounds;
    index(b,min.x-pad,min.y-pad,max.x+pad,max.y+pad)
   }
-  for(const f of sim.particles)if(f.type==='flame'){
+  for(const f of sim.particles)if(f.type==='flame'||f.lastHeat===t){
    const r=f.r+pad;index(f,f.x-r,f.y-r,f.x+r,f.y+r)
   }
   const magnets=bodies.filter(b=>b.art.active!==false&&b.art.targets?.has('powder'));
@@ -267,9 +267,12 @@ class Grains{
   if(water.drops.some(d=>d.absorbed))water.drops=water.drops.filter(d=>!d.absorbed);
   let spent=this.items.some(p=>p.spent);
   for(const p of this.items){
-   if(p.kind!=='powder'||p.spent)continue;
-   if(p.hot&&p.wetUntil<=t)p.fuse=Math.min(p.fuse,.115);
+   if(p.spent)continue;
+   const wet=p.wetUntil>t;
+   p.heat=clamp(p.heat+(p.hot ? (wet ? .008 : .016) : wet ? -.012 : -.0035),0,1);
    p.hot=false;
+   if(p.kind!=='powder')continue;
+   if(p.heat>=.10&&!wet)p.fuse=Math.min(p.fuse,.115);
    if((p.fuse-=1/60)>0)continue;
    // A compact pile flashes together. Neighbouring piles ignite in sequence.
    spent=true;

@@ -5,7 +5,7 @@
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 const Flip=typeof require==='function'?require('./flip.js'):root.Flip;
 const {Body}=typeof require==='function'?require('./vendor/matter.min.js'):root.Matter;
-const types=[null,'acid','ferro','honey'];
+const types=[null,'acid','ferro','honey','melt'];
 function drop(x,y,vx,vy,fluid=null){
  return {x,y,vx,vy,fluid,freeX:0,freeY:0,absorbed:false}
 }
@@ -204,8 +204,9 @@ class Water {
    p.vx-=ay*slide*.23;p.vy+=ax*slide*.23;
    return true
   }
+  if(p.fluid==='melt'&&p.warm>sim.t+1)o.input=Math.min(1,(o.input||0)+.16);
   if(p.fluid)return;
-  if(o.kind==='iron')o.coolant=1;
+  o.coolant=1;
   if(o.kind==='wood'||o.kind==='coal'){
    o.wetUntil=sim.t+1.25;
    if(o.fire){
@@ -278,6 +279,35 @@ class Water {
   if(p.x<r||p.x>w-r){p.x=clamp(p.x,r,w-r);p.vx*=-.1;p.vy*=.995}
   if(p.y<r||p.y>h-r){p.y=clamp(p.y,r,h-r);p.vy*=-.1;p.vx*=.995}
  }
+ molten(sim,p){
+  const q=drop(p.x,p.y,p.vx*.6,p.vy*.6,'melt');
+  q.warm=sim.t+2.6;
+  this.spacing=sim.size*.135;
+  this.drops.push(q);this.revision++
+ }
+ // A connected pool cools together, so grains that melted a few ticks
+ // apart do not become separate little bricks. The deadline is in sim time.
+ vitrify(sim,step){
+  const seen=new Set(),reach=step*1.48;
+  for(const seed of this.drops){
+   if(seed.fluid!=='melt'||seed.warm>sim.t||seen.has(seed))continue;
+   seen.add(seed);
+   const batch=[{p:seed}];
+   let ready=true;
+   for(const {p} of batch){
+    if(p.warm>sim.t)ready=false;
+    this.nearby(p.x,p.y,reach,q=>{
+     if(q.fluid!=='melt'||seen.has(q)||(p.x-q.x)**2+(p.y-q.y)**2>reach*reach)return;
+     seen.add(q);batch.push({p:q,parent:p})
+    })
+   }
+   if(ready&&sim.shapes.castGlass(sim,batch))for(const {p} of batch)p.absorbed=true
+  }
+  let n=0;
+  for(const p of this.drops)if(!p.absorbed)this.drops[n++]=p;
+  this.drops.length=n;
+  if(sim.grains.items.length)this.indexContacts()
+ }
  step(sim){
   if(!this.drops.length)return;
   const {w,h,size:s,bodies}=sim,g=sim.engine.gravity;
@@ -311,7 +341,8 @@ class Water {
   const pool=volume>=96&&volume*step*step<2.5*(x1-x0+step)*(y1-y0+step);
   for(let k=0;k<2;k++){
    for(const p of this.drops){
-    const visc=p.fluid==='honey'&&!(p.warm>sim.t)?.62:.999;
+    const visc=p.fluid==='melt' ? .62 : p.fluid==='honey'
+     ? .62+.379*clamp(((p.warm||0)-sim.t)/2,0,1) : .999;
     p.vx=p.vx*visc+ax*.5;p.vy=p.vy*visc+ay*.5;
     if(p.vx*p.vx+p.vy*p.vy>maxSpeed*maxSpeed){
      const scale=maxSpeed/Math.hypot(p.vx,p.vy);
@@ -352,10 +383,20 @@ class Water {
    if(f.type!=='flame')continue;
    if(!indexed){this.indexContacts();indexed=true}
    this.nearby(f.x,f.y,r+f.r,p=>{
-    if(p.fluid==='honey')p.warm=sim.t+2;
-    if(p.fluid)return;
-    f.type='steam';f.vy=-s;f.vx*=.3;f.life=Math.min(f.life,.38);return true
+    if(p.fluid){
+     if(p.fluid==='melt')p.warm=sim.t+2.6;
+     else if(p.heatedAt!==sim.t){
+      p.heatedAt=sim.t;
+      p.warm=Math.min(sim.t+2,Math.max(sim.t,p.warm||0)+.045)
+     }
+     return
+    }
+    f.type='steam';f.lastHeat=sim.t;f.vy=-s;f.vx*=.3;f.life=Math.min(f.life,.38);return true
    })
+  }
+  if(mixed&&this.drops.some(p=>p.fluid==='melt'&&p.warm<=sim.t)){
+   if(!indexed)this.indexContacts();
+   this.vitrify(sim,step)
   }
  }
 }
