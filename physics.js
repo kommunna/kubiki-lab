@@ -1,6 +1,7 @@
 'use strict';
 (function(root,M,Water,Grains){
 const Shapes=typeof require==='function'?require('./shapes.js'):root.Shapes;
+const Buoyancy=typeof require==='function'?require('./buoyancy.js'):root.Buoyancy;
 const Lab=typeof require==='function'?require('./lab.js'):root.Lab;
 const {Bodies,Body,Composite,Engine,Query,Sleeping}=M;
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
@@ -14,7 +15,8 @@ class Sandbox{
   this.t=0;this.paused=false;this.grab=null;this.notify=notify;this.count=0;this.won=false;
   this.fusions=[];this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;this.cooling=false;
   this.balloons=[];this.links=new Map();this.bonds=false;this.space=false;this.houston=false;this.omnom=false;
-  M.Events.on(this.engine,'beforeUpdate',()=>this.lift());
+  this.buoyancy=new Buoyancy();
+  M.Events.on(this.engine,'beforeUpdate',()=>{this.lift();this.buoyancy.apply()});
   this.shapes=Shapes;this.lab=new Lab(this);this.grains=new Grains();this.water=new Water();this.crop=new WeakMap();
   M.Events.on(this.engine,'collisionEnd',({pairs})=>{
    for(const {bodyA,bodyB} of pairs){
@@ -765,7 +767,7 @@ class Sandbox{
  integrate(){
   const g=this.grab||this.finalSweep;
   this.water.motion.clear();
-  if(!g){Engine.update(this.engine,1000*dt);return}
+  if(!g){this.buoyancy.prepare(this);Engine.update(this.engine,1000*dt);return}
   // Replay the pointer displacement in one tick. Short steps preserve contacts
   // even when a whole row was crossed between two animation frames.
   const dx=g.x-g.fromX,dy=g.y-g.fromY;
@@ -773,6 +775,7 @@ class Sandbox{
    const k=Math.min(1,this.size*.32/(Math.hypot(dx,dy)||1));
    for(const {b} of g.parts)this.water.motion.set(b,{x:dx*k,y:dy*k})
   }
+  this.buoyancy.prepare(this);
   const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/(this.size*.28)));
   // Let a dragged object enter jelly without pushing the host away.
   for(const part of g.parts){
