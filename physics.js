@@ -23,14 +23,15 @@ class Sandbox{
   Composite.add(this.engine.world,b);this.bodies.push(b);return b;
  }
  remove(b){
-  if(this.grab){
-   this.grab.parts=this.grab.parts.filter(part=>part.b!==b);
-   if(!this.grab.parts.length)this.grab=null
+  for(const key of ['grab','finalSweep']){
+   if(!this[key])continue;
+   this[key].parts=this[key].parts.filter(part=>part.b!==b);
+   if(!this[key].parts.length)this[key]=null
   }
   Composite.remove(this.engine.world,b);let i=this.bodies.indexOf(b);if(i>=0)this.bodies.splice(i,1);
  }
  clear(){
-  this.grab=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
+  this.grab=this.finalSweep=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
   this.bodies.length=this.particles.length=this.rings.length=0;this.count=0;
  }
  setWalls(w,h){
@@ -57,6 +58,9 @@ class Sandbox{
   this.setWalls(w,h);
   for(const b of this.bodies)Body.translate(b,{x:dx,y:dy});
   for(const arr of [this.particles,this.rings])for(const p of arr){p.x+=dx;p.y+=dy}
+  if(this.finalSweep){
+   const g=this.finalSweep;g.x+=dx;g.fromX+=dx;g.y+=dy;g.fromY+=dy
+  }
   this.w=w;this.h=h;
  }
  gravity(force,angle){
@@ -65,55 +69,82 @@ class Sandbox{
   this.engine.gravity.y=Math.cos(rad)*force/10;
   for(const b of this.bodies)Sleeping.set(b,false)
  }
- hold(b,p,group=[b]){
+ hold(b,p,group=[b],time){
   this.release();
+  this.finalSweep=null;
   const parts=Array.from(group,b=>{
    Sleeping.set(b,false);
    Body.setAngularVelocity(b,0);
    Body.setVelocity(b,{x:0,y:0});
-   return {b,dx:b.position.x-p.x,dy:b.position.y-p.y,angle:b.angle}
+   // Bounds in Matter may include the old velocity. Use the actual shape.
+   const ex=Math.max(...b.vertices.map(v=>Math.abs(v.x-b.position.x)));
+   const ey=Math.max(...b.vertices.map(v=>Math.abs(v.y-b.position.y)));
+   return {b,dx:b.position.x-p.x,dy:b.position.y-p.y,angle:b.angle,ex,ey}
   });
-  this.grab={parts,x:p.x,y:p.y,vx:0,vy:0,last:0}
+  this.grab={parts,x:p.x,y:p.y,fromX:p.x,fromY:p.y,vx:0,vy:0,last:time}
+ }
+ anchor(g,x,y){
+  for(const {b,dx,dy,angle} of g.parts){
+   Body.setVelocity(b,{x:0,y:0});
+   Body.setAngularVelocity(b,0);
+   Body.setAngle(b,angle);
+   Body.setPosition(b,{x:x+dx,y:y+dy});
+  }
  }
  move(p,time){
   const g=this.grab;if(!g)return;
   let left=-Infinity,right=Infinity,top=-Infinity,bottom=Infinity;
-  for(const {b,dx,dy} of g.parts){
-   const ex=(b.bounds.max.x-b.bounds.min.x)/2,ey=(b.bounds.max.y-b.bounds.min.y)/2;
+  for(const {dx,dy,ex,ey} of g.parts){
    left=Math.max(left,ex-dx);right=Math.min(right,this.w-ex-dx);
    top=Math.max(top,ey-dy);bottom=Math.min(bottom,this.h-ey-dy)
   }
   const x=clamp(p.x,left,right),y=clamp(p.y,top,bottom);
-  const k=16/Math.max(9,Math.min(32,time-g.last));
-  if(g.x!==x||g.y!==y){
-   g.vx=(x-g.x)*k;g.vy=(y-g.y)*k;g.last=time;
-  }
-  g.x=x;g.y=y;
-  if(this.paused)for(const {b,dx,dy} of g.parts)Body.setPosition(b,{x:x+dx,y:y+dy});
+  if(g.x===x&&g.y===y)return;
+  // Only free flight uses a filtered velocity. Pointer tracking is one-to-one.
+  const elapsed=Math.max(1,time-(g.last??time-16));
+  const mix=g.last==null?1:1-Math.exp(-elapsed/12);
+  g.vx+=(1000*dt*(x-g.x)/elapsed-g.vx)*mix;
+  g.vy+=(1000*dt*(y-g.y)/elapsed-g.vy)*mix;
+  g.x=x;g.y=y;g.last=time;
+  this.anchor(g,x,y);
+  if(this.paused){g.fromX=x;g.fromY=y}
  }
  integrate(){
-  const g=this.grab;
+  const g=this.grab||this.finalSweep;
   if(!g){Engine.update(this.engine,1000*dt);return}
-  // Drive dynamic bodies toward the pointer in short steps so contacts transfer momentum.
-  for(let i=0;i<3;i++){
-   for(const {b,dx,dy,angle} of g.parts){
+  // Replay the pointer displacement in one tick. Short steps preserve contacts
+  // even when a whole row was crossed between two animation frames.
+  const dx=g.x-g.fromX,dy=g.y-g.fromY;
+  const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/(this.size*.28)));
+  this.anchor(g,g.fromX,g.fromY);
+  for(let i=1;i<=steps;i++){
+   for(const {b} of g.parts){
     Sleeping.set(b,false);
-    Body.setAngle(b,angle);Body.setAngularVelocity(b,0);
-    const x=g.x+dx-b.position.x,y=g.y+dy-b.position.y;
-    const k=Math.min(1.45,this.size*.73/(Math.hypot(x,y)||1));
-    Body.setVelocity(b,{x:x*k-this.engine.gravity.x/10,y:y*k-this.engine.gravity.y/10})
+    Body.setVelocity(b,{x:dx,y:dy})
    }
-   Engine.update(this.engine,1000*dt/3)
+   Engine.update(this.engine,1000*dt/steps);
+   this.anchor(g,g.fromX+dx*i/steps,g.fromY+dy*i/steps);
+  }
+  g.fromX=g.x;g.fromY=g.y;
+  if(g===this.finalSweep){
+   this.finalSweep=null;this.throwGroup(g,g.throwScale)
   }
  }
- release(time=Infinity){
-  const g=this.grab;if(!g)return;
-  const speed=Math.hypot(g.vx,g.vy),k=this.paused||time-g.last>85?0:Math.min(1,this.size*.46/(speed||1));
+ throwGroup(g,k){
   for(const {b} of g.parts){
    Body.setAngularVelocity(b,0);
    Body.setVelocity(b,{x:g.vx*k,y:g.vy*k})
   }
-  this.grab=null
+ }
+ release(time=Infinity){
+  const g=this.grab;if(!g)return;
+  const speed=Math.hypot(g.vx,g.vy);
+  const k=this.paused||time-g.last>85?0:Math.min(1,this.size*.46/(speed||1));
+  this.grab=null;
+  if(!this.paused&&Number.isFinite(time)&&(g.x!==g.fromX||g.y!==g.fromY)){
+   // A flick can end before the next simulation frame.
+   g.throwScale=k;this.finalSweep=g
+  }else this.throwGroup(g,k)
  }
  particle(x,y,vx,vy,r,life,type){
   this.particles.push({x,y,vx,vy,r,life,total:life,type});

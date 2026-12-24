@@ -247,7 +247,7 @@ world.addEventListener('pointerdown',e=>{
    if(selection.has(b))selection.delete(b);else selection.add(b);return
   }
   if(!selection.has(b)){selection.clear();selection.add(b)}
-  gesture={id,mode:'grab'};sim.hold(b,p,selection);world.style.cursor='grabbing'
+  gesture={id,mode:'grab'};sim.hold(b,p,selection,e.timeStamp);world.style.cursor='grabbing'
  }else{
   if(!e.shiftKey)selection.clear();
   gesture={id,mode:'select',base:[...selection],start:p,to:p}
@@ -281,7 +281,7 @@ function end(e){
    else if(!g.over)choose(tool===g.kind?null:g.kind)
   }else if(g.mode==='paint')stroke(g,p);
   else if(g.mode==='select')marquee(g,p);
-  else if(g.mode==='grab'&&sim.paused)sim.move(p,e.timeStamp)
+  else if(g.mode==='grab')sim.move(p,e.timeStamp)
  }
  sim.release(e?.timeStamp);mouse=null;
  world.style.cursor=tool?'crosshair':'default'

@@ -67,3 +67,28 @@ lab.paused=true;lab.flame(350,150);const px=lab.particles[0].x,py=lab.particles[
 lab.expand(2400,1200);assert.equal(test.art.s,72);
 assert.ok(Math.abs(lab.particles[0].x-px-600)<.001&&Math.abs(lab.particles[0].y-py-600)<.001);
 console.log('OK: group drag, transferred impulse, gravity, independent scale')
+
+// A grab tracks its original contact point without a speed cap or a trailing spring.
+const drag=new Sandbox(1800,800,64);
+const held=drag.add('cube',120,350),mate=drag.add('wood',120,455);
+const hit=drag.add('ice',590,350);
+drag.hold(held,{x:135,y:340},[held,mate],0);
+for(const [x,y,t] of [[145,342,8],[220,347,16],[1320,340,24],[1322,341,32],[1300,270,40]]){
+ drag.move({x,y},t);
+ for(const render of [false,true]){
+  if(render)drag.tick();
+  assert.ok(Math.abs(held.position.x-(x-15))<.001);
+  assert.ok(Math.abs(held.position.y-(y+10))<.001);
+  assert.ok(Math.abs(mate.position.y-held.position.y-105)<.001);
+  assert.ok(Math.abs(mate.position.x-held.position.x)<.001);
+ }
+}
+assert.ok(hit.position.x>650);
+drag.release(150);assert.equal(held.speed,0);
+drag.clear();drag.gravity(0,0);
+const striker=drag.add('cube',160,310),victim=drag.add('cube',480,310);
+drag.hold(striker,{x:160,y:310},[striker],0);
+drag.move({x:810,y:310},9);drag.release(10);drag.tick();
+assert.ok(victim.velocity.x>5);
+assert.ok(striker.velocity.x>5);
+console.log('OK: cursor lock, changing speed, group offsets, swift contact and release in one frame')
