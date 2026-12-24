@@ -11,6 +11,8 @@ class Sandbox{
   this.bodies=[];this.walls=[];this.particles=[];this.rings=[];
   this.t=0;this.paused=false;this.grab=null;this.notify=notify;this.count=0;this.won=false;
   this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;this.cooling=false;
+  this.balloons=[];
+  M.Events.on(this.engine,'beforeUpdate',()=>this.lift());
   this.water=new Water();this.crop=new WeakMap();
   M.Events.on(this.engine,'collisionEnd',({pairs})=>{
    for(const {bodyA,bodyB} of pairs){
@@ -42,6 +44,87 @@ class Sandbox{
   if(kind==='magnet'||kind==='spring')this.checkMotor();
   return b;
  }
+ nail(b,point=b.position){
+  if(!this.bodies.includes(b))return;
+  Sleeping.set(b,false);
+  Body.setVelocity(b,{x:0,y:0});Body.setAngularVelocity(b,0);
+  const dx=(point.x-b.position.x)/b.art.s,dy=(point.y-b.position.y)/b.art.s;
+  const co=Math.cos(b.angle),si=Math.sin(b.angle);
+  b.art.pin=b.isStatic?null:{x:dx*co+dy*si,y:dy*co-dx*si};
+  Body.setStatic(b,!!b.art.pin);
+  b.art.flight=null;
+  this.wakeStack()
+ }
+ scaleSolid(b,k){
+  // Matter caches the original mass of pinned bodies. Refresh it for melting ice.
+  const pinned=b.isStatic;
+  if(pinned)Body.setStatic(b,false);
+  Body.scale(b,k,k);b.art.s*=k;
+  if(pinned)Body.setStatic(b,true)
+ }
+ balloon(b){
+  if(!this.bodies.includes(b))return;
+  const s=this.size,g=this.engine.gravity;
+  const count=this.balloons.reduce((n,f)=>n+Number(f.owner===b),0);
+  const fan=count%2===1?-1:1;
+  const tilt=fan*Math.min(1.37,.52*Math.ceil(count/2));
+  const angle=(g.x||g.y?Math.atan2(-g.y,-g.x):-Math.PI/2)+tilt;
+  const x=b.position.x+Math.cos(angle)*s*.86,y=b.position.y+Math.sin(angle)*s*.86;
+  const orb=Bodies.circle(x,y,s*.11,{label:'balloon',frictionAir:.038,friction:.03,restitution:.32});
+  Body.setVelocity(orb,{...b.velocity});
+  this.contain(orb);
+  const rope=M.Constraint.create({bodyA:b,bodyB:orb,length:s*1.6,stiffness:.62,damping:.09});
+  const f={owner:b,orb,rope,color:Math.floor(Math.random()*4),age:0,fan};
+  this.balloons.push(f);
+  Composite.add(this.engine.world,[orb,rope]);
+  Sleeping.set(b,false);
+  return f
+ }
+ balloonAt(p){
+  return this.balloons.findLast(f=>Math.hypot(p.x-f.orb.position.x,p.y-f.orb.position.y)<=f.orb.circleRadius*1.15)
+ }
+ pop(f){
+  const i=this.balloons.indexOf(f);
+  if(i<0)return;
+  this.balloons.splice(i,1);
+  Composite.remove(this.engine.world,f.rope);
+  Composite.remove(this.engine.world,f.orb);
+  Sleeping.set(f.owner,false)
+ }
+ inflate(){
+  for(const f of this.balloons){
+   const b=f.orb;
+   f.age+=dt;
+   if(f.age<.38){
+    const t=Math.min(1,f.age/.35);
+    const r=this.size*(.11+.224*t*t*(3-2*t)+.024*Math.sin(t*Math.PI));
+    const k=r/b.circleRadius;
+    Body.scale(b,k,k);
+    this.contain(b)
+   }
+  }
+ }
+ lift(){
+  const g=this.engine.gravity,s=this.size;
+  for(const {owner,orb,rope,age,fan} of this.balloons){
+   Sleeping.set(orb,false);
+   if(!owner.isStatic)Sleeping.set(owner,false);
+   const dx=orb.position.x-owner.position.x,dy=orb.position.y-owner.position.y;
+   const d=Math.hypot(dx,dy);
+   // A slack string must not push the payload. Only resist extension.
+   const length=s*1.6;
+   rope.length=length;
+   rope.stiffness=d>=length?.62:0;
+   rope.damping=d>=length?.09:0;
+   const t=Math.min(1,age/.35),fill=t*t*(3-2*t);
+   const buoyancy=(orb.mass+1.24*.001*s*s)*fill*g.scale;
+   orb.force.x-=g.x*buoyancy;orb.force.y-=g.y*buoyancy;
+   // Give a balloon directly under its load a way around when gravity reverses.
+   if(dx*g.x+dy*g.y>0){
+    orb.force.x+=fan*g.y*buoyancy*.42;orb.force.y-=fan*g.x*buoyancy*.42
+   }
+  }
+ }
  configure(b,options){
   if(b.label==='bomb'&&Number.isFinite(options.seconds)){
    b.art.duration=b.art.fuse=clamp(Math.round(options.seconds),1,60)
@@ -56,7 +139,7 @@ class Sandbox{
   for(const m of this.bodies){
    if(m.label!=='magnet'||!m.art.targets.size)continue;
    for(const b of this.bodies){
-    if(m===b||!m.art.targets.has(b.label))continue;
+    if(m===b||(m.isStatic&&b.isStatic)||!m.art.targets.has(b.label))continue;
     const dx=m.position.x-b.position.x,dy=m.position.y-b.position.y;
     const r=Math.hypot(dx,dy)/s;
     if(r>m.art.radius||r<1.005)continue;
@@ -65,7 +148,7 @@ class Sandbox{
     const closing=(b.velocity.x-m.velocity.x)*ux+(b.velocity.y-m.velocity.y)*uy;
     const limit=Math.min(.14,(r-1)*.19)*s;
     const impulse=Math.max(-Math.max(0,closing)*.6,Math.min((.018*(1-r/(m.art.radius+.5))+.006)*s,limit-closing));
-    const share=m.mass/(m.mass+b.mass);
+    const share=m.isStatic?1:b.isStatic?0:m.mass/(m.mass+b.mass);
     Sleeping.set(b,false);Sleeping.set(m,false);
     Body.setVelocity(b,{x:b.velocity.x+ux*impulse*share,y:b.velocity.y+uy*impulse*share});
     Body.setVelocity(m,{x:m.velocity.x-ux*impulse*(1-share),y:m.velocity.y-uy*impulse*(1-share)})
@@ -114,18 +197,24 @@ class Sandbox{
   const {bodyA:a,bodyB:b,normal:n}=pair.collision;
   const speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y);
   for(const [obj,other] of [[a,b],[b,a]]){
-   if(obj.label==='spring'&&other.art&&other.label!=='spring'){
+   if(obj.label==='spring'&&!other.isStatic&&other.art&&other.label!=='spring'){
     const ux=Math.sin(obj.angle),uy=-Math.cos(obj.angle);
     const top=(other.position.x-obj.position.x)*ux+(other.position.y-obj.position.y)*uy;
     if(top>this.size*.55&&this.t>=obj.art.ready){
      this.launches.set(obj,{other,ux,uy});obj.art.ready=this.t+.22
     }
    }
-   if(obj.label==='brick'&&other.label!=='glass'&&this.t>=obj.art.ready&&
-      speed>Math.max(3.2,this.size*.078))obj.art.broken=true;
+   // Normal impact only. Soft targets absorb the blow and loose light
+   // objects yield more easily than a wall or a nailed-down slab.
+   if(obj.label==='brick'&&this.t>=obj.art.ready&&
+      !['glass','rubber','spring','balloon'].includes(other.label)){
+    const factor=other.isStatic?1:obj.isStatic?Math.min(1,Math.sqrt(other.mass/(this.size**2*.001))):
+     Math.min(1,Math.sqrt(1.65*other.mass/(obj.mass+other.mass)));
+    if(speed*factor>1.53*Math.sqrt(this.size))obj.art.broken=true
+   }
    if(obj.label!=='glass'||obj.art.broken)continue;
    const brick=other.label==='brick';
-   if(speed<this.size*(brick?.043:other.isStatic?.31:.18))continue;
+   if(other.label==='balloon'||speed<(brick?this.size*.043:Math.sqrt(this.size)*.98))continue;
    pair.isSensor=true;
    obj.art.broken=true;
    const flight=other.art?.flight;
@@ -172,6 +261,7 @@ class Sandbox{
   this.remove(b)
  }
  remove(b){
+  for(const f of [...this.balloons])if(f.owner===b)this.pop(f);
   for(const key of ['grab','finalSweep']){
    if(!this[key])continue;
    this[key].parts=this[key].parts.filter(part=>part.b!==b);
@@ -180,6 +270,7 @@ class Sandbox{
   Composite.remove(this.engine.world,b);let i=this.bodies.indexOf(b);if(i>=0){this.bodies.splice(i,1);this.wakeStack()}
  }
  clear(){
+  for(const f of [...this.balloons])this.pop(f);
   this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
   this.bodies.length=this.particles.length=this.rings.length=this.gusts.length=0;this.launches.clear();this.count=0;
  }
@@ -192,9 +283,14 @@ class Sandbox{
  resize(w,h,size){
   this.setWalls(w,h);
   if(this.size)this.water.resize(w/this.w,h/this.h);
+  for(const {orb} of this.balloons){
+   const f=size/this.size;
+   Body.scale(orb,f,f);
+   Body.setPosition(orb,{x:orb.position.x*w/this.w,y:h-(this.h-orb.position.y)*f})
+  }
   for(const b of this.bodies){
    const f=size/this.size,p=b.position;
-   Body.scale(b,f,f);b.art.s*=f;
+   this.scaleSolid(b,f);
    Body.setPosition(b,{x:clamp(p.x*w/this.w,size/2,w-size/2),y:clamp(h-(this.h-p.y)*f,size/2,h-size/2)});
    Sleeping.set(b,false);
   }
@@ -229,6 +325,13 @@ class Sandbox{
    this.contain(b,cull);
    if(cull)this.crop.set(b,{x:x-b.position.x,y:y-b.position.y})
   }
+  for(const f of [...this.balloons]){
+   const b=f.orb,r=b.circleRadius;
+   Body.translate(b,{x:dx,y:dy});
+   const {x,y}=b.position;
+   if(cull&&(x+r<=0||x-r>=w||y+r<=0||y-r>=h))this.pop(f);
+   else this.contain(b)
+  }
   for(const arr of [this.particles,this.rings,this.gusts,this.water.drops]){
    let n=0;
    for(const p of arr){
@@ -251,7 +354,8 @@ class Sandbox{
  hold(b,p,group=[b],time){
   this.release();this.wakeStack();
   this.finalSweep=null;
-  const parts=Array.from(group,b=>{
+  if(b.isStatic)return;
+  const parts=Array.from(group).filter(a=>!a.isStatic).map(b=>{
    Sleeping.set(b,false);
    Body.setAngularVelocity(b,0);
    Body.setVelocity(b,{x:0,y:0});
@@ -287,7 +391,12 @@ class Sandbox{
   g.vy+=(1000*dt*(y-g.y)/elapsed-g.vy)*mix;
   g.x=x;g.y=y;g.last=time;
   this.anchor(g,x,y);
-  if(this.paused){g.fromX=x;g.fromY=y}
+  if(this.paused){
+   for(const f of this.balloons)if(g.parts.some(p=>p.b===f.owner)){
+    Body.translate(f.orb,{x:x-g.fromX,y:y-g.fromY});this.contain(f.orb)
+   }
+   g.fromX=x;g.fromY=y
+  }
  }
  integrate(){
   const g=this.grab||this.finalSweep;
@@ -348,6 +457,15 @@ class Sandbox{
    if(Math.hypot(dx,dy)>o.s*.55+reach)continue;
    if(o.kind==='wood'&&!(o.wetUntil>this.t))o.fire=true;
    if(o.kind==='ice'||o.kind==='iron')o.input=Math.min(1,(o.input||0)+power*14);
+   if(o.kind==='iron'){
+    // Store the flame centroid in the rotating local coordinates of the plate.
+    const u=(x-b.position.x)/o.s,v=(y-b.position.y)/o.s;
+    const co=Math.cos(b.angle),si=Math.sin(b.angle);
+    const weight=power/(1+Math.hypot(u,v));
+    o.fluxX=(o.fluxX||0)+(co*u+si*v)*weight;
+    o.fluxY=(o.fluxY||0)+(co*v-si*u)*weight;
+    o.flux=(o.flux||0)+weight
+   }
    if(o.kind==='bomb')o.fuse=Math.min(o.fuse,.22);
   }
  }
@@ -370,7 +488,13 @@ class Sandbox{
   if(o.kind==='iron'){
    const old=o.heat;
    const coolant=o.coolant||0;o.coolant=0;
-   const loss=coolant?1.65*coolant:input?0:.048;
+   const loss=coolant?1.65*coolant:input?0:.115;
+   const mix=o.flux?(old>.025?.18:1):.027;
+   const targetX=o.flux?clamp(o.fluxX/o.flux*1.35,-.49,.49):0;
+   const targetY=o.flux?clamp(o.fluxY/o.flux*1.35,-.49,.49):0;
+   o.hotX=(o.hotX||0)*(1-mix)+targetX*mix;
+   o.hotY=(o.hotY||0)*(1-mix)+targetY*mix;
+   o.flux=o.fluxX=o.fluxY=0;
    o.heat=clamp(old+(input*.52-loss)*dt,0,1);
    if(o.heat>=.76)o.glowing=true;
    if(coolant&&old>.12&&this.t>=(o.steamAt||0)){
@@ -396,7 +520,7 @@ class Sandbox{
   }
   o.released=amount;
   if(gone){this.remove(b);return}
-  Body.scale(b,side/old,side/old);o.s=side;
+  this.scaleSolid(b,side/old);
   Sleeping.set(b,false);
  }
  // Shrinking a shape may separate a sleeping stack without collisionEnd.
@@ -425,7 +549,7 @@ class Sandbox{
    Body.setVelocity(a,{x:a.velocity.x*.65+dx/(d||1)*k,y:a.velocity.y*.55+(dy/(d||1)-.55)*k});
    Body.setAngularVelocity(a,rand(-.19,.19));
    if(a.label==='glass'&&d<s*2.7)a.art.broken=true;
-   if(a.label==='brick'){a.art.flight=null;if(d<2.8*s&&this.t>=a.art.ready)a.art.broken=true}
+   if(a.label==='brick')a.art.flight=null;
    if(a.art.kind==='bomb')a.art.fuse=Math.min(a.art.fuse,.07+d*.045/s);
   }
   for(let i=0;i<38;i++){
@@ -438,8 +562,12 @@ class Sandbox{
   if(this.paused)return;
   this.t+=dt;
   const s=this.size;
-  this.pull();this.blow();
+  this.inflate();this.pull();this.blow();
   this.integrate();
+  for(const {orb} of this.balloons){
+   if(orb.speed>s*.42)Body.setSpeed(orb,s*.42);
+   this.contain(orb)
+  }
   for(const [spring,{other,ux,uy}] of this.launches){
    Sleeping.set(other,false);
    const v=clamp(Math.sqrt(2.5*s),s*.17,s*.36);

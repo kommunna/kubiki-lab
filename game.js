@@ -1,8 +1,8 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const world=$('world'),ctx=world.getContext('2d');
-const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',magnet:'Магнит',spring:'Пружина',bomb:'Бомба',fire:'Огонь',wind:'Ветер',water:'Вода',gold:'Золотой'};
-const groups=[['Материалы','wood',['cube','wood','ice','iron','rubber','glass','brick']],['Эффекты','fire',['fire','wind','water']],['Объекты','magnet',['magnet','spring','bomb']]];
+const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',fire:'Огонь',wind:'Ветер',water:'Вода',gold:'Золотой'};
+const groups=[['Материалы','wood',['cube','wood','ice','iron','rubber','glass','brick']],['Эффекты','fire',['fire','wind','water']],['Объекты','magnet',['magnet','spring','bomb','nail','balloon']]];
 // Each permanent unlock represents a single grant, including older saves.
 const awards={
  motor:{flag:'motor',key:'kubiki-lab.motor.v1',coins:10},
@@ -159,11 +159,11 @@ $('seconds').onkeydown=e=>{
 };
 $('leave').onclick=()=>{selection.clear();choose(null);refreshOptions()};
 let page=0,perPage=12;
-function pageSize(){
+function pageSize(count){
  const w=window.innerWidth,small=w<=720,short=window.innerHeight<=540;
  const slot=small?(short?48:56):64;
  const room=w-(small?(short?102:10):w<1160?134:350);
- return Math.max(2,Math.floor((room-(room<slot*14?64:0))/slot))
+ return Math.max(2,Math.floor((room-8-(room-8<slot*count?64:0))/slot))
 }
 $('prev').onclick=()=>{page--;shelf()};
 $('next').onclick=()=>{page++;shelf()};
@@ -171,10 +171,12 @@ $('next').onclick=()=>{page++;shelf()};
 const shown=new Set();
 function choose(next){
  tool=next;mouse=null;dialog();if(tool)selection.clear();
- const action=['wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
+ const action=['nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
  if(tool&&!shown.has(action)){
   shown.add(action);
-  toast(action==='water'?'Удерживайте, чтобы лить воду. Вода тушит дерево.':action==='fire'?'Зажмите кнопку мыши или ведите пальцем, чтобы рисовать огнём':
+  toast(action==='nail'?'Нажмите на предмет, чтобы закрепить его. Нажмите ещё раз, чтобы снять гвоздь.':
+    action==='balloon'?'Нажмите на предмет, чтобы привязать шарик. Нажмите на шарик, чтобы лопнуть его.':
+    action==='water'?'Удерживайте, чтобы лить воду. Вода тушит дерево.':action==='fire'?'Зажмите кнопку мыши или ведите пальцем, чтобы рисовать огнём':
     action==='bomb'?'Настройте таймер на полке. Пауза остановит отсчёт.':
     action==='magnet'?'Выберите цели магнита в меню «Притягивать».':
     action==='wind'?'Взмахните по полю. Удерживайте, чтобы ветер дул дальше.':
@@ -188,7 +190,7 @@ function shelf(){
  let all=Object.keys(materials).filter(k=>k!=='gold'||sim.won);
  let items=category===-1?all:[...groups[category][2]];
  if(category===0&&sim.won)items.push('gold');
- perPage=pageSize();
+ perPage=pageSize(items.length);
  const pages=Math.ceil(items.length/perPage);
  page=Math.max(0,Math.min(pages-1,page));
  $('prev').hidden=$('next').hidden=pages===1;
@@ -199,7 +201,7 @@ function shelf(){
  $('showAll').textContent=category===-1?'Каталог':'Все';
  for(let kind of items){
   let b=iconButton(materials[kind],kind);b.dataset.kind=kind;b.setAttribute('aria-pressed',kind===tool);
-  b.title=({water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
+  b.title=({nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
   b.addEventListener('pointerdown',e=>{
    if(e.button!==0||gesture)return;
    dialog();b.setPointerCapture(e.pointerId);
@@ -349,6 +351,16 @@ function drawSelection(){
 let breeze={x:1,y:0,power:1};
 function puff(p){sim.wind(p.x,p.y,breeze.x,breeze.y,breeze.power)}
 function place(kind,p){
+ if(kind==='nail'||kind==='balloon'){
+  const b=sim.pick(p);
+  if(kind==='balloon'){
+   const f=sim.balloonAt(p);
+   if(f){sim.pop(f);return}
+  }
+  if(!b){toast('Выберите предмет на поле',1300);return}
+  if(kind==='nail')sim.nail(b,p);else sim.balloon(b);
+  return
+ }
  if(kind==='water'){sim.water.pour(p.x,p.y,sim.size,8);return}
  if(kind==='wind'){puff(p);return}
  if(kind==='fire'){sim.flame(p.x,p.y,12,.24);return}
@@ -389,7 +401,12 @@ world.addEventListener('pointerdown',e=>{
  if(e.button===1||e.altKey){
   gesture={id,mode:'pan',focus:p};world.style.cursor='grabbing';return
  }
+ if(!tool&&!e.shiftKey){
+  const f=sim.balloonAt(p);
+  if(f){sim.pop(f);return}
+ }
  if(tool&&!e.shiftKey){
+  if(tool==='nail'||tool==='balloon'){place(tool,p);return}
   gesture={id,mode:'paint',last:p,kind:tool,time:e.timeStamp};if(tool!=='wind')place(tool,p);return
  }
  if(e.shiftKey&&tool)choose(null);
@@ -398,6 +415,7 @@ world.addEventListener('pointerdown',e=>{
    if(selection.has(b))selection.delete(b);else selection.add(b);return
   }
   if(!selection.has(b)){selection.clear();selection.add(b)}
+  if(b.isStatic){toast('Чтобы освободить предмет, нажмите на него инструментом «Гвоздь»');return}
   gesture={id,mode:'grab'};sim.hold(b,p,selection,e.timeStamp);world.style.cursor='grabbing'
  }else{
   if(!e.shiftKey)selection.clear();
@@ -412,7 +430,7 @@ window.addEventListener('pointermove',e=>{
  }
  if(gesture&&e.pointerId!==gesture.id)return;
  const p=point(e);mouse=inField(p)&&(gesture||e.target===world)?p:null;
- if(!gesture){if(mouse&&!tool)world.style.cursor=sim.pick(p)?'grab':'default';return}
+ if(!gesture){if(mouse&&!tool)world.style.cursor=sim.balloonAt(p)?'pointer':sim.pick(p)?.isStatic?'default':sim.pick(p)?'grab':'default';return}
  switch(gesture.mode){
   case 'shelf':gesture.over=inField(p);break;
   case 'pan':sim.expand(sim.w,sim.h,p.x-gesture.focus.x,p.y-gesture.focus.y);gesture.focus=p;break;

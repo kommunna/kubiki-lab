@@ -35,7 +35,7 @@ for(let x of [160,480,840])t.flame(x,665,14);
 run(t,45);
 assert.equal(t.count,1);assert.ok(t.bodies.includes(ice)&&ice.art.s<70&&ice.art.s>35);assert.ok(t.water.drops.length>0);assert.ok(t.bodies.includes(cube));
 run(t,360);
-assert.ok(t.water.drops.length>0);t.water.clear(); // Test the next ignition on a dry floor.
+assert.ok(t.water.drops.length>0);t.clear(); // Free-flowing meltwater can now reach and extinguish the first log.
 for(let x of [160,470]){t.add('wood',x,665);t.flame(x,665,12)}
 run(t,8);assert.equal(t.count,2);assert.equal(t.won,false);
 t.clear();t.paused=true;
@@ -222,3 +222,58 @@ for(let i=0;i<30;i++){
 }
 assert.ok(jet.water.drops.every(p=>Math.abs(p.x-400)<11));
 assert.ok(jet.water.drops.some(p=>p.y>300));
+
+// Mid-height falls break glass but not brick. Blasts need an actual impact.
+const hard=new Sandbox(850,600,60);
+const sturdy=hard.add('brick',200,330);
+hard.add('glass',480,330);
+run(hard,110);assert.deepEqual(hard.bodies.map(b=>b.label),['brick']);
+hard.explode(hard.add('bomb',230,500));
+assert.ok(!sturdy.art.broken);
+const pool=new Sandbox(1100,700,60);
+pool.water.pour(400,370,60,2050);
+const firstDrop=pool.water.drops[0];
+pool.water.stream(400,70,60,pool.engine.gravity);
+run(pool,8);
+assert.equal(pool.water.drops.length,2053);
+assert.equal(firstDrop,pool.water.drops[0]);
+assert.ok(pool.water.drops.every(p=>Number.isFinite(p.x+p.y+p.vx+p.vy)));
+const plate=new Sandbox(800,600,60);
+const steel=plate.add('iron',400,300,0,Math.PI/2);
+plate.nail(steel);
+for(let i=0;i<100;i++){plate.heatAt(428,300,5,.1);plate.tick()}
+assert.ok(steel.art.hotY<-.4&&Math.abs(steel.art.hotX)<.01);
+for(let i=0;i<30;i++){plate.heatAt(372,300,5,.1);plate.tick()}
+assert.ok(steel.art.hotY>.4);
+run(plate,550);assert.equal(steel.art.heat,0);assert.equal(plate.cooling,false);
+
+const rise=(label,n)=>{
+ const s=new Sandbox(900,700,60),b=s.add(label,450,670);
+ for(let i=0;i<n;i++)s.balloon(b);
+ run(s,110);return b.position.y
+};
+assert.ok(rise('cube',2)<rise('cube',1)-110);
+assert.ok(rise('iron',1)>660);assert.ok(rise('iron',3)<500);
+const rig=new Sandbox(900,700,60);
+const load=rig.add('cube',450,360);
+rig.nail(load);
+const f=rig.balloon(load);
+assert.ok([0,1,2,3].includes(f.color));
+rig.paused=true;run(rig,70);assert.equal(f.age,0);
+const small=f.orb.circleRadius;rig.paused=false;
+run(rig,90);assert.ok(f.orb.circleRadius>small*2);
+assert.ok(Math.abs(load.position.y-f.orb.position.y-96)<4);
+rig.hold(load,load.position);assert.equal(rig.grab,null);
+rig.gravity(9,90);run(rig,150);
+assert.equal(load.position.x,450);assert.equal(load.position.y,360);
+assert.ok(f.orb.position.x>530);
+rig.nail(load);run(rig,100);
+assert.ok(load.position.x>565);
+rig.pop(f);assert.equal(rig.engine.world.constraints.length,0);
+rig.clear();rig.gravity(0,0);
+const weightless=rig.add('cube',460,380);
+rig.balloon(weightless);run(rig,90);
+assert.ok(Math.abs(weightless.position.y-380)<1);
+rig.remove(weightless);assert.equal(rig.balloons.length,0);
+assert.equal(rig.engine.world.bodies.length,4);
+console.log('OK: strong brick, water beyond 1200, local heating, pins, ropes, balloon lift and cleanup')

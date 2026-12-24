@@ -3,12 +3,11 @@
 // measured per fixed simulation tick, including the impulses from wind.
 (function(root){
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
-const limit=1200;
 class Water {
  constructor(){
   this.drops=[];
   this.grid=new Map();
-  this.next=new Int32Array(limit);
+  this.next=new Int32Array(256);
  }
  clear(){this.drops.length=0;this.grid.clear()}
  resize(dx,dy){for(const p of this.drops){p.x*=dx;p.y*=dy}}
@@ -21,7 +20,6 @@ class Water {
     y:y+(Math.floor(i/cols)-(cols-1)/2+Math.random()*.2)*step,
     vx:off*.13+Math.random()-.5,vy:Math.random()-.5})
   }
-  if(this.drops.length>limit)this.drops.splice(0,this.drops.length-limit)
  }
  // Inject one ordered cross-section per tick. Overlapping batches used
  // to repel each other immediately and spray sideways from the source.
@@ -33,7 +31,6 @@ class Water {
    const off=i*step;
    this.drops.push({x:x+ay*off,y:y-ax*off,vx:ax*step,vy:ay*step})
   }
-  if(this.drops.length>limit)this.drops.splice(0,this.drops.length-limit)
  }
  splash(x,y,s){
   for(const p of this.drops){
@@ -46,9 +43,10 @@ class Water {
  }
  // Hash neighbouring drops, then relax close pairs to maintain volume.
  separate(step){
+  if(this.next.length<this.drops.length)this.next=new Int32Array(this.drops.length*2);
   const {drops,grid,next}=this;
   grid.clear();
-  const stride=65536,range=step*1.52;
+  const stride=65536,range=step*1.18;
   for(let i=0;i<drops.length;i++){
    const a=drops[i],key=Math.floor(a.x/range)+Math.floor(a.y/range)*stride;
    for(let row=key-stride;row<=key+stride;row+=stride){
@@ -58,14 +56,14 @@ class Water {
       if(d2>=range*range||d2<.000001)continue;
       if(d2>step*step){
        // A little surface tension and velocity sharing keep streams together.
-       const k=(1-Math.sqrt(d2)/range)*.026;
+       const k=(1-Math.sqrt(d2)/range)*.006;
        const ix=(dx+b.vx-a.vx)*k,iy=(dy+b.vy-a.vy)*k;
        a.vx+=ix;a.vy+=iy;b.vx-=ix;b.vy-=iy;
        continue
       }
       const q=.43*(step/Math.sqrt(d2)-1),sx=dx*q,sy=dy*q;
       a.x-=sx;a.y-=sy;b.x+=sx;b.y+=sy;
-      const kx=(b.vx-a.vx)*.045,ky=(b.vy-a.vy)*.045;
+      const kx=(b.vx-a.vx)*.012,ky=(b.vy-a.vy)*.012;
       a.vx+=kx;a.vy+=ky;b.vx-=kx;b.vy-=ky
      }
     }
@@ -90,7 +88,7 @@ class Water {
   const ax=co*nx-si*ny,ay=si*nx+co*ny;
   p.x+=ax*(target-d);p.y+=ay*(target-d);
   const relative=(p.vx-b.velocity.x)*ax+(p.vy-b.velocity.y)*ay;
-  if(relative<0){p.vx-=relative*ax*1.04;p.vy-=relative*ay*1.04}
+  if(relative<0){p.vx-=relative*ax*1.015;p.vy-=relative*ay*1.015}
   if(o.kind==='iron')o.coolant=1;
   if(o.kind==='wood'){
    o.wetUntil=sim.t+1.25;
@@ -105,9 +103,20 @@ class Water {
   const {w,h,size:s,bodies}=sim,g=sim.engine.gravity;
   const step=this.spacing=s*.135,r=.46*step;
   const ax=g.x*.278,ay=g.y*.278;
+  const bins=new Map(),stride=Math.ceil(w/s)+2;
+  for(const b of bodies){
+   const {min,max}=b.bounds;
+   for(let j=Math.floor((min.y-r)/s);j<=Math.floor((max.y+r)/s);j++){
+    for(let i=Math.floor((min.x-r)/s);i<=Math.floor((max.x+r)/s);i++){
+     const id=i+stride*j;
+     if(!bins.has(id))bins.set(id,[]);
+     bins.get(id).push(b)
+    }
+   }
+  }
   for(let k=0;k<2;k++){
    for(const p of this.drops){
-    p.vx=p.vx*.995+ax*.5;p.vy=p.vy*.995+ay*.5;
+    p.vx=p.vx*.999+ax*.5;p.vy=p.vy*.999+ay*.5;
     const scale=Math.min(1,s*.29/(Math.hypot(p.vx,p.vy)||1));
     p.vx*=scale;p.vy*=scale;
     p.x+=p.vx*.5;p.y+=p.vy*.5;
@@ -115,13 +124,14 @@ class Water {
    }
    this.separate(step);
    for(const p of this.drops){
-    p.vx+=(p.x-p.freeX)*.53;p.vy+=(p.y-p.freeY)*.53;
-    for(const b of bodies){
+    p.vx+=(p.x-p.freeX)*.76;p.vy+=(p.y-p.freeY)*.76;
+    const near=bins.get(Math.floor(p.x/s)+stride*Math.floor(p.y/s));
+    if(near)for(const b of near){
      if(p.x<b.bounds.min.x-r||p.x>b.bounds.max.x+r||p.y<b.bounds.min.y-r||p.y>b.bounds.max.y+r)continue;
      this.collide(p,b,r,sim)
     }
-    if(p.x<r||p.x>w-r){p.x=clamp(p.x,r,w-r);p.vx*=-.1;p.vy*=.96}
-    if(p.y<r||p.y>h-r){p.y=clamp(p.y,r,h-r);p.vy*=-.1;p.vx*=.96}
+    if(p.x<r||p.x>w-r){p.x=clamp(p.x,r,w-r);p.vx*=-.1;p.vy*=.995}
+    if(p.y<r||p.y>h-r){p.y=clamp(p.y,r,h-r);p.vy*=-.1;p.vx*=.995}
    }
   }
   // Suppress flame particles inside the liquid before they can reignite wood.
