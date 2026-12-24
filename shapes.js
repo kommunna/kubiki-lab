@@ -238,6 +238,23 @@ function reaches(b,p,r){
  const q=local(b,p),m=b.art.mesh,d=b.art.s/N;
  return m.cells.has(key(Math.floor(q.x+m.cx),Math.floor(q.y+m.cy)))||!!probe(b,q.x*d,q.y*d,r)
 }
+// Drop sub-cell stair steps along diagonals without joining separate loops.
+function simplify(points){
+ if(points.length<10)return points;
+ const path=points.concat([points[0]]),n=points.length,keep=new Set([0,n]);
+ const stack=[[0,n]];
+ while(stack.length){
+  const [a,b]=stack.pop(),[x,y]=path[a],dx=path[b][0]-x,dy=path[b][1]-y,len=dx*dx+dy*dy||1;
+  let idx=0,best=1.04*1.04;
+  for(let i=a+1;i<b;i++){
+   const u=path[i][0]-x,v=path[i][1]-y,t=Math.min(1,Math.max(0,(u*dx+v*dy)/len));
+   const d=sq(u-dx*t)+sq(v-dy*t);
+   if(d>best){best=d;idx=i}
+  }
+  if(idx){keep.add(idx);stack.push([a,idx],[idx,b])}
+ }
+ return keep.size<4?points:points.filter((p,i)=>keep.has(i))
+}
 function outline(m){
  if(m.path)return m.path;
  const edges=new Map(),path=new Path2D();
@@ -247,15 +264,16 @@ function outline(m){
  for(const [start,stack] of edges)while(stack.length){
   const points=[];let i=start;
   do{points.push([X(i)-m.cx,Y(i)-m.cy]);i=edges.get(i).pop()}while(i!==start);
-  const pts=points.map(([x,y],j)=>{
-   const a=points[(j+points.length-1)%points.length],b=points[(j+1)%points.length];
-   return [(x*2+a[0]+b[0])/4,(y*2+a[1]+b[1])/4]
-  });
-  const a=pts.at(-1);
-  path.moveTo((a[0]+pts[0][0])/2,(a[1]+pts[0][1])/2);
+  const pts=simplify(points);
   for(let j=0;j<pts.length;j++){
-   const p=pts[j],q=pts[(j+1)%pts.length];
-   path.quadraticCurveTo(p[0],p[1],(p[0]+q[0])/2,(p[1]+q[1])/2)
+   const [x,y]=pts[j];
+   const corner=q=>{
+    const dx=q[0]-x,dy=q[1]-y,k=Math.min(.5,1.45/(Math.hypot(dx,dy)||1));
+    return [x+dx*k,y+dy*k]
+   };
+   const from=corner(pts[(j+pts.length-1)%pts.length]),to=corner(pts[(j+1)%pts.length]);
+   if(!j)path.moveTo(...from);else path.lineTo(...from);
+   path.quadraticCurveTo(x,y,...to)
   }
   path.closePath()
  }
