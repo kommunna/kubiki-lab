@@ -543,7 +543,7 @@ class Sandbox{
    const o=b.art;
    o.flight=null;
    if(b.portalAt!=null)b.portalAt+=elapsed;
-   for(const k of ['wetUntil','dryUntil','ready','nextDrip','dryAt','sticky','nextImpact','steamAt','biteAt']){
+   for(const k of ['wetUntil','dryUntil','ready','nextDrip','dryAt','sticky','nextImpact','steamAt','biteAt','wakeUntil']){
     if(o[k]!=null)o[k]+=elapsed
    }
    for(let r=o.relax;r;r=r.next)r.at+=elapsed
@@ -764,10 +764,15 @@ class Sandbox{
  }
  integrate(){
   const g=this.grab||this.finalSweep;
+  this.water.motion.clear();
   if(!g){Engine.update(this.engine,1000*dt);return}
   // Replay the pointer displacement in one tick. Short steps preserve contacts
   // even when a whole row was crossed between two animation frames.
   const dx=g.x-g.fromX,dy=g.y-g.fromY;
+  if(this.water.drops.length){
+   const k=Math.min(1,this.size*.32/(Math.hypot(dx,dy)||1));
+   for(const {b} of g.parts)this.water.motion.set(b,{x:dx*k,y:dy*k})
+  }
   const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/(this.size*.28)));
   // Let a dragged object enter jelly without pushing the host away.
   for(const part of g.parts){

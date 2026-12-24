@@ -269,6 +269,11 @@ function localEdges(m,x,y){
  }
  return m.edgeBuckets.get(key(Math.floor(x/8),Math.floor(y/8)))
 }
+function contains(b,u,v){
+ const m=b.art.mesh,scale=N/b.art.s;
+ if(m.primitive==='ellipse')return sq(2*u*scale/(m.right-m.left))+sq(2*v*scale/(m.bottom-m.top))<=1;
+ return m.cells.has(key(Math.floor(u*scale+m.cx),Math.floor(v*scale+m.cy)))
+}
 function probe(b,u,v,r){
  const m=b.art.mesh,d=b.art.s/N,x=u/d+m.cx,y=v/d+m.cy;
  if(x<m.left-r/d||y<m.top-r/d||x>m.right+r/d||y>m.bottom+r/d)return;
@@ -651,6 +656,6 @@ function consume(sim,b,hole){
  return true
 }
 
-const Shapes={consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

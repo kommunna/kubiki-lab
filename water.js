@@ -3,6 +3,8 @@
 // measured per fixed simulation tick, including the impulses from wind.
 (function(root){
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
+const Flip=typeof require==='function'?require('./flip.js'):root.Flip;
+const {Body}=typeof require==='function'?require('./vendor/matter.min.js'):root.Matter;
 const types=[null,'acid','ferro','honey'];
 function drop(x,y,vx,vy,fluid=null){
  return {x,y,vx,vy,fluid,freeX:0,freeY:0,absorbed:false}
@@ -10,10 +12,11 @@ function drop(x,y,vx,vy,fluid=null){
 class Water {
  constructor(){
   this.drops=[];
+  this.flip=new Flip();this.motion=new Map();this.impacts=new Map();
   this.revision=0;this.first=new Int32Array(0);this.bins=[];
   this.next=new Int32Array(256);
  }
- clear(){this.drops.length=0;this.bins.length=0;this.revision++}
+ clear(){this.motion.clear();this.impacts.clear();this.drops.length=0;this.bins.length=0;this.revision++}
  resize(dx,dy){this.revision++;for(const p of this.drops){p.x*=dx;p.y*=dy}}
  pour(x,y,s,count=6,fluid=null){
   this.revision++;
@@ -183,7 +186,18 @@ class Water {
    }
   }
   p.x+=ax*depth;p.y+=ay*depth;
-  const relative=(p.vx-b.velocity.x)*ax+(p.vy-b.velocity.y)*ay;
+  const velocity=this.motion.get(b)||b.velocity;
+  const relative=(p.vx-velocity.x+dy*b.angularVelocity)*ax+(p.vy-velocity.y-dx*b.angularVelocity)*ay;
+  if(!grain&&!p.fluid&&!b.isStatic&&relative<0){
+   const speed=velocity.x*ax+velocity.y*ay;
+   if(speed>sim.size*.025){
+    let hit=this.impacts.get(b);
+    if(!hit){
+     hit={x:0,y:0,n:0,velocity};this.impacts.set(b,hit)
+    }
+    hit.x+=p.x;hit.y+=p.y;hit.n++
+   }
+  }
   if(relative<0){p.vx-=relative*ax*1.015;p.vy-=relative*ay*1.015}
   if(grain){
    const slide=(p.vx-b.velocity.x)*ay-(p.vy-b.velocity.y)*ax;
@@ -197,6 +211,66 @@ class Water {
    if(o.fire){
     o.fire=false;o.charring=false;
     for(let i=0;i<5;i++)sim.particle(p.x,p.y,(Math.random()-.5)*o.s,-o.s,o.s*.11,.45,'steam')
+   }
+  }
+ }
+ // Redirect displaced surface particles around the two shoulders of an
+ // entering body. No water is created: the spray falls back into the pool.
+ entryWaves(sim,step){
+  for(const [b,hit] of this.impacts){
+   const {velocity,n}=hit,speed=Math.hypot(velocity.x,velocity.y);
+   const ux=velocity.x/speed,uy=velocity.y/speed;
+   const o=b.art,entering=!(o.wakeUntil>sim.t);
+   if(n>=2)o.wakeUntil=sim.t+.18;
+   // Drag is proportional to the wetted front, and weaker for dense solids.
+   if(!this.motion.has(b)&&!b.pocket&&!sim.lab.nails(b).length){
+    const drag=Math.min(.17,n*.012*.001/Math.max(.0004,b.density));
+    Body.setVelocity(b,{x:velocity.x*(1-drag),y:velocity.y*(1-drag)})
+   }
+   if(!entering||speed<step*.32||n<2)continue;
+   const x=hit.x/n,y=hit.y/n;
+   let left=Infinity,right=-Infinity;
+   for(const v of b.vertices){
+    const side=(v.x-x)*uy-(v.y-y)*ux;
+    left=Math.min(left,side);right=Math.max(right,side)
+   }
+   const span=Math.max(step*2,right-left);
+   const kick=Math.min(step*1.6,speed)*Math.min(1.3,Math.sqrt(span/sim.size));
+   for(const sign of [-1,1]){
+    const offset=(sign<0?left:right)+sign*step;
+    const px=x+uy*offset,py=y-ux*offset;
+    // Only launch spray at a free surface. A submerged body still pushes
+    // the grid, but must not produce an extra splash when it changes speed.
+    let covered=0;
+    this.nearby(px-ux*step*3,py-uy*step*3,step*1.6,p=>{
+     if(!p.fluid)covered++;
+     return covered>=3
+    });
+    if(covered>=3)continue;
+    const crest=[null,null,null],height=[Infinity,Infinity,Infinity];
+    this.nearby(px,py,step*4,p=>{
+     if(p.fluid)return;
+     const dx=p.x-px,dy=p.y-py;
+     const along=(dx*ux+dy*uy)/step,across=sign*(dx*uy-dy*ux)/step;
+     if(across<-.85||along< -2||along>3.5)return;
+     const pressure=Math.max(0,1-(across*across+along*along*.65)/13);
+     const band=Math.floor(across+.7);
+     if(band>=0&&band<3&&along<height[band]&&along<1){
+      height[band]=along;crest[band]=p
+     }
+     const outward=kick*pressure*.4;
+     const spray=kick*pressure*clamp(.65-along*.26,0,.85);
+     p.vx+=uy*sign*outward-ux*spray;
+     p.vy-=ux*sign*outward+uy*spray
+    });
+    // Fan out a few surface drops. Use the existing particles, so an
+    // impact neither adds water nor removes any from the simulation.
+    for(let i=0;i<crest.length;i++){
+     const p=crest[i];if(!p)continue;
+     const outward=sign*kick*(.26+i*.25);
+     const lift=Math.min(step*1.45,kick*(1.17-.16*i));
+     p.vx=uy*outward-ux*lift;p.vy=-ux*outward-uy*lift
+    }
    }
   }
  }
@@ -226,6 +300,15 @@ class Water {
    }
   }
   const maxSpeed=s*.29;
+  this.impacts.clear();
+  let volume=0,mixed=false,x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+  for(const p of this.drops){
+   if(p.fluid){mixed=true;continue}
+   volume++;
+   x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y)
+  }
+  // An overfilled source needs both spacing passes until it spreads out.
+  const pool=volume>=96&&volume*step*step<2.5*(x1-x0+step)*(y1-y0+step);
   for(let k=0;k<2;k++){
    for(const p of this.drops){
     const visc=p.fluid==='honey'&&!(p.warm>sim.t)?.62:.999;
@@ -237,11 +320,14 @@ class Water {
     p.x+=p.vx*.5;p.y+=p.vy*.5;
     p.freeX=p.x;p.freeY=p.y
    }
-   this.separate(step);
+   // In a pool the pressure solve handles bulk compression. Keep a single
+   // short-range spacing pass, and both passes for contacts between liquids.
+   if(k||!pool||mixed)this.separate(step);
    let remaining=0;
    for(const p of this.drops){
     if(p.absorbed)continue;
-    p.vx+=(p.x-p.freeX)*.76;p.vy+=(p.y-p.freeY)*.76;
+    const feedback=pool&&!p.fluid ? .22 : .76;
+    p.vx+=(p.x-p.freeX)*feedback;p.vy+=(p.y-p.freeY)*feedback;
     // Keep pressurised water inside the viewport before testing obstacles
     // so it cannot bypass a wall through a gap narrower than its radius.
     this.contain(p,w,h,r);
@@ -255,8 +341,13 @@ class Water {
    }
    this.drops.length=remaining
   }
+  if(pool)this.flip.solve(sim,this.drops,step,this.motion);
   let indexed=false;
-  if(sim.grains.items.length){this.indexContacts();indexed=true}
+  if(this.impacts.size){
+   this.indexContacts();indexed=true;
+   this.entryWaves(sim,step)
+  }
+  if(!indexed&&sim.grains.items.length){this.indexContacts();indexed=true}
   for(const f of sim.particles){
    if(f.type!=='flame')continue;
    if(!indexed){this.indexContacts();indexed=true}
