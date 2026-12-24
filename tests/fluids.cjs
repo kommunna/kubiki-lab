@@ -54,3 +54,30 @@ assert.deepEqual(water.drops.map(p=>p.fluid),[null,'honey','ferro','acid']);
 assert.equal(water.drops[2].portalAt,ferro.portalAt);
 assert.equal(water.drops[2].dir,ferro.dir);
 console.log('OK: dense pool, extreme overlap, field resize, mixed liquids, grain/flame contacts and snapshots')
+
+// A renderer regression used to leave diagonal holes across large pools.
+// A closing segment must remain within one marching-squares cell.
+const fs=require('node:fs'),vm=require('node:vm');
+let maxSegment=0,loops=0;
+class Trace {
+ moveTo(x,y){this.x0=this.x=x;this.y0=this.y=y}
+ lineTo(x,y){
+  maxSegment=Math.max(maxSegment,Math.hypot(x-this.x,y-this.y));
+  this.x=x;this.y=y
+ }
+ closePath(){this.lineTo(this.x0,this.y0);loops++}
+}
+const art=vm.runInNewContext(fs.readFileSync(require.resolve('../art.js'),'utf8')+';Art',{Path2D:Trace});
+const ctx=new Proxy({createLinearGradient(){return {addColorStop(){}}}},{get:(obj,key)=>obj[key]||(()=>{})});
+sim.clear();water.spacing=6;
+for(const [n,detail] of [[1200,3],[4500,2],[10000,1.65]]){
+ water.clear();maxSegment=loops=0;
+ for(let i=0;i<n;i+=10){
+  const x=rand()*1280,y=500+rand()*200;
+  for(let j=0;j<10;j++)water.drops.push({x,y})
+ }
+ art.draw(ctx,sim);
+ assert.ok(loops>0&&maxSegment<=Math.SQRT2*water.spacing/detail+1e-6,
+  'Unexpected liquid chord at '+n+' drops: '+maxSegment)
+}
+console.log('OK: closed liquid contours at all three sampling resolutions')

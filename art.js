@@ -229,16 +229,17 @@ function surface(drops,step,detail,tint){
     const f=k-(x-u)*(x-u)*inv;
     if(f<=0)continue;
     const i=y*w+x;
-    if(!v[i])cells.push(i);
-    v[i]+=f*f*f
+    const previous=v[i];
+    v[i]+=f*f*f;
+    if(!previous&&v[i])cells.push(i)
    }
   }
  }
  const path=new Path2D();
  function link(a,b){links[a]=b;starts.push(a)}
- for(const i of cells){
+ function march(i){
   const code=(v[i]>=level?1:0)|(v[i+1]>=level?2:0)|(v[i+w+1]>=level?4:0)|(v[i+w]>=level?8:0);
-  if(!code||code===15)continue;
+  if(code===15)return;
   const top=i*2,left=top+1,right=left+2,bottom=top+2*w;
   switch(code){
    case 1:link(left,top);break;
@@ -256,6 +257,17 @@ function surface(drops,step,detail,tint){
    case 13:link(right,top);break;
    case 14:link(top,left);break
   }
+ }
+ // March every boundary square exactly once, even when its top-left
+ // sample has zero density. The first wet corner in reading order owns
+ // the square. A missing square would leave the path open across the pool.
+ for(const i of cells){
+  if(v[i]<level)continue;
+  march(i);
+  const leftDry=v[i-1]<level,aboveDry=v[i-w]<level;
+  if(leftDry)march(i-1);
+  if(aboveDry&&v[i-w+1]<level)march(i-w);
+  if(aboveDry&&leftDry&&v[i-w-1]<level)march(i-w-1)
  }
  for(const start of starts){
   if(!links[start])continue;
@@ -550,6 +562,9 @@ function draw(c,sim,preview){
   c.save();c.translate(x,h);c.scale(s*1.35,Math.max(4,s*.17));c.globalAlpha=.22*Math.max(.1,1-dist/(s*2));
   const g=c.createRadialGradient(0,0,0,0,0,1);g.addColorStop(0,'#614528');g.addColorStop(1,'#61452800');c.fillStyle=g;c.fillRect(-1,-1,2,2);c.restore();
  }
+ // The smoothed surface can extend slightly past the collision boundary.
+ // Opaque solids cover it, including rotated and partially erased shapes.
+ fluids(c,sim.water);
  for(const {a,b,rest} of sim.links.values()){
   const x=b.position.x-a.position.x,y=b.position.y-a.position.y;
   const d=Math.hypot(x,y);
@@ -600,7 +615,7 @@ function draw(c,sim,preview){
  }
  grains(c,sim);
  attachments(c,sim);
- fluids(c,sim.water);joints(c,sim);
+ joints(c,sim);
  for(const r of rings){
   c.strokeStyle='rgba(255,154,38,'+(.65-r.t*1.65)+')';c.lineWidth=2+s*(.39-r.t)*.32;
   c.beginPath();c.arc(r.x,r.y,s*(.42+7*r.t),0,Math.PI*2);c.stroke()
