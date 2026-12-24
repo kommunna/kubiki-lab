@@ -346,10 +346,10 @@ function impact(sim,b,other,speed,pair){
  if(!o||b.isStatic||o.nextImpact>sim.t||o.relax||other.label==='balloon'||sim.grab?.parts.some(p=>p.b===b))return;
  let profile=flexible[b.label];
  if(b.label==='iron'&&o.heat>.55)profile=[.85,.2,0];
- const hard=['wood','brick','glass','stone','ice','coal'].includes(b.label)&&o.custom;
+ const hard=['wood','brick','stone','ice','coal'].includes(b.label)&&o.custom;
  if(!profile&&!hard)return;
  const intensity=speed/Math.sqrt(sim.size)*(other.isStatic?1:Math.min(1,Math.sqrt(2*other.mass/(other.mass+(b.isStatic?sim.size**2*.001:b.mass)))));
- if(intensity<(profile?.[0]??(b.label==='glass'?.85:1.55))||o.impact?.intensity>=intensity)return;
+ if(intensity<(profile?.[0]??1.55)||o.impact?.intensity>=intensity)return;
  const c=pair.collision,pts=c.supports.slice(0,c.supportCount||1).filter(Boolean);
  if(!pts.length)return;
  const p={x:0,y:0};

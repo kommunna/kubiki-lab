@@ -28,6 +28,24 @@ for(const k of ['sand','powder','snow','ash']){
   assert.ok(pile.every(p=>p.x<440),'support must follow gravity')
  }
 }
+for(const [kind,angle,count] of [['sand',0,1900],['powder',90,1900],['ash',0,1900],['sand',0,240]]){
+ const sim=new S(900,600,60);
+ const shelf=kind==='ash'?sim.shapes.create(sim,'iron','rectangle',{x:0,y:421,w:900,h:40}):null;
+ if(shelf)Body.setStatic(shelf,true);
+ sim.gravity(9,angle);
+ for(let i=0;i<count;i++){
+  const x=count<320?392+i%18*6.5:40+(i%125)*6.5,y=50+Math.floor(i/125)*7;
+  sim.grains.put(sim,kind,angle?900-y:x,angle?x*.65:y)
+ }
+ run(sim,185);
+ const block=sim.add('iron',angle?760:450,angle?300:70);
+ const gap=()=>angle?block.bounds.min.x:(shelf?shelf.bounds.min.y:600)-block.bounds.max.y;
+ run(sim,200);
+
+ assert.ok(gap()>(count<320?6:30),kind+' failed to carry iron');
+ sim.grains.clear();run(sim,85);
+ assert.ok(Math.abs(gap())<3,kind+' left invisible support')
+}
 Math.random=original;
 {
  const sim=new S(1365,805,70);sim.gravity(0,0);

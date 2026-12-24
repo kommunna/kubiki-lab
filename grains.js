@@ -3,6 +3,7 @@
 // Positions and velocities share the sandbox coordinates and fixed tick.
 (function(root){
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
+const {Body}=typeof require==='function'?require('./vendor/matter.min.js'):root.Matter;
 const stride=65536;
 const key=(x,y,s)=>Math.floor(x/s)+stride*Math.floor(y/s);
 class Grains{
@@ -14,7 +15,7 @@ class Grains{
  put(sim,kind,x,y,vx=0,vy=0){
   const r=sim.size*(kind==='ash'?.039:.053)*(.87+Math.random()*.24);
   const p={kind,r,x:clamp(x,r,sim.w-r),y:clamp(y,r,sim.h-r),vx,vy,
-   shade:Math.floor(Math.random()*4),wetUntil:0,fuse:Infinity,hot:false,spent:false,houston:false,compact:false,heat:0,rest:false,support:false};
+   shade:Math.floor(Math.random()*4),wetUntil:0,fuse:Infinity,hot:false,spent:false,houston:false,compact:false,heat:0,rest:false,support:0};
   this.items.push(p);return p
  }
  pour(sim,x,y,count=15,kind='powder'){
@@ -146,7 +147,7 @@ class Grains{
    let col=clamp(Math.floor(u/pitch),0,cols-1);
    const below=lanes[col],q=items[below];
    const wet=p.kind==='sand'&&p.wetUntil>sim.t;
-   p.rest=p.support;p.support=false;
+   p.rest=!!p.support;p.support=0;
    if(q){
     const qz=side?q.x:q.y,base=sign>0?depth-qz:qz;
     const floor=base+(r+q.r)*.94;
@@ -194,11 +195,110 @@ class Grains{
    else{p.x=u;p.y=z;p.vx=du;p.vy=sign*dz}
   }
  }
+ // Resolve the load before solid contacts displace the grains. Only connected
+ // layers transmit pressure. Rebuild every tick so a removed shelf releases it.
+ support(sim){
+  const {w,h,size:s,bodies,engine}=sim,{x:gx,y:gy}=engine.gravity;
+  if(!(gx||gy)||!bodies.length||this.items.length<3)return;
+  const side=Math.abs(gx)>Math.abs(gy),sign=(side?gx:gy)<0?-1:1;
+  const u=side?'y':'x',v=side?'x':'y',depth=side?w:h,width=side?h:w;
+  const cols=Math.max(1,Math.floor(width/(s*.098))),pitch=width/cols;
+  const rows=Math.ceil(depth/(pitch*.45))+2,base=sign>0?depth:0;
+  if(!this.bed||this.bed.length<cols){
+   this.bed=new Float32Array(cols*2);
+   this.bottom=new Float32Array(cols*2);
+   this.surface=new Int32Array(cols*2)
+   this.contacts=new Int32Array(cols*2)
+  }
+  if(!this.order||this.order.length<rows)this.order=new Int32Array(rows*2);
+  if(!this.foundation||this.foundation.length<this.items.length)this.foundation=new Int32Array(this.items.length*2);
+  const {items,order,next,bed,bottom,surface,foundation,contacts}=this;
+  order.fill(-1,0,rows);bed.fill(0,0,cols);surface.fill(-1,0,cols);
+  for(let i=0;i<items.length;i++){
+   const p=items[i],z=base-sign*p[v];
+   if(Math.abs(side?p.vx:p.vy)>pitch*.7)continue;
+   const row=clamp(Math.floor(z/(pitch*.45)),0,rows-1);
+   next[i]=order[row];order[row]=i
+  }
+  for(let row=0;row<rows;row++)for(let i=order[row],after;i>=0;i=after){
+   after=next[i];
+   const p=items[i],c=clamp(Math.floor(p[u]/pitch),0,cols-1),z=base-sign*p[v];
+   if(z+p.r<=bed[c])continue;
+   if(!p.support&&z-p.r>bed[c]+pitch*.48){
+    // Staggered grains can bridge the space between neighbouring columns.
+    if(!c||c===cols-1||z-p.r>Math.min(bed[c-1],bed[c+1])+pitch*.36)continue
+   }
+   // Reuse the consumed sort link for the layer below each solid.
+   // Sand on top of a block must neither lift it nor hide the bed below.
+   const prev=surface[c];
+   foundation[i]=p.support||(prev<0?0:foundation[prev]);
+   next[i]=p.support||prev<0?prev:next[prev];
+   bed[c]=z+p.r;surface[c]=i
+  }
+  for(const b of bodies){
+   if(b.isStatic||b.isSensor||b.pocket||sim.grab?.parts.some(p=>p.b===b)||sim.lab.nails(b).length)continue;
+   const lo=Math.max(0,Math.floor(b.bounds.min[u]/pitch)),hi=Math.min(cols-1,Math.floor(b.bounds.max[u]/pitch));
+   if(hi<lo)continue;
+   bottom.fill(Infinity,lo,hi+1);
+   // Lower silhouette of the actual rotated convex parts in gravity coordinates.
+   for(let j=b.parts.length>1?1:0;j<b.parts.length;j++){
+    const vs=b.parts[j].vertices;
+    let a=vs[vs.length-1];
+    for(const e of vs){
+     const du=e[u]-a[u];
+     if(du){
+      const start=Math.max(lo,Math.ceil(Math.min(a[u],e[u])/pitch-.5));
+      const end=Math.min(hi,Math.floor(Math.max(a[u],e[u])/pitch-.5));
+      for(let c=start;c<=end;c++){
+       const t=((c+.5)*pitch-a[u])/du;
+       bottom[c]=Math.min(bottom[c],base-sign*(a[v]+t*(e[v]-a[v])))
+      }
+     }
+     a=e
+    }
+   }
+   const speed=sign*b.velocity[v],sweep=Math.max(0,speed)+pitch*3;
+   let load=0,moment=0,hits=0,peak=0;
+   for(let c=lo;c<=hi;c++){
+    let i=surface[c],overlap=bed[c]-bottom[c];
+    while(i>=0&&(foundation[i]===b.id+1||overlap>sweep)){
+     i=next[i];
+     if(i>=0)overlap=base-sign*items[i][v]+items[i].r-bottom[c]
+    }
+    contacts[c]=i;
+    if(i<0||overlap<=0)continue;
+    hits++;peak=Math.max(peak,overlap);load+=overlap;moment+=overlap*((c+.5)*pitch-b.position[u])
+   }
+   if(!hits||speed<-.1*pitch)continue;
+   const coverage=Math.min(1,hits/Math.min(4,Math.max(1,(hi-lo+1)*.4)));
+   const lift=(peak*.6+.4*load/hits)*coverage;
+   const arm=(side?1:-1)*sign*moment/load;
+   const impulse=Math.max(0,speed-arm*b.angularVelocity);
+   const spin=arm*b.mass*b.inverseInertia;
+   const stop=coverage*impulse/(1+arm*spin);
+   b.sleepCounter=0;
+   Body.setPosition(b,{[u]:b.position[u],[v]:b.position[v]-sign*lift});
+   Body.setVelocity(b,{[u]:b.velocity[u]*(1-.21*coverage),[v]:b.velocity[v]-sign*stop});
+   Body.setAngularVelocity(b,clamp((b.angularVelocity+spin*stop)*.75,-.16,.16));
+   if(impulse>pitch*.6){
+    for(let c=Math.max(0,lo-1);c<=Math.min(cols-1,hi+1);c++){
+     const p=items[c<lo||c>hi?surface[c]:contacts[c]];
+     if(!p||Math.abs(b.position[v]-p[v])>s)continue;
+     if(p.kind==='snow'&&c>=lo&&c<=hi)p.compact=true;
+     if(c>lo&&c<hi)continue;
+     const kick=Math.min(pitch,impulse*.36);
+     p[side?'vy':'vx']+=p[u]<b.position[u]?-kick:kick;
+     p[side?'vx':'vy']-=sign*kick*.65
+    }
+   }
+  }
+ }
  step(sim){
   if(!this.items.length)return;
   const {size:s,w,h,bodies,water,t}=sim,g=sim.engine.gravity;
   // Bucket the heat sources, drops and obstacles once for both substeps.
   this.prepare(w,h,s*.14);
+  this.support(sim);
   const bins=this.bins;bins.clear();
   function index(obj,x0,y0,x1,y1){
    for(let j=Math.floor(y0/s);j<=Math.floor(y1/s);j++){
@@ -237,6 +337,7 @@ class Grains{
    this.time=t;
    if(this.items.length>=320&&(g.x||g.y))this.pile(sim);else this.separate(s*.14);
    for(const p of this.items){
+    p.support=0;
     const near=obstacles&&bins.get(key(p.x,p.y,s));
     if(near)for(const obj of near){
      if(obj.art){
@@ -244,7 +345,7 @@ class Grains{
       if(p.x<min.x-r||p.x>max.x+r||p.y<min.y-r||p.y>max.y+r)continue;
       const x=p.x,y=p.y;
       if(water.collide(p,obj,p.r,sim,true)){
-       if((p.x-x)*g.x+(p.y-y)*g.y<0)p.support=true;
+       if((p.x-x)*g.x+(p.y-y)*g.y<0)p.support=obj.id+1;
        if(obj.label==='iron'&&obj.art.heat>.75)p.hot=true;
        if(p.kind==='snow'&&obj.speed>s*.03)p.compact=true
       }

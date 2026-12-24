@@ -404,7 +404,7 @@ class Sandbox{
   for(const [obj,other] of [[a,b],[b,a]]){
    Shapes.impact(this,obj,other,speed,pair);
    this.lab.contact(obj,other,speed);
-   if(obj.art?.custom&&['wood','brick','glass','stone'].includes(obj.label))continue;
+   if(obj.art?.custom&&['wood','brick','stone'].includes(obj.label))continue;
    if(obj.label==='sponge'&&other.label!=='balloon')this.squeeze(obj,speed);
    if(obj.label==='slime')obj.art.squash=Math.min(.25,speed/this.size);
    if(obj.label==='wood'&&speed>1.3*Math.sqrt(this.size)&&
@@ -468,9 +468,12 @@ class Sandbox{
   for(const b of this.bodies)if(b.isSleeping)Sleeping.set(b,false)
  }
  shatter(b){
-  const {x,y}=b.position,s=this.size;
+  const s=this.size;
+  // Sample the actual cast instead of emitting a square cloud at its centre.
+  const parts=b.parts.length>1?b.parts.slice(1):[b];
   for(let i=0;i<17;i++){
-   this.particle(x+rand(-.4,.4)*s,y+rand(-.4,.4)*s,rand(-3,3)*s,rand(-4,.6)*s,rand(.05,.17)*s,rand(.35,.8),'shard')
+   const part=parts[i%parts.length],v=part.vertices[i%part.vertices.length],k=Math.random();
+   this.particle(part.position.x+(v.x-part.position.x)*k,part.position.y+(v.y-part.position.y)*k,rand(-3,3)*s,rand(-4,.6)*s,rand(.05,.17)*s,rand(.35,.8),'shard')
   }
   this.remove(b)
  }
@@ -963,11 +966,12 @@ class Sandbox{
     if(Shapes.blastDamage(this,a,{x,y},small)&&airborne)this.awardHouston();
     if(!this.bodies.includes(a))continue
    }
-   if(d>reach)continue;
-   if(o.kind==='glass'&&d<s*(small?1.6:2.7)&&!o.broken){
+   if(o.kind==='glass'&&!o.broken&&(d<s*(small?1.6:2.7)||
+      (o.mesh&&Shapes.reaches(a,{x,y},s*(small?1.6:2.7))))){
     o.broken=true;
     if(airborne)this.awardHouston()
    }
+   if(d>reach)continue;
    if(o.kind==='bomb'){
     const delay=.065+d*.038/s;
     if(delay<o.fuse){

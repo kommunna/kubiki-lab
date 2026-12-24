@@ -28,6 +28,11 @@ function run(sim,n){for(let i=0;i<n;i++)sim.tick()}
  assert.equal(sim.water.drops.length,0);
  assert.equal(sim.bodies.length,1);assert.equal(glass.label,'glass');
  assert.ok(glass.art.mesh&&glass.art.width>3*glass.art.height);
+ const brick=sim.add('brick',glass.position.x,glass.bounds.min.y-95);
+ require('../vendor/matter.min.js').Body.setVelocity(brick,{x:0,y:6});
+ run(sim,20);
+ assert.ok(!sim.bodies.includes(glass),'cast glass must shatter on impact');
+ assert.ok(sim.particles.some(p=>p.type==='shard'));
  sim.restore(state);assert.equal(sim.water.drops[0].warm,state.drops.warm[0]);
  assert.equal(sim.water.drops[0].fluid,'melt')
 }
