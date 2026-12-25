@@ -117,6 +117,17 @@ for(const k of ['ash','snow','powder']){
  const p=sim.grains.items.reduce((a,b)=>a.y<b.y?a:b),height=p.y;
  p.vy=-6;run(sim,4);assert(p.y<height-10)
 }
+{
+ seed=51;
+ const sim=new S(1300,810,60);
+ for(let i=0;i<3200;i++)sim.grains.put(sim,'sand',45+i%185*6.51,30+Math.floor(i/185)*7,Math.random()*1.7-.85,Math.random()*3);
+ for(let i=0;i<8;i++)sim.add('cube',200+i*90,760);
+ run(sim,300);
+ assert.ok(sim.grains.idle,'grain bed between stationary cubes should sleep');
+ const p=sim.grains.items.find(p=>p.x>190&&p.x<210&&p.y>730);
+ assert(p);const y=p.y;sim.remove(sim.bodies[0]);run(sim,50);
+ assert.ok(!sim.grains.idle&&p.y>y+10,'releasing the underlying cube must wake the bed')
+}
 Math.random=original;
 {
  const sim=new S(1365,805,70);sim.gravity(0,0);

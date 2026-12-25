@@ -725,9 +725,9 @@ button:active{transform:scale(.94)}
 #shelfBar #catalogs,#shelfBar:has(#shelf button:nth-child(9)) #shelfTip{display:none}
 #shelfBar #shelf{min-width:min(51vw,470px)}
 #shelfBar #shelf:before{background:#cca77a;box-shadow:inset 0 -4px #b58d6154,0 5px 5px #68472e24}
-#shelfBar #shelf button.emptyShelf{width:100%;font-size:14px;color:#80482d;padding:0 0 30px}
+#shelfBar #shelf button.emptyShelf{width:100%;font-size:14px;color:#80482d;padding:0 0 6px}
 #shelfBar #shelf button.emptyShelf:before{display:none}
-#shelfBar #openAll{bottom:calc(100% - 6px);height:26px;font-size:12px}
+#shelfBar #openAll{bottom:calc(100% + 1px);height:26px;font-size:12px}
 #shelfBar:has(.emptyShelf) #shelfTip span{display:none}
 #shop .lifting,#dock .lifting{opacity:.42}
 .dragIcon{position:fixed;translate:-50% -86%;pointer-events:none;z-index:90;display:grid;justify-items:center;gap:2px;--tile:48px;filter:drop-shadow(0 6px 6px #45301b42)}

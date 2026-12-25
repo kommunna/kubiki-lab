@@ -14,7 +14,7 @@ class Grains{
   this.idle=false;this.items=[];this.first=new Int32Array(0);this.next=new Int32Array(0);
   this.bins=new Map();this.lastPress=new WeakMap();this.tracks=new WeakMap()
  }
- clear(){this.idle=false;this.items.length=0;this.bins.clear();this.tracks=new WeakMap()}
+ clear(){this.idle=false;this.obstacles?.clear();this.calm=0;this.list=null;this.items.length=0;this.bins.clear();this.tracks=new WeakMap()}
  // Sweep the leading faces through the whole pointer path, even if a quick
  // drag crosses the heap between two grain updates. Keep the same grains.
  plow(sim,b,dx,dy){
@@ -417,21 +417,78 @@ class Grains{
    }
   }
  }
+ // A resting block can squeeze a pile between its rounded corners and a
+ // wall. Put only a fully connected bed to sleep, never airborne clusters.
+ connected(sim){
+  const list=this.items,{w,h,size:s,engine}=sim,{x:gx,y:gy}=engine.gravity;
+  if(!gx&&!gy)return false;
+  const span=s*.2,{first,next,cols,rows}=this;
+  if(!this.flood||this.flood.length<list.length){
+   this.flood=new Int32Array(list.length*2);this.checked=new Uint8Array(list.length*2)
+  }
+  const queue=this.flood,seen=this.checked;
+  let length=0;
+  seen.fill(0,0,list.length);first.fill(-1,0,cols*rows);
+  for(let i=0;i<list.length;i++){
+   const p=list[i],pad=p.r+s*.008;
+   if(p.hot||p.heat||p.fuse<Infinity||p.compact||p.spent||p.vx*p.vx+p.vy*p.vy>s*s*.008)return false;
+   const cell=Math.floor(p.x/span)+2+(Math.floor(p.y/span)+2)*cols;
+   next[i]=first[cell];first[cell]=i;
+   if(p.support||(gx<-.001&&p.x<=pad)||(gx>.001&&p.x>=w-pad)||(gy<-.001&&p.y<=pad)||(gy>.001&&p.y>=h-pad)){
+    queue[length++]=i;seen[i]=1
+   }
+  }
+  for(let j=0;j<length;j++){
+   const p=list[queue[j]],cell=Math.floor(p.x/span)+2+(Math.floor(p.y/span)+2)*cols;
+   for(let row=cell-cols;row<=cell+cols;row+=cols)for(let k=row-1;k<=row+1;k++){
+    for(let i=first[k];i>=0;i=next[i]){
+     if(seen[i])continue;
+     const q=list[i],dx=q.x-p.x,dy=q.y-p.y;
+     if(dx*dx+dy*dy>(1.62*(p.r+q.r))**2)continue;
+     queue[length++]=i;seen[i]=1
+    }
+   }
+  }
+  if(length!==list.length)return false;
+  for(const p of list){p.rest=true;p.vx=p.vy=0}
+  return true
+ }
+
  step(sim){
   if(!this.items.length)return;
   const {size:s,w,h,bodies,water,t}=sim,g=sim.engine.gravity;
   const changed=this.gx!==g.x||this.gy!==g.y||this.w!==w||this.h!==h||this.scale!==s||this.list!==this.items;
   this.gx=g.x;this.gy=g.y;this.w=w;this.h=h;this.scale=s;this.list=this.items;
   const quiet=!bodies.length&&!sim.particles.length&&!water.drops.length;
-  if(this.idle&&quiet&&!changed&&this.count===this.items.length&&t<this.wakeAt){
+  // Any movement of a support, edit, wind impulse or material change wakes
+  // the bed. Static poses use a tolerance below one screen pixel.
+  let fixed=!sim.grab&&!sim.particles.length&&!water.drops.length&&!changed&&this.obstacles?.size===bodies.length&&this.count===this.items.length;
+  if(fixed)for(const b of bodies){
+   const prev=this.obstacles.get(b);
+   if(!prev||prev.mesh!==b.art.mesh||Math.abs(b.angle-prev.a)>.001||
+      Math.abs(prev.x-b.position.x)+Math.abs(prev.y-b.position.y)>.12||
+      prev.w!==b.art.width||prev.h!==b.art.height||b.art.heat>.7||b.label==='hole'||b.label==='magnet'){
+    fixed=false;break
+   }
+  }
+  if(!fixed){
+   this.obstacles??=new Map();this.obstacles.clear();
+   for(const b of bodies)this.obstacles.set(b,{x:b.position.x,y:b.position.y,a:b.angle,w:b.art.width,h:b.art.height,mesh:b.art.mesh})
+  }
+  this.calm=fixed&&t<this.wakeAt?(this.calm||0)+1:0;
+  // A sleeping pile still has to support a resting rigid body on each tick.
+  const carry=this.idle&&fixed&&t<this.wakeAt&&bodies.length>0;
+  if(carry)this.support(sim);
+  if(this.idle&&fixed&&t<this.wakeAt){
    let wake=false;
    for(const p of this.items)if(p.vx||p.vy||p.hot||p.spent||p.fuse<Infinity||!p.rest){wake=true;break}
-   if(!wake)return
+   if(!wake)return;
+   this.calm=0
   }
   this.idle=false;this.revision=(this.revision||0)+1;if(changed||!quiet)this.settling=false;
   // Bucket heat sources, drops and obstacles once per tick.
   this.prepare(w,h,s*.14);
-  this.support(sim);
+  if(!carry)this.support(sim);
   const bins=this.bins;bins.clear();
   function index(obj,x0,y0,x1,y1){
    for(let j=Math.floor(y0/s);j<=Math.floor(y1/s);j++){
@@ -539,6 +596,7 @@ class Grains{
    sim.blast(p.x,p.y,true,false)
   }
   this.chain=null;
+  if(!spent&&bodies.length&&this.calm>=125&&this.calm%15===0&&atRest>this.items.length*.45)asleep=this.connected(sim);
   this.settling=quiet&&atRest>this.items.length*.985;this.idle=asleep&&!spent;this.wakeAt=until;this.count=this.items.length;
   if(spent)this.items=this.items.filter(p=>!p.spent);
  }
