@@ -221,7 +221,10 @@ class Water {
     hit.x+=p.x;hit.y+=p.y;hit.n++
    }
   }
-  if(relative<0){p.vx-=relative*ax*1.015;p.vy-=relative*ay*1.015}
+  if(relative<0){
+   const impulse=p.fluid==='acid'?Math.min(-relative,r*1.55):-relative*1.015;
+   p.vx+=impulse*ax;p.vy+=impulse*ay
+  }
   if(grain){
    const slide=(p.vx-b.velocity.x)*ay-(p.vy-b.velocity.y)*ax;
    p.vx-=ay*slide*.23;p.vy+=ax*slide*.23;
@@ -478,7 +481,9 @@ class Water {
    let remaining=0;
    for(const p of this.drops){
     if(p.absorbed)continue;
-    const feedback=pool&&!p.fluid ? .22 : .76;
+    // Particles squeezed between a dissolving edge and the floor
+    // must not launch into the air as the collider changes shape.
+    const feedback=p.fluid==='acid' ? .29 : pool&&!p.fluid ? .22 : .76;
     p.vx+=(p.x-p.freeX)*feedback;p.vy+=(p.y-p.freeY)*feedback;
     // Keep pressurised water inside the viewport before testing obstacles
     // so it cannot bypass a wall through a gap narrower than its radius.

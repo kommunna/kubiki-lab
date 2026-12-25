@@ -9,12 +9,12 @@ b{color:#bc3a34;font-size:21px}a{color:inherit}button{background:#bd3937;color:w
 button:disabled{opacity:.55}canvas{display:block;width:100%;background:#faf6f0;border-block:1px solid #e8dfd3}
 output{font-weight:700;font-variant-numeric:tabular-nums}small{color:#735f4a}
 </style>
-<main><header><b>Кислота</b><span>4 блока · 4 000 капель · 1280 × 720</span><button id="restart">Повторить</button><a href="../">К игре</a></header>
+<main><header><b>Кислота · 39</b><span>4 блока · 4 000 капель · 1280 × 720</span><button id="restart">Повторить</button><a href="../">К игре</a></header>
 <canvas id="pool" width="1280" height="720"></canvas>
 <footer><output id="result">Подготовка</output><small id="cost"></small></footer></main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js?v=37"></script>
-<script src="../water.js?v=38"></script>
+<script src="../water.js?v=39"></script>
 <script src="../grains.js?v=37"></script>
 <script src="../lab.js?v=37"></script>
 <script src="../shapes.js?v=37"></script>
@@ -24,7 +24,7 @@ output{font-weight:700;font-variant-numeric:tabular-nums}small{color:#735f4a}
 <script>
 'use strict';
 (()=>{
- const ctx=document.getElementById('pool').getContext('2d');
+ const ctx=document.getElementById('pool').getContext('2d',{willReadFrequently:true});
  const btn=document.getElementById('restart'),out=document.getElementById('result'),cost=document.getElementById('cost');
  function start(){
   btn.disabled=true;out.textContent='Подготовка…';cost.textContent='';
