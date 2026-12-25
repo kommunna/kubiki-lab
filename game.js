@@ -15,7 +15,7 @@ const notes={
  hole:'Закручивает предметы и частицы со всего поля. При касании постепенно поглощает материал.',
  fan:'Задайте угол, мощность и дальность потока воздуха.',
  clay:'Смочите глину водой и обожгите. Маленькие комочки соединяются при касании.',
- sand:'От воды песок слипается. Расплавьте песок огнём. После остывания лужица станет стеклом.',
+ sand:'Выберите мокрый песок или полейте сухой водой. Насыпайте слоями и формируйте стенки кубиком.',
  snow:'Придавите снег тяжёлым предметом или растопите огнём.',
  honey:'Замедляет предметы. При нагреве становится текучим.',
  acid:'Растворяет материал в месте контакта.',
@@ -28,6 +28,7 @@ const notes={
 };
 const angleChoices=[0,45,90,135,180,225,270,315],powerChoices=[.5,1,1.5,2,3];
 const controls={
+ sand:{moisture:['Песок',['Сухой','Мокрый']] },
  fan:{angle:['Угол',angleChoices],power:['Сила',powerChoices,1],range:['Дальность',[3,5,8,12],5]},
  rope:{length:['Длина',[50,75,100,125,150,200],100],tension:['Прочность',[10,25,50,75,100],75],stretch:['Растяжение',[0,10,25,50,100],25]},
  motor:{spin:['Скорость',[-6,-3,-1,1,3,6],3]},
@@ -68,7 +69,7 @@ const oneClick=['nail','balloon',...Lab.tools];
 const brush=[...Lab.liquids,...Lab.loose,...Lab.effects];
 function labPlace(k,p){
  const lab=sim.lab;
- if(Lab.liquids.includes(k)||Lab.loose.includes(k)){lab.pour(k,p.x,p.y,Lab.loose.includes(k)?15:8);return true}
+ if(Lab.liquids.includes(k)||Lab.loose.includes(k)){lab.pour(k,p.x,p.y,Lab.loose.includes(k)?15:8,prefs.sand.moisture==='Мокрый');return true}
  if(Lab.effects.includes(k)){lab.cast(k,p,prefs[k]);return true}
  if(Lab.tools.includes(k)){
   const b=sim.pick(p);
@@ -1044,7 +1045,7 @@ function frame(now){
  while(acc+1e-10>=1/60&&remaining-- > 0){
   if(gesture?.mode==='paint'&&brush.includes(gesture.kind)&&mouse&&!sim.paused&&sim.t>=(gesture.flowAt||0)){
    const k=gesture.kind;
-   if(Lab.loose.includes(k)||Lab.liquids.includes(k)){sim.lab.pour(k,mouse.x,mouse.y,3);gesture.flowAt=sim.t+.05}
+   if(Lab.loose.includes(k)||Lab.liquids.includes(k)){sim.lab.pour(k,mouse.x,mouse.y,3,prefs.sand.moisture==='Мокрый');gesture.flowAt=sim.t+.05}
    else if(!oneClick.includes(k))sim.lab.cast(k,mouse,prefs[k])
   }
   if(gesture?.mode==='paint'&&gesture.kind==='water'&&mouse&&!sim.paused)sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity);

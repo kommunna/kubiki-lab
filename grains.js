@@ -4,12 +4,15 @@
 (function(root){
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const {Body}=typeof require==='function'?require('./vendor/matter.min.js'):root.Matter;
+const dampTime=120;
+const softness={sand:1,powder:1.13,snow:1.32,ash:1.48};
+const damp=(p,t)=>p.kind==='sand'&&p.wetUntil>t;
 const stride=65536;
 const key=(x,y,s)=>Math.floor(x/s)+stride*Math.floor(y/s);
 class Grains{
  constructor(){
   this.items=[];this.first=new Int32Array(0);this.next=new Int32Array(0);
-  this.bins=new Map();this.tracks=new WeakMap()
+  this.bins=new Map();this.lastPress=new WeakMap();this.tracks=new WeakMap()
  }
  clear(){this.items.length=0;this.bins.clear();this.tracks=new WeakMap()}
  // Sweep the leading faces through the whole pointer path, even if a quick
@@ -26,7 +29,7 @@ class Grains{
   const push=Math.min(s*.077,length*.72);
   let touched=false;
   for(const p of this.items){
-   if(p.kind!=='sand'||p.x<left||p.x>right||p.y<top||p.y>base)continue;
+   if(p.x<left||p.x>right||p.y<top||p.y>base)continue;
    // Intersect a ray parallel to the drag with each convex part.
    let reach=0;
    for(let j=b.parts.length>1?1:0;j<b.parts.length;j++){
@@ -45,7 +48,7 @@ class Grains{
    if(!reach)continue;
    touched=true;
    p.x+=ax*reach;p.y+=ay*reach;
-   const kick=Math.max(0,push-(p.vx*ax+p.vy*ay));
+   const kick=Math.max(0,(damp(p,sim.t)?.62:1)*push-(p.vx*ax+p.vy*ay));
    p.vx+=ax*kick-gx/g*kick*.045;p.vy+=ay*kick-gy/g*kick*.045;
    p.rest=false;p.support=0
   }
@@ -56,7 +59,7 @@ class Grains{
   const dir=Math.sign(side?dy:dx),edge=dir>0?max[u]:min[u];
   const rows=[],pitch=s*.097;
   for(const p of this.items){
-   if(p.kind!=='sand'||p[v]<min[v]||p[v]>max[v])continue;
+   if(p[v]<min[v]||p[v]>max[v])continue;
    const d=(p[u]-edge)*dir;
    if(d< -pitch||d>s*3)continue;
    const j=Math.floor((p[v]-min[v])/pitch);
@@ -86,13 +89,14 @@ class Grains{
    shade:Math.floor(Math.random()*4),wetUntil:0,fuse:Infinity,hot:false,spent:false,houston:false,compact:false,heat:0,rest:false,support:0};
   this.items.push(p);return p
  }
- pour(sim,x,y,count=15,kind='powder'){
+ pour(sim,x,y,count=15,kind='powder',wet=false){
   const s=sim.size,cols=Math.min(5,count);
   let first;
   for(let i=0;i<count;i++){
    const u=i%cols-(cols-1)/2,v=Math.floor(i/cols)-(Math.ceil(count/cols)-1)/2;
    const p=this.put(sim,kind,x+(u+Math.random()*.18)*s*.112,
     y+(v+Math.random()*.18)*s*.112,u*s*.0012,0);
+   if(wet&&kind==='sand')p.wetUntil=sim.t+dampTime;
    if(!first)first=p
   }
   return first
@@ -214,11 +218,16 @@ class Grains{
    z=Math.max(r,sign>0?depth-z:z);
    let col=clamp(Math.floor(u/pitch),0,cols-1);
    const below=lanes[col],q=items[below];
-   const wet=p.kind==='sand'&&p.wetUntil>sim.t;
+   const wet=damp(p,sim.t);
    p.rest=!!p.support;p.support=0;
    if(q){
     const qz=side?q.x:q.y,base=sign>0?depth-qz:qz;
     const floor=base+(r+q.r)*.94;
+    // Moisture wicks a few grain diameters down and up a touching column.
+    if(z-floor<cell*.16&&p.kind==='sand'&&q.kind==='sand'&&(wet||q.wetUntil>sim.t)){
+     p.wetUntil=Math.max(p.wetUntil,q.wetUntil-12);
+     q.wetUntil=Math.max(q.wetUntil,p.wetUntil-12)
+    }
     if(z<floor){
      // Slide towards an open flank. Damp wet sand instead of letting it
      // roll down the sides like dry grains.
@@ -242,9 +251,9 @@ class Grains{
       dz=Math.min(dz,cell*.45)
      }else{
       const pressed=floor-z;
-      z=Math.min(floor,z+cell*(q.rest ? .46 : .04));
+      z=Math.min(floor,z+cell*(q.rest ? (wet ? 1 : .46) : .04));
       p.rest=p.rest||q.rest;
-      du*=wet ? .22 : .64;
+      du*=wet ? .08 : .64;
       u+=((col+.5+(p.shade-1.5)*.064)*pitch-u)*.13;
       dz=Math.min(dz,sign*(side?q.vx:q.vy));
       if(pressed>cell*.7&&!wet){
@@ -262,6 +271,11 @@ class Grains{
    if(side){p.x=z;p.y=u;p.vx=sign*dz;p.vy=du}
    else{p.x=u;p.y=z;p.vx=du;p.vy=sign*dz}
   }
+ }
+ // One local patch of ice per impact, including contacts in free fall.
+ press(sim,b,p,speed){
+  if(p.kind!=='snow'||speed<=sim.size*.16||sim.t-(this.lastPress.get(b)??-1)<.35)return;
+  p.compact=true;this.lastPress.set(b,sim.t)
  }
  // Resolve the load before solid contacts displace the grains. Only connected
  // layers transmit pressure. Rebuild every tick so a removed shelf releases it.
@@ -326,7 +340,7 @@ class Grains{
     }
    }
    const speed=sign*b.velocity[v],sweep=Math.max(0,speed)+pitch*3;
-   let load=0,moment=0,hits=0,peak=0,sandDepth=0,sandHits=0;
+   let load=0,moment=0,hits=0,peak=0,layer=0,yieldSum=0;
    for(let c=lo;c<=hi;c++){
     let i=surface[c],overlap=bed[c]-bottom[c];
     while(i>=0&&(foundation[i]===b.id+1||overlap>sweep)){
@@ -335,51 +349,50 @@ class Grains{
     }
     contacts[c]=i;
     if(i<0||overlap<=0)continue;
-    if(items[i].kind==='sand'){
-     sandHits++;sandDepth+=base-sign*items[i][v]+items[i].r
-    }
+    const grain=items[i];
+    layer+=base-sign*grain[v]+grain.r;
+    yieldSum+=damp(grain,sim.t) ? .22 : softness[grain.kind]??1;
     hits++;peak=Math.max(peak,overlap);load+=overlap;moment+=overlap*((c+.5)*pitch-b.position[u])
    }
    if(!hits||speed<-.1*pitch)continue;
    const coverage=Math.min(1,hits/Math.min(4,Math.max(1,(hi-lo+1)*.4)));
    let lift=(peak*.6+.4*load/hits)*coverage;
-   if(sandHits){
-    // A landing has a finite compaction budget. Estimate pressure per
-    // footprint width and add impact energy, without accumulating gravity
-    // as a new impact on every resting frame.
-    const center=base-sign*b.position[v],across=b.position[u];
-    let track=this.tracks.get(b);
-    if(!track||track.axis!==v||track.sign!==sign||sim.t-track.time>.18||
-       Math.abs(track.x-across)>s*.55||center>track.start+s*.18){
-     const footprint=Math.max(pitch,b.bounds.max[u]-b.bounds.min[u]-Math.abs(b.velocity[u]));
-     const pressure=b.mass/(.001*s*footprint);
-     const gravity=Math.hypot(gx,gy);
-     const energy=Math.max(0,speed)**2/s;
-     const depth=s*(1-Math.exp(-pressure*(.092*gravity+.063*energy)));
-     const start=center+lift;
-     const sink=Math.min(depth,s*.68,sandDepth/sandHits*.46)*sandHits/hits;
-     track={axis:v,sign,start,x:across,target:start-sink};
-     this.tracks.set(b,track)
-    }
-    track.time=sim.t;
-    const remaining=center+lift-track.target;
-    if(remaining>0){
-     const travel=Math.min(remaining,pitch*.88);
-     lift-=travel;
-     // Eject only grains displaced by the descending face. Lower layers
-     // remain load-bearing even after a heavy impact.
-     for(let c=lo;c<=hi;c++){
-      const p=items[contacts[c]];
-      if(!p||p.kind!=='sand'||base-sign*p[v]-bottom[c]<lift-p.r*.35)continue;
-      const dir=p[u]<across?-1:1;
-      const edge=dir<0?b.bounds.min[u]:b.bounds.max[u];
-      const out=edge+dir*p.r*(2+p.shade);
-      if(out<p.r||out>width-p.r)continue;
-      p[u]=out;
-      p[side?'vy':'vx']=dir*Math.min(pitch,travel*.65);
-      p[side?'vx':'vy']=-sign*Math.min(pitch,travel*.85);
-      p.rest=false;p.support=0
-     }
+   // A landing has a finite compaction budget. Estimate pressure per
+   // footprint width and add impact energy, without accumulating gravity
+   // as a new impact on every resting frame.
+   const center=base-sign*b.position[v],across=b.position[u];
+   let track=this.tracks.get(b);
+   if(!track||track.axis!==v||track.sign!==sign||sim.t-track.time>.18||
+      Math.abs(track.x-across)>s*.55||center>track.start+s*.18){
+    const footprint=Math.max(pitch,b.bounds.max[u]-b.bounds.min[u]-Math.abs(b.velocity[u]));
+    const pressure=b.mass/(.001*s*footprint);
+    const gravity=Math.hypot(gx,gy);
+    const energy=Math.max(0,speed)**2/s;
+    const compliance=yieldSum/hits;
+    const depth=s*(1-Math.exp(-pressure*compliance*(.092*gravity+.063*energy)));
+    const start=center+lift;
+    const sink=Math.min(depth,s*.68,layer/hits*Math.min(.58,.46*compliance));
+    track={axis:v,sign,start,x:across,target:start-sink};
+    this.tracks.set(b,track)
+   }
+   track.time=sim.t;
+   const remaining=center+lift-track.target;
+   if(remaining>0){
+    const travel=Math.min(remaining,pitch*.88);
+    lift-=travel;
+    // Eject only grains displaced by the descending face. Lower layers
+    // remain load-bearing even after a heavy impact.
+    for(let c=lo;c<=hi;c++){
+     const p=items[contacts[c]];
+     if(!p||base-sign*p[v]-bottom[c]<lift-p.r*.35)continue;
+     const dir=p[u]<across?-1:1;
+     const edge=dir<0?b.bounds.min[u]:b.bounds.max[u];
+     const out=edge+dir*p.r*(2+p.shade);
+     if(out<p.r||out>width-p.r)continue;
+     p[u]=out;
+     p[side?'vy':'vx']=dir*Math.min(pitch,travel*.65);
+     p[side?'vx':'vy']=-sign*Math.min(pitch,travel*.85);
+     p.rest=false;p.support=0
     }
    }
    const arm=(side?1:-1)*sign*moment/load;
@@ -394,7 +407,7 @@ class Grains{
     for(let c=Math.max(0,lo-1);c<=Math.min(cols-1,hi+1);c++){
      const p=items[c<lo||c>hi?surface[c]:contacts[c]];
      if(!p||Math.abs(b.position[v]-p[v])>s)continue;
-     if(p.kind==='snow'&&c>=lo&&c<=hi)p.compact=true;
+     if(c>=lo&&c<=hi)this.press(sim,b,p,impulse)
      if(c>lo&&c<hi)continue;
      const kick=Math.min(pitch,impulse*.36);
      p[side?'vy':'vx']+=p[u]<b.position[u]?-kick:kick;
@@ -439,13 +452,13 @@ class Grains{
       p.vx+=x*pull;p.vy+=y*pull
      }
     }
-    const drag=p.kind==='ash'?.974:p.kind==='snow'?.944:p.kind==='sand'&&p.wetUntil>t?.72:.995;
+    const drag=p.kind==='ash'?.974:p.kind==='snow'?.944:damp(p,t)?.94:.995;
     p.vx=clamp(p.vx*drag+.139*g.x,-.19*s,.19*s);
     p.vy=clamp(p.vy*drag+.139*g.y,-.19*s,.19*s);
     p.x+=p.vx*.5;p.y+=p.vy*.5
    }
    this.time=t;
-   if(this.items.length>=320&&(g.x||g.y))this.pile(sim);else this.separate(s*.14);
+   if((g.x||g.y)&&(this.items.length>=320||this.items.some(p=>damp(p,t))))this.pile(sim);else this.separate(s*.14);
    for(const p of this.items){
     p.support=0;
     const near=obstacles&&bins.get(key(p.x,p.y,s));
@@ -457,7 +470,7 @@ class Grains{
       if(water.collide(p,obj,p.r,sim,true)){
        if((p.x-x)*g.x+(p.y-y)*g.y<0)p.support=obj.id+1;
        if(obj.label==='iron'&&obj.art.heat>.75)p.hot=true;
-       if(p.kind==='snow'&&obj.speed>s*.03)p.compact=true
+       if(p.kind==='snow')this.press(sim,obj,p,obj.speed)
       }
      }else if((p.x-obj.x)**2+(p.y-obj.y)**2<(obj.r+p.r)**2)p.hot=true
     }
@@ -466,8 +479,8 @@ class Grains{
      if(obj.fluid==='acid'){
       if(!p.spent&&d2<(p.r+s*.08)**2){p.spent=obj.absorbed=true;return true}
      }else if(!obj.fluid&&d2<(s*.068+p.r)**2){
-      if(p.kind==='ash'&&p.wetUntil<=t)obj.absorbed=true;
-      p.wetUntil=t+3;p.fuse=Infinity;p.houston=false
+      if((p.kind==='ash'||p.kind==='sand')&&p.wetUntil<=t)obj.absorbed=true;
+      p.wetUntil=t+(p.kind==='sand'?dampTime:3);p.fuse=Infinity;p.houston=false
      }
     });
     const r=p.r;
@@ -479,6 +492,7 @@ class Grains{
   let spent=this.items.some(p=>p.spent);
   for(const p of this.items){
    if(p.spent)continue;
+   if(p.hot&&damp(p,t))p.wetUntil=Math.max(t,p.wetUntil-4);
    const wet=p.wetUntil>t;
    p.heat=clamp(p.heat+(p.hot ? (wet ? .008 : .016) : wet ? -.012 : -.0035),0,1);
    p.hot=false;

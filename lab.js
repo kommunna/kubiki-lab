@@ -124,7 +124,10 @@ class Lab{
    if(!b)continue;
    if(product==='mud'&&!sim.seenMud){sim.seenMud=true;sim.notify('mud')}
    if(product!=='mud')sim.scaleSolid(b,Math.sqrt(batch.length/48));
-   if(product==='ice')b.art.released=48-batch.length;
+   if(product==='ice'){
+    b.art.released=48-batch.length;
+    sim.grains.lastPress.set(b,sim.t) // Newly compacted ice cannot trigger its own avalanche.
+   }
    for(const q of batch)q.spent=true;
    changed=true
   }
@@ -234,9 +237,9 @@ class Lab{
   if(k==='bubble')o[k]=!o[k];
   Sleeping.set(b,false)
  }
- pour(kind,x,y,n=8){
+ pour(kind,x,y,n=8,wet=false){
   const sim=this.sim;
-  if(loose.includes(kind))return sim.grains.pour(sim,x,y,n,kind);
+  if(loose.includes(kind))return sim.grains.pour(sim,x,y,n,kind,wet);
   sim.water.pour(x,y,sim.size,n,kind==='water'?null:kind)
  }
  cast(kind,p,opt={}){

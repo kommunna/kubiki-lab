@@ -77,6 +77,38 @@ for(const [dir,steps] of [[1,100],[-1,60],[1,1]]){
  assert.ok(ahead.length>220&&ahead.some(p=>p.y<540),'sand must build up in front');
  assert.ok(pile.filter(p=>Math.abs(p.x-450+dir*135)<155).length<75,'clear the swept strip')
 }
+for(const k of ['ash','snow','powder']){
+ const sim=new S(900,600,60);
+ for(let i=0;i<680;i++)sim.grains.put(sim,k,40+i%125*6.5,540+Math.floor(i/125)*7);
+ run(sim,170);
+ const b=sim.add('cube',120,570);
+ sim.hold(b,b.position,[b],0);
+ for(let i=1;i<=100;i++){sim.move({x:120+390*i/100,y:570},i*16);sim.tick()}
+ run(sim,60);
+ const pile=sim.grains.items;
+ assert.equal(pile.length,680);
+ assert.ok(pile.filter(p=>p.x>535&&p.x<680).length>210,k+' cannot be pushed')
+}
+{
+ const sim=new S(900,600,60);
+ const shelf=sim.shapes.create(sim,'iron','rectangle',{x:300,y:475,w:300,h:40});
+ Body.setStatic(shelf,true);
+ for(let i=0;i<10;i++){sim.lab.pour('sand',450,240,15,true);run(sim,10)}
+ run(sim,500);
+ const p=sim.grains.items;
+ const top=()=>Math.min(...p.map(a=>a.y));
+ assert.ok(top()<350&&p.every(a=>Math.abs(a.x-450)<30),'wet wall slumped');
+ const start=top();sim.remove(shelf);run(sim,200);
+ assert.ok(top()>start+70,'unsupported wall must fall');
+ sim.t+=121;run(sim,250);
+ assert.ok(p.some(a=>Math.abs(a.x-450)>50),'dry wall must crumble')
+}
+{
+ const sim=new S(900,600,60);
+ sim.lab.pour('sand',450,572,15);sim.water.pour(450,572,60,8);
+ run(sim,40);
+ assert.ok(sim.grains.items.some(p=>p.wetUntil>sim.t+60))
+}
 Math.random=original;
 {
  const sim=new S(1365,805,70);sim.gravity(0,0);
