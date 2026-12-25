@@ -349,6 +349,12 @@ function simplify(points){
 function outline(m){
  if(m.path)return m.path;
  const edges=new Map(),path=new Path2D();
+ if(m.primitive==='ring'){
+  const rx=(m.right-m.left)/2,ry=(m.bottom-m.top)/2;
+  path.ellipse(0,0,rx,ry,0,0,Math.PI*2);
+  path.moveTo(rx*m.inner,0);path.ellipse(0,0,rx*m.inner,ry*m.inner,0,0,Math.PI*2,true);
+  Object.defineProperty(m,'path',{value:path});return path
+ }
  if(m.primitive==='ellipse'){
   path.ellipse(0,0,(m.right-m.left)/2,(m.bottom-m.top)/2,0,0,Math.PI*2);Object.defineProperty(m,'path',{value:path});return path
  }
@@ -1020,7 +1026,7 @@ function step(sim,b){
   o.relax=info.next;
   const mass=b.mass;
   if(info.primitive){
-   const m=geometry(info.cells);m.primitive=info.primitive;
+   const m=geometry(info.cells);m.primitive=info.primitive;if(info.inner)m.inner=info.inner;
    rebuild(sim,b,m,world(b,m.cx-o.mesh.cx,m.cy-o.mesh.cy),b.angle,{...b.velocity},b.angularVelocity);
    for(const j of sim.lab.nails(b))sim.lab.bind(j,b)
   }else replace(sim,b,o.mesh,[info.cells],'recover');
@@ -1056,7 +1062,7 @@ function step(sim,b){
  if(profile[2]){
   const mid=new Set(changed);
   for(const i of removed)if((X(i)+.5-cx)*x+(Y(i)+.5-cy)*y>depth*.32)mid.add(i);
-  o.relax={cells:mid,at:sim.t+profile[2]*.55,next:{cells:m.cells,primitive:m.primitive,at:sim.t+profile[2],next:null}}
+  o.relax={cells:mid,at:sim.t+profile[2]*.55,next:{cells:m.cells,primitive:m.primitive,inner:m.inner,at:sim.t+profile[2],next:null}}
  }else{
   // Displace plastic material into two short ridges beside the indent.
   for(let pass=0,left=removed.length;pass<4&&left;pass++){
@@ -1076,11 +1082,14 @@ function step(sim,b){
 // Editor primitives and material unions use the same local coordinates as
 // the eraser. A pure ellipse gets a smooth convex collider until edited.
 function primitive(type,w,h){
- const cells=new Set(),ellipse=type==='ellipse';
+ const cells=new Set(),ellipse=type==='ellipse'||type==='ring';
+ if(type==='ring'){w=Math.max(9,w);h=Math.max(9,h)}
+ const inner=type==='ring'?Math.min(.7,1-4/Math.min(w,h)):0;
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-  if(!ellipse||sq((x+.5)*2/w-1)+sq((y+.5)*2/h-1)<=1)cells.add(key(x,y))
+  const r2=ellipse?sq((x+.5)*2/w-1)+sq((y+.5)*2/h-1):0;
+  if(r2<=1&&r2>=inner*inner)cells.add(key(x,y))
  }
- const m=geometry(cells);m.primitive=type;
+ const m=geometry(cells);m.primitive=type;if(inner)m.inner=inner;
  return m
 }
 function create(sim,kind,type,box,settings={}){

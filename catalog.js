@@ -39,50 +39,64 @@ const riddles={
 // commits the charge and the parcel together. Opening converts it to "1".
 const parcels=new Map(),opening=new Set(),deliveryDelay=3000;
 let sandboxMode=false,tray=[],clockId;
-function available(k){
+function ownedItem(k){
  if(sandboxMode)return k==='gravity'||Object.hasOwn(materials,k);
  if(k==='coal')return !!sim.space;
  const i=section(k);
- return (!i||gravityBook)&&(prices[i][k]===0||paid.has(k)&&!parcels.has(k))
+ return (!i||gravityBook)&&(prices[i][k]===0||paid.has(k))
 }
+function available(k){return ownedItem(k)&&!parcels.has(k)}
 function readPurchases(){
  for(const table of prices)for(const k of Object.keys(table)){
   if(!table[k]||sandboxMode)continue;
   const stamp=Number(read('owned.'+k));
   if(stamp>0)paid.add(k);
   if(stamp>1)parcels.set(k,stamp);
-  else if(stamp===1)parcels.delete(k)
  }
  gravityBook=sandboxMode||revealed(0).length>=gate;
+ syncGravityAccess()
+}
+function syncGravityAccess(){
  $('gravity').hidden=!available('gravity');
  $('force').disabled=$('dial').disabled=$('gravity').hidden
 }
 function trayKey(){return sandboxMode?'freeShelf':'shelf'}
-function saveTray(){remember(trayKey(),JSON.stringify(tray))}
+// A return delivery belongs to a shelf, never to the ownership ledger.
+// Plain strings remain compatible with shelves saved before deliveries.
+function saveTray(){
+ remember(trayKey(),JSON.stringify(tray.map(k=>parcels.has(k)?{k,at:parcels.get(k)}:k)))
+}
 function loadTray(){
  let list;
  try{list=JSON.parse(read(trayKey()))}catch{}
- if(!Array.isArray(list))list=Object.keys(materials).filter(available);
- tray=[...new Set(list.filter(k=>Object.hasOwn(materials,k)&&available(k)||parcels.has(k)))];
- for(const k of parcels.keys())if(!tray.includes(k))tray.push(k)
-}
-function shelfItems(i){
- return tray.filter(k=>i===-1||groups[i][2].includes(k))
+ const pending=new Map();
+ tray=[];
+ if(Array.isArray(list))for(const entry of list){
+  const k=typeof entry==='string'?entry:entry?.k;
+  if(!ownedItem(k)||tray.includes(k))continue;
+  if(Number.isFinite(entry?.at)&&entry.at>1)pending.set(k,entry.at);
+  if(k!=='gravity'||pending.has(k))tray.push(k)
+ }
+ // Recover a paid delivery even if the tab closed before the shelf was written.
+ if(!sandboxMode)for(const k of paid){
+  const stamp=Number(read('owned.'+k));
+  if(stamp>1){pending.set(k,stamp);if(!tray.includes(k))tray.push(k)}
+ }
+ parcels.clear();for(const [k,stamp] of pending)parcels.set(k,stamp);
+ syncGravityAccess();
+ if(tool&&(!tray.includes(tool)||parcels.has(tool))){editor='pointer';choose(null)}
 }
 function showItems(k){
- category=-1;
  page=Math.floor(Math.max(0,tray.indexOf(k))/pageSize(tray.length));shelf();syncTools()
 }
 function adjustTray(k){
  if(!available(k)||k==='gravity')return;
  if(tray.includes(k)){
   tray=tray.filter(x=>x!==k);if(tool===k){editor='pointer';choose(null)}
- }else tray.push(k);
+ }else{
+  tray.push(k);parcels.set(k,Date.now()+deliveryDelay)
+ }
  saveTray();showItems(k);previewBook(catalogPage,k)
-}
-function giftItems(kinds){
- for(const k of kinds)if(!tray.includes(k))tray.push(k);
- saveTray()
 }
 function settings(){
  $('modeText').textContent=sandboxMode?
@@ -128,7 +142,7 @@ function funds(){
 const experiments=[
  ['glass','Разбейте три стекла',3,3],
  ['wood','Подожгите пять деревяшек',5,3],
- ['draw','Используйте карандаш, прямоугольник и овал',3,2],
+ ['draw','Нарисуйте шар, круг и линию',3,2],
  ['ceiling','Подбросьте предмет до потолка',1,2],
  ['ice','Растопите пять кусочков льда',5,3],
  ['sponge','Полностью пропитайте губку водой',1,5]
@@ -137,7 +151,12 @@ let labTask={index:0,active:false,n:0,seen:[],income:0};
 function loadTask(){
  try{
   const v=JSON.parse(read('experiment'));
-  if(v&&experiments[v.index]&&Number.isSafeInteger(v.income)&&v.income>=labTask.income&&Array.isArray(v.seen))labTask=v
+  if(v&&experiments[v.index]&&Number.isSafeInteger(v.income)&&v.income>=labTask.income&&Array.isArray(v.seen)){
+   if(experiments[v.index][0]==='draw'){
+    v.seen=v.seen.filter(k=>['ellipse','ring','line'].includes(k));v.n=v.seen.length
+   }
+   labTask=v
+  }
  }catch{}
  sim.experiment=labTask.active?experiment:null
 }
@@ -154,7 +173,7 @@ function experiment(event,toolName){
  const t=labTask,[key,name,goal,coins]=experiments[t.index];
  if(!t.active||event!==key)return;
  if(key==='draw'){
-  if(t.seen.includes(toolName))return;
+  if(!['ellipse','ring','line'].includes(toolName)||t.seen.includes(toolName))return;
   t.seen.push(toolName)
  }
  if(++t.n<goal){saveTask();toast(name+' · '+t.n+'/'+goal,1200);return}
@@ -168,16 +187,48 @@ function showTask(){
  $('startTask').textContent=labTask.active?'Продолжить':'Начать';
  $('skipTask').title=labTask.active?'Сменить опыт и сбросить его прогресс':'Другой опыт'
 }
-function productIcon(k){
+function productIcon(k,size=128){
  if(k==='gravity'){
   const arrow=document.createElement('span');arrow.className='orbitIcon';arrow.textContent='↓';return arrow
  }
- const c=document.createElement('canvas');c.width=c.height=128;
+ const c=document.createElement('canvas');c.width=c.height=size;
  c.setAttribute('aria-hidden','true');Art.badge(c,k);return c
+}
+const profiles={
+ cube:'Простой цветной блок. Подбросьте его или нарисуйте из него фигуру и проверьте, как она падает.',
+ wood:'Плавает на воде. Сухая древесина загорается от пламени или раскалённого железа. Мокрой нужно время, чтобы высохнуть.',
+ rubber:'Хорошо отскакивает от пола и стен. Бросьте по диагонали и попробуйте поймать на обратном пути.',
+ glass:'Рассыпается от удара. Такое же стекло можно получить, если расплавить песок и дать ему остыть.',
+ fire:'Удерживайте пламя в одной точке. Оно постепенно прогреет материал, растопит лёд или подожжёт дерево.',
+ water:'Лейте струёй или по капле. Вода охлаждает железо, гасит огонь и помогает песку держать форму.',
+ ice:'Плавает и тает от тепла. Капли с тающего края могут погасить огонь прямо под ним.',
+ brick:'Разбивает стекло. При сильных ударах раскалывается на части, а мелкие осколки рассыпаются в пыль.',
+ stone:'Тяжёлый камень тонет в воде. Несколько сильных ударов превратят его в горстку песка.',
+ powder:'Насыпьте дорожку и поднесите огонь к одному краю. Если намочить порох, он не вспыхнет.',
+ sponge:'Впитывает воду, набухает и тяжелеет. От сильного удара отдаёт воду, от огня высыхает.',
+ iron:'Проведите огнём по одному краю. Тепло распространится по металлу, а горячий участок станет легче согнуть.',
+ bomb:'Поставьте таймер перед запуском. Взрыв разбрасывает соседние предметы и может запустить цепную реакцию.',
+ nail:'Один гвоздь даёт предмету вращаться вокруг точки крепления. Второй удержит его неподвижно.',
+ balloon:'Привяжите к предмету, чтобы поднять его против силы тяжести. Для тяжёлого груза понадобится несколько шариков.',
+ spring:'Подбрасывает всё, что на неё падает. Поменяйте угол, чтобы отправить предмет в сторону.',
+ magnet:'Выберите материалы, которые он будет притягивать, и настройте радиус действия.',
+ slime:'Прилипает к соседним предметам. Отрегулируйте прочность связи, чтобы собрать цепь.',
+ wind:'Проведите по полю в нужном направлении. Удерживайте кнопку, чтобы ветер продолжал дуть.',
+ coal:'Получается из дерева, если поджечь его в невесомости. Долго тлеет и рассыпается в золу.',
+ gravity:'Поверните стрелку, чтобы задать направление притяжения. Нажмите на число и введите ноль для невесомости.'
+};
+function portrait(k){
+ const visible=!!k;
+ $('coverArt').dataset.view=visible?'item':'cover';
+ $('portrait').hidden=$('profile').hidden=!visible;
+ if(!k)return;
+ $('portrait').replaceChildren(productIcon(k,512));
+ $('productTitle').textContent=productName(k);
+ $('description').textContent=profiles[k]||notes[k]
 }
 let catalogPage=0,picked=null;
 function selectProduct(k,scroll=false){
- picked=k;
+ picked=k;portrait(k);
  const locked=catalogPage===1&&!gravityBook,own=available(k);
  const cost=prices[catalogPage][k],missing=cost-funds();
  for(const el of $('samples').children){
@@ -185,17 +236,12 @@ function selectProduct(k,scroll=false){
   if(scroll&&el.dataset.kind===k)el.scrollIntoView?.({block:'nearest'})
  }
  $('chosenName').textContent=productName(k);
- $('chosenNote').textContent=locked?'В каталоге «Гравитация»':k==='gravity'?'Сила и направление в левом верхнем углу.':
-   notes[k]||({ice:'Тает от тепла и превращается в воду.',brick:'Разбивает стекло и раскалывается от сильных ударов.',
-   sponge:'Впитывает воду. Сдавите ударом или высушите огнём.',powder:'Вспыхивает от искры, боится воды.',iron:'Гнётся при нагреве и передаёт тепло.',
-   bomb:'Взрывается по таймеру или от соседнего взрыва.',spring:'Подбрасывает предметы при ударе.',magnet:'Притягивает выбранные материалы.',
-   balloon:'Привяжите к предмету, чтобы поднять его в воздух.',nail:'Закрепляет предмет в точке удара.',slime:'Склеивает предметы при касании.',
-   wind:'Ведите по полю, чтобы задать направление.',glass:'Рассыпается от сильного удара.'})[k]||'Можно использовать без ограничений.';
- const b=$('buyProduct');
- const pending=parcels.has(k),gift=k==='coal'&&!own;
+ const b=$('buyProduct');b.hidden=false;
+ const pending=parcels.has(k),gift=k==='coal'&&!ownedItem(k);
  b.disabled=locked||gift||(!own&&!pending&&missing>0);
- if(gift)$('chosenNote').textContent='Награда за «В космосе нет кислорода».';
- if(pending)$('chosenNote').textContent='Коробка ждёт на полке. Можно заказать ещё предметы.';
+ $('chosenNote').textContent=pending?'Коробка уже на полке.':gift?'Награда за «В космосе нет кислорода».':
+  locked?'Откройте второй каталог.':k==='gravity'?'Регулятор в левом верхнем углу.':
+  tray.includes(k)?'Можно вернуть бесплатно.':own?'Бесплатно · доставка 3 с':'Покупка навсегда · доставка 3 с';
  b.textContent=locked?'Закрыто':gift?'За достижение':pending?'К посылке':own?
    k==='gravity'?'К регулятору':tray.includes(k)?'Убрать с полки':'+ На полку':
    missing>0?'Не хватает '+missing+' мон.':'Купить за '+cost+' мон.';
@@ -229,8 +275,14 @@ function previewBook(index,focus){
   item.onclick=()=>selectProduct(k);
   samples.append(item)
  }
- const k=list.includes(focus)?focus:list.find(x=>!available(x)&&!paid.has(x)&&prices[index][x]<=funds())||list[0];
- showTask();selectProduct(k);samples.scrollTop=previous
+ showTask();
+ if(list.includes(focus))selectProduct(focus);
+ else{
+  picked=null;portrait(null);$('buyProduct').hidden=true;
+  $('chosenName').textContent='Выберите предмет';
+  $('chosenNote').textContent='Нажмите на карточку, чтобы узнать свойства и добавить предмет на полку.'
+ }
+ samples.scrollTop=previous
 }
 function openShop(index=catalogPage,focus){
  end();dialog();mouse=null;
@@ -255,7 +307,7 @@ function buyProduct(){
  }
  const deadline=Date.now()+deliveryDelay;
  paid.add(k);parcels.set(k,deadline);remember('owned.'+k,deadline);
- giftItems([k]);updateAward();showItems(k);previewBook(catalogPage,k)
+ tray.push(k);saveTray();updateAward();showItems(k);previewBook(catalogPage,k)
 }
 function parcelSlot(k){
  const b=document.createElement('button');b.dataset.parcel=k;b.className='parcelSlot';
@@ -293,7 +345,8 @@ function unpack(kinds){
 }
 function finishUnpacking(batch){
  for(const k of batch){
-  opening.delete(k);parcels.delete(k);remember('owned.'+k,1);
+  opening.delete(k);parcels.delete(k);
+  if(!sandboxMode&&paid.has(k))remember('owned.'+k,1);
   if(k==='gravity')tray=tray.filter(x=>x!==k)
  }
  saveTray();readPurchases();shelf();syncTools();

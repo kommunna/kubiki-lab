@@ -5,22 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=32">
+<link rel="stylesheet" href="style.css?v=33">
 <script defer src="vendor/matter.min.js"></script>
 <script defer src="flip.js?v=22"></script>
 <script defer src="water.js?v=30"></script>
 <script defer src="grains.js?v=30"></script>
 <script defer src="lab.js?v=30"></script>
-<script defer src="shapes.js?v=32"></script>
+<script defer src="shapes.js?v=33"></script>
 <script defer src="buoyancy.js?v=26"></script>
 <script defer src="physics.js?v=31"></script>
-<script defer src="art.js?v=30"></script>
-<script defer src="catalog.js?v=32"></script>
-<script defer src="game.js?v=32"></script>
+<script defer src="art.js?v=33"></script>
+<script defer src="catalog.js?v=33"></script>
+<script defer src="journal.js?v=33"></script>
+<script defer src="game.js?v=33"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <symbol id="star" viewBox="0 0 32 32"><path d="M14.4 3.6Q16 0 17.6 3.6L21 11l8 .7q3.5.3 1 2.9l-6.2 5.5 1.8 8q.7 3.2-2.2 1.6L16 25.4l-7.4 4.3q-2.9 1.6-2.2-1.6l1.8-8L2 14.6q-2.5-2.6 1-2.9l8-.7Z"/></symbol>
+<linearGradient id="goldShell" x2="0" y2="1">
+ <stop stop-color="#fff5a2"/><stop offset="1" stop-color="#ffe080"/>
+</linearGradient>
+<linearGradient id="goldInk" x2="0" y2="1">
+ <stop stop-color="#ffce15"/><stop offset="1" stop-color="#ef8704"/>
+</linearGradient>
+<symbol id="ballIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="currentColor"/><path d="M7 10q.8-3 4-3.8" stroke="var(--gleam,#fffdf9)" stroke-width="1.7"/></symbol>
+<symbol id="ringIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6" stroke-width="2.6"/></symbol>
+<symbol id="lineIcon" viewBox="0 0 24 24"><path d="M4 20 20 4" stroke-width="2.6"/></symbol>
 <symbol id="stop" viewBox="0 0 32 32"><rect x="5" y="2" width="8.5" height="28" rx="2.5"/><rect x="18.5" y="2" width="8.5" height="28" rx="2.5"/></symbol>
 <symbol id="run" viewBox="0 0 32 32"><path d="M6 4Q6 0 10 2L29 14Q32 16 29 18L10 30Q6 32 6 28Z"/></symbol>
 <clipPath id="starMask"><path d="M14.4 3.6Q16 0 17.6 3.6L21 11l8 .7q3.5.3 1 2.9l-6.2 5.5 1.8 8q.7 3.2-2.2 1.6L16 25.4l-7.4 4.3q-2.9 1.6-2.2-1.6l1.8-8L2 14.6q-2.5-2.6 1-2.9l8-.7Z"/></clipPath></defs></svg>
@@ -57,12 +67,15 @@
   <button id="eraser" title="Ластик (E)" aria-label="Ластик" aria-pressed="false">
    <svg viewBox="0 0 24 24"><path d="m3 13 10-10a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3L11 21H8l-5-5a2 2 0 0 1 0-3Zm5-5 8 8m-5 5h10"/></svg>
   </button>
-  <button id="rectangle" title="Прямоугольник (R) · Shift для квадрата" aria-label="Прямоугольник" aria-pressed="false">
-   <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/></svg>
-  </button>
-  <button id="ellipse" title="Эллипс (O) · Shift для круга" aria-label="Эллипс" aria-pressed="false">
-   <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>
-  </button>
+  <div id="shapesMenu">
+   <button id="shapeTool" aria-label="Шар" aria-pressed="false" title="Шар (B)"><svg viewBox="0 0 24 24"><use id="shapeGlyph" href="#ballIcon"/></svg></button>
+   <button id="shapeToggle" aria-label="Выбрать фигуру" aria-controls="shapeList" aria-expanded="false" aria-haspopup="menu" title="Выбрать фигуру"><svg viewBox="0 0 14 14"><path d="m3 5 4 4 4-4"/></svg></button>
+   <div id="shapeList" role="menu" aria-label="Фигуры" hidden>
+    <button id="ellipse" role="menuitemradio" aria-checked="true"><svg viewBox="0 0 24 24"><use href="#ballIcon"/></svg>Шар<kbd>B</kbd></button>
+    <button id="ring" role="menuitemradio" aria-checked="false"><svg viewBox="0 0 24 24"><use href="#ringIcon"/></svg>Круг<kbd>O</kbd></button>
+    <button id="line" role="menuitemradio" aria-checked="false"><svg viewBox="0 0 24 24"><use href="#lineIcon"/></svg>Линия<kbd>L</kbd></button>
+   </div>
+  </div>
   <button id="pause" title="Пауза (пробел)" aria-label="Пауза" aria-pressed="false"><svg><use href="#stop"/></svg></button>
   <div id="tipOptions" hidden>
    <span id="ink"></span>
@@ -74,31 +87,40 @@
  <nav id="ribbons" aria-label="Книги достижений">
   <button id="award" aria-label="Достижения" aria-controls="progress" aria-haspopup="dialog">
    <svg viewBox="0 0 32 32" aria-hidden="true">
-    <use href="#star" fill="#f5eee7"/>
-    <g clip-path="url(#starMask)"><g id="waterline0" transform="translate(0 38)">
-     <path d="M0 0 Q7 -2 16 0 T32 0 V40H0Z"/><circle cx="18" cy="-4" r=".8"/><circle cx="21" cy="-2" r="1.45"/>
-    </g></g>
+    <use href="#star" fill="url(#goldShell)"/>
+    <g clip-path="url(#starMask)">
+     <g id="waterline0" fill="url(#goldInk)">
+      <path id="liquid0"/><path id="crest0" fill="none" stroke="#fff499" stroke-width="1.15"/>
+     </g>
+     <path d="M6 14 12 13.5 16 5" stroke="#fffbd7" stroke-width="1.45" stroke-linecap="round" fill="none" opacity=".8"/>
+    </g>
+    <use href="#star" fill="none" stroke="#ffcf39" stroke-width="1.55"/>
    </svg>
   </button>
   <button id="secondAward" aria-label="Достижения" aria-controls="progress" aria-haspopup="dialog" hidden>
    <svg viewBox="0 0 32 32" aria-hidden="true">
-    <use href="#star" fill="#f5eee7"/>
-    <g clip-path="url(#starMask)"><g id="waterline1" transform="translate(0 38)">
-     <path d="M0 0 Q7 -2 16 0 T32 0 V40H0Z"/><circle cx="18" cy="-4" r=".8"/><circle cx="21" cy="-2" r="1.45"/>
-    </g></g>
+    <use href="#star" fill="url(#goldShell)"/>
+    <g clip-path="url(#starMask)">
+     <g id="waterline1" fill="url(#goldInk)">
+      <path id="liquid1"/><path id="crest1" fill="none" stroke="#fff499" stroke-width="1.15"/>
+     </g>
+     <path d="M6 14 12 13.5 16 5" stroke="#fffbd7" stroke-width="1.45" stroke-linecap="round" fill="none" opacity=".8"/>
+    </g>
+    <use href="#star" fill="none" stroke="#ffcf39" stroke-width="1.55"/>
    </svg>
   </button>
   <button id="secrets" aria-label="Достижения" aria-controls="progress" aria-haspopup="dialog" hidden>
    <svg viewBox="0 0 32 32" aria-hidden="true">
-    <use href="#star" fill="#f5eee7"/>
-    <g clip-path="url(#starMask)"><g id="waterline2" transform="translate(0 38)">
-     <path d="M0 0 Q7 -2 16 0 T32 0 V40H0Z"/><circle cx="18" cy="-4" r=".8"/><circle cx="21" cy="-2" r="1.45"/>
-    </g></g>
+    <use href="#star" fill="url(#goldShell)"/>
+    <g clip-path="url(#starMask)">
+     <g id="waterline2" fill="url(#goldInk)">
+      <path id="liquid2"/><path id="crest2" fill="none" stroke="#fff499" stroke-width="1.15"/>
+     </g>
+     <path d="M6 14 12 13.5 16 5" stroke="#fffbd7" stroke-width="1.45" stroke-linecap="round" fill="none" opacity=".8"/>
+    </g>
+    <use href="#star" fill="none" stroke="#ffcf39" stroke-width="1.55"/>
    </svg>
   </button>
- </nav>
- <nav id="categories" aria-label="Каталог">
-  <div id="groups"></div><button id="showAll" title="Показать все предметы">Все предметы</button>
  </nav>
  <div id="dock">
   <button id="catalogs" title="Открыть витрину каталогов" aria-haspopup="dialog" aria-controls="shop">
@@ -140,7 +162,7 @@
  <div id="hint" role="status" hidden></div>
  <dialog id="progress" hidden aria-labelledby="bookTitle">
   <button id="close" aria-label="Закрыть книгу" autofocus>×</button>
-  <div class="spread">
+  <div class="spread" id="spread">
    <section class="leaf lhs">
     <header><h2 id="bookTitle">Достижения</h2><span id="score"></span></header>
     <ol id="leftPage"></ol>
@@ -148,7 +170,7 @@
    </section>
    <section class="leaf rhs">
     <header><span class="bookMark">КУБИКИ</span><span class="credit"><i>✦</i><span id="bookCoins"></span></span></header>
-    <ol id="rightPage" start="7"></ol>
+    <ol id="rightPage" start="6"></ol>
    </section>
    <div class="binding" aria-hidden="true"></div>
    <div class="turns">
@@ -175,7 +197,7 @@
    <button id="closeShop" aria-label="Закрыть витрину" autofocus>×</button>
   </header>
   <div class="catalogSpread">
-   <section class="coverArt">
+   <section class="coverArt" id="coverArt">
     <small id="serial"></small><h3 id="catalogName"></h3>
     <svg viewBox="0 0 240 246" aria-hidden="true">
      <g fill="#fff3cd"><path id="glint" d="M37 60q2 17 14 18Q39 79 37 96 35 79 23 78q12-1 14-18Z"/><use href="#glint" x="170" y="52"/><use href="#glint" transform="translate(114 178) scale(.5)"/></g>
@@ -195,6 +217,8 @@
       <circle cx="28" cy="174" r="13" fill="#77bce6"/>
      </g>
     </svg>
+    <div id="portrait" hidden></div>
+    <div id="profile" hidden><h3 id="productTitle"></h3><p id="description"></p></div>
     <b>КУБИКИ</b>
    </section>
    <section class="storeLeaf">

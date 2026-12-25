@@ -4,7 +4,6 @@ const world=$('world'),ctx=world.getContext('2d');
 const solids={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',sponge:'Губка',slime:'Слизь',powder:'Порох',coal:'Уголь',sand:'Песок',acid:'Кислота',honey:'Мёд',stone:'Камень',plastic:'Пластилин',ferro:'Феррожидкость',jelly:'Желе'};
 const devices={magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',rope:'Верёвка',motor:'Мотор',hole:'Чёрная дыра',portal:'Портал',bubble:'Пузырь'};
 const forces={fire:'Огонь',wind:'Ветер',water:'Вода',vortex:'Вихрь',attract:'Притяжение',repel:'Толчок',};
-const groups=[['Материалы','wood',Object.keys(solids)],['Эффекты','fire',Object.keys(forces)],['Объекты','magnet',Object.keys(devices)]];
 const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',bomb:'Бомба',fire:'Огонь',water:'Вода',wind:'Ветер',...solids,...devices,...forces,};
 const notes={
  rope:'Проведите от одного предмета к другому. При прочности 100% верёвка не рвётся.',
@@ -15,7 +14,7 @@ const notes={
  sand:'Выберите мокрый песок или полейте сухой водой. Насыпайте слоями и формируйте стенки кубиком.',
  honey:'Замедляет предметы. При нагреве становится текучим.',
  acid:'Растворяет материал в месте контакта.',
- ferro:'Следует за магнитами и образует острые гребни.',stone:'Камень раскалывается при сильных ударах. Мелкие осколки остаются целыми.',
+ ferro:'Следует за магнитами и образует острые гребни.',stone:'Сильные удары раскалывают камень. Разбейте осколки, чтобы получить песок.',
  plastic:'Слипается при касании и сохраняет вмятины.',
  jelly:'Перетащите предмет целиком внутрь желе. Потяните за него снова, чтобы достать.',
  vortex:'Удерживайте, чтобы закрутить предметы вокруг курсора.',
@@ -115,16 +114,13 @@ const volumes=[
 ];
 let volume=0,gravityBook=false;
 const spreads=[0,0,0];
-const spreadSize=()=>window.innerWidth<=760?4:8;
+const spreadSize=()=>window.innerWidth<=760?5:10;
 const revealed=i=>volumes[i].ids.filter(id=>sim[awards[id].flag]);
 const entries=i=>i===2?revealed(i):volumes[i].ids;
 function turnPage(dir){
  const to=spreads[volume]+dir;
  if(to<0||to>=Math.ceil(entries(volume).length/spreadSize()))return;
- spreads[volume]=to;drawBook();book.scrollTop=0;
- const page=$(dir>0?'rightPage':'leftPage').parentElement;
- if(!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
-  page?.animate?.([{transform:'perspective(900px) rotateY('+(dir*45)+'deg)',opacity:.45},{transform:'none',opacity:1}],{duration:270,easing:'ease-out'})
+ flipBook(dir,()=>{spreads[volume]=to;drawBook();book.scrollTop=0})
 }
 function openVolume(i){
  if(sandboxMode||i===1&&!gravityBook||i===2&&!revealed(2).length)return;
@@ -137,8 +133,7 @@ function refreshTabs(){
   const title=name+' · '+n+' из '+ids.length;
   button.title=title;button.setAttribute('aria-label','Достижения · '+title);
   button.setAttribute('aria-expanded',!!book.open&&i===volume);
-  const fraction=n/ids.length;
-  $('waterline'+i).setAttribute('transform','translate(0 '+(n===0?38:n===ids.length?-3:30-28*fraction)+')')
+  BookInk.set(i,n/ids.length)
  })
 }
 
@@ -192,7 +187,7 @@ function drawBook(){
    sq.setAttribute('aria-label',a.title+' · '+sq.title);
    if(seen)badgeSlot(item,sq);
    const kind=item.split(':')[0];
-   if(seen&&materials[kind]&&!available(kind)){
+   if(seen&&materials[kind]&&(!available(kind)||!tray.includes(kind))){
     sq.className+=' inShop';sq.title+=' · В каталог';
     sq.setAttribute('aria-label',sq.title);sq.onclick=()=>openShop(section(kind),kind)
    }else sq.onclick=()=>details(id,j);
@@ -282,7 +277,7 @@ async function setupVideo(){
  }catch{}
 }
 setupVideo();
-let sim,tool=null,category=-1,gesture=null,mouse=null,toastTimer,view,justWon=false;
+let sim,tool=null,gesture=null,mouse=null,toastTimer,view,justWon=false;
 function toast(message,life=2200){
  clearTimeout(toastTimer);$('hint').textContent=message;$('hint').hidden=false;
  toastTimer=setTimeout(()=>$('hint').hidden=true,life)
@@ -294,8 +289,8 @@ function unlock(name){
  try{localStorage.setItem(reward.key,'1')}catch{}
  const wasLocked=!gravityBook;
  readPurchases();
- if(name==='space'){giftItems(['coal']);justWon=true}
- if(wasLocked&&gravityBook){giftItems(['nail','wind']);justWon=true}
+ if(name==='space')justWon=true;
+ if(wasLocked&&gravityBook)justWon=true;
  updateAward();
  const prefix=volumes[2].ids.includes(name)?'Секрет! ':volumes[1].ids.includes(name)&&!gravityBook?'Гравитация · ':'';
  if(wasLocked&&gravityBook){
@@ -332,7 +327,7 @@ function resize(){
  let [w,h,s]=size();dpr=Math.min(devicePixelRatio||1,2);
  world.width=Math.round(w*dpr);world.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
  view=world.getBoundingClientRect();
- if(sim){end();camera(zoom);shelf();if(book.open)drawBook()}else{
+ if(sim){end();camera(zoom);shelf();if(book.open){stopPageTurn();drawBook()}}else{
   sim=new Sandbox(w,h,s,unlock);
   restoreAwards();
   const cx=w*.54,cy=h-s*.5;
@@ -481,17 +476,58 @@ $('next').onclick=()=>{page++;shelf()};
 // The cursor leaves the shelf in placement mode. A pencil stroke commits
 // one body on release, so gravity cannot stretch an unfinished drawing.
 let editor='pointer',ink='cube',fillShape=true;
-const shapeMode=k=>k==='rectangle'||k==='ellipse';
+let activeShape='ellipse';
+const shapeNames={ellipse:['Шар','B','ballIcon'],ring:['Круг','O','ringIcon'],line:['Линия','L','lineIcon']};
+const shapeMode=k=>Object.hasOwn(shapeNames,k);
 const drawing=k=>k==='pencil'||shapeMode(k);
-const tools=['pointer','pencil','eraser','rectangle','ellipse'];
+const tools=['pointer','pencil','eraser'];
+function shapePopup(open){
+ $('shapeList').hidden=!open;
+ $('shapeToggle').setAttribute('aria-expanded',open);
+ $('tipOptions').hidden=open||editor==='pointer';
+ if(open)$(activeShape).focus()
+}
+function chooseShape(k){
+ activeShape=k;shapePopup(false);mode(k);syncTools();$('shapeTool').focus()
+}
+$('shapeTool').onclick=()=>chooseShape(activeShape);
+$('shapeToggle').onclick=()=>shapePopup($('shapeList').hidden);
+$('shapeToggle').onkeydown=e=>{
+ if(e.key==='ArrowDown'){e.preventDefault();shapePopup(true)}
+};
+$('shapeList').onkeydown=e=>{
+ const kinds=Object.keys(shapeNames),index=kinds.indexOf(e.target.id);
+ if(['ArrowDown','ArrowUp'].includes(e.key)){
+  e.preventDefault();$(kinds[(index+(e.key==='ArrowDown'?1:2))%3]).focus()
+ }
+ if(e.key==='Escape'){shapePopup(false);$('shapeToggle').focus()}
+ if(e.key==='Tab')shapePopup(false);
+ e.stopPropagation()
+};
+for(const k of Object.keys(shapeNames))$(k).onclick=()=>chooseShape(k);
+document.addEventListener?.('pointerdown',e=>{
+ if(!$('shapeList').hidden&&!$('shapesMenu').contains(e.target))shapePopup(false)
+},true);
+function lineAt(g,p,snap){
+ const a=g.points[0];
+ let dx=p.x-a.x,dy=p.y-a.y,len=Math.hypot(dx,dy);
+ if(len<4/zoom){dx=a.x+sim.size<sim.w?sim.size:-sim.size;dy=0}
+ else if(snap){
+  const angle=Math.round(Math.atan2(dy,dx)*4/Math.PI)*Math.PI/4;
+  dx=len*Math.cos(angle);dy=len*Math.sin(angle)
+ }
+ const scale=Math.min(1,dx===0?1:((dx>0?sim.w:0)-a.x)/dx,dy===0?1:((dy>0?sim.h:0)-a.y)/dy);
+ return {x:a.x+dx*scale,y:a.y+dy*scale}
+}
 function boxAt(g,p,shift){
  const start=g.points[0],x=bound(p.x,0,sim.w),y=bound(p.y,0,sim.h);
  const dx=x-start.x,dy=y-start.y;
  if(Math.hypot(dx,dy)<4/zoom){
   return {x:bound(start.x-sim.size/2,0,sim.w-sim.size),y:bound(start.y-sim.size/2,0,sim.h-sim.size),w:sim.size,h:sim.size}
  }
- let w=Math.max(sim.size/6,Math.abs(dx)),h=Math.max(sim.size/6,Math.abs(dy));
- if(shift)w=h=Math.min(Math.max(w,h),dx<0?start.x:sim.w-start.x,dy<0?start.y:sim.h-start.y);
+ const min=g.mode==='ring'?sim.size*.5:sim.size/6;
+ let w=Math.max(min,Math.abs(dx)),h=Math.max(min,Math.abs(dy));
+ if(!shift)w=h=Math.min(Math.max(w,h),dx<0?start.x:sim.w-start.x,dy<0?start.y:sim.h-start.y);
  return {x:dx<0?start.x-w:start.x,y:dy<0?start.y-h:start.y,w,h}
 }
 function measurement(p,w,h){
@@ -585,14 +621,19 @@ function swing(g,p){
  Matter.Body.setAngularVelocity(b,0);Matter.Sleeping.set(b,false)
 }
 
-const widths={pencil:44,eraser:52};
+const widths={pencil:44,eraser:52,line:22};
 function penWidth(){return Math.max(2.6*sim.size/Shapes.N,sim.size*widths[editor]/100)}
 function syncTools(){
  for(const k of tools)$(k).setAttribute('aria-pressed',editor===k&&(k!=='pointer'||!tool));
- $('tipOptions').hidden=editor==='pointer';
+ const [label,key,symbol]=shapeNames[activeShape];
+ $('shapeGlyph').setAttribute('href','#'+symbol);
+ $('shapeTool').title=label+' ('+key+')';$('shapeTool').setAttribute('aria-label',label);
+ $('shapeTool').setAttribute('aria-pressed',shapeMode(editor));
+ for(const k of Object.keys(shapeNames))$(k).setAttribute('aria-checked',activeShape===k);
+ $('tipOptions').hidden=editor==='pointer'||!$('shapeList').hidden;
  $('ink').hidden=!drawing(editor);
  $('fillShape').hidden=editor!=='pencil';
- $('diameter').hidden=shapeMode(editor);
+ $('diameter').hidden=shapeMode(editor)&&editor!=='line';
  $('ink').textContent=materials[ink];
  $('diameter').value=widths[editor]||44;
  $('sample').style.setProperty('--swatch',editor==='eraser'?'#928579':Art.ink(ink));
@@ -602,14 +643,20 @@ function syncTools(){
 }
 function mode(k){
  if(gesture)return;
+ shapePopup(false);
+ if(shapeMode(k))activeShape=k;
  const chosen=selection.values().next().value?.label;
  if(drawing(k)&&Shapes.pens.has(chosen)&&available(chosen))ink=chosen;
  editor=k;
  if(drawing(k)){
-  if(!available(ink)||!tray.includes(ink))ink=tray.find(k=>Shapes.pens.has(k)&&available(k))||'cube';
-  category=0;page=0;shelf();
-  const index=shelfItems(0).indexOf(ink);
-  page=Math.floor(index/perPage);shelf();
+  if(!available(ink)||!tray.includes(ink))ink=tray.find(k=>Shapes.pens.has(k)&&available(k));
+  if(!ink){
+   ink='cube';editor='pointer';choose(null);
+   const waiting=tray.find(k=>Shapes.pens.has(k)&&parcels.has(k));
+   if(waiting){showItems(waiting);toast('Сначала откройте коробку с материалом.');return}
+   openShop(0,'cube');$('chosenNote').textContent='Для рисования добавьте на полку материал и откройте коробку.';return
+  }
+  showItems(ink);
   choose(ink,true)
  }else choose(null,true);
  selection.clear();refreshOptions(true);syncTools()
@@ -632,11 +679,20 @@ function drawTip(){
  ctx.save();
  if(shapeMode(editor)){
   if(shapeMode(g?.mode)){
+   if(g.mode==='line'){
+    const a=g.points[0],z=g.box;
+    ctx.strokeStyle=Art.ink(g.kind);ctx.globalAlpha=.78;ctx.lineWidth=g.width;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(z.x,z.y);ctx.stroke();ctx.globalAlpha=1;
+    measurement(g.last,Math.round(Math.hypot(z.x-a.x,z.y-a.y))+' px');ctx.restore();return
+   }
    const {x,y,w,h}=g.box;
    ctx.fillStyle=Art.ink(g.kind);ctx.globalAlpha=.78;ctx.beginPath();
-   if(g.mode==='ellipse')ctx.ellipse(x+w/2,y+h/2,w/2,h/2,0,0,Math.PI*2);
-   else ctx.roundRect(x,y,w,h,4/zoom);
-   ctx.fill();ctx.globalAlpha=1;
+   ctx.ellipse(x+w/2,y+h/2,w/2,h/2,0,0,Math.PI*2);
+   if(g.mode==='ring'){
+    const ratio=Math.min(.7,1-4*sim.size/(Shapes.N*Math.min(w,h)));
+    if(ratio>0){ctx.moveTo(x+w/2*(1+ratio),y+h/2);ctx.ellipse(x+w/2,y+h/2,w/2*ratio,h/2*ratio,0,0,Math.PI*2)}
+   }
+   ctx.fill('evenodd');ctx.globalAlpha=1;
    ctx.strokeStyle='#239bfb';ctx.lineWidth=1/zoom;ctx.strokeRect(x,y,w,h);
    measurement(g.last,w,h)
   }
@@ -662,14 +718,14 @@ function drawTip(){
 
 const shown=new Set();
 function choose(next,keep=false){
- if(next&&!available(next))return;
+ if(next&&(!available(next)||!tray.includes(next)))return;
  if(next&&Shapes.pens.has(next))ink=next;
  else if(!keep)editor='pointer';
  if(drawing(editor)&&next&&!Shapes.pens.has(next))editor='pointer';
  tool=next;mouse=null;dialog();if(tool)selection.clear();
  const action=notes[tool]?tool:['powder','slime','nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
  if(shapeMode(editor)&&!shown.has('shapes')){
-  shown.add('shapes');toast('Потяните по полю. Shift сохраняет равные стороны. Клик создаёт квадрат или круг.',3200)
+  shown.add('shapes');toast('Потяните по полю. Shift вытягивает круг в овал или фиксирует угол линии.',3200)
  }else if(editor==='pencil'&&!shown.has('pencil')){
   shown.add('pencil');toast('Рисуйте на поле. Начните на фигуре из того же материала, чтобы продолжить её.',3300)
  }else if(!drawing(editor)&&tool&&!shown.has(action)){
@@ -699,7 +755,7 @@ function moveItem(source,target){
  saveTray();shelf()
 }
 function shelf(){
- let items=shelfItems(category);
+ let items=tray;
  perPage=pageSize(items.length);
  const pages=Math.max(1,Math.ceil(items.length/perPage));
  page=Math.max(0,Math.min(pages-1,page));
@@ -707,11 +763,9 @@ function shelf(){
  $('prev').disabled=page===0;$('next').disabled=page===pages-1;
  items=items.slice(page*perPage,(page+1)*perPage);
  $('shelf').replaceChildren();$('shelf').style.setProperty('--count',items.length);
- [...$('groups').children].forEach((el,i)=>el.setAttribute('aria-pressed',i===category));
- $('showAll').textContent=category===-1?'Полка':'Все';
  if(!items.length){
-  const link=document.createElement('button');link.textContent='В каталог';link.className='emptyShelf';
-  link.onclick=()=>openShop(0,category===2?'bomb':category===1?'fire':'cube');$('shelf').append(link)
+  const link=document.createElement('button');link.textContent='＋ Собрать полку';link.className='emptyShelf';
+  link.onclick=()=>openShop(0,'cube');$('shelf').append(link)
  }
  for(let kind of items){
   if(parcels.has(kind)){$('shelf').append(parcelSlot(kind));continue}
@@ -730,15 +784,6 @@ function shelf(){
  }
  tickDeliveries()
 }
-function filter(i){
- page=0;category=category===i?-1:i;
- if(!drawing(editor)||category>0)choose(null);
- shelf();syncTools()
-}
-groups.forEach(([label,kind],i)=>{
- const b=iconButton(label,kind);b.onclick=()=>filter(i);$('groups').append(b)
-});
-$('showAll').onclick=()=>filter(-1);
 const shop=$('shop');
 connectShop();
 $('closeShop').onclick=()=>shop.close();
@@ -758,7 +803,7 @@ function toggle(){
 }
 $('pause').onclick=$('paused').onclick=toggle;
 book.onclose=()=>{
- book.hidden=true;refreshTabs();
+ stopPageTurn();book.hidden=true;refreshTabs();
  last=performance.now();acc=0;$(volumes[volume].tab).focus()
 };
 book.onclick=e=>{
@@ -766,7 +811,10 @@ book.onclick=e=>{
  const r=book.getBoundingClientRect();
  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)book.close()
 };
-volumes.forEach(({tab},i)=>$(tab).onclick=()=>openVolume(i));
+volumes.forEach(({tab},i)=>{
+ $(tab).onclick=()=>openVolume(i);
+ $(tab).onpointerenter=()=>BookInk.nudge(i)
+});
 $('turnBack').onclick=()=>turnPage(-1);
 $('turnNext').onclick=()=>turnPage(1);
 let swipe;
@@ -1104,8 +1152,8 @@ world.addEventListener('pointerdown',e=>{
   world.style.cursor=corner.cursor;return
  }
  if(shapeMode(editor)){
-  checkpoint();gesture={id,mode:editor,kind:ink,points:[p],last:p};
-  gesture.box=boxAt(gesture,p,e.shiftKey);return
+  checkpoint();gesture={id,mode:editor,kind:ink,width:editor==='line'?penWidth():0,points:[p],last:p};
+  gesture.box=editor==='line'?lineAt(gesture,p,e.shiftKey):boxAt(gesture,p,e.shiftKey);return
  }
  if(editor!=='pointer'&&!e.shiftKey){
   checkpoint();gesture={id,mode:editor,kind:ink,width:penWidth(),points:[p],last:p};
@@ -1157,7 +1205,8 @@ window.addEventListener('pointermove',e=>{
  const p=point(e);mouse=inField(p)&&(gesture||e.target===world)?p:null;
  if(!gesture){if(mouse&&!tool&&editor==='pointer')world.style.cursor=e.altKey&&sim.pick(p)?'copy':handleAt(p)?.cursor||(sim.balloonAt(p)?'pointer':sim.pick(p)?'grab':'default');return}
  switch(gesture.mode){
-  case 'rectangle':case 'ellipse':gesture.box=boxAt(gesture,p,e.shiftKey);gesture.last=p;break;
+  case 'line':gesture.box=lineAt(gesture,p,e.shiftKey);gesture.last=p;break;
+  case 'ring':case 'ellipse':gesture.box=boxAt(gesture,p,e.shiftKey);gesture.last=p;break;
   case 'rotate':trackDrag(gesture,p);turnSelection(gesture,p,e.shiftKey);break;
   case 'resize':trackDrag(gesture,p);gesture.last=p;Shapes.resize(sim,gesture.session,p,e.shiftKey);sim.carry();break;
   case 'swing':trackDrag(gesture,p);swing(gesture,p);sim.carry();break;
@@ -1189,7 +1238,10 @@ function end(e){
   const p=point(e);
   if(g.mode==='rotate'||g.mode==='resize')trackDrag(g,p);
   if(shapeMode(g.mode)){
-   if(!Shapes.create(sim,g.kind,g.mode,boxAt(g,p,e.shiftKey),{...defaultOptions,settings:prefs[g.kind]}))toast('На поле уже 300 предметов');
+   const opts={...defaultOptions,settings:prefs[g.kind]};
+   const placed=g.mode==='line'?Shapes.draw(sim,g.kind,[g.points[0],lineAt(g,p,e.shiftKey)],g.width,false,opts)
+     :Shapes.create(sim,g.kind,g.mode,boxAt(g,p,e.shiftKey),opts);
+   if(!placed)toast('На поле уже 300 предметов');
    else sim.experiment?.('draw',g.mode)
   }else if(g.mode==='rotate'){
    turnSelection(g,p,e.shiftKey)
@@ -1227,6 +1279,7 @@ window.addEventListener('keydown',e=>{
   e.preventDefault();turnPage(e.key==='ArrowRight'?1:-1);return
  }
  if(shop.open||book.open||offer.open||adBusy)return;
+ if(e.code==='Space'&&e.target?.tagName==='BUTTON'&&e.target.matches(':focus-visible'))return;
  if((e.ctrlKey||e.metaKey)&&!e.altKey){
   if(e.target?.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return;
   const code=e.code||'Key'+e.key?.toUpperCase();
@@ -1241,8 +1294,9 @@ window.addEventListener('keydown',e=>{
   return
  }
  if(e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
- if(e.code==='KeyR')mode('rectangle');
- if(e.code==='KeyO')mode('ellipse');
+ if(e.code==='KeyB')mode('ellipse');
+ if(e.code==='KeyO')mode('ring');
+ if(e.code==='KeyL')mode('line');
  if(e.code==='KeyP')mode('pencil');
  if(e.code==='KeyV')mode('pointer');
  if(e.code==='KeyE')mode('eraser');
@@ -1258,13 +1312,16 @@ window.addEventListener('keydown',e=>{
 world.oncontextmenu=e=>{e.preventDefault();if(tool||editor!=='pointer'){end();choose(null)}else{let b=sim.pick(point(e));if(b){checkpoint();if(selection.has(b)){for(const a of selection)sim.remove(a);selection.clear()}else sim.remove(b)}}};
 world.onpointerleave=()=>{if(!gesture)mouse=null};
 window.addEventListener('resize',resize);
+const reducedMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)');
 resize();shelf();syncTools();updateAward();gravity();formatForce();
+BookInk.step(0,sim.engine.gravity,true);
 let last=performance.now(),acc=0;
 // A background tab should not simulate minutes of missed input on return.
 document.addEventListener?.('visibilitychange',()=>{last=performance.now();acc=0});
 function frame(now){
  const elapsed=Math.max(0,now-last);last=now;
  if(shop.open||book.open||offer.open||adBusy){requestAnimationFrame(frame);return}
+ if(!sandboxMode&&!sim.paused)BookInk.step(elapsed/1000,sim.engine.gravity,reducedMotion?.matches);
  // Keep the entire elapsed time, including slow frames. Split long queues
  // over successive renders without discarding any fixed physics steps.
  acc+=elapsed/1000;

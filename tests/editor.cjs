@@ -6,7 +6,7 @@ function create(){return {clientWidth:1365,clientHeight:805,style:{setProperty()
 const els=Object.fromEntries([...html.matchAll(/ id="(.*?)"/g)].map(g=>[g[1],create()]));
 const store=new Map();
 const env={structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},assert,console,Sandbox:require(process.cwd()+'/physics.js'),Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{location:{reload(){this.calls=(this.calls||0)+1}},innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
-vm.runInNewContext(["vendor/matter.min.js","lab.js","shapes.js","art.js","catalog.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
+vm.runInNewContext(["vendor/matter.min.js","lab.js","shapes.js","art.js","catalog.js","journal.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
 frame(last+20);
 assert.ok(!available("brick")&&materials.brick);
 assert.equal(Object.keys(materials).filter(available).length,6);
@@ -33,7 +33,15 @@ book.hidden=true;$('award').focus=()=>{};
 $('award').onclick();assert.ok(book.open);
 const clock=sim.t;frame(last+200);assert.equal(sim.t,clock);
 const rows=()=>$('leftPage').children.length+$('rightPage').children.length;
-assert.equal(rows(),8);turnPage(1);assert.equal(rows(),3);turnPage(-1);
+assert.equal(rows(),10);assert.equal($('rightPage').children.length,5);
+turnPage(1);assert.equal(rows(),1);turnPage(-1);
+window.innerWidth=390;drawBook();assert.equal(rows(),5);
+window.innerWidth=1365;drawBook();
+BookInk.set(0,.5);BookInk.step(0,{x:0,y:1},true);
+assert($('liquid0').d.includes('V24'));
+for(let i=0;i<120;i++)BookInk.step(1/60,{x:-1,y:0},false);
+assert($('waterline0').transform.includes('rotate(90.00)'));
+BookInk.step(1/60,{x:0,y:0},false);assert($('liquid0').d.includes('a'));
 assert.ok($('secondAward').hidden&&$('secrets').hidden);
 assert.equal(Object.keys(awards).length,31);
 assert.equal(new Set(volumes.flatMap(v=>v.ids)).size,31);
@@ -52,6 +60,20 @@ const storePreview=$('shop'),wallet=$('balance').textContent;
 storePreview.showModal=()=>storePreview.open=true;
 storePreview.close=()=>storePreview.open=false;
 $('catalogs').onclick();
+assert.equal(tray.length,0);
+for(let index=0;index<=1;index++){
+ previewBook(index);
+ for(const i of $('samples').children){
+  i.onclick();assert($('description').textContent?.length>10,i.dataset.kind);
+  assert.equal($('productTitle').textContent,productName(i.dataset.kind))
+ }
+}
+openShop(0,'cube');buyProduct();
+assert(!available('cube')&&parcels.has('cube'));assert.equal(funds(),28);
+parcels.clear();restoreAwards();assert(parcels.has('cube'));
+previewBook(0,'wood');buyProduct();assert(parcels.has('wood'));
+deliverReady();assert(available('cube')&&available('wood'));
+openShop(0);
 const shownAt=sim.t;
 frame(last+100);assert.equal(sim.t,shownAt);
 for(let i=0;i<2;i++){previewBook(i);assert.equal($('samples').children.length,collections[i].length+i)}
@@ -88,7 +110,9 @@ assert.equal(funds(),6);
 purchase('ice');deliverReady();assert.equal(funds(),1);
 paid.clear();labTask.income=0;restoreAwards();
 assert(available('ice')&&available('brick'));assert.equal(funds(),1);
-openShop(0,'ice');buyProduct();assert.equal(funds(),1);assert(!tray.includes('ice'));buyProduct();shop.close();assert(tray.includes('ice'));
+openShop(0,'ice');buyProduct();assert.equal(funds(),1);assert(!tray.includes('ice'));buyProduct();assert(parcels.has('ice')&&!available('ice'));
+paid.clear();parcels.clear();restoreAwards();assert(parcels.has('ice')&&paid.has('ice'));
+deliverReady();assert(tray.includes('ice'));assert.equal(funds(),1);
 sim.earn('hands');assert.ok(!$('secrets').hidden);$('secrets').onclick();assert.equal(rows(),1);
 assert.equal(funds(),11);book.close();
 openVolume(0);details('fire',0);$('buyRiddle').onclick();$('buyRiddle').onclick();
@@ -98,7 +122,7 @@ assert.ok(!gravityBook&&$('secondAward').hidden);assert.equal(funds(),61);
 sim.earn('fifty');assert.ok(gravityBook&&!$('secondAward').hidden);
 assert(available('wind')&&available('nail')&&!available('gravity'));assert.equal(funds(),91);
 restoreAwards();assert.equal(funds(),91);
-$('secondAward').onclick();assert.equal(volume,1);turnPage(1);assert.equal(rows(),2);book.close();
+$('secondAward').onclick();assert.equal(volume,1);turnPage(1);assert.equal(rows(),10);book.close();
 purchase('gravity');deliverReady();assert(!$('gravity').hidden);
 purchase('jelly');purchase('spring');deliverReady();assert.equal(funds(),56);
 assert(!available('coal'));sim.earn('space');assert(available('coal'));
@@ -116,12 +140,18 @@ sim.clear();sim.paused=true;mode('ellipse');choose('iron');
 function dragTest(x,y,u,v){
  world.pointerdown(pointer(x,y));window.pointermove(pointer(u,v));frame(last+20);window.pointerup(pointer(u,v));frame(last+20);
 }
-dragTest(200,150,380,310);
+dragTest(200,150,380,330);
 let disc=sim.pick({x:300,y:250});
 assert(disc&&disc.label==='iron'&&disc.art.mesh.primitive==='ellipse');
 mode('pointer');dragTest(300,250,300,250);assert(selection.has(disc));
-dragTest(380,310,500,350);assert(Shapes.bounds(disc).w>280);
-console.log('OK: ellipse & resizing');
+dragTest(380,330,500,350);assert(Shapes.bounds(disc).w>280);
+sim.clear();$('shapeToggle').onclick();$('ring').onclick();choose('wood');
+dragTest(100,100,300,300);assert(sim.pick({x:115,y:200}));
+assert(!sim.pick({x:200,y:200}));assert.equal(sim.bodies[0].art.mesh.primitive,'ring');
+sim.clear();$('line').onclick();choose('wood');dragTest(100,100,400,400);
+assert(sim.pick({x:250,y:250}));assert(!sim.pick({x:250,y:290}));
+assert.equal(sim.bodies.length,1);assert.equal(activeShape,'line');
+console.log('OK: solid disc, resizing, hollow ring, straight line, gravity ink and portrait descriptions');
 sim.clear();undoStack.length=0;mode('pointer');choose('cube');
 dragTest(250,300,250,300);dragTest(270,300,270,300);
 assert.equal(sim.bodies.length,2);
@@ -137,7 +167,7 @@ undoKey();assert(Math.abs(sim.bodies[0].angle)<.01);
 dragTest(250,300,460,440);
 assert(sim.pick({x:460,y:440}));undoKey();assert(sim.pick({x:250,y:300}));
 $('yes').onclick();assert(!sim.bodies.length);undoKey();assert(sim.pick({x:250,y:300}));
-sim.clear();mode('rectangle');choose('jelly');dragTest(170,170,700,460);
+sim.clear();Shapes.create(sim,'jelly','rectangle',{x:170,y:170,w:530,h:290});
 mode('pointer');sim.omnom=false;
 for(const [i,t] of ['wood','iron','spring'].entries()){choose(t);dragTest(250+i*125,320,250+i*125,320)}
 assert(sim.omnom&&sim.bodies.filter(b=>b.pocket).length===3);
@@ -228,9 +258,11 @@ const realTray=read('shelf');
 switchMode();assert.equal(read('sandbox'),'1');
 sandboxMode=true;sim=new Sandbox(1200,600,60,unlock);paid.clear();restoreAwards();
 assert(Object.keys(materials).every(available)&&available('gravity')&&sim.add('coal',130,250));
-assert.equal(tray.length,Object.keys(materials).length);
+assert.equal(tray.length,0);
 sim.earn('orbital');assert(!read('orbital.v1'));
-openShop(0,'cube');buyProduct();assert.equal(read('shelf'),realTray);
+openShop(0,'cube');buyProduct();assert(parcels.has('cube'));deliverReady();
+assert.deepEqual([...tray],['cube']);assert.equal(read('shelf'),realTray);
+assert(!read('owned.cube'));openShop(0);
 settings();resetProgress();assert.equal(read('sandbox'),'1');
 $('askReset').onclick();$('keepSave').onclick();resetProgress();assert(read('owned.iron'));
 remember('other',1);$('askReset').onclick();resetProgress();

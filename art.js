@@ -207,7 +207,8 @@ function paint(c,kind,x,y,size,variant=0,t=0){
  c.restore()
 }
 function badge(canvas,kind){
- const c=canvas.getContext('2d');c.clearRect(0,0,canvas.width,canvas.height);paint(c,kind,64,64,kind==='brick'?98:112);
+ const c=canvas.getContext('2d');c.clearRect(0,0,canvas.width,canvas.height);
+ c.save();c.scale(canvas.width/128,canvas.height/128);paint(c,kind,64,64,kind==='brick'?98:112);c.restore();
 }
 function range(c,p,r,zoom){
  c.save();c.beginPath();c.arc(p.x,p.y,r,0,Math.PI*2);
