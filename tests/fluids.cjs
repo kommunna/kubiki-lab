@@ -96,11 +96,17 @@ class Canvas {
  }}
 }
 const tinted=vm.runInNewContext(fs.readFileSync(require.resolve('../art.js'),'utf8')+';Art',{Path2D:Trace,OffscreenCanvas:Canvas});
-let left,right,air;
+let left,right,air,outlineDrawn=false,clipped=false;
+ctx.fill=(path,rule)=>{if(path instanceof Trace&&rule==='evenodd')outlineDrawn=true};
+ctx.clip=(path,rule)=>{if(path instanceof Trace&&rule==='evenodd')clipped=true};
 ctx.drawImage=(_,sx,sy,w,h,x,y,dw,dh)=>{
  draws++;
- const at=u=>4*(Math.floor((300-y)*h/dh)*pixels.width+Math.floor((u-x)*w/dw));
- left=pixels.data[at(450)+2];right=pixels.data[at(750)+2];air=pixels.data[at(600)+3]
+ assert.ok(outlineDrawn&&clipped);
+ const alpha=u=>{
+  if(u<x||u>=x+dw||300<y||300>=y+dh)return 0;
+  return pixels.data[4*(Math.floor((300-y)*h/dh)*pixels.width+Math.floor((u-x)*w/dw))+3]
+ };
+ left=alpha(450);right=alpha(750);air=alpha(600)
 };
 ctx.arc=()=>assert.fail('Unexpected reaction particle');
 sim.clear();
@@ -113,6 +119,10 @@ function compare(dt){
  assert.equal(air,0);
  return left-right
 }
+// The colour bitmap is never used for ordinary liquid or its edge.
+const marks=water.tints;water.tints=new Map();
+tinted.draw(ctx,sim);assert.equal(draws,0);assert.ok(outlineDrawn);
+outlineDrawn=clipped=false;water.tints=marks;
 const strong=compare(.2);
 assert.equal(draws,1);assert.ok(strong>25&&strong<90);
 const faint=compare(1);

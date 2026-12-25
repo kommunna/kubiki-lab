@@ -52,9 +52,9 @@ function geometry(cells){
  }
  return {cells,rects,left,top,right,bottom,cx:sx/cells.size,cy:sy/cells.size}
 }
-function split(cells){
- const rest=new Set(cells),groups=[];
- for(const start of cells){
+function split(cells,consume=false){
+ const rest=consume?cells:new Set(cells),groups=[];
+ for(const start of rest){
   if(!rest.delete(start))continue;
   const group=new Set([start]);
   for(const i of group)for(const d of neighbours)if(rest.delete(i+d))group.add(i+d);
@@ -283,23 +283,25 @@ function rectangleHit(u,v,hw,hh,r){
  }
  return x>y?{nx:sx,ny:0,depth:r-x}:{nx:0,ny:sy,depth:r-y}
 }
-// Cache nearby unit edges in local coordinates. Rotation needs no rebuild.
-// Every bucket includes a three-cell margin for small particle contacts.
+// The solvent repeatedly queries a narrow band of a changing boundary.
+// Index unit edges by 3x3 patches in local space, with two cells of padding.
+// Cache per mesh, so a change of position or angle needs no rebuild.
 function localEdges(m,x,y){
- if(!m.edgeBuckets){
-  const map=new Map();
+ let grid=m.edgeBuckets;
+ if(!grid){
+  const pitch=Math.ceil((m.right-m.left+5)/3),buckets=[];
   for(const edge of boundary(m)){
-   const [u,v]=edge;
-   for(let j=Math.floor((v-4)/8);j<=Math.floor((v+4)/8);j++)
-    for(let i=Math.floor((u-4)/8);i<=Math.floor((u+4)/8);i++){
-     const id=key(i,j);
-     if(!map.has(id))map.set(id,[]);
-     map.get(id).push(edge)
-    }
+   const x0=edge[0]-m.left,y0=edge[1]-m.top;
+   const x1=edge[2]-m.left,y1=edge[3]-m.top;
+   const left=Math.floor(Math.min(x0,x1)/3),right=Math.floor((Math.max(x0,x1)+4)/3);
+   const top=Math.floor(Math.min(y0,y1)/3),bottom=Math.floor((Math.max(y0,y1)+4)/3);
+   for(let j=top;j<=bottom;j++)for(let i=left;i<=right;i++)
+    (buckets[j*pitch+i]??=[]).push(edge)
   }
-  Object.defineProperty(m,'edgeBuckets',{value:map})
+  grid={pitch,buckets};
+  Object.defineProperty(m,'edgeBuckets',{value:grid})
  }
- return m.edgeBuckets.get(key(Math.floor(x/8),Math.floor(y/8)))
+ return grid.buckets[Math.floor((y-m.top+2)/3)*grid.pitch+Math.floor((x-m.left+2)/3)]
 }
 function contains(b,u,v){
  const m=b.art.mesh,scale=N/b.art.s;
@@ -312,11 +314,11 @@ function probe(b,u,v,r){
  if(m.rects.length===1)return rectangleHit(u,v,(m.right-m.left)*d/2,(m.bottom-m.top)*d/2,r);
  const inside=m.cells.has(key(Math.floor(x),Math.floor(y)));
  const edges=boundary(m);
- const nearby=r<=3*d&&edges.length>48?localEdges(m,x,y):edges;
+ const nearby=r<=2*d&&edges.length>48?localEdges(m,x,y):edges;
  if(!nearby&&!inside)return;
  let candidates=nearby||edges,best=inside?Infinity:sq(r/d),hit,hx,hy;
  // Most drops touch just the outermost cells. Only a deep penetration
- // requires looking beyond the three-cell margin of a spatial bucket.
+ // requires looking beyond the two-cell margin of a spatial bucket.
  for(;;){
   for(let i=0;i<candidates.length;i++){
    const e=candidates[i],a=e[2]-e[0],c=e[3]-e[1],u=x-e[0],v=y-e[1];
@@ -325,7 +327,7 @@ function probe(b,u,v,r){
    if(d2>=best)continue;
    best=d2;hit=e;hx=dx;hy=dy
   }
-  if(!inside||candidates===edges||best<9)break;
+  if(!inside||candidates===edges||best<4)break;
   candidates=edges
  }
  if(!hit)return;
@@ -1287,7 +1289,7 @@ function corrode(sim,b,hits){
   stamp(cells,q,q,1.42,true)
  }
  if(cells.size===m.cells.size)return;
- const groups=split(cells).filter(g=>g.size>=4).slice(0,301-sim.bodies.length);
+ const groups=split(cells,true).filter(g=>g.size>=4).slice(0,301-sim.bodies.length);
  replace(sim,b,m,groups,'edit')
 }
 function blastDamage(sim,b,center,small){

@@ -261,14 +261,6 @@ function surface(drops,step,detail,tint,acid,time){
    }
   }
  }
- if(acid){
-  const layer=acidLayer(acid,time,v,w,h,x0,y0,cell,step,tint);
-  if(layer){
-   for(const i of cells)v[i]=0;
-   cells.length=0;
-   return layer
-  }
- }
  const path=new Path2D();
  function link(a,b){links[a]=b;starts.push(a)}
  function march(i){
@@ -315,23 +307,25 @@ function surface(drops,step,detail,tint,acid,time){
   }while(a&&a!==start);
   path.closePath()
  }
+ // The contour, fill and edge highlights use exactly the water renderer.
+ // Only the translucent pigment needs a separate texture during a reaction.
+ const wash=acid?.tints.size?pigment(acid,time,v,w,h,x0,y0,cell,step):null;
  for(const i of cells)v[i]=0;
  starts.length=cells.length=0;
- return {path,top:y0*cell,bottom:y1,step,tint}
+ return {path,top:y0*cell,bottom:y1,step,tint,wash}
 }
 function waterLayer(c,layer){
- if(layer.bitmap){
-  const {bitmap,w,h,x,y,cell}=layer;
-  c.save();c.imageSmoothingEnabled=true;
-  c.drawImage(bitmap,0,0,w,h,x,y,w*cell,h*cell);c.restore();
-  return
- }
  const {path,top,bottom,step,tint}=layer;
  c.save();
  const blue=c.createLinearGradient(0,top,0,bottom);
  blue.addColorStop(0,tint?.[0]||'#83e3fbbf');blue.addColorStop(1,tint?.[1]||'#329ee7ce');
  c.fillStyle=blue;c.fill(path,'evenodd');
  c.clip(path,'evenodd');c.lineJoin='round';
+ if(layer.wash){
+  const {bitmap,w,h,x,y,cell}=layer.wash;
+  c.imageSmoothingEnabled=true;
+  c.drawImage(bitmap,0,0,w,h,x,y,w*cell,h*cell)
+ }
  c.lineWidth=step*.48;c.strokeStyle=tint?.[2]||'#c2f6ffc9';c.stroke(path);
  c.translate(0,-step*.24);c.lineWidth=step*.18;c.strokeStyle=tint?.[2]||'#73d7f58a';c.stroke(path);
  c.restore()
@@ -541,11 +535,23 @@ const colors={melt:['#ffda65fa','#ee5226ff','#fff3ad'],honey:['#ffb023ee','#c879
 // Pause, editing gestures and high refresh displays can show a simulation
 // step repeatedly. Keep its contours, including separate liquid colours.
 const contours=new WeakMap();
-// Paint the liquid and diffuse pigment directly into the same density
-// grid. No per-drop sprites and no large, repeatedly clipped canvas paths.
+// World-space contact colours are soft. Keep this small overlay independent
+// of the full-resolution outline, and skip it entirely for unreacted acid.
 const acidBuffers=new WeakMap();
 const grainInks={sand:sandColors,ash:ashColors,powder:powderColors};
-function acidLayer(water,time,density,w,h,x0,y0,cell,step,tint){
+function pigment(water,time,density,cols,rows,originX,originY,grid,step){
+ // Cover only the overlap of the contact patches and the pool.
+ let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+ for(const p of water.tints.values()){
+  minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);
+  minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y)
+ }
+ const cell=step;
+ const x0=Math.floor(Math.max(minX-9*step,originX*grid)/cell);
+ const y0=Math.floor(Math.max(minY-9*step,originY*grid)/cell);
+ const w=Math.ceil(Math.min(maxX+9*step,(originX+cols)*grid)/cell)-x0+1;
+ const h=Math.ceil(Math.min(maxY+9*step,(originY+rows)*grid)/cell)-y0+1;
+ if(w<=0||h<=0)return;
  let buffer=acidBuffers.get(water);
  if(!buffer||buffer.width<w||buffer.height<h){
   if(typeof OffscreenCanvas==='undefined'&&typeof document==='undefined')return;
@@ -558,8 +564,7 @@ function acidLayer(water,time,density,w,h,x0,y0,cell,step,tint){
   acidBuffers.set(water,buffer)
  }
  const {bitmap,ctx,width,image,mix}=buffer,rgba=image.data;
- const tinting=water.tints.size>0;
- if(tinting)mix.fill(0,0,w*h*4);
+ mix.fill(0,0,w*h*4);
  // Smoothly accumulate nearby contact colours. Their combined strength
  // saturates, leaving the liquid visible even between several objects.
  for(const m of water.tints.values()){
@@ -581,22 +586,21 @@ function acidLayer(water,time,density,w,h,x0,y0,cell,step,tint){
    }
   }
  }
- const [top,bottom,rim]=tint.map(hex=>parseInt(hex.slice(1,7),16));
+ rgba.fill(0,0,width*h*4);
  for(let j=0;j<h;j++){
-  const u=j/h,v=1-u;
-  const red=(top>>16)*v+(bottom>>16)*u,green=((top>>8)&255)*v+((bottom>>8)&255)*u,blue=(top&255)*v+(bottom&255)*u;
+  const row=Math.round((j+y0)*cell/grid-originY);
+  if(row<0||row>=rows)continue;
   for(let i=0;i<w;i++){
-   const idx=j*w+i,d=density[idx],a=4*(j*width+i);
-   if(d<.42){rgba[a+3]=0;continue}
-   const edge=Math.max(0,Math.min(1,(1.24-d)*1.5));
-   const offset=idx*4,weight=tinting?mix[offset+3]:0;
-   // A lone ejected droplet has density <= 1 and stays pigment-free.
-   const k=weight>0 ? .47*Math.min(1,Math.max(0,d-1))/(1.45+weight):0;
-   const base=1-edge-k*weight;
-   rgba[a]=red*base+(rim>>16)*edge+(k?mix[offset]*k:0);
-   rgba[a+1]=green*base+((rim>>8)&255)*edge+(k?mix[offset+1]*k:0);
-   rgba[a+2]=blue*base+(rim&255)*edge+(k?mix[offset+2]*k:0);
-   rgba[a+3]=Math.min(1,(d-.42)*2)*(201+22*u+22*edge)
+   const offset=(j*w+i)*4,weight=mix[offset+3];
+   if(!weight)continue;
+   const col=Math.round((i+x0)*cell/grid-originX);
+   if(col<0||col>=cols)continue;
+   // A single flying drop cannot pick up the colour of the contact.
+   const d=density[row*cols+col];
+   if(d<=1)continue;
+   const a=(j*width+i)*4;
+   rgba[a]=mix[offset]/weight;rgba[a+1]=mix[offset+1]/weight;rgba[a+2]=mix[offset+2]/weight;
+   rgba[a+3]=102*Math.min(1,d-1)*weight/(1.45+weight)
   }
  }
  ctx.putImageData(image,0,0,0,0,w,h);
@@ -645,7 +649,7 @@ function fluids(c,water,time=0){
       return '#'+[1,3,5,7].map(j=>Math.round(channel(color,j)*(1-mix)+channel(target,j)*mix).toString(16).padStart(2,'0')).join('')
      })
     }
-    const resolution=drops.length<256||(k==='acid'&&drops.length<8000)?3:detail;
+    const resolution=drops.length<256?3:detail;
     const layer=surface(drops,water.spacing,resolution,tint,k==='acid'?water:null,time);
     layers.push(layer)
    }
