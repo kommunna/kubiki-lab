@@ -102,8 +102,13 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin){
  const pin=b.isStatic,o=b.art,d=o.s/N;
  if(pin)Body.setStatic(b,false);
  const opts={density:b.density,friction:b.friction,restitution:b.restitution,label:b.label,isSensor:b.isSensor};
- let parts=mesh.rects.map(r=>Bodies.rectangle((r.x+r.w/2-mesh.cx)*d,(r.y+r.h/2-mesh.cy)*d,r.w*d,r.h*d,
-  opts));
+ // The mask already has numeric rectangles. Skip creating and
+ // parsing an SVG path per part when a dissolving edge changes.
+ let parts=mesh.rects.map(r=>{
+  const w=r.w*d,h=r.h*d;
+  return Body.create({...opts,position:{x:(r.x+r.w/2-mesh.cx)*d,y:(r.y+r.h/2-mesh.cy)*d},
+   vertices:[{x:0,y:0},{x:w,y:0},{x:w,y:h},{x:0,y:h}]})
+ });
  if(mesh.primitive==='ellipse'){
   const oval=Bodies.polygon(0,0,40,(mesh.right-mesh.left)*d/2,opts);
   Body.scale(oval,1,(mesh.bottom-mesh.top)/(mesh.right-mesh.left));parts=[oval]
@@ -1281,15 +1286,53 @@ function resize(sim,session,p,locked){
  }
  sim.wakeStack()
 }
+// A wide face can lose several patches in one tick. For compact masks
+// mark the remaining cells in a padded bitmap, avoiding a second Set of
+// the whole body and four hash deletes per cell in the flood fill.
+let scratch=new Uint8Array(0);
+function remnants(m,cuts){
+ const pitch=m.right-m.left+2,n=pitch*(m.bottom-m.top+2);
+ if(m.cells.size<128||n>m.cells.size*5||n>1e6){
+  const cells=new Set(m.cells);
+  for(const id of cuts)cells.delete(id);
+  return cells.size===m.cells.size?null:split(cells,true)
+ }
+ if(scratch.length<n)scratch=new Uint8Array(n);
+ const map=scratch,base=key(m.left-1,m.top-1);
+ const offset=id=>id-base-(Y(id)-m.top+1)*(stride-pitch);
+ map.fill(0,0,n);
+ for(const id of m.cells)map[offset(id)]=1;
+ let changed=false;
+ for(const id of cuts)if(m.cells.has(id)){map[offset(id)]=0;changed=true}
+ if(!changed)return null;
+ const groups=[];
+ for(const start of m.cells){
+  const k=offset(start);
+  if(!map[k])continue;
+  map[k]=0;
+  const group=new Set([start]);
+  // Preserve the usual component order, including ties at corners.
+  for(const id of group){
+   const j=offset(id);
+   if(map[j+1]){map[j+1]=0;group.add(id+1)}
+   if(map[j-1]){map[j-1]=0;group.add(id-1)}
+   if(map[j+pitch]){map[j+pitch]=0;group.add(id+stride)}
+   if(map[j-pitch]){map[j-pitch]=0;group.add(id-stride)}
+  }
+  groups.push(group)
+ }
+ return groups.sort((a,b)=>b.size-a.size)
+}
 function corrode(sim,b,hits){
  if(b.label==='glass')return;
- const m=b.art.mesh||stock(b),cells=new Set(m.cells);
+ const m=b.art.mesh||stock(b),cuts=new Set();
  for(const p of hits){
   const q=local(b,p);q.x+=m.cx;q.y+=m.cy;
-  stamp(cells,q,q,1.42,true)
+  stamp(cuts,q,q,1.42,false)
  }
- if(cells.size===m.cells.size)return;
- const groups=split(cells,true).filter(g=>g.size>=4).slice(0,301-sim.bodies.length);
+ const parts=remnants(m,cuts);
+ if(!parts)return;
+ const groups=parts.filter(g=>g.size>=4).slice(0,301-sim.bodies.length);
  replace(sim,b,m,groups,'edit')
 }
 function blastDamage(sim,b,center,small){

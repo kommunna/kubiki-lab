@@ -185,3 +185,27 @@ point(490,300,'acid').activity=1;
 sim.add('wood',500,300);
 run(1);assert.equal(water.drops.length,0);
 console.log('OK: acid depletion, material costs, one charge per step, inert glass, undo, grains and liquids')
+
+// An isolated drop far away forces sparse traversal. The dense pool must
+// have exactly the same directed boundary segments, including inner holes.
+function poolEdges(sparse){
+ sim.clear();water.spacing=6;
+ const segments=[];
+ class Edges extends Trace {
+  lineTo(x,y){
+   if(x<700&&this.x<700)segments.push([this.x,this.y,x,y].join(','));
+   super.lineTo(x,y)
+  }
+ }
+ const renderer=vm.runInNewContext(fs.readFileSync(require.resolve('../art.js'),'utf8')+';Art',{Path2D:Edges});
+ for(let j=0;j<20;j++)for(let i=0;i<32;i++){
+  if(i>=10&&i<21&&j>=6&&j<13)continue;
+  water.drops.push({x:90+i*6,y:90+j*6,fluid:'acid'})
+ }
+ if(sparse)water.drops.push({x:1300,y:740,fluid:'acid'});
+ renderer.draw(ctx,sim);
+ assert.ok(segments.length>250);
+ return segments.sort()
+}
+assert.deepEqual(poolEdges(false),poolEdges(true));
+console.log('OK: dense and sparse acid have identical boundaries')

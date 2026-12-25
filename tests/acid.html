@@ -20,13 +20,13 @@ td:first-child,th:first-child{text-align:left}
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js?v=37"></script>
-<script src="../water.js?v=44"></script>
+<script src="../water.js?v=45"></script>
 <script src="../grains.js?v=44"></script>
 <script src="../lab.js?v=37"></script>
-<script src="../shapes.js?v=42"></script>
+<script src="../shapes.js?v=45"></script>
 <script src="../buoyancy.js?v=37"></script>
 <script src="../physics.js?v=38"></script>
-<script src="../art.js?v=42"></script>
+<script src="../art.js?v=45"></script>
 <script>
 'use strict';
 (()=>{
@@ -68,7 +68,9 @@ td:first-child,th:first-child{text-align:left}
   water.pour(640,610,60,4000,'acid');
   water.drops.forEach((p,i)=>Object.assign(p,{x:8+i%158*8.04,y:715-Math.floor(i/158)*8.05,vx:0,vy:0}));
   let ticks=0,physics=0,paint=0,startTime,last,acc=0,frames=[],batch=0,waterMs=0,cutMs=0;
-  const step=water.step,cut=sim.shapes.corrode;
+  const step=water.step,cut=sim.shapes.corrode,spacing=water.separate;
+  let spacingMs=0,worst=0,steps=[];
+  water.separate=function(...args){const t=performance.now();spacing.apply(this,args);spacingMs+=performance.now()-t};
   water.step=function(...args){const t=performance.now();step.apply(this,args);waterMs+=performance.now()-t};
   sim.shapes.corrode=function(...args){const t=performance.now();cut.apply(this,args);cutMs+=performance.now()-t;batch++};
   function frame(now){
@@ -76,11 +78,17 @@ td:first-child,th:first-child{text-align:left}
    if(startTime!==undefined)frames.push(now-last);
    acc+=(now-(last??now))/1000;last=now;
    const t=performance.now();
-   for(let n=0;n<6&&ticks<(startTime===undefined?60:240)&&acc+1e-10>=1/60;n++){sim.tick();ticks++;acc-=1/60}
+   for(let n=0;n<6&&ticks<(startTime===undefined?60:240)&&acc+1e-10>=1/60;n++){
+    const before=performance.now();sim.tick();
+    const duration=performance.now()-before;
+    if(startTime!==undefined)steps.push(duration);
+    else worst=Math.max(worst,duration);
+    ticks++;acc-=1/60
+   }
    const a=performance.now();physics+=a-t;
    Art.draw(ctx,sim);paint+=performance.now()-a;
    if(startTime===undefined&&ticks>=60){
-    startTime=now;physics=paint=waterMs=cutMs=batch=ticks=0;
+    startTime=now;physics=paint=waterMs=spacingMs=cutMs=batch=ticks=0;
     out.textContent=label+' · Идёт замер…';
    }
    if(startTime!==undefined&&frames.length%10===0&&frames.length){
@@ -106,6 +114,7 @@ td:first-child,th:first-child{text-align:left}
    const p95=frames.sort((a,b)=>a-b)[Math.ceil(frames.length*.95)-1];
    const fps=(1000*frames.length/(now-startTime)).toFixed(1);
    const ms=(t,n=ticks)=>(t/n).toFixed(2);
+   const slow=steps.sort((a,b)=>a-b)[Math.ceil(steps.length*.95)-1];
    const row=results.tBodies[0].insertRow();
    for(const value of [consume?'Вкл.':'Выкл.',fps,water.drops.length,ms(physics),ms(waterMs),ms(paint,frames.length)])row.insertCell().textContent=value;
    results.hidden=false;
@@ -113,7 +122,7 @@ td:first-child,th:first-child{text-align:left}
    const summary=label+' · '+fps+' FPS · 95% кадров до '+Math.round(p95)+' мс · '+frames.length+' кадров за '+((now-startTime)/1000).toFixed(2)+' с';
    out.textContent=summary+' · Проверяю частоту после остановки…';
    requestAnimationFrame(rest);
-   cost.textContent='Пустое поле '+idle+' FPS · Физика '+ms(physics)+' мс/шаг (жидкость '+ms(waterMs)+', форма '+ms(cutMs)+') · Отрисовка JS '+ms(paint,frames.length)+' мс/кадр · '+batch+' обновлений формы'
+   cost.textContent='Пустое поле '+idle+' FPS · Физика '+ms(physics)+' мс/шаг (жидкость '+ms(waterMs)+', из них соседи '+ms(spacingMs)+', отдельно форма '+ms(cutMs)+') · Самый долгий шаг за первую секунду '+worst.toFixed(1)+' мс · 95% последующих шагов до '+slow.toFixed(1)+' мс · Отрисовка JS '+ms(paint,frames.length)+' мс/кадр · '+batch+' обновлений формы'
   }
   requestAnimationFrame(frame)
  }

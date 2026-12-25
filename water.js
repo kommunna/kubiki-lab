@@ -118,14 +118,17 @@ class Water {
   const limit=range*range,rest=step*step;
   for(let i=0;i<drops.length;i++){
    const a=drops[i];
-   const key=clamp(Math.floor(a.x/range)+3,1,stride-2)+clamp(Math.floor(a.y/range)+3,1,rows-2)*stride;
+   // Keep the current parcel in registers. Neighbours are earlier,
+   // distinct entries and must still see every correction in order.
+   let x=a.x,y=a.y,vx=a.vx,vy=a.vy;
+   const key=clamp(Math.floor(x/range)+3,1,stride-2)+clamp(Math.floor(y/range)+3,1,rows-2)*stride;
    for(let row=key-stride;row<=key+stride;row+=stride){
     for(let cell=row-1;cell<=row+1;cell++){
      // A paused brush can put thousands of drops at the very same point.
      // Bound work per cell during compression without deleting any drops.
      let budget=32;
      for(let j=first[cell];j>=0&&budget-- > 0;j=next[j]){
-      const b=drops[j],dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy;
+      const b=drops[j],dx=b.x-x,dy=b.y-y,d2=dx*dx+dy*dy;
       if(d2>=limit)continue;
       if(reactive&&!a.absorbed&&!b.absorbed&&((a.fluid==='acid'&&(b.fluid==='ferro'||b.fluid==='honey'))||
          (b.fluid==='acid'&&(a.fluid==='ferro'||a.fluid==='honey')))){
@@ -135,29 +138,30 @@ class Water {
         liquid.touched=sim.t;
         this.spend(acid,liquid.fluid,sim.t);
         if(liquid.etchTicks>=(liquid.fluid==='ferro'?22:12)){
-         liquid.absorbed=true;this.stain(sim,acid,liquid.fluid);continue
+         liquid.absorbed=true;this.stain(sim,acid===a?{x,y}:acid,liquid.fluid);continue
         }
        }
       }
       if(d2<.000001){
        const offset=(i&1?1:-1)*step*.04;
-       if(i&2){a.x+=offset;b.x-=offset}else{a.y+=offset;b.y-=offset}
+       if(i&2){x+=offset;b.x-=offset}else{y+=offset;b.y-=offset}
        continue
       }
       if(d2>rest){
        // A little surface tension and velocity sharing keep streams together.
        const k=(1-Math.sqrt(d2)/range)*.006;
-       const ix=(dx+b.vx-a.vx)*k,iy=(dy+b.vy-a.vy)*k;
-       a.vx+=ix;a.vy+=iy;b.vx-=ix;b.vy-=iy;
+       const ix=(dx+b.vx-vx)*k,iy=(dy+b.vy-vy)*k;
+       vx+=ix;vy+=iy;b.vx-=ix;b.vy-=iy;
        continue
       }
       const q=.43*(step/Math.sqrt(d2)-1),sx=dx*q,sy=dy*q;
-      a.x-=sx;a.y-=sy;b.x+=sx;b.y+=sy;
-      const kx=(b.vx-a.vx)*.012,ky=(b.vy-a.vy)*.012;
-      a.vx+=kx;a.vy+=ky;b.vx-=kx;b.vy-=ky
+      x-=sx;y-=sy;b.x+=sx;b.y+=sy;
+      const kx=(b.vx-vx)*.012,ky=(b.vy-vy)*.012;
+      vx+=kx;vy+=ky;b.vx-=kx;b.vy-=ky
      }
     }
    }
+   a.x=x;a.y=y;a.vx=vx;a.vy=vy;
    next[i]=first[key];first[key]=i
   }
  }

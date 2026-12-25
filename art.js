@@ -246,25 +246,41 @@ function surface(drops,step,detail,tint,acid,time){
  }
  const {v,links,starts,cells}=field;
  const radius=5.8*detail/3,inv=1/(radius*radius),level=.69;
- // Record occupied cells to avoid a full-screen pixel pass on large displays.
- for(const p of drops){
-  const u=p.x/cell-x0,t=p.y/cell-y0;
-  for(let y=Math.ceil(t-radius);y<=t+radius;y++){
-   const k=1-(y-t)*(y-t)*inv;
-   for(let x=Math.ceil(u-radius);x<=u+radius;x++){
-    const f=k-(x-u)*(x-u)*inv;
-    if(f<=0)continue;
-    const i=y*w+x;
-    const previous=v[i];
-    v[i]+=f*f*f;
-    if(!previous&&v[i])cells.push(i)
+ // For a pool the kernels overlap heavily. Write straight to the density
+ // field and scan contiguous rows. Sparse sprays still track touched cells.
+ const dense=n<=drops.length*radius*radius*2;
+ if(dense){
+  for(let j=0;j<drops.length;j++){
+   const p=drops[j],u=p.x/cell-x0,t=p.y/cell-y0;
+   const left=Math.ceil(u-radius),right=Math.floor(u+radius);
+   for(let y=Math.ceil(t-radius);y<=t+radius;y++){
+    const k=1-(y-t)*(y-t)*inv,row=y*w;
+    for(let x=left;x<=right;x++){
+     const f=k-(x-u)*(x-u)*inv;
+     if(f>0)v[row+x]+=f*f*f
+    }
+   }
+  }
+ }else{
+  for(const p of drops){
+   const u=p.x/cell-x0,t=p.y/cell-y0;
+   for(let y=Math.ceil(t-radius);y<=t+radius;y++){
+    const k=1-(y-t)*(y-t)*inv;
+    for(let x=Math.ceil(u-radius);x<=u+radius;x++){
+     const f=k-(x-u)*(x-u)*inv;
+     if(f<=0)continue;
+     const i=y*w+x;
+     const previous=v[i];
+     v[i]+=f*f*f;
+     if(!previous&&v[i])cells.push(i)
+    }
    }
   }
  }
  const path=new Path2D();
  function link(a,b){links[a]=b;starts.push(a)}
- function march(i){
-  const code=(v[i]>=level?1:0)|(v[i+1]>=level?2:0)|(v[i+w+1]>=level?4:0)|(v[i+w]>=level?8:0);
+ function march(i,code){
+  if(code===undefined)code=(v[i]>=level?1:0)|(v[i+1]>=level?2:0)|(v[i+w+1]>=level?4:0)|(v[i+w]>=level?8:0);
   if(code===15)return;
   const top=i*2,left=top+1,right=left+2,bottom=top+2*w;
   switch(code){
@@ -287,7 +303,17 @@ function surface(drops,step,detail,tint,acid,time){
  // March every boundary square exactly once, even when its top-left
  // sample has zero density. The first wet corner in reading order owns
  // the square. A missing square would leave the path open across the pool.
- for(const i of cells){
+ if(dense){
+  // The field has an empty border, so the end of one row and start
+  // of the next are both dry. Reuse the two corners from the last cell.
+  let left=0;
+  for(let i=0;i<n-w-1;i++){
+   const top=v[i+1]>=level,bottom=v[i+w+1]>=level;
+   const code=left|(top?2:0)|(bottom?4:0);
+   if(code!==0&&code!==15)march(i,code);
+   left=(top?1:0)|(bottom?8:0)
+  }
+ }else for(const i of cells){
   if(v[i]<level)continue;
   march(i);
   const leftDry=v[i-1]<level,aboveDry=v[i-w]<level;
@@ -310,7 +336,8 @@ function surface(drops,step,detail,tint,acid,time){
  // The contour, fill and edge highlights use exactly the water renderer.
  // Only the translucent pigment needs a separate texture during a reaction.
  const wash=acid?.tints.size?pigment(acid,time,v,w,h,x0,y0,cell,step):null;
- for(const i of cells)v[i]=0;
+ if(dense)v.fill(0,0,n);
+ else for(const i of cells)v[i]=0;
  starts.length=cells.length=0;
  return {path,top:y0*cell,bottom:y1,step,tint,wash}
 }
@@ -629,11 +656,15 @@ function fluids(c,water,time=0){
  if(!cache||cache.revision!==water.revision||cache.count!==n){
   const layers=[],detail=n<2000?3:n<8000?2:1.65;
   cache={revision:water.revision,count:n,layers,ferro:[]};
-  if(!water.drops.some(d=>d.fluid)){
+  // A single liquid already has its own contiguous list.
+  const only=water.drops[0].fluid;
+  const uniform=water.drops.every(p=>p.fluid===only);
+  if(uniform&&!only){
    layers.push(surface(water.drops,water.spacing,detail))
   }else{
    const groups=new Map();
-   for(const d of water.drops){
+   if(uniform)groups.set(only,water.drops);
+   else for(const d of water.drops){
     const k=d.fluid||'water';
     if(!groups.has(k))groups.set(k,[]);
     groups.get(k).push(d)
