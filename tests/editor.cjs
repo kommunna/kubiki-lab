@@ -2,7 +2,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const html=fs.readFileSync('index.html','utf8');
 const ctx=new Proxy({}, {get:(o,k)=>k.startsWith('create')?()=>({addColorStop(){}}):()=>{}});
-function create(){return {clientWidth:1365,clientHeight:805,style:{setProperty(){}},firstElementChild:{style:{}},classList:{toggle(){}},dataset:{},children:[],setPointerCapture() {},getContext(){return ctx},append(...nodes){this.children.push(...nodes)},focus(){},replaceChildren(...nodes){this.children=nodes},addEventListener(k,f){this[k]=f},querySelector(){return create()},setAttribute(k,v){this[k]=v},getBoundingClientRect(){return {left:0,top:0,width:1365,height:805}}}}
+function create(){return {clientWidth:1365,clientHeight:805,style:{setProperty(){}},firstElementChild:{style:{}},classList:{toggle(){},add(){},remove(){}},remove(){},dataset:{},children:[],setPointerCapture() {},getContext(){return ctx},append(...nodes){this.children.push(...nodes)},focus(){},replaceChildren(...nodes){this.children=nodes},addEventListener(k,f){this[k]=f},querySelector(){return create()},setAttribute(k,v){this[k]=v},getBoundingClientRect(){return {left:0,top:0,width:1365,height:805}}}}
 const els=Object.fromEntries([...html.matchAll(/ id="(.*?)"/g)].map(g=>[g[1],create()]));
 const store=new Map();
 const env={structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},assert,console,Sandbox:require(process.cwd()+'/physics.js'),Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{location:{reload(){this.calls=(this.calls||0)+1}},innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
@@ -166,7 +166,7 @@ assert(Math.abs(sim.bodies[0].angle-Math.PI/2)<.01);
 undoKey();assert(Math.abs(sim.bodies[0].angle)<.01);
 dragTest(250,300,460,440);
 assert(sim.pick({x:460,y:440}));undoKey();assert(sim.pick({x:250,y:300}));
-$('yes').onclick();assert(!sim.bodies.length);undoKey();assert(sim.pick({x:250,y:300}));
+$('clear').onclick();assert(!sim.bodies.length);undoKey();assert(sim.pick({x:250,y:300}));
 sim.clear();Shapes.create(sim,'jelly','rectangle',{x:170,y:170,w:530,h:290});
 mode('pointer');sim.omnom=false;
 for(const [i,t] of ['wood','iron','spring'].entries()){choose(t);dragTest(250+i*125,320,250+i*125,320)}
@@ -237,7 +237,7 @@ sim.clear();mode('pointer');sim.paused=true;undoStack.length=redoStack.length=0;
 sim.water.pour(540,370,sim.size,2300);
 sim.lab.pour('ferro',970,180,4);frame(last+20);
 const wet=sim.water.snapshot();
-$('yes').onclick();frame(last+20);assert.equal(sim.water.drops.length,0);
+$('clear').onclick();frame(last+20);assert.equal(sim.water.drops.length,0);
 undoKey();assert.equal(sim.water.drops.length,wet.length);
 assert.equal(sim.water.drops.at(-1).fluid,'ferro');
 assert.equal(sim.water.drops[3].x,wet.xyv[12]);
@@ -254,6 +254,30 @@ assert.ok(Math.abs(sim.t-t0-23/60)<1e-6,'carry all elapsed time over to the next
 console.log('OK: paused mixed liquids, undo/redo and bounded catch-up');
 moveItem('cube','wood');const order=tray.slice();loadTray();
 assert.equal(tray.join(),order.join());assert(tray.indexOf('cube')>tray.indexOf('wood'));
+// Moving an unopened parcel, swapping and trashing a slot never clear the scene.
+openShop(0,'water');
+function dragOnShelf(src,k,card,dst){
+ const event={pointerId:15,button:0,clientX:58,clientY:100,timeStamp:5};
+ document.elementFromPoint=()=>({closest:()=>dst});
+ startShelfDrag(event,k,src,card);
+ const up={...event,clientX:600,clientY:850,type:'pointerup',timeStamp:250};
+ moveShelfDrag(gesture,up,point(up));end(up)
+}
+const source=[...$('samples').children].find(s=>s.dataset.kind==='water');
+const beforeCart=funds(),sceneCount=sim.water.drops.length;
+dragOnShelf(source,'water',true,$('shelf'));
+assert.ok(parcels.has('water'));assert.equal(funds(),beforeCart);
+const slot=k=>[...$('shelf').children].find(s=>s.dataset.kind===k||s.dataset.parcel===k);
+const other=tray[page*perPage];
+if(other!=='water'){
+ const to=tray.indexOf(other),from=tray.indexOf('water');
+ dragOnShelf(slot('water'),'water',false,slot(other));
+ assert.equal(tray[to],'water');assert.equal(tray[from],other)
+}
+dragOnShelf(slot('water'),'water',false,$('clear'));
+assert(!tray.includes('water')&&!parcels.has('water'));
+assert.equal(sim.water.drops.length,sceneCount);assert.ok(available('water'));
+assert.ok(shop.open);shop.close();
 const realTray=read('shelf');
 switchMode();assert.equal(read('sandbox'),'1');
 sandboxMode=true;sim=new Sandbox(1200,600,60,unlock);paid.clear();restoreAwards();

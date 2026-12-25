@@ -155,9 +155,6 @@ class Lab{
  touch(p,b){
   const sim=this.sim,o=b.art,k=b.label;
   if(p.fluid){
-   if(p.fluid==='acid'&&(sim.shapes.pens.has(k)||k==='mud'||k==='soil')){
-    (o.acidHits??=[]).push({x:p.x,y:p.y});return true
-   }
    if(p.fluid==='honey'&&!(p.warm>sim.t+.65))o.sticky=sim.t+.1;
    return false
   }

@@ -95,7 +95,8 @@ scene.space=true;
 for(const kind of Shapes.pens){
  const part=rect(kind,300,200,200,80);
  Shapes.corrode(scene,part,[at(345,230)]);
- assert.ok(!scene.pick(at(345,230))&&scene.pick(at(395,230))===part,kind);
+ assert.equal(scene.pick(at(345,230))===part,kind==='glass',kind);
+ assert.equal(scene.pick(at(395,230)),part,kind);
  scene.clear()
 }
 const block=scene.add('iron',400,300);

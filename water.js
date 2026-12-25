@@ -5,19 +5,26 @@
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 const Flip=typeof require==='function'?require('./flip.js'):root.Flip;
 const {Body}=typeof require==='function'?require('./vendor/matter.min.js'):root.Matter;
+// Minimum contact ticks per patch. Tuned for the sandbox materials.
+const resistance={sponge:8,jelly:9,slime:10,mud:10,soil:12,ice:13,wood:15,coal:18,
+ cube:20,plastic:22,rubber:25,brick:28,stone:37,iron:43};
 const types=[null,'acid','ferro','honey','melt'];
 function drop(x,y,vx,vy,fluid=null){
  return {x,y,vx,vy,fluid,freeX:0,freeY:0,absorbed:false}
 }
 class Water {
  constructor(){
-  this.drops=[];
+  this.drops=[];this.resetReaction();
   this.flip=new Flip();this.motion=new Map();this.impacts=new Map();
   this.revision=0;this.first=new Int32Array(0);this.bins=[];
   this.next=new Int32Array(256);
  }
- clear(){this.motion.clear();this.impacts.clear();this.drops.length=0;this.bins.length=0;this.revision++}
- resize(dx,dy){this.revision++;for(const p of this.drops){p.x*=dx;p.y*=dy}}
+ resetReaction(){
+  this.hissUntil=-1;this.nextMist=this.nextPop=this.nextStain=0;
+  this.exposure=new WeakMap();this.fumes=[]
+ }
+ clear(){this.resetReaction();this.motion.clear();this.impacts.clear();this.drops.length=0;this.bins.length=0;this.revision++}
+ resize(dx,dy){this.revision++;this.fumes.length=0;for(const p of this.drops){p.x*=dx;p.y*=dy}}
  pour(x,y,s,count=6,fluid=null,fromIce=false){
   this.revision++;
   const step=this.spacing=s*.135;
@@ -55,10 +62,12 @@ class Water {
  // and velocities, plus optional channels only for drops that need them.
  snapshot(){
   const length=this.drops.length,xyv=new Float64Array(4*length),type=new Uint8Array(length);
-  let warm,portal,spikes,ice;
+  let warm,portal,spikes,ice,dyes,reaction;
   for(let i=0;i<length;i++){
    const p=this.drops[i],j=i*4;
    xyv[j]=p.x;xyv[j+1]=p.y;xyv[j+2]=p.vx;xyv[j+3]=p.vy;
+   if(p.dye)(dyes??=[]).push([i,p.dye]);
+   if(p.etchTicks)(reaction??=[]).push([i,p.etchTicks,p.touched]);
    if(p.fromIce)(ice??=new Uint8Array(length))[i]=1;
    if(p.fluid)type[i]=types.indexOf(p.fluid);
    if(p.warm!=null)(warm??=new Float64Array(length))[i]=p.warm;
@@ -68,9 +77,9 @@ class Water {
     spikes[i*2]=p.spike;spikes[i*2+1]=p.dir
    }
   }
-  return {length,xyv,type,warm,portal,spikes,ice,spacing:this.spacing}
+  return {length,xyv,type,warm,portal,spikes,ice,dyes,reaction,spacing:this.spacing}
  }
- restore({length,xyv,type,warm,portal,spikes,ice,spacing}){
+ restore({length,xyv,type,warm,portal,spikes,ice,dyes,reaction,spacing}){
   this.spacing=spacing;this.revision++;
   this.drops=new Array(length);
   for(let i=0;i<length;i++){
@@ -81,6 +90,8 @@ class Water {
    if(spikes?.[2*i]){p.spike=spikes[2*i];p.dir=spikes[2*i+1]}
    this.drops[i]=p
   }
+  if(dyes)for(const [i,dye] of dyes)this.drops[i].dye=dye;
+  if(reaction)for(const [i,n,t] of reaction)Object.assign(this.drops[i],{etchTicks:n,touched:t});
  }
  // Direct-address grid with one empty border and room for off-screen
  // injection. The linked lists reuse storage across all substeps.
@@ -91,7 +102,7 @@ class Water {
   if(this.first.length<cells)this.first=new Int32Array(Math.ceil(cells*1.25));
   if(this.next.length<this.drops.length)this.next=new Int32Array(this.drops.length*2)
  }
- separate(step){
+ separate(step,sim){
   const {drops,first,next,stride,rows,range}=this;
   first.fill(-1,0,rows*stride);
   const limit=range*range,rest=step*step;
@@ -108,7 +119,14 @@ class Water {
       if(d2>=limit)continue;
       if(!a.absorbed&&!b.absorbed&&((a.fluid==='acid'&&(b.fluid==='ferro'||b.fluid==='honey'))||
          (b.fluid==='acid'&&(a.fluid==='ferro'||a.fluid==='honey')))){
-       a.absorbed=b.absorbed=true;continue
+       const liquid=a.fluid==='acid'?b:a,acid=liquid===b?a:b;
+       if(sim&&liquid.touched!==sim.t){
+        liquid.etchTicks=sim.t-liquid.touched<.12?liquid.etchTicks+1:1;
+        liquid.touched=sim.t;this.hissUntil=sim.t+.07;
+        if(liquid.etchTicks>=(liquid.fluid==='ferro'?22:12)){
+         liquid.absorbed=true;this.stain(sim,acid,liquid.fluid);continue
+        }
+       }
       }
       if(d2<.000001){
        const offset=(i&1?1:-1)*step*.04;
@@ -189,6 +207,7 @@ class Water {
    }
   }
   p.x+=ax*depth;p.y+=ay*depth;
+  if(!grain&&p.fluid==='acid')this.etch(sim,b,p,p.x-ax*r*1.12,p.y-ay*r*1.12);
   const velocity=this.motion.get(b)||b.velocity;
   const relative=(p.vx-velocity.x+dy*b.angularVelocity)*ax+(p.vy-velocity.y-dx*b.angularVelocity)*ay;
   if(!grain&&!p.fluid&&!b.isStatic&&relative<0){
@@ -311,7 +330,93 @@ class Water {
   this.drops.length=n;
   if(sim.grains.items.length)this.indexContacts()
  }
+ // Aggregate exposure per patch of the material, not per droplet.
+ // A deep pool can touch more patches but cannot speed up an individual one.
+ etch(sim,b,p,x,y){
+  const k=b.label;
+  if(k==='glass'||(!sim.shapes.pens.has(k)&&k!=='mud'&&k!=='soil'))return;
+  const o=b.art,t=sim.t;
+  let film=this.exposure.get(b);
+  if(!film||film.kind!==k){
+   film={kind:k,zones:new Map(),tick:-1,limit:0};this.exposure.set(b,film)
+  }
+  if(film.tick!==t){
+   if(t-film.tick>.25)film.zones.clear();
+   else if(film.zones.size>20)for(const [id,z] of film.zones)if(t-z.last>.25)film.zones.delete(id);
+   film.tick=t;film.limit=3
+  }
+  const q=sim.shapes.local(b,{x,y}),m=o.mesh;
+  const id=Math.floor((q.x+(m?.cx??o.width*9))/5)+65536*Math.floor((q.y+(m?.cy??o.height*9))/5);
+  let z=film.zones.get(id);
+  if(z?.last===t)return;
+  if(!z||t-z.last>.25){z={ticks:0};film.zones.set(id,z)}
+  z.last=t;
+  this.hissUntil=t+.095;
+  if(++z.ticks<(resistance[k]||18)||!film.limit)return;
+  z.ticks=0;film.limit--;
+  (o.acidHits??=[]).push({x,y});
+  this.stain(sim,p,k,o.color)
+ }
+ stain(sim,p,k,color=0){
+  const t=sim.t;
+  this.hissUntil=t+.13;
+  // Pigment rides a drop rather than staying where the reaction occurred.
+  if(t>=(this.nextStain||0)){
+   this.nextStain=t+.04;
+   p.dye={k,color,t};
+   this.vapor(sim,p,true)
+  }
+ }
+ vapor(sim,p,hot){
+  const g=sim.engine.gravity,len=Math.hypot(g.x,g.y);
+  const x=len?-g.x/len:0,y=len?-g.y/len:-1;
+  if(this.fumes.length<40)this.fumes.push({x:p.x,y:p.y,ax:x,ay:y,hot,t:sim.t,seed:Math.random()})
+ }
+ simmer(sim,count){
+  const t=sim.t;
+  if(t<this.nextMist&&t<this.nextPop)return;
+  const g=sim.engine.gravity,len=Math.hypot(g.x,g.y);
+  const ux=len?-g.x/len:0,uy=len?-g.y/len:-1;
+  const step=this.spacing,drops=this.drops;
+  const pop=count>=26&&t>=this.nextPop;
+  // Probe a bounded sample. Local density distinguishes a pool from
+  // separate streams. Reject any surface covered by another liquid.
+  const start=Math.floor(Math.random()*drops.length);
+  let tries=0,edge;
+  for(let i=0;i<drops.length&&tries<32;i++){
+   const p=drops[(i+start)%drops.length];
+   if(p.fluid!=='acid'||p.vx*p.vx+p.vy*p.vy>step*step*.10)continue;
+   tries++;
+   let above=false,n=0;
+   this.nearby(p.x,p.y,step*3.1,q=>{
+    if(p===q)return;
+    const dx=q.x-p.x,dy=q.y-p.y;
+    const up=dx*ux+dy*uy;
+    if(up>step*.53&&up<step*1.8&&Math.abs(dx*uy-dy*ux)<step*.85){above=true;return true}
+    if(q.fluid==='acid'&&dx*dx+dy*dy<step*step*9.6)n++
+   });
+   if(above||n<2)continue;
+   edge=p;
+   if(!pop)break;
+   if(n<7)continue;
+   const kick=step*(.26+Math.random()*.22);
+   this.nearby(p.x,p.y,step*1.65,q=>{
+    if(q.fluid!=='acid')return;
+    const side=((q.x-p.x)*uy-(q.y-p.y)*ux)/step;
+    const force=q===p?kick:kick*.24;
+    q.vx+=ux*force+uy*side*force*.45;q.vy+=uy*force-ux*side*force*.45
+   });
+   this.vapor(sim,p,true);
+   this.nextPop=t+.55+Math.random()*1.45;
+   break
+  }
+  if(edge&&t>=this.nextMist)this.vapor(sim,edge,false);
+  if(t>=this.nextMist)this.nextMist=t+.13+Math.random()*.22;
+  if(t>=this.nextPop)this.nextPop=t+.28
+ }
+
  step(sim){
+  if(this.fumes.length)this.fumes=this.fumes.filter(f=>sim.t-f.t<1.12);
   if(!this.drops.length)return;
   const {w,h,size:s,bodies}=sim,g=sim.engine.gravity;
   const step=this.spacing=s*.135,r=.46*step;
@@ -334,9 +439,12 @@ class Water {
   }
   const maxSpeed=s*.29;
   this.impacts.clear();
-  let volume=0,mixed=false,x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+  let volume=0,acidCount=0,mixed=false,x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
   for(const p of this.drops){
-   if(p.fluid){mixed=true;continue}
+   if(p.fluid){
+    if(p.fluid==='acid'){acidCount++;if(p.dye&&sim.t-p.dye.t>1.8)p.dye=null}
+    mixed=true;continue
+   }
    volume++;
    x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y)
   }
@@ -356,7 +464,7 @@ class Water {
    }
    // In a pool the pressure solve handles bulk compression. Keep a single
    // short-range spacing pass, and both passes for contacts between liquids.
-   if(k||!pool||mixed)this.separate(step);
+   if(k||!pool||mixed)this.separate(step,sim);
    let remaining=0;
    for(const p of this.drops){
     if(p.absorbed)continue;
@@ -380,6 +488,10 @@ class Water {
   if(this.impacts.size){
    this.indexContacts();indexed=true;
    this.entryWaves(sim,step)
+  }
+  if(acidCount&&(sim.t>=this.nextPop||sim.t>=this.nextMist)){
+   if(!indexed){this.indexContacts();indexed=true}
+   this.simmer(sim,acidCount)
   }
   if(!indexed&&sim.grains.items.length){this.indexContacts();indexed=true}
   for(const f of sim.particles){

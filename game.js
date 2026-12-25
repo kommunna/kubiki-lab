@@ -13,7 +13,7 @@ const notes={
  hole:'Закручивает предметы и частицы со всего поля. При касании постепенно поглощает материал.',
  sand:'Выберите мокрый песок или полейте сухой водой. Насыпайте слоями и формируйте стенки кубиком.',
  honey:'Замедляет предметы. При нагреве становится текучим.',
- acid:'Растворяет материал в месте контакта.',
+ acid:'Медленно разъедает поверхность. Стекло выдержит даже полную ванну кислоты.',
  ferro:'Следует за магнитами и образует острые гребни.',stone:'Сильные удары раскалывают камень. Разбейте осколки, чтобы получить песок.',
  plastic:'Слипается при касании и сохраняет вмятины.',
  jelly:'Перетащите предмет целиком внутрь желе. Потяните за него снова, чтобы достать.',
@@ -350,7 +350,6 @@ function iconButton(label,kind){
  c.width=c.height=128;c.setAttribute('aria-hidden','true');s.textContent=label;b.append(c,s);Art.badge(c,kind);return b
 }
 function dialog(id=null){
- $('confirm').hidden=id!=='confirm';
  if(id==='progress'){
   end();drawBook();book.hidden=false;if(!book.open)book.showModal()
  }else if(book.open)book.close();
@@ -467,7 +466,7 @@ let page=0,perPage=12;
 function pageSize(count){
  const w=window.innerWidth,small=w<=720,short=window.innerHeight<=540;
  const slot=small?(short?48:56):64;
- const room=w-74-(small?(short?128:10):w<1160?184:300);
+ const room=shop.open?Math.min(w*.96,1020)-105:w-(small?116:w<1160?158:260);
  return Math.max(2,Math.floor((room-8-(room-8<slot*count?64:0))/slot))
 }
 $('prev').onclick=()=>{page--;shelf()};
@@ -751,7 +750,7 @@ function shelfTarget(e,source){
 function moveItem(source,target){
  const from=tray.indexOf(source),to=tray.indexOf(target);
  if(from<0||to<0||from===to)return;
- tray.splice(from,1);tray.splice(to,0,source);
+ [tray[from],tray[to]]=[tray[to],tray[from]];
  saveTray();shelf()
 }
 function shelf(){
@@ -764,8 +763,8 @@ function shelf(){
  items=items.slice(page*perPage,(page+1)*perPage);
  $('shelf').replaceChildren();$('shelf').style.setProperty('--count',items.length);
  if(!items.length){
-  const link=document.createElement('button');link.textContent='＋ Собрать полку';link.className='emptyShelf';
-  link.onclick=()=>openShop(0,'cube');$('shelf').append(link)
+  const link=document.createElement('button');link.textContent=shop.open?(window.matchMedia?.('(pointer:coarse)').matches?'Удерживайте и тяните сюда':'＋ Перетащите предмет сюда'):'＋ Собрать полку';link.className='emptyShelf';
+  link.onclick=()=>shop.open?$('samples').children[0]?.focus():openShop(0,'cube');$('shelf').append(link)
  }
  for(let kind of items){
   if(parcels.has(kind)){$('shelf').append(parcelSlot(kind));continue}
@@ -774,12 +773,8 @@ function shelf(){
   if(splitNames[kind])b.children[1].textContent=splitNames[kind];
   b.setAttribute('aria-label',materials[kind]);b.setAttribute('aria-pressed',kind===tool);
   b.title=notes[kind]||({sponge:'Впитывает воду, сохнет от огня и отжимается при сильном ударе',slime:'Склеивает предметы при касании',powder:'Вспыхивает от огня, боится воды',wood:'Сырая древесина сначала сохнет. Раскалённое железо может поджечь сухое дерево.',coal:'Долго тлеет',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
-  b.addEventListener('pointerdown',e=>{
-   if(e.button!==0||gesture)return;
-   dialog();b.setPointerCapture(e.pointerId);
-   gesture={id:e.pointerId,mode:'shelf',kind,over:false}
-  });
-  b.addEventListener('click',e=>{if(e.detail===0)choose(kind===tool&&!drawing(editor)?null:kind)});
+  b.onpointerdown=e=>startShelfDrag(e,kind,b,false);
+  b.onclick=e=>{if(!e.detail)focusSlot(kind)};
   $('shelf').append(b)
  }
  tickDeliveries()
@@ -792,7 +787,7 @@ shop.onclick=e=>{
  const r=shop.getBoundingClientRect();
  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)shop.close()
 };
-shop.onclose=()=>{last=performance.now();acc=0;if(!book.open&&document.activeElement===document.body)$('catalogs').focus()};
+shop.onclose=()=>{if(!shop.open){end();const first=tray[page*perPage];$('dockHome').append($('dock'));showItems(first)}last=performance.now();acc=0;if(!book.open&&document.activeElement===document.body)$('catalogs').focus()};
 function toggle(){
  sim.paused=!sim.paused;if(sim.paused)sim.onPause();dialog();
  $('pause').setAttribute('aria-pressed',sim.paused);
@@ -824,9 +819,11 @@ book.onpointerup=e=>{
  const dx=e.clientX-swipe.x,dy=e.clientY-swipe.y;swipe=null;
  if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.5)turnPage(dx<0?1:-1)
 };
-$('close').onclick=$('cancel').onclick=()=>dialog();
-$('clear').onclick=()=>dialog($('confirm').hidden?'confirm':null);
-$('yes').onclick=()=>{end();checkpoint();selection.clear();sim.clear();dialog();choose(null)};
+$('close').onclick=()=>dialog();
+$('clear').onclick=()=>{
+ if(!sim.bodies.length&&!sim.grains.items.length&&!sim.water.drops.length&&!sim.particles.length&&!sim.rings.length&&!sim.gusts.length)return;
+ end();checkpoint();selection.clear();sim.clear();dialog();choose(null);refreshOptions(true)
+};
 
 const selection=new Set(),touches=new Map();
 // A gesture is one undo step, independent of the number of frames it took.
@@ -1123,7 +1120,7 @@ function stroke(g,p,time){
 }
 world.addEventListener('pointerdown',e=>{
  if(expanded){expanded=false;refreshOptions(true)}
- if(!$('progress').hidden||!$('confirm').hidden){dialog();return}
+ if(!$('progress').hidden){dialog();return}
  if(e.pointerType==='touch'){
   touches.set(e.pointerId,local(e));world.setPointerCapture(e.pointerId);
   if(touches.size===2){
@@ -1212,15 +1209,7 @@ window.addEventListener('pointermove',e=>{
   case 'swing':trackDrag(gesture,p);swing(gesture,p);sim.carry();break;
   case 'pencil':case 'eraser':mark(gesture,p);break;
   case 'rope':gesture.to=p;break;
-  case 'shelf':{
-   gesture.over=inField(p);
-   const target=gesture.over?null:shelfTarget(e,gesture.kind);
-   if(target!==gesture.target){
-    gesture.target?.classList.remove('slotOver');target?.classList.add('slotOver');
-    gesture.target=target
-   }
-   break
-  }
+  case 'shelf':moveShelfDrag(gesture,e,p);break;
   case 'pan':sim.expand(sim.w,sim.h,p.x-gesture.focus.x,p.y-gesture.focus.y);gesture.focus=p;break;
   case 'select':marquee(gesture,p);break;
   case 'duplicate':dragCopy(gesture,p);break;
@@ -1233,7 +1222,7 @@ function end(e){
  if(e&&touches.delete(e.pointerId)&&!touches.size)pinch=null;
  if(!gesture||e&&e.pointerId!==gesture.id)return;
  const g=gesture;gesture=null;
- if(g.mode==='shelf')g.target?.classList.remove('slotOver');
+ if(g.mode==='shelf'){finishShelfDrag(g,e);mouse=null;return}
  if(e?.type==='pointerup'){
   const p=point(e);
   if(g.mode==='rotate'||g.mode==='resize')trackDrag(g,p);
@@ -1255,11 +1244,6 @@ function end(e){
    else if(g.mode==='pencil')sim.experiment?.('draw',g.mode)
   }else if(g.mode==='rope'){
    if(!sim.lab.connect(g.from,sim.pick(p),prefs.rope))toast('Потяните к другому предмету',1300)
-  }else if(g.mode==='shelf'){
-   const target=shelfTarget(e,g.kind);
-   if(target)moveItem(g.kind,target.dataset.kind||target.dataset.parcel);
-   else if(inField(p)){if(g.kind==='rope')choose('rope');else{checkpoint();place(g.kind,p);choose(null)}}
-   else if(!g.over)choose(tool===g.kind&&!drawing(editor)?null:g.kind)
   }else if(g.mode==='paint'){stroke(g,p,e.timeStamp);if(g.kind==='wind'&&inField(p))puff(p)}
   else if(g.mode==='select')marquee(g,p);
   else if(g.mode==='duplicate')dragCopy(g,p);
@@ -1275,6 +1259,7 @@ window.addEventListener('pointerup',end);
 window.addEventListener('pointercancel',end);
 window.addEventListener('blur',()=>{end();mouse=null;touches.clear();pinch=null});
 window.addEventListener('keydown',e=>{
+ if(tray.includes('acid'))primeAudio();
  if(book.open&&!offer.open&&['ArrowLeft','ArrowRight'].includes(e.key)){
   e.preventDefault();turnPage(e.key==='ArrowRight'?1:-1);return
  }
@@ -1284,7 +1269,7 @@ window.addEventListener('keydown',e=>{
   if(e.target?.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return;
   const code=e.code||'Key'+e.key?.toUpperCase();
   if(code==='KeyZ'||!e.shiftKey&&['KeyC','KeyV'].includes(code)){
-   if(gesture||pinch||!$('progress').hidden||!$('confirm').hidden)return;
+   if(gesture||pinch||!$('progress').hidden)return;
    e.preventDefault();
    if(e.repeat)return;
    if(code==='KeyZ')undo(!!e.shiftKey);
@@ -1318,6 +1303,46 @@ BookInk.step(0,sim.engine.gravity,true);
 let last=performance.now(),acc=0;
 // A background tab should not simulate minutes of missed input on return.
 document.addEventListener?.('visibilitychange',()=>{last=performance.now();acc=0});
+
+// A single filtered noise loop for all active contacts. The gain envelope
+// fades even if the browser suspends the frame loop in a background tab.
+let sound,muted=read('quietAcid')==='1';
+function primeAudio(){
+ if(muted||!window.AudioContext||sound?.ac.state==='running')return;
+ try{
+  if(!sound){
+   const ac=new window.AudioContext(),src=ac.createBufferSource(),filter=ac.createBiquadFilter(),gain=ac.createGain();
+   const buffer=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate);
+   const data=buffer.getChannelData(0);
+   for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*(.76+.12*Math.sin(i*.001)+.12*Math.sin(i*.004));
+   src.buffer=buffer;src.loop=true;filter.type='bandpass';filter.frequency.value=4000;filter.Q.value=.68;gain.gain.value=0;
+   src.connect(filter);filter.connect(gain);gain.connect(ac.destination);src.start();
+   sound={ac,gain:gain.gain,last:-1}
+  }
+  if(sound.ac.state==='suspended')sound.ac.resume().catch(()=>{})
+ }catch{}
+}
+function playReaction(){
+ if(!sound||muted||sim.paused||sim.t>=sim.water.hissUntil)return;
+ const {ac,gain}=sound,t=ac.currentTime;
+ if(t-sound.last<.05)return;
+ sound.last=t;
+ gain.cancelScheduledValues(t);
+ gain.setTargetAtTime(.052,t,.021);
+ gain.setTargetAtTime(0,t+.09,.045)
+}
+function updateHiss(){
+ $('hiss').textContent=muted?'Шипение кислоты выключено':'Шипение кислоты включено';
+ $('hiss').setAttribute('aria-pressed',!muted)
+}
+updateHiss();
+$('hiss').onclick=()=>{
+ muted=!muted;remember('quietAcid',muted?'1':'0');updateHiss();
+ if(!muted)primeAudio()
+};
+window.addEventListener('pointerdown',()=>{if(tool==='acid'||gesture?.kind==='acid'||tray.includes('acid'))primeAudio()});
+
+
 function frame(now){
  const elapsed=Math.max(0,now-last);last=now;
  if(shop.open||book.open||offer.open||adBusy){requestAnimationFrame(frame);return}
@@ -1338,11 +1363,12 @@ function frame(now){
   if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing'].includes(gesture?.mode))sim.tick();
   acc-=1/60;
  }
+ playReaction();
  if(sim.paused&&!sim.orderly&&sim.bodies.length>=12&&sim.dirtyField){sim.dirtyField=false;sim.checkField()}
  if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}
 
  refreshOptions();
- let hover=gesture?.mode==='shelf'?gesture.kind:gesture||editor!=='pointer'?null:tool;
+ let hover=gesture?.mode==='shelf'?(gesture.over&&!parcels.has(gesture.kind)?gesture.kind:null):gesture||editor!=='pointer'?null:tool;
  ctx.setTransform(dpr*zoom,0,0,dpr*zoom,0,0);
  Art.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null);
  if(tool==='magnet'&&mouse&&(!gesture||gesture.mode==='shelf'))Art.range(ctx,mouse,sim.size*defaultOptions.radius,zoom);

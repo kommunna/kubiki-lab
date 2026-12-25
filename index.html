@@ -5,19 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=34">
+<link rel="stylesheet" href="style.css?v=35">
 <script defer src="vendor/matter.min.js"></script>
 <script defer src="flip.js?v=22"></script>
-<script defer src="water.js?v=30"></script>
-<script defer src="grains.js?v=30"></script>
-<script defer src="lab.js?v=30"></script>
-<script defer src="shapes.js?v=33"></script>
+<script defer src="water.js?v=35"></script>
+<script defer src="grains.js?v=35"></script>
+<script defer src="lab.js?v=35"></script>
+<script defer src="shapes.js?v=35"></script>
 <script defer src="buoyancy.js?v=26"></script>
-<script defer src="physics.js?v=31"></script>
-<script defer src="art.js?v=33"></script>
-<script defer src="catalog.js?v=33"></script>
+<script defer src="physics.js?v=35"></script>
+<script defer src="art.js?v=35"></script>
+<script defer src="catalog.js?v=35"></script>
 <script defer src="journal.js?v=34"></script>
-<script defer src="game.js?v=33"></script>
+<script defer src="game.js?v=35"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -36,7 +36,7 @@
 <clipPath id="starMask"><path d="M14.4 3.6Q16 0 17.6 3.6L21 11l8 .7q3.5.3 1 2.9l-6.2 5.5 1.8 8q.7 3.2-2.2 1.6L16 25.4l-7.4 4.3q-2.9 1.6-2.2-1.6l1.8-8L2 14.6q-2.5-2.6 1-2.9l8-.7Z"/></clipPath></defs></svg>
 <main id="stage">
  <div id="floor"></div>
- <div class="brand">КУБИКИ
+ <div class="brand">
   <div id="wallet" role="status" aria-label="Монеты">
    <svg viewBox="0 0 32 32" aria-hidden="true">
     <circle cx="16" cy="17" r="14" fill="#d88a26"/>
@@ -122,7 +122,7 @@
    </svg>
   </button>
  </nav>
- <div id="dock">
+ <div id="dockHome"><div id="dock">
   <button id="catalogs" title="Открыть витрину каталогов" aria-haspopup="dialog" aria-controls="shop">
    <svg viewBox="0 0 52 42" aria-hidden="true">
     <g transform="rotate(-12 25 21)"><rect x="7" y="5" width="26" height="32" fill="#5473bf" rx="3"/><rect x="11" y="3" width="26" height="33" fill="#f3b843" rx="3"/></g>
@@ -133,7 +133,8 @@
   <button id="prev" hidden aria-label="Предыдущие предметы">‹</button>
   <div id="shelf" role="toolbar" aria-label="Полка предметов"></div>
   <button id="next" hidden aria-label="Следующие предметы">›</button>
- </div>
+  <button id="clear" title="Очистить поле · Ctrl+Z отменяет очистку. Перетащите сюда предмет, чтобы убрать с полки." aria-label="Очистить поле"><img alt="" draggable="false" src="vendor/trash.svg"></button>
+ </div></div>
  <section id="properties" aria-label="Свойства объекта" hidden>
   <div id="labOptions" hidden></div>
   <span id="scope"></span>
@@ -157,7 +158,6 @@
   </div>
   <button id="leave" aria-label="Завершить выбор">×</button>
  </section>
- <button id="clear" class="corner" title="Очистить поле" aria-label="Очистить поле"><img alt="" src="vendor/trash.svg"></button>
  <button id="paused" hidden>На паузе <span>Продолжить</span></button>
  <div id="hint" role="status" hidden></div>
  <dialog id="progress" hidden aria-labelledby="bookTitle">
@@ -169,7 +169,7 @@
 
    </section>
    <section class="leaf rhs">
-    <header><span class="bookMark">КУБИКИ</span><span class="credit"><i>✦</i><span id="bookCoins"></span></span></header>
+    <header><span aria-hidden="true"></span><span class="credit"><i>✦</i><span id="bookCoins"></span></span></header>
     <ol id="rightPage" start="6"></ol>
    </section>
    <div class="binding" aria-hidden="true"></div>
@@ -188,7 +188,6 @@
   <button id="buyHint"></button><button id="buyRiddle">Загадка за 5 монет</button><button id="watchHint"></button>
   <small id="adStatus" role="status"></small>
  </dialog>
- <div id="confirm" hidden><strong>Очистить поле?</strong><div><button id="cancel">Отмена</button><button id="yes">Очистить</button></div></div>
  <dialog id="shop" aria-labelledby="shopTitle">
   <header>
    <h2 id="shopTitle">Каталоги</h2>
@@ -242,12 +241,14 @@
    </div>
    <button id="toShelf">К полке</button>
   </footer>
+  <div id="shelfBar"><div id="shelfTip"><strong>Моя полка</strong><span id="shelfHelp">Перетащите сюда предметы</span></div></div>
  </dialog>
  <dialog id="options" aria-labelledby="optionsTitle">
   <button id="cancelOptions" aria-label="Закрыть настройки">×</button>
   <h2 id="optionsTitle">Режим игры</h2>
   <p id="modeText"></p>
   <button id="switchMode"></button>
+  <button id="hiss" aria-pressed="true">Шипение кислоты включено</button>
   <button id="askReset">Сбросить прогресс…</button>
   <section id="resetPanel" hidden>
    <strong>Начать игру заново?</strong>

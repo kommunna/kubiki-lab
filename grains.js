@@ -11,10 +11,10 @@ const stride=65536;
 const key=(x,y,s)=>Math.floor(x/s)+stride*Math.floor(y/s);
 class Grains{
  constructor(){
-  this.items=[];this.first=new Int32Array(0);this.next=new Int32Array(0);
+  this.idle=false;this.items=[];this.first=new Int32Array(0);this.next=new Int32Array(0);
   this.bins=new Map();this.lastPress=new WeakMap();this.tracks=new WeakMap()
  }
- clear(){this.items.length=0;this.bins.clear();this.tracks=new WeakMap()}
+ clear(){this.idle=false;this.items.length=0;this.bins.clear();this.tracks=new WeakMap()}
  // Sweep the leading faces through the whole pointer path, even if a quick
  // drag crosses the heap between two grain updates. Keep the same grains.
  plow(sim,b,dx,dy){
@@ -74,7 +74,7 @@ class Grains{
     if(d>limit+pitch*1.6)break;
     const shift=clamp(limit+p.r-d,0,pitch*1.5);
     if(shift>0){
-     p[u]+=dir*shift;
+     p.rest=false;p[u]+=dir*shift;
      const rise=Math.min(shift*.03,pitch*.035);
      p[side?'vx':'vy']-=Math.sign(side?gx:gy)*rise;
      p[side?'vy':'vx']+=dir*Math.min(push*.28,shift*.23)
@@ -86,8 +86,8 @@ class Grains{
  put(sim,kind,x,y,vx=0,vy=0){
   const r=sim.size*(kind==='ash'?.039:.053)*(.87+Math.random()*.24);
   const p={kind,r,x:clamp(x,r,sim.w-r),y:clamp(y,r,sim.h-r),vx,vy,
-   shade:Math.floor(Math.random()*4),wetUntil:0,fuse:Infinity,hot:false,spent:false,houston:false,compact:false,heat:0,rest:false,support:0};
-  this.items.push(p);return p
+   shade:Math.floor(Math.random()*4),wetUntil:0,fuse:Infinity,hot:false,spent:false,houston:false,compact:false,heat:0,rest:false,support:0,slip:0};
+  this.idle=false;this.items.push(p);return p
  }
  pour(sim,x,y,count=15,kind='powder',wet=false){
   const s=sim.size,cols=Math.min(5,count);
@@ -218,54 +218,55 @@ class Grains{
    z=Math.max(r,sign>0?depth-z:z);
    let col=clamp(Math.floor(u/pitch),0,cols-1);
    const below=lanes[col],q=items[below];
-   const wet=damp(p,sim.t);
-   p.rest=!!p.support;p.support=0;
-   if(q){
-    const qz=side?q.x:q.y,base=sign>0?depth-qz:qz;
-    const floor=base+(r+q.r)*.94;
-    // Moisture wicks a few grain diameters down and up a touching column.
-    if(z-floor<cell*.16&&p.kind==='sand'&&q.kind==='sand'&&(wet||q.wetUntil>sim.t)){
-     p.wetUntil=Math.max(p.wetUntil,q.wetUntil-12);
-     q.wetUntil=Math.max(q.wetUntil,p.wetUntil-12)
-    }
-    if(z<floor){
-     // Slide towards an open flank. Damp wet sand instead of letting it
-     // roll down the sides like dry grains.
-     let free=0,best=base-cell*1.05;
-     if(!wet){
-      const first=(i&1)?1:-1;
-      for(let k=0;k<2;k++){
-       const d=k?-first:first;
-       if(col+d<0||col+d>=cols)continue;
-       const n=items[lanes[col+d]];
-       const nz=n?(side?n.x:n.y):0;
-       const level=n?(sign>0?depth-nz:nz):0;
-       if(level<best){best=level;free=d}
-      }
+   const wet=damp(p,sim.t),backed=!!p.support;
+   const base=q?(sign>0?depth-(side?q.x:q.y):(side?q.x:q.y)):0;
+   const floor=q?base+(r+q.r)*.94:r;
+   // Revalidate the support chain from the bottom up. Lose a support,
+   // turn gravity or apply an impulse and the affected grains wake up.
+   p.rest=false;
+   if(q&&Math.abs(z-floor)<cell*.19&&p.kind==='sand'&&q.kind==='sand'&&(wet||q.wetUntil>sim.t)){
+    p.wetUntil=Math.max(p.wetUntil,q.wetUntil-12);
+    q.wetUntil=Math.max(q.wetUntil,p.wetUntil-12)
+   }
+   if(backed&&Math.abs(dz)<cell*.27){
+    p.rest=true;du*=.55;dz=0
+   }else if((!q||q.rest)&&z<=floor+cell*.04&&dz>=-cell*.05){
+    // A lateral transfer is possible only if there is at least one layer
+    // of free space. Resolve it once, recording the new lane immediately.
+    let drop=0,level=base-cell*1.12;
+    if(q&&!wet&&base>cell){
+     for(let k=0;k<2;k++){
+      const d=(i+k)&1?1:-1;
+      if(col+d<0||col+d>=cols)continue;
+      const n=items[lanes[col+d]];
+      const height=n?(sign>0?depth-(side?n.x:n.y):(side?n.x:n.y)):0;
+      if(height<level&&(floor-z>cell*.94||heights[col+d]<level)){level=height;drop=d}
      }
-     if(free){
-      // Slip one lane at a time, never push a whole column upwards.
-      col+=free;
-      u=(col+.5+(p.shade-1.5)*.064)*pitch;
-      du=free*Math.min(cell*.65,(base-best)*.12);
-      dz=Math.min(dz,cell*.45)
-     }else{
-      const pressed=floor-z;
-      z=Math.min(floor,z+cell*(q.rest ? (wet ? 1 : .46) : .04));
-      p.rest=p.rest||q.rest;
-      du*=wet ? .08 : .64;
-      u+=((col+.5+(p.shade-1.5)*.064)*pitch-u)*.13;
-      dz=Math.min(dz,sign*(side?q.vx:q.vy));
-      if(pressed>cell*.7&&!wet){
-       const left=heights[col-1]??Infinity,right=heights[col+1]??Infinity;
-       const dir=left===right?((i&1)?1:-1):left<right?-1:1;
-       du=dir*Math.min(cell,Math.abs(du)+cell*.42)
-      }
-     }
-    }else if(wet&&q.kind==='sand'&&q.wetUntil>sim.t&&z-floor<cell*.28){
-     dz+=(z-floor)*.22
     }
-   }else if(z<=r){p.rest=true;dz=Math.min(0,dz);du*=.7}
+    // Hysteresis prevents immediate reversals between neighbouring lanes.
+    if(drop&&p.slip*drop<0)drop=0;
+    p.slip=drop?drop*5:p.slip-Math.sign(p.slip);
+    if(drop){
+     col+=drop;u=(col+.5+(p.shade-1.5)*.064)*pitch;
+     du=drop*cell*.22;dz=Math.max(dz,cell*.4)
+    }else{
+     const excess=floor-z;
+     z=Math.min(floor,z+cell);
+     du*=wet?.04:.41;
+     if(!wet&&excess>cell*.94&&!this.settling){
+      const left=heights[col-1]??Infinity,right=heights[col+1]??Infinity;
+      du=(left===right?((i&1)?1:-1):left<right?-1:1)*cell*.5
+     }
+     p.rest=true;dz=0
+    }
+   }else if(q&&z<floor){
+    const motion=sign*(side?q.vx:q.vy);
+    if(dz>motion)dz=motion+(dz-motion)*.1;
+    z+=Math.min(floor-z,cell*.04)
+   }else if(q&&wet&&q.kind==='sand'&&q.wetUntil>sim.t&&z-floor<cell*.28){
+    dz+=(z-floor)*.22
+   }
+   if(p.rest&&Math.abs(du)<cell*.05){du=dz=0}
    lanes[col]=i;
    if(sign>0)z=depth-z;
    if(side){p.x=z;p.y=u;p.vx=sign*dz;p.vy=du}
@@ -419,7 +420,16 @@ class Grains{
  step(sim){
   if(!this.items.length)return;
   const {size:s,w,h,bodies,water,t}=sim,g=sim.engine.gravity;
-  // Bucket the heat sources, drops and obstacles once for both substeps.
+  const changed=this.gx!==g.x||this.gy!==g.y||this.w!==w||this.h!==h||this.scale!==s||this.list!==this.items;
+  this.gx=g.x;this.gy=g.y;this.w=w;this.h=h;this.scale=s;this.list=this.items;
+  const quiet=!bodies.length&&!sim.particles.length&&!water.drops.length;
+  if(this.idle&&quiet&&!changed&&this.count===this.items.length&&t<this.wakeAt){
+   let wake=false;
+   for(const p of this.items)if(p.vx||p.vy||p.hot||p.spent||p.fuse<Infinity||!p.rest){wake=true;break}
+   if(!wake)return
+  }
+  this.idle=false;this.revision=(this.revision||0)+1;if(changed||!quiet)this.settling=false;
+  // Bucket heat sources, drops and obstacles once per tick.
   this.prepare(w,h,s*.14);
   this.support(sim);
   const bins=this.bins;bins.clear();
@@ -443,7 +453,10 @@ class Grains{
   }
   const magnets=bodies.filter(b=>b.art.active!==false&&b.art.targets?.has('powder'));
   const obstacles=bins.size>0,liquids=water.drops.length>0;
-  for(let k=0;k<2;k++){
+  // The depth sorter can resolve a whole descending layer at once. Reserve
+  // smaller steps for thin obstacles and the free-floating pair solver.
+  const stacked=!!(g.x||g.y),steps=stacked&&!liquids&&!bodies.some(b=>b.art.mesh||b.speed>s*.105||b.art.height<.3||b.art.width<.3)?1:2;
+  for(let k=0;k<steps;k++){
    for(const p of this.items){
     if(magnets.length&&p.kind==='powder')for(const m of magnets){
      const x=m.position.x-p.x,y=m.position.y-p.y,d=Math.hypot(x,y);
@@ -453,12 +466,15 @@ class Grains{
      }
     }
     const drag=p.kind==='ash'?.974:p.kind==='snow'?.944:damp(p,t)?.94:.995;
-    p.vx=clamp(p.vx*drag+.139*g.x,-.19*s,.19*s);
-    p.vy=clamp(p.vy*drag+.139*g.y,-.19*s,.19*s);
-    p.x+=p.vx*.5;p.y+=p.vy*.5
+    if(p.rest&&!p.support&&!changed&&!p.vx&&!p.vy&&stacked)continue;
+    p.rest=false;
+    const friction=steps===1?drag*drag:drag,acc=.278/steps;
+    p.vx=clamp(p.vx*friction+acc*g.x,-.19*s,.19*s);
+    p.vy=clamp(p.vy*friction+acc*g.y,-.19*s,.19*s);
+    p.x+=p.vx/steps;p.y+=p.vy/steps
    }
    this.time=t;
-   if((g.x||g.y)&&(this.items.length>=320||this.items.some(p=>damp(p,t))))this.pile(sim);else this.separate(s*.14);
+   if(stacked)this.pile(sim);else this.separate(s*.14);
    for(const p of this.items){
     p.support=0;
     const near=obstacles&&bins.get(key(p.x,p.y,s));
@@ -468,7 +484,10 @@ class Grains{
       if(p.x<min.x-r||p.x>max.x+r||p.y<min.y-r||p.y>max.y+r)continue;
       const x=p.x,y=p.y;
       if(water.collide(p,obj,p.r,sim,true)){
-       if((p.x-x)*g.x+(p.y-y)*g.y<0)p.support=obj.id+1;
+       if((p.x-x)*g.x+(p.y-y)*g.y<0){
+        p.support=obj.id+1;
+        if(Math.abs(p.vx)+Math.abs(p.vy)<s*.003){p.rest=true;p.vx=p.vy=0}
+       }
        if(obj.label==='iron'&&obj.art.heat>.75)p.hot=true;
        if(p.kind==='snow')this.press(sim,obj,p,obj.speed)
       }
@@ -477,7 +496,13 @@ class Grains{
     if(liquids)water.nearby(p.x,p.y,p.r+s*.08,obj=>{
      const d2=(p.x-obj.x)**2+(p.y-obj.y)**2;
      if(obj.fluid==='acid'){
-      if(!p.spent&&d2<(p.r+s*.08)**2){p.spent=obj.absorbed=true;return true}
+      if(!p.spent&&d2<(p.r+s*.08)**2&&p.etchedAt!==t){
+       p.dose=t-p.etchedAt<.12?p.dose+1:1;p.etchedAt=t;water.hissUntil=t+.08;
+       if(p.dose>=(p.kind==='ash'?6:p.kind==='sand'?22:12)){
+        p.spent=true;water.stain(sim,obj,p.kind,p.shade)
+       }
+       return true
+      }
      }else if(!obj.fluid&&d2<(s*.068+p.r)**2){
       if(p.kind==='sand'&&p.wetUntil<=t)obj.absorbed=true;
       p.wetUntil=t+(p.kind==='sand'?dampTime:3);p.fuse=Infinity;p.houston=false
@@ -489,9 +514,12 @@ class Grains{
    }
   }
   if(water.drops.some(d=>d.absorbed))water.drops=water.drops.filter(d=>!d.absorbed);
-  let spent=this.items.some(p=>p.spent);
+  let atRest=0,spent=false,asleep=quiet&&this.wasQuiet,until=Infinity;this.wasQuiet=quiet;
   for(const p of this.items){
-   if(p.spent)continue;
+   if(p.spent){spent=true;continue}
+   if(p.rest&&!p.vx&&!p.vy)atRest++;
+   if(!p.rest||p.vx||p.vy||p.support||p.heat||p.hot||p.fuse<Infinity||p.compact)asleep=false;
+   if(p.wetUntil>t)until=Math.min(until,p.wetUntil);
    if(p.hot&&damp(p,t))p.wetUntil=Math.max(t,p.wetUntil-4);
    const wet=p.wetUntil>t;
    p.heat=clamp(p.heat+(p.hot ? (wet ? .008 : .016) : wet ? -.012 : -.0035),0,1);
@@ -511,6 +539,7 @@ class Grains{
    sim.blast(p.x,p.y,true,false)
   }
   this.chain=null;
+  this.settling=quiet&&atRest>this.items.length*.985;this.idle=asleep&&!spent;this.wakeAt=until;this.count=this.items.length;
   if(spent)this.items=this.items.filter(p=>!p.spent);
  }
 }

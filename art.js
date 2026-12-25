@@ -397,8 +397,10 @@ function grainColor(p,t){
 // allocation or draw call is needed for an individual grain.
 let grainLayer;
 function stamp(layer,r,color,glint){
- const key=color+':'+r+':'+glint;
- let disk=layer.cache.get(key);
+ const key=r*4+(glint?1:0);
+ let bucket=layer.cache.get(color);
+ if(!bucket){bucket=[];layer.cache.set(color,bucket)}
+ let disk=bucket[key];
  if(disk)return disk;
  const span=Math.ceil(r+.5),n=parseInt(color.slice(1),16);
  const red=n>>16,green=n>>8&255,blue=n&255;
@@ -413,7 +415,7 @@ function stamp(layer,r,color,glint){
   values.push((a<<24)|(b<<16)|(g<<8)|c)
  }
  disk={values:Uint32Array.from(values),offsets:Int32Array.from(offsets),span};
- layer.cache.set(key,disk);return disk
+ bucket[key]=disk;return disk
 }
 function grainCloud(c,sim,items){
  const scale=Math.min(Math.abs(c.getTransform()?.a),1600/sim.w,1100/sim.h,175/sim.size);
@@ -428,6 +430,13 @@ function grainCloud(c,sim,items){
   grainLayer={canvas,w,h,ctx,image,pixels:new Uint32Array(image.data.buffer),cache:new Map()}
  }
  const layer=grainLayer,{pixels}=layer;
+ // Reuse the last composited image for a sleeping bed and repeated
+ // refreshes of the same simulation tick. The drawn region is cropped.
+ const last=layer.last;
+ if(last&&last.items===items&&last.count===items.length&&last.revision===sim.grains.revision&&last.scale===scale){
+  c.drawImage(layer.canvas,...last.region);return true
+ }
+ layer.last=null;
  let left=w,right=0,top=h,bottom=0;
  for(const p of items){
   const x=Math.floor(p.x*scale),y=Math.floor(p.y*scale);
@@ -446,7 +455,9 @@ function grainCloud(c,sim,items){
  const width=right-left,height=bottom-top;
  if(width>0&&height>0){
   layer.ctx.putImageData(layer.image,0,0,left,top,width,height);
-  c.drawImage(layer.canvas,left,top,width,height,left/scale,top/scale,width/scale,height/scale);
+  const region=[left,top,width,height,left/scale,top/scale,width/scale,height/scale];
+  layer.last={items,count:items.length,scale,revision:sim.grains.revision,region};
+  c.drawImage(layer.canvas,...region);
   for(let y=top;y<bottom;y++)pixels.fill(0,y*w+left,y*w+right)
  }
  return true
@@ -515,6 +526,47 @@ const colors={melt:['#ffda65fa','#ee5226ff','#fff3ad'],honey:['#ffb023ee','#c879
 // Pause, editing gestures and high refresh displays can show a simulation
 // step repeatedly. Keep its contours, including separate liquid colours.
 const contours=new WeakMap();
+// Stain only the acid contour. The same particles carry their colour
+// when the pool is stirred, poured out or split.
+function pigment(c,layer,time){
+ if(!layer.dyes?.length)return;
+ c.save();c.clip(layer.path,'evenodd');
+ for(const p of layer.dyes){
+  const {k,color,t}=p.dye;
+  const u=Math.min(1,Math.max(0,(time-t)/1.8)),r=layer.step*(2+u*2.7);
+  const paint=k==='cube'?palette[color]||palette[0]:inks[k]||colors[k];
+  const shade=paint?.[1]||({sand:sandColors,ash:ashColors,powder:powderColors}[k]?.[color])||'#e3d8b3';
+  const glow=c.createRadialGradient(p.x,p.y,0,p.x,p.y,r);
+  glow.addColorStop(0,shade);glow.addColorStop(.38,shade);glow.addColorStop(1,shade.slice(0,7)+'00');
+  c.globalAlpha=.78*(1-u)**1.5;
+  c.fillStyle=glow;c.fillRect(p.x-r,p.y-r,2*r,2*r)
+ }
+ c.restore()
+}
+function fumes(c,water,time){
+ const r=water.spacing;
+ if(!water.fumes?.length)return;
+ c.save();c.lineCap='round';
+ for(const f of water.fumes){
+  const age=time-f.t,u=age/1.12,phase=6.28*f.seed;
+  const rise=r*(.44+u*(3.25+f.seed*1.6));
+  const sway=Math.sin(phase+u*6)*u*r;
+  const x=f.x+rise*f.ax+sway*f.ay,y=f.y+rise*f.ay-sway*f.ax;
+  c.globalAlpha=Math.max(0,Math.sin(Math.PI*u))*.46;
+  c.fillStyle='#bad951';c.beginPath();c.arc(x,y,r*(.27+u*.44),0,Math.PI*2);c.fill();
+  c.globalAlpha*=.89;c.fillStyle='#f6ffc4';c.beginPath();c.arc(x+r*.16,y-r*.05,r*(.14+u*.38),0,Math.PI*2);c.fill();
+  if(!f.hot||age>=.48)continue;
+  const life=age/.48;
+  for(let i=-1;i<=1;i++){
+   const lift=4*life*(1-life)*r*(i?1.2:2.1);
+   const shift=life*i*r*1.7;
+   c.globalAlpha=.89*(1-life);c.strokeStyle='#eaff94';c.lineWidth=r*.14;c.fillStyle='#93c832';
+   c.beginPath();c.arc(f.x+f.ax*lift+f.ay*shift,f.y+f.ay*lift-f.ax*shift,r*(i?.23:.36)*(1-life*.58),0,Math.PI*2);c.fill();c.stroke()
+  }
+ }
+ c.restore()
+}
+
 function fluids(c,water,time=0){
  const n=water.drops.length;
  if(!n){contours.delete(water);return}
@@ -542,13 +594,16 @@ function fluids(c,water,time=0){
       return '#'+[1,3,5,7].map(j=>Math.round(channel(color,j)*(1-mix)+channel(target,j)*mix).toString(16).padStart(2,'0')).join('')
      })
     }
-    layers.push(surface(drops,water.spacing,drops.length<256?3:detail,tint))
+    const layer=surface(drops,water.spacing,drops.length<256?3:detail,tint);
+    if(k==='acid')layer.dyes=drops.filter(d=>d.dye);
+    layers.push(layer)
    }
    cache.ferro=groups.get('ferro')||[]
   }
   contours.set(water,cache)
  }
- for(const layer of cache.layers)waterLayer(c,layer);
+ for(const layer of cache.layers){waterLayer(c,layer);pigment(c,layer,time)}
+ fumes(c,water,time);
  for(const d of cache.ferro)if(d.spike){
   c.save();c.translate(d.x,d.y);c.rotate(d.dir);c.scale(water.spacing,water.spacing);
   c.fillStyle='#38394c';c.beginPath();c.moveTo(0,-.52);c.lineTo(d.spike*(1.3+Math.sin(d.x)*.5),0);c.lineTo(0,.52);c.fill();c.restore()

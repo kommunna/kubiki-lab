@@ -738,6 +738,7 @@ class Sandbox{
  }
  resize(w,h,size){
   this.setWalls(w,h);
+  this.grains.revision=(this.grains.revision||0)+1;
   for(const p of this.grains.items){
    p.x*=w/this.w;p.y*=h/this.h;p.r*=size/this.size
   }
@@ -798,6 +799,7 @@ class Sandbox{
    if(cull&&(x+r<=0||x-r>=w||y+r<=0||y-r>=h))this.pop(f);
    else this.contain(b)
   }
+  this.grains.revision=(this.grains.revision||0)+1;
   for(const arr of [this.particles,this.rings,this.gusts,this.water.drops,this.grains.items]){
    let n=0;
    for(const p of arr){

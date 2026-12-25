@@ -109,6 +109,14 @@ for(const k of ['ash','snow','powder']){
  run(sim,40);
  assert.ok(sim.grains.items.some(p=>p.wetUntil>sim.t+60))
 }
+{
+ const sim=sandBed(1400);run(sim,400);
+ const saved=sim.grains.items.map(p=>[p.x,p.y]);
+ run(sim,121);
+ assert.ok(sim.grains.items.every((p,i)=>Math.abs(p.x-saved[i][0])+Math.abs(p.y-saved[i][1])<.01),'resting grains should not wander');
+ const p=sim.grains.items.reduce((a,b)=>a.y<b.y?a:b),height=p.y;
+ p.vy=-6;run(sim,4);assert(p.y<height-10)
+}
 Math.random=original;
 {
  const sim=new S(1365,805,70);sim.gravity(0,0);

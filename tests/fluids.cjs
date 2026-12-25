@@ -41,18 +41,22 @@ sim.grains.put(sim,'sand',700,300);
 sim.tick();
 assert.equal(sponge.art.water,1);
 assert.deepEqual(sim.particles.map(p=>p.type),['steam','flame','flame']);
-assert.equal(sim.grains.items.length,0);
-assert.equal(water.drops.length,2);
+assert.equal(sim.grains.items.length,1);
+assert.equal(water.drops.length,3);
 assert.ok(water.drops[1].warm>sim.t);
+run(22);
+assert.equal(sim.grains.items.length,0);
+assert.equal(water.drops[2].dye.k,'sand');
 const ferro=point(120,150,'ferro');
 Object.assign(ferro,{portalAt:sim.t+.21,spike:.72,dir:-.4});
 point(200,190,'acid');
 const state=sim.snapshot();
 water.drops[0].x=0;sim.clear();sim.restore(state);
 assert.deepEqual(water.snapshot(),state.drops);
-assert.deepEqual(water.drops.map(p=>p.fluid),[null,'honey','ferro','acid']);
-assert.equal(water.drops[2].portalAt,ferro.portalAt);
-assert.equal(water.drops[2].dir,ferro.dir);
+assert.deepEqual(water.drops.map(p=>p.fluid),[null,'honey','acid','ferro','acid']);
+assert.equal(water.drops[2].dye.k,'sand');
+assert.equal(water.drops[3].portalAt,ferro.portalAt);
+assert.equal(water.drops[3].dir,ferro.dir);
 console.log('OK: dense pool, extreme overlap, field resize, mixed liquids, grain/flame contacts and snapshots')
 
 // A renderer regression used to leave diagonal holes across large pools.

@@ -36,11 +36,41 @@ lab.pour('ferro',450,230,1);run(12);assert.ok(sim.water.drops[0].x<435);
 sim.clear();sim.add('hole',250,400);const food=sim.add('iron',250,400);run(1);assert.ok(sim.bodies.includes(food)&&food.art.mesh);run(120);
 assert.equal(sim.bodies.length,1);
 sim.clear();
-const pane=sim.add('glass',400,300);
-lab.pour('acid',400,300,16);run(10);assert.ok(sim.bodies.includes(pane)&&pane.art.mesh&&!sim.pick({x:400,y:300}));
-sim.clear();const iron=sim.add('iron',400,300);
-lab.pour('acid',400,300,16);run(10);assert.ok(iron.art.mesh&&!sim.pick({x:400,y:300}));
-sim.clear();
+// Contact against the same face for a controlled duration.
+for(const k of ['glass','wood','iron']){
+ const b=sim.add(k,400,300),p={fluid:'acid',x:400,y:270,vx:0,vy:0};
+ for(let i=0;i<48;i++){
+  // Multiple particles and both substeps cannot multiply the etch speed.
+  for(let n=0;n<40;n++)sim.water.etch(sim,b,p,p.x,p.y);
+  sim.tick();
+  if(i===9)assert.ok(!b.art.mesh)
+  if(i===20)assert.equal(!!b.art.mesh,k==='wood')
+ }
+ if(k==='glass')assert.ok(!b.art.mesh&&!p.dye);
+ else{
+  assert.ok(b.art.mesh.cells.size>245&&b.art.mesh.cells.size<314);
+  assert.equal(p.dye.k,k);assert(sim.pick({x:400,y:300}))
+ }
+ sim.clear()
+}
+{
+ const pool=new Sandbox(360,300,60),glass=pool.add('glass',180,270);
+ pool.nail(glass,glass.position);pool.lab.pour('acid',180,120,230);
+ let vapor=false,pop=false;
+ for(let i=0;i<210;i++){
+  pool.tick();vapor||=pool.water.fumes.length>0;
+  pop||=pool.water.fumes.some(f=>f.hot)
+ }
+ assert.ok(vapor&&pop&&!glass.art.mesh&&pool.bodies.includes(glass));
+ assert.equal(pool.water.drops.length,230);
+ pool.remove(glass);
+ const block=pool.add('cube',180,250,2);pool.nail(block,block.position);
+ for(let i=0;i<95;i++)pool.tick();
+ assert.ok(block.art.mesh&&pool.water.drops.some(d=>d.dye?.k==='cube'&&d.dye.color===2));
+ for(const b of [...pool.bodies])pool.remove(b);
+ for(let i=0;i<120;i++)pool.tick();
+ assert(!pool.water.drops.some(d=>d.dye))
+}
 console.log('OK: attachments, portals, fluids and hole')
 
 for(const type of ['hole','portal']){

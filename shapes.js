@@ -1272,10 +1272,11 @@ function resize(sim,session,p,locked){
  sim.wakeStack()
 }
 function corrode(sim,b,hits){
+ if(b.label==='glass')return;
  const m=b.art.mesh||stock(b),cells=new Set(m.cells);
  for(const p of hits){
   const q=local(b,p);q.x+=m.cx;q.y+=m.cy;
-  stamp(cells,q,q,2.05,true)
+  stamp(cells,q,q,1.42,true)
  }
  if(cells.size===m.cells.size)return;
  const groups=split(cells).filter(g=>g.size>=4).slice(0,301-sim.bodies.length);
