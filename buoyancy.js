@@ -55,7 +55,6 @@ class Buoyancy {
   const dx=this.dx=s*2.35,dz=this.dz=s*1.65;
   const x0=this.x0=Math.min(0,gy*sim.w)-Math.max(0,gx*sim.h);
   const z0=this.z0=Math.min(0,gx*sim.w)+Math.min(0,gy*sim.h);
-  this.floor=Math.max(0,gx*sim.w)+Math.max(0,gy*sim.h);
   const cols=this.cols=Math.ceil((Math.abs(gy)*sim.w+Math.abs(gx)*sim.h)/dx)+1;
   const rows=this.rows=Math.ceil((Math.abs(gx)*sim.w+Math.abs(gy)*sim.h)/dz)+1;
   const n=cols*rows;
@@ -96,7 +95,7 @@ class Buoyancy {
  }
  // Pick a continuous stretch of water beside the body. Ignore isolated
  // spray and pools on other floors of the scene.
- column(col,low,high,s){
+ column(col,low,high,s,keel=low){
   if(col<0||col>=this.cols)return;
   const {rows,count,top,bottom,vx,vy,dz,z0}=this,base=col*rows;
   const start=Math.max(0,Math.floor((low-z0-2*s)/dz));
@@ -105,7 +104,7 @@ class Buoyancy {
    if(count[base+j]<2){j--;continue}
    const end=bottom[base+j];
    // Water resting on top of a dry platform does not support it.
-   if(end<low)break;
+   if(end<keel)break;
    let y,total=0,xSpeed=0,ySpeed=0;
    while(j>=start&&(count[base+j]>=2||(j>start&&count[base+j]&&count[base+j-1]>=2))){
     const i=base+j--;
@@ -124,7 +123,7 @@ class Buoyancy {
    let first;
    for(let k=0;k<this.cols;k++,col+=sign){
     if(col<0||col>=this.cols)break;
-    const here=this.column(col,low,high,s);
+    const here=this.column(col,low,high,s,high-s);
     if(k===0&&here)contact=true;
     const blocked=this.cover[col]?.find(box=>box.b!==b&&box.high>low&&box.low<high&&
      (!here||box.low<here.y+s&&box.high>here.y-s*1.6));
@@ -155,17 +154,19 @@ class Buoyancy {
    if(above&&above.y<low-s*.6)covered++;
    // Include several rows below the keel. With just the first row
    // the five-drop spray filter can reject a real pool beneath a raft.
-   const inside=this.column(j,low,high+3*s,s);
+   const inside=this.column(j,low,high+3*s,s,high-s*.55);
    if(inside&&inside.y<=high+s){
     under++;
     if(!middle||inside.y<middle.y)middle=inside
    }
   }
-  if(!contact&&!under&&!(covered&&high>=this.floor-s))return;
-  const flooded=covered&&covered*2>=samples;
+  // A film or even a deep pool ON a deck cannot lift it. Require water
+  // under the hull, or a connected bath on both sides for a grounded body.
+  const bath=contact&&a&&c&&this.column(l-1,low,high,s,high-s)&&this.column(r+1,low,high,s,high-s);
+  if(!under&&!bath)return;
+  const flooded=covered&&covered*2>=samples&&(under*2>=samples||(bath&&a.y<=low+s&&c.y<=low+s));
   if(!a&&!c){
-   if(!middle&&!flooded)return;
-   a=middle||{col:l,y:low,vx:0,vy:0}
+   a=middle
   }
   a??=c;c??=a;
   const span=(c.col-a.col)*this.dx;

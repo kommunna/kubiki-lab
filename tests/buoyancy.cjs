@@ -94,3 +94,13 @@ console.log('OK: flotation, sinking, wave torque, resurfacing, gravity direction
  assert.ok(row.every(b=>b.position.y<level+s*.5),'no block should remain under the raft');
  console.log('OK: adjacent wooden blocks float together')
 }
+
+// A stream striking a dry deck is not a pool under it.
+for(const width of [60,220,500]){
+ const sim=new Sandbox(900,600,60);
+ const b=sim.shapes.create(sim,'wood','rectangle',{x:450-width/2,y:560,w:width,h:40});
+ for(let i=0;i<100;i++){
+  sim.water.stream(450,494,60,sim.engine.gravity);sim.tick();
+  assert.ok(b.position.y>578,'jet lifted a dry deck of width '+width)
+ }
+}

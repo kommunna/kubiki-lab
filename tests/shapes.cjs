@@ -105,3 +105,35 @@ scene.clear();scene.add('wood',400,300);scene.blast(320,300,false,false);
 assert.ok(scene.particles.some(p=>p.type==='splinter'));
 console.log('OK: split pendulums, shape handles, unions, plastic contact, devices, corrosion and blasts')
 
+
+{
+ const Sandbox=require('../physics.js');
+ function bounce(kind,value,water=0){
+  const scene=new Sandbox(900,600,60);
+  const b=scene.add(kind,450,100,0,0,{settings:{bounce:value}});
+  if(water){b.art.water=water;scene.spongeMass(b)}
+  let speed=0,compressed=false;
+  for(let i=0;i<95;i++){
+   scene.tick();
+   speed=Math.max(speed,-b.velocity.y);
+   if(b.art.relax?.elastic)compressed=true
+  }
+  assert.ok(compressed);
+  return speed
+ }
+ const rubber=bounce('rubber',90),dry=bounce('sponge',50),wet=bounce('sponge',50,180);
+ assert.ok(rubber>dry*1.6&&dry>wet*1.5&&wet>0);
+ assert.ok(bounce('rubber',0)<.5);
+ const scene=new Sandbox(900,600,60);scene.space=true;
+ const b=scene.shapes.create(scene,'coal','rectangle',{x:350,y:80,w:160,h:60});
+ const area=b.art.mesh.cells.size;
+ for(let i=0;i<160;i++)scene.tick();
+ assert.equal(scene.bodies.length,2);
+ assert.ok(scene.bodies.every(c=>c.label==='coal'&&c.art.fractures===1));
+ assert.equal(scene.bodies.reduce((n,c)=>n+c.art.mesh.cells.size,0),area);
+ scene.clear();scene.add('coal',450,560);
+ for(let i=0;i<100;i++)scene.tick();
+ assert.equal(scene.bodies.length,1);
+ scene.blast(455,550,false,false);scene.tick();
+ assert.equal(scene.bodies.length,2)
+}

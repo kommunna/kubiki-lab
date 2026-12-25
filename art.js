@@ -689,6 +689,14 @@ function draw(c,sim,preview){
   if(filled.has(b))c.globalAlpha=.44;
   if(o.kind==='ice')c.globalAlpha=1-o.heat*.14;
 
+  if(o.relax?.elastic){
+   const f=o.relax,t=Math.max(0,1-(f.at-sim.t)/f.duration);
+   const strain=f.amount*(1-t)**2*Math.cos(t*6.6);
+   const a=Math.atan2(f.y,f.x);
+   const radius=.5*o.s*(Math.abs(f.x)*o.width+Math.abs(f.y)*o.height);
+   c.rotate(a);c.translate(-radius*Math.max(0,strain),0);
+   c.scale(1-strain,1+strain*f.spread);c.rotate(-a)
+  }
   if(o.mesh)shaped(c,b,sim.t);
   else if(o.kind==='bomb'){
    c.scale(o.width,o.height);let d=o.s*.89;c.save();c.translate(0,0);c.scale(d/73,d/73);paint(c,'bomb',7,-11,100,0,sim.t);c.restore();

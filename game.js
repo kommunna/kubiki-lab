@@ -27,7 +27,10 @@ const notes={
  attract:'Притягивает предметы к курсору.',repel:'Расталкивает предметы вокруг курсора.',
 };
 const angleChoices=[0,45,90,135,180,225,270,315],powerChoices=[.5,1,1.5,2,3];
+const bounceLevels=Array.from({length:11},(_,i)=>10*i);
 const controls={
+ rubber:{bounce:['Упругость',bounceLevels,90]},
+ sponge:{bounce:['Упругость',bounceLevels,50]},
  sand:{moisture:['Песок',['Сухой','Мокрый']] },
  fan:{angle:['Угол',angleChoices],power:['Сила',powerChoices,1],range:['Дальность',[3,5,8,12],5]},
  rope:{length:['Длина',[50,75,100,125,150,200],100],tension:['Прочность',[10,25,50,75,100],75],stretch:['Растяжение',[0,10,25,50,100],25]},
@@ -48,7 +51,7 @@ function labOptions(kind){
   const current=editing.length?read(editing[0]):prefs[kind][key];
   for(const v of values){
    const el=document.createElement('option');el.value=v;
-   const unit=({angle:'°',fuel:' с',period:' с',stretch:'%',tension:'%',length:'%'})[key]||'';
+   const unit=({bounce:'%',angle:'°',fuel:' с',period:' с',stretch:'%',tension:'%',length:'%'})[key]||'';
    el.textContent=materials[v]||String(v).replace('.',',')+unit;select.append(el)
   }
   select.value=editing.every(b=>read(b)===current)?current:'';
@@ -58,6 +61,7 @@ function labOptions(kind){
    if(!editing.length)prefs[kind][key]=v;
    for(const b of editing){
     (b.art.settings??={})[key]=v;
+    if(key==='bounce')sim.elasticity(b,v);
    }
    select.blur()
   };
@@ -969,7 +973,7 @@ function end(e){
   const p=point(e);
   if(g.mode==='rotate'||g.mode==='resize')trackDrag(g,p);
   if(shapeMode(g.mode)){
-   if(!Shapes.create(sim,g.kind,g.mode,boxAt(g,p,e.shiftKey),defaultOptions))toast('На поле уже 300 предметов')
+   if(!Shapes.create(sim,g.kind,g.mode,boxAt(g,p,e.shiftKey),{...defaultOptions,settings:prefs[g.kind]}))toast('На поле уже 300 предметов')
   }else if(g.mode==='rotate'){
    turnSelection(g,p,e.shiftKey)
   }else if(g.mode==='resize'){
@@ -978,7 +982,7 @@ function end(e){
    if(!sim.paused)Matter.Body.setAngularVelocity(g.pin.bodyB,g.spin)
   }else if(g.mode==='pencil'||g.mode==='eraser'){
    mark(g,p);
-   if(g.mode==='pencil'&&!Shapes.draw(sim,g.kind,g.points,g.width,fillShape,defaultOptions))toast('На поле уже 300 предметов')
+   if(g.mode==='pencil'&&!Shapes.draw(sim,g.kind,g.points,g.width,fillShape,{...defaultOptions,settings:prefs[g.kind]}))toast('На поле уже 300 предметов')
   }else if(g.mode==='rope'){
    if(!sim.lab.connect(g.from,sim.pick(p),prefs.rope))toast('Потяните к другому предмету',1300)
   }else if(g.mode==='shelf'){

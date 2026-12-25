@@ -11,6 +11,16 @@ class Sandbox{
  constructor(w,h,size,notify=()=>{}){
   this.engine=Engine.create({enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
   this.engine.gravity.y=.9;
+  this.rebounds=new Map();
+  M.Events.on(this.engine,'afterUpdate',()=>{
+   // Compound shapes have several contacts per face. Resolve the requested
+   // outgoing normal velocity once per impact, preserving tangential motion.
+   for(const [b,{nx,ny,out}] of this.rebounds){
+    const v=b.velocity,d=out-v.x*nx-v.y*ny;
+    Body.setVelocity(b,{x:v.x+nx*d,y:v.y+ny*d})
+   }
+   this.rebounds.clear()
+  });
   this.bodies=[];this.walls=[];this.particles=[];this.rings=[];
   this.t=0;this.paused=false;this.grab=null;this.notify=notify;this.count=0;this.won=false;
   this.fusions=[];this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;this.cooling=false;
@@ -39,7 +49,7 @@ class Sandbox{
   x=clamp(x,s*width/2,this.w-s*width/2); y=clamp(y,s*height/2,this.h-s*height/2);
   const density=({sponge:.00042,slime:.00114,stone:.004,clay:.0018,mud:.0015,coal:.0007,wood:.0007,iron:.0028,brick:.0032,glass:.00085,spring:.002,rubber:.0008,magnet:.006})[kind]||.001;
   const opt={label:kind,density,friction:kind==='ice'?.025:kind==='slime'?.98:.51,frictionStatic:kind==='ice'?.07:.8,
-   restitution:kind==='rubber'?.96:kind==='bomb'?.36:kind==='slime'||kind==='sponge'?.015:.18,frictionAir:kind==='rubber'?.002:.012};
+   restitution:kind==='bomb'?.36:kind==='slime'?.015:.18,frictionAir:kind==='rubber'?.002:.012};
   const b=kind==='bomb'?Bodies.circle(x,y,s*.445,opt):Bodies.rectangle(x,y,s*width,s*height,{...opt,chamfer:{radius:s*Math.min(height*.45,kind==='brick'||kind==='glass'?.09:.196),quality:4}});
   b.art={kind,s,color,width,height,life:4.7,fire:false,heat:0,smoke:0};
   if(kind==='sponge')Object.assign(b.art,{water:0,capacity:216,dryUntil:0,drip:0,evaporation:0,warming:0});
@@ -54,11 +64,19 @@ class Sandbox{
   Body.setAngle(b,rotation);this.contain(b);
   Composite.add(this.engine.world,b);this.bodies.push(b);
   this.lab.init(b,options);
+  if(kind==='rubber'||kind==='sponge')this.elasticity(b,options.settings?.bounce??(kind==='rubber'?90:50));
   if(kind==='jelly')b.collisionFilter.category=2;
   if(b.isSensor)Body.setStatic(b,true);
   if(kind==='fan'){Body.setStatic(b,true);b.art.pin={x:0,y:0}}
   if(kind==='magnet'||kind==='spring')this.checkMotor();
   return b;
+ }
+ elasticity(b,value){
+  const o=b.art;
+  (o.settings??={}).bounce=clamp(value,0,100);
+  const wet=o.kind==='sponge'?clamp(o.water/o.capacity,0,1):0;
+  const e=o.settings.bounce*.01*(1-.78*wet);
+  for(const part of b.parts)part.restitution=e
  }
  nail(b,point=b.position){
   if(!this.bodies.includes(b))return;
@@ -315,6 +333,7 @@ class Sandbox{
  }
  spongeMass(b){
   if(!b.isStatic){
+   this.elasticity(b,b.art.settings.bounce);
    // Water adds mass only once, independent of the enlarged area.
    Body.setDensity(b,(.00042+b.art.water*.000013)*(this.size/b.art.s)**2);
    Sleeping.set(b,false)
@@ -402,6 +421,18 @@ class Sandbox{
   }
   const speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y);
   for(const [obj,other] of [[a,b],[b,a]]){
+   if((obj.label==='sponge'||obj.label==='rubber')&&!obj.isStatic&&other.isStatic&&
+      speed>Math.sqrt(this.size)*.24&&!this.lab.nails(obj).length&&!this.grab?.parts.some(p=>p.b===obj)){
+    const dir=obj===a?1:-1,nx=dir*n.x,ny=dir*n.y;
+    const incoming=-obj.velocity.x*nx-obj.velocity.y*ny;
+    if(incoming>(this.rebounds.get(obj)?.incoming||0)){
+     this.rebounds.set(obj,{nx,ny,incoming,out:incoming*obj.restitution})
+    }
+   }
+   if(obj.label==='coal'&&obj.art&&!['sponge','rubber','slime','balloon','jelly'].includes(other.label)){
+    const factor=other.isStatic?1:Math.min(1,Math.sqrt(2*other.mass/(obj.mass+other.mass)));
+    if(speed*factor>Math.sqrt(this.size)*.79)obj.art.fracturing=true
+   }
    Shapes.impact(this,obj,other,speed,pair);
    this.lab.contact(obj,other,speed);
    if(obj.art?.custom&&['wood','brick','stone'].includes(obj.label))continue;
@@ -967,6 +998,7 @@ class Sandbox{
     if(Shapes.blastDamage(this,a,{x,y},small)&&airborne)this.awardHouston();
     if(!this.bodies.includes(a))continue
    }
+   if(o.kind==='coal'&&d<s*(small?1.6:2.7))o.fracturing=true;
    if(o.kind==='glass'&&!o.broken&&(d<s*(small?1.6:2.7)||
       (o.mesh&&Shapes.reaches(a,{x,y},s*(small?1.6:2.7))))){
     o.broken=true;

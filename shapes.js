@@ -8,7 +8,7 @@ const Y=i=>Math.round(i/stride), X=i=>i-Y(i)*stride;
 const neighbours=[1,-1,stride,-stride];
 const sq=x=>x*x;
 const flexible={plastic:[.34,.33,0],clay:[.55,.23,0],mud:[.52,.23,0],
- rubber:[.68,.19,.23],jelly:[.42,.29,.45],slime:[.52,.24,.52],sponge:[.72,.24,.58],cube:[1.05,.14,.26]};
+ rubber:[.31,.19,.19],jelly:[.42,.29,.45],slime:[.52,.24,.52],sponge:[.29,.24,.32],cube:[1.05,.14,.26]};
 const pens=new Set(['cube','wood','ice','iron','rubber','glass','brick','clay','sponge','slime','coal','stone','plastic','jelly']);
 function local(b,p){
  const dx=(p.x-b.position.x)*N/b.art.s,dy=(p.y-b.position.y)*N/b.art.s,c=Math.cos(b.angle),s=Math.sin(b.angle);
@@ -346,7 +346,7 @@ function impact(sim,b,other,speed,pair){
  if(!o||b.isStatic||o.nextImpact>sim.t||o.relax||other.label==='balloon'||sim.grab?.parts.some(p=>p.b===b))return;
  let profile=flexible[b.label];
  if(b.label==='iron'&&o.heat>.55)profile=[.85,.2,0];
- const hard=['wood','brick','stone','ice','coal'].includes(b.label)&&o.custom;
+ const hard=['wood','brick','stone','ice'].includes(b.label)&&o.custom;
  if(!profile&&!hard)return;
  const intensity=speed/Math.sqrt(sim.size)*(other.isStatic?1:Math.min(1,Math.sqrt(2*other.mass/(other.mass+(b.isStatic?sim.size**2*.001:b.mass)))));
  if(intensity<(profile?.[0]??1.55)||o.impact?.intensity>=intensity)return;
@@ -356,10 +356,50 @@ function impact(sim,b,other,speed,pair){
  for(const q of pts){p.x+=q.x/pts.length;p.y+=q.y/pts.length}
  const sign=c.parentA===b?1:-1,co=Math.cos(b.angle),si=Math.sin(b.angle);
  const x=sign*(co*c.normal.x+si*c.normal.y),y=sign*(co*c.normal.y-si*c.normal.x);
+ if(b.label==='rubber'||b.label==='sponge'){
+  // Keep the contact hull stable while the skin compresses along the normal.
+  const foam=b.label==='sponge',duration=profile[2];
+  o.relax={elastic:true,at:sim.t+duration,duration,x,y,
+   amount:Math.min(1,intensity*.67)*(foam?.34:.24),spread:foam?.28:.65};
+  return
+ }
  o.impact={p:local(b,p),x,y,intensity,profile,hard}
+}
+// Split the actual mask down its long dimension, keeping every cell, pin
+// and burning fragment. Each chunk may split once more after a new hit.
+function crackCoal(sim,b){
+ const o=b.art;
+ if(o.fractures>=2||sim.t<o.nextImpact||b.isStatic||sim.bodies.length>=300)return;
+ const m=o.mesh||stock(b),alongX=m.right-m.left>=m.bottom-m.top;
+ if(m.cells.size<28)return;
+ const halves=[new Set(),new Set()];
+ for(const i of m.cells){
+  const x=X(i)+.5-m.cx,y=Y(i)+.5-m.cy;
+  const cut=(alongX?x:y)+Math.sin((alongX?y:x)*.85)*1.1;
+  halves[cut<0?0:1].add(i)
+ }
+ if(halves.some(g=>g.size<6))return;
+ const groups=halves.flatMap(split);
+ if(groups.length+sim.bodies.length>301)return;
+ const a=b.angle+(alongX?0:Math.PI/2),vx=Math.cos(a),vy=Math.sin(a);
+ const parts=replace(sim,b,m,groups,'edit');
+ for(const part of parts){
+  const art=part.art;
+  art.fractures=(art.fractures||0)+1;art.nextImpact=sim.t+.24;
+  if(sim.lab.nails(part).length)continue;
+  const sign=(alongX?art.mesh.cx-m.cx:art.mesh.cy-m.cy)<0?-1:1;
+  const k=sign*sim.size*.022;
+  Body.setVelocity(part,{x:part.velocity.x+vx*k,y:part.velocity.y+vy*k});
+  Body.setAngularVelocity(part,part.angularVelocity+sign*.026)
+ }
 }
 function step(sim,b){
  const o=b.art;
+ if(o.fracturing){o.fracturing=false;crackCoal(sim,b)}
+ if(o.relax?.elastic){
+  if(sim.t>=o.relax.at)o.relax=null;
+  return
+ }
  if(o.relax&&o.relax.at<=sim.t&&!sim.grab?.parts.some(p=>p.b===b)){
   const info=o.relax;
   o.relax=info.next;
