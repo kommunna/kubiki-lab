@@ -12,6 +12,7 @@ class Sandbox{
   this.engine=Engine.create({enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
   this.engine.gravity.y=.9;
   this.rebounds=new Map();
+  this.rubberTotal=0;this.restless=this.oppenheimer=this.fifty=false;
   M.Events.on(this.engine,'afterUpdate',()=>{
    // Compound shapes have several contacts per face. Resolve the requested
    // outgoing normal velocity once per impact, preserving tangential motion.
@@ -64,12 +65,26 @@ class Sandbox{
   Body.setAngle(b,rotation);this.contain(b);
   Composite.add(this.engine.world,b);this.bodies.push(b);
   this.lab.init(b,options);
+  if(kind==='rubber'&&!options.fragment)this.countRubber();
   if(kind==='rubber'||kind==='sponge')this.elasticity(b,kind==='rubber'?90:50);
   if(kind==='jelly')b.collisionFilter.category=2;
   if(b.isSensor)Body.setStatic(b,true);
   if(kind==='fan'){Body.setStatic(b,true);b.art.pin={x:0,y:0}}
   if(kind==='magnet'||kind==='spring')this.checkMotor();
   return b;
+ }
+ countRubber(){
+  if(this.fifty)return;
+  this.rubberTotal++;
+  if(this.rubberTotal>=50){this.fifty=true;this.notify('fifty')}
+  else this.onRubber?.(this.rubberTotal)
+ }
+ rebound(b,wall){
+  if(this.restless||b.label!=='rubber'||wall<0||this.grab?.parts.some(p=>p.b===b))return;
+  const o=b.art;
+  o.wallsHit=(o.wallsHit||0)|(1<<wall);
+  const two=o.wallsHit&(o.wallsHit-1);
+  if(two&(two-1)){this.restless=true;this.notify('restless')}
  }
  elasticity(b,value){
   const o=b.art;
@@ -405,6 +420,7 @@ class Sandbox{
       speed>Math.sqrt(this.size)*.24&&!this.lab.nails(obj).length&&!this.grab?.parts.some(p=>p.b===obj)){
     const dir=obj===a?1:-1,nx=dir*n.x,ny=dir*n.y;
     const incoming=-obj.velocity.x*nx-obj.velocity.y*ny;
+    if(incoming>this.size*.024)this.rebound(obj,this.walls.indexOf(other));
     if(incoming>(this.rebounds.get(obj)?.incoming||0)){
      this.rebounds.set(obj,{nx,ny,incoming,out:incoming*obj.restitution})
     }
@@ -539,7 +555,8 @@ class Sandbox{
   for(const b of bodies){
    reset(b);
    const o=b.art;
-   o.flight=null;
+   o.flight=null;o.wallsHit=0;o.chain=null;
+   if(b.label==='rubber')this.countRubber();
    if(b.portalAt!=null)b.portalAt+=elapsed;
    for(const k of ['wetUntil','dryUntil','ready','nextDrip','dryAt','sticky','nextImpact','steamAt','biteAt','wakeUntil']){
     if(o[k]!=null)o[k]+=elapsed
@@ -668,6 +685,10 @@ class Sandbox{
   if(x||y){
    Body.translate(b,{x,y});
    const v=b.velocity;
+   if(!cull&&b.label==='rubber'){
+    if(v.x*x<0&&Math.abs(v.x)>this.size*.024)this.rebound(b,x>0?2:3);
+    if(v.y*y<0&&Math.abs(v.y)>this.size*.024)this.rebound(b,y>0?1:0)
+   }
    if(v.x*x<0||v.y*y<0)Body.setVelocity(b,{x:v.x*x<0?-v.x*b.restitution:v.x,y:v.y*y<0?-v.y*b.restitution:v.y})
   }
  }
@@ -721,7 +742,7 @@ class Sandbox{
    Sleeping.set(b,false);
    Body.setAngularVelocity(b,0);
    Body.setVelocity(b,{x:0,y:0});
-   b.art.flight=null;
+   b.art.flight=null;b.art.wallsHit=0;
    // Bounds in Matter may include the old velocity. Use the actual shape.
    const ex=Math.max(...b.vertices.map(v=>Math.abs(v.x-b.position.x)));
    const ey=Math.max(...b.vertices.map(v=>Math.abs(v.y-b.position.y)));
@@ -841,8 +862,9 @@ class Sandbox{
     if(!(o.wetUntil>this.t))Shapes.warmFuel(b,{x,y},power*(weak?3.78:42),weak?.36:1);
     continue
    }
-   o.input=Math.min(1,(o.input||0)+power*14);
+   if(o.kind!=='iron')o.input=Math.min(1,(o.input||0)+power*14);
    if(o.kind==='iron'){
+    Shapes.thermalContact(b,{x,y},power*14);
     // Store the flame centroid in the rotating local coordinates of the plate.
     const u=(x-b.position.x)/o.s,v=(y-b.position.y)/o.s;
     const co=Math.cos(b.angle),si=Math.sin(b.angle);
@@ -867,15 +889,15 @@ class Sandbox{
     const metal=iron===a?pair.bodyA.parent:pair.bodyB.parent;
     const c=pair.collision;
     for(let i=0;i<c.supportCount;i++){
-     const point=c.supports[i],q=Shapes.local(metal,point);
-     const offset=Math.hypot(q.x/Shapes.N-(iron.hotX||0),q.y/Shapes.N-(iron.hotY||0));
-     const heat=iron.heat*Math.max(.45,1-.13*offset);
+     const point=c.supports[i];
+     const heat=Shapes.metalAt(metal,point);
      if(heat>.62)Shapes.warmFuel(wood,point,Math.min(1,.62+1.6*(heat-.62)))
     }
    }
    if(ice.kind==='mud'&&iron.heat>.35)ice.input=1;
    if(ice.kind!=='ice')continue;
-   iron.coolant=1;
+   const metal=iron===a?pair.bodyA.parent:pair.bodyB.parent;
+   for(let j=0;j<pair.collision.supportCount;j++)Shapes.thermalContact(metal,pair.collision.supports[j],1,true);
    ice.input=Math.min(1,(ice.input||0)+Math.min(1,iron.heat*2))
   }
  }
@@ -890,7 +912,7 @@ class Sandbox{
   o.coolant=Math.max(0,coolant-dt*1.35);
   const energy=input*(1-.53*coolant);
   if(o.kind==='iron'){
-   const loss=input?0:.095+.86*coolant;
+   if(!prior&&!input&&!o.sources?.size&&!o.sinks?.size)return;
    const mix=o.flux?(prior>.025?.18:1):.027;
    const m=o.mesh;
    const targetX=!o.flux?0:m?clamp(o.fluxX/o.flux,(m.left-m.cx)/Shapes.N,(m.right-m.cx)/Shapes.N):clamp(o.fluxX/o.flux*1.35,-.49,.49);
@@ -898,7 +920,7 @@ class Sandbox{
    o.hotX=(o.hotX||0)*(1-mix)+targetX*mix;
    o.hotY=(o.hotY||0)*(1-mix)+targetY*mix;
    o.flux=o.fluxX=o.fluxY=0;
-   o.heat=clamp(prior+(energy*.41-loss)*dt,0,1);
+   o.heat=Shapes.conduct(b);
    if(o.heat>=.76)o.glowing=true;
    if(o.heat>.64&&!b.isStatic){if(b.isSleeping)Sleeping.set(b,false);b.sleepCounter=0}
    if(coolant&&prior>.12&&this.t>=(o.steamAt||0)){
@@ -964,9 +986,14 @@ class Sandbox{
    });
   if(b.art.houstonSource)this.awardHouston();
   this.remove(b);
-  this.blast(x,y,false,airborne)
+  // Descendants share their initiator's counter, including across undo snapshots.
+  const chain=b.art.chain||{triggered:0};
+  if(b.art.chain&&++chain.triggered>=10&&!this.oppenheimer){
+   this.oppenheimer=true;this.notify('oppenheimer')
+  }
+  this.blast(x,y,false,airborne,chain)
  }
- blast(x,y,small,airborne){
+ blast(x,y,small,airborne,chain=null){
   const s=this.size;
   this.rings.push({x,y,t:0});this.water.splash(x,y,small?s*.56:s);
   const reach=s*(small?2.45:4.8);
@@ -990,7 +1017,7 @@ class Sandbox{
    if(o.kind==='bomb'){
     const delay=.065+d*.038/s;
     if(delay<o.fuse){
-     o.fuse=delay;
+     o.fuse=delay;o.chain=chain;
      if(airborne)o.houstonSource=true
     }
    }
@@ -1050,6 +1077,10 @@ class Sandbox{
   this.particles=this.particles.filter(p=>p.life>0);
   for(let b of [...this.bodies]){
    const o=b.art,{x,y}=b.position;
+   if(o.wallsHit){
+    o.slowFrames=b.isSleeping||b.speed<s*.011?(o.slowFrames||0)+1:0;
+    if(o.slowFrames>=10||b.isSleeping)o.wallsHit=0
+   }
    if(o.acidHits){
     const hits=o.acidHits;o.acidHits=null;
     Shapes.corrode(this,b,hits);

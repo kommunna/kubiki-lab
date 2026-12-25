@@ -11,6 +11,25 @@ frame(last+20);
 assert.ok(available("brick")&&materials.brick);
 for(const k of ["fan","jet","rain","snow","clay"])assert(!(k in materials));
 for(const k of ["rubber","sponge"])assert(!(k in controls));
+for(const modal of [book,offer]){
+ modal.showModal=()=>modal.open=true;
+ modal.close=()=>{modal.open=false;modal.onclose?.()}
+}
+book.hidden=true;$('award').focus=()=>{};
+$('award').onclick();assert.ok(book.open);
+const clock=sim.t;frame(last+200);assert.equal(sim.t,clock);
+assert.equal($('leftPage').children.length+$('rightPage').children.length,11);
+details('vandal',1);$('buyHint').onclick();assert.equal(funds(),8);
+$('buyHint').onclick();assert.equal(funds(),8);
+assert.ok(found.has('vandal.1'));assert.ok(!found.has('vandal'));
+let response;
+adApi={showRewardedVideo({callbacks}){response=callbacks}};
+$('watchHint').onclick();response.onClose();assert.ok(!found.has('vandal'));
+$('watchHint').onclick();response.onRewarded();response.onClose();
+assert.ok(found.has('vandal'));assert.equal(funds(),8);
+found.clear();readHints();assert.ok(found.has('vandal')&&found.has('vandal.1'));
+$('backToBook').onclick();$('close').onclick();
+assert.ok(!book.open&&!offer.open);
 const storePreview=$('shop'),wallet=$('balance').textContent;
 storePreview.showModal=()=>storePreview.open=true;
 storePreview.close=()=>storePreview.open=false;

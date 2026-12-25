@@ -95,7 +95,7 @@ class Lab{
   if(!o.mesh)reshape(b,.46+.63*u,.27+.36*u);
   this.sim.contain(b)
  }
- // Gather wet ash locally, and combine small lumps without counting a grain twice.
+ // Neither type of ash binds water or produces solid lumps.
  settle(){
   const sim=this.sim,list=sim.grains.items,s=sim.size;
   let changed=false,collect;
@@ -107,24 +107,19 @@ class Lab{
    if(p.kind==='sand'&&p.heat>=1){
     sim.water.molten(sim,p);p.spent=changed=true;continue
    }
-   const product=p.kind==='ash'&&!p.coalAsh&&p.wetUntil>sim.t?'mud':
-    p.kind==='snow'&&p.compact?'ice':null;
-   if(!product||sim.bodies.length>=300)continue;
+   if(p.kind!=='snow'||!p.compact||sim.bodies.length>=300)continue;
    const batch=[];
    collect??=sim.grains.neighbourhood(sim);
-   collect(p.x,p.y,s*(product==='mud'?1.25:.72),q=>{
-    if(q.kind===p.kind&&!q.coalAsh)batch.push(q);
-    return batch.length===(product==='mud'?16:24)
+   collect(p.x,p.y,s*.72,q=>{
+    if(q.kind===p.kind)batch.push(q);
+    return batch.length===24
    });
-   if(product!=='mud'&&batch.length<8)continue;
-   const b=sim.add(product,p.x,p.y,0,0,{units:batch.length});
+   if(batch.length<8)continue;
+   const b=sim.add('ice',p.x,p.y,0,0,{units:batch.length});
    if(!b)continue;
-   if(product==='mud'&&!sim.seenMud){sim.seenMud=true;sim.notify('mud')}
-   if(product!=='mud')sim.scaleSolid(b,Math.sqrt(batch.length/48));
-   if(product==='ice'){
-    b.art.released=48-batch.length;
-    sim.grains.lastPress.set(b,sim.t) // Newly compacted ice cannot trigger its own avalanche.
-   }
+   sim.scaleSolid(b,Math.sqrt(batch.length/48));
+   b.art.released=48-batch.length;
+   sim.grains.lastPress.set(b,sim.t);
    for(const q of batch)q.spent=true;
    changed=true
   }

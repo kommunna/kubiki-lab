@@ -15,7 +15,7 @@ const notes={
  sand:'Выберите мокрый песок или полейте сухой водой. Насыпайте слоями и формируйте стенки кубиком.',
  honey:'Замедляет предметы. При нагреве становится текучим.',
  acid:'Растворяет материал в месте контакта.',
- ferro:'Следует за магнитами и образует острые гребни.',stone:'Сильные удары превращают камень в щебень, затем в песок.',
+ ferro:'Следует за магнитами и образует острые гребни.',stone:'Камень раскалывается при сильных ударах. Мелкие осколки остаются целыми.',
  plastic:'Слипается при касании и сохраняет вмятины.',
  jelly:'Перетащите предмет целиком внутрь желе. Потяните за него снова, чтобы достать.',
  vortex:'Удерживайте, чтобы закрутить предметы вокруг курсора.',
@@ -74,31 +74,159 @@ function labPlace(k,p){
 }
 
 // Each permanent unlock represents a single grant, including older saves.
+// A stack of identical items occupies one slot. Its quantity is part of the clue.
 const awards={
- omnom:{flag:'omnom',key:'kubiki-lab.omnom.v1',coins:10},
- motor:{flag:'motor',key:'kubiki-lab.motor.v1',coins:10},
- vandal:{flag:'vandal',key:'kubiki-lab.vandal.v1',coins:10},
- fire:{flag:'won',key:'kubiki-lab.triple-fire.v1',coins:10},
- houston:{flag:'houston',key:'kubiki-lab.houston.v1',coins:10},
- space:{flag:'space',key:'kubiki-lab.space.v1',coins:10},
- bonds:{flag:'bonds',key:'kubiki-lab.bonds.v1',coins:10},
- cooling:{flag:'cooling',key:'kubiki-lab.cooling.v1',coins:10}
+ motor:['Вечный двигатель',['magnet','spring'],'Настройте магнит на пружину и разместите оба предмета на поле.'],
+ vandal:['Вандал',['brick','glass:3'],'Одним броском кирпича разбейте три стекла.'],
+ fire:['Тройной огонь',['wood:3','fire'],'Подожгите три отдельных куска дерева так, чтобы они горели одновременно.'],
+ houston:['Хьюстон, у нас проблема',['balloon','bomb','target'],'В верхней трети экрана взорвите бомбу на воздушном шарике так, чтобы взрыв разрушил другой предмет.'],
+ space:['В космосе нет кислорода',['wood','fire'],'Установите гравитацию на ноль и подожгите дерево. Дождитесь, пока оно превратится в уголь.'],
+ bonds:['Крепкие связи',['slime','any:5'],'Приклейте одновременно пять предметов к одному куску слизи.'],
+ omnom:['ОМНОМНОМ',['jelly','different:3'],'Спрячьте в одном желе предметы трёх разных типов.'],
+ cooling:['Остужение',['iron','fire','cool'],'Раскалите железо и остудите его водой или льдом.'],
+ restless:['Неугомонный',['rubber'],'За один бросок отскочите резиной от трёх разных границ поля. Пол и потолок тоже считаются.'],
+ oppenheimer:['Оппенгеймер 1',['bomb','bomb:10'],'Одной бомбой запустите цепочку, в которой взорвутся ещё десять бомб. Задайте первой короткий таймер, остальным — длинный.'],
+ fifty:['Главное не потерять… Стоп, их же было 5…',['rubber:50'],'Создайте 50 резиновых предметов. Их можно добавлять постепенно, даже после очистки поля.']
 };
+for(const [id,[title,items,text]] of Object.entries(awards)){
+ awards[id]={title,items,text,coins:10,flag:id==='fire'?'won':id,key:'kubiki-lab.'+(id==='fire'?'triple-fire':id)+'.v1'}
+}
+const price=2,found=new Set(),book=$('progress'),offer=$('offer');
+let focusHint=null,adBusy=false,adApi;
+const read=k=>{try{return localStorage.getItem('kubiki-lab.'+k)}catch{return null}};
+function remember(k,v){try{localStorage.setItem('kubiki-lab.'+k,String(v))}catch{}}
+function readHints(){
+ for(const [id,a] of Object.entries(awards)){
+  for(const key of [id,...a.items.map((_,j)=>id+'.'+j)])if(read('hint.'+key))found.add(key)
+ }
+}
+function funds(){
+ let sum=0;
+ for(const [id,a] of Object.entries(awards)){
+  if(sim[a.flag])sum+=a.coins;
+  a.items.forEach((_,j)=>{if(found.has(id+'.'+j))sum-=price})
+ }
+ return Math.max(sum,0)
+}
+const extraNames={target:'Хрупкий предмет',any:'Любые предметы',different:'Разные предметы',cool:'Вода или лёд'};
+function clue(item){
+ const [k,n]=item.split(':');
+ return (extraNames[k]||materials[k])+(n?' × '+n:'')
+}
+function badgeSlot(item,button){
+ const [k,n]=item.split(':');
+ const canvas=document.createElement('canvas');canvas.width=canvas.height=128;
+ Art.badge(canvas,({target:'glass',any:'cube',different:'cube',cool:'water'})[k]||k);
+ button.append(canvas);
+ if(n){const qty=document.createElement('small');qty.textContent='×'+n;button.append(qty)}
+}
+function drawBook(){
+ for(const id of ['leftPage','rightPage'])$(id).replaceChildren();
+ Object.entries(awards).forEach(([id,a],i)=>{
+  const done=sim[a.flag],full=done||found.has(id);
+  const row=document.createElement('li'),slots=document.createElement('div'),label=document.createElement('button');
+  row.className='entry'+(done?' complete':'');
+  const no=document.createElement('span');no.textContent=String(i+1).padStart(2,'0');
+  slots.className='squares';
+  a.items.forEach((item,j)=>{
+   const sq=document.createElement('button'),seen=full||found.has(id+'.'+j);
+   sq.className='slot'+(seen?' known':'');
+   sq.title=seen?clue(item):'Открыть предмет '+(j+1);
+   sq.setAttribute('aria-label',a.title+' · '+sq.title);
+   if(seen)badgeSlot(item,sq);
+   sq.onclick=()=>details(id,j);slots.append(sq)
+  });
+  label.textContent=a.title;label.className='entryName';
+  label.onclick=()=>details(id,Math.max(0,a.items.findIndex((_,j)=>!found.has(id+'.'+j))));
+  const stamp=document.createElement('span');stamp.className='seal';stamp.textContent='★';
+  stamp.setAttribute('aria-label',done?'Открыто':'Закрыто');
+  row.append(no,slots,label,stamp);$(i<6?'leftPage':'rightPage').append(row)
+ });
+ $('bookCoins').textContent=funds()
+}
+function details(id,j){
+ focusHint={id,j};
+ const a=awards[id],done=sim[a.flag],full=done||found.has(id),known=full||found.has(id+'.'+j);
+ $('hintTitle').textContent=a.title;
+ $('hintItems').replaceChildren();
+ (full?a.items:[a.items[j]]).forEach(item=>{
+  const icon=document.createElement('span');icon.className='slot'+(known?' known':'');
+  if(known)badgeSlot(item,icon);
+  $('hintItems').append(icon)
+ });
+ $('hintItem').textContent=full?a.items.map(clue).join(' · '):known?clue(a.items[j]):'Предмет '+(j+1)+' из '+a.items.length;
+ $('hintText').textContent=full?a.text:known?'Этот предмет уже открыт.':'Откройте один предмет за монеты или узнайте всё условие за просмотр видео.';
+ const buy=$('buyHint'),watch=$('watchHint');
+ buy.hidden=known;buy.disabled=funds()<price;
+ buy.textContent=buy.disabled?'Не хватает монет · '+funds()+' из '+price:'Открыть предмет за '+price+' монеты';
+ watch.hidden=full;watch.disabled=!adApi||adBusy;
+ watch.textContent=adBusy?'Загрузка…':'▶  Узнать условие за просмотр видео';
+ $('adStatus').textContent=full?(done?'Получено 10 монет':'Полное условие открыто'):!adApi?'Видео доступно только в Яндекс Играх при наличии рекламы.':'';
+ if(!offer.open)offer.showModal()
+}
+$('buyHint').onclick=()=>{
+ if(!focusHint||adBusy)return;
+ const {id,j}=focusHint,key=id+'.'+j;
+ readHints();
+ if(sim[awards[id].flag]||found.has(id)||found.has(key)||funds()<price)return;
+ found.add(key);remember('hint.'+key,1);updateAward();details(id,j)
+};
+$('watchHint').onclick=()=>{
+ if(!adApi||adBusy||!focusHint||!offer.open)return;
+ const {id,j}=focusHint;
+ if(found.has(id)||sim[awards[id].flag])return;
+ adBusy=true;details(id,j);
+ let closed=false;
+ function finish(error){
+  if(closed)return;
+  closed=true;adBusy=false;
+  if(!offer.open)return;
+  details(id,j);
+  if(!found.has(id))$('adStatus').textContent=error?'Видео сейчас недоступно. Попробуйте позже.':'Просмотр не завершён. Подсказка осталась закрыта.'
+ }
+ try{
+  adApi.showRewardedVideo({callbacks:{
+   onRewarded(){if(!closed){found.add(id);remember('hint.'+id,1);drawBook()}},
+   onClose:()=>finish(false),onError:()=>finish(true)
+  }})?.catch?.(()=>finish(true))
+ }catch{finish(true)}
+};
+$('backToBook').onclick=()=>{if(!adBusy)offer.close()};
+offer.oncancel=e=>{if(adBusy)e.preventDefault()};
+offer.onclose=()=>{focusHint=null};
+async function setupVideo(){
+ try{
+  if(!window.YaGames&&/(^|\.)games\.s3\.yandex\.net$|(^|\.)games\.yandex\.(ru|com)$|(^|\.)yandexgames\.com$/.test(window.location?.hostname)){
+   await new Promise((ok,fail)=>{
+    const script=document.createElement('script');script.src='/sdk.js';script.onload=ok;script.onerror=fail;
+    document.head.append(script)
+   })
+  }
+  const sdk=window.ysdk||await window.YaGames?.init();
+  if(sdk?.adv?.showRewardedVideo){
+   adApi=sdk.adv;
+   if(offer.open&&focusHint)details(focusHint.id,focusHint.j)
+  }
+ }catch{}
+}
+setupVideo();
 let sim,tool=null,category=-1,gesture=null,mouse=null,toastTimer,view,justWon=false;
 function toast(message,life=2200){
  clearTimeout(toastTimer);$('hint').textContent=message;$('hint').hidden=false;
  toastTimer=setTimeout(()=>$('hint').hidden=true,life)
 }
 function unlock(name){
- if(name==='mud'){toast('Оставьте грязь в покое, чтобы вырос цветок.',3500);return}
  const reward=awards[name];
  if(!reward)return;
  try{localStorage.setItem(reward.key,'1')}catch{}
  if(name==='space')justWon=true;
  updateAward();
- toast('★  '+$('award-'+name).textContent+'   +'+reward.coins+' монет',3200)
+ toast('★  '+reward.title+'   +'+reward.coins+' монет',3200)
 }
 function restoreAwards(){
+ readHints();
+ sim.rubberTotal=Math.max(sim.rubberTotal,Number(read('rubberTotal'))||0);
+ sim.onRubber=n=>remember('rubberTotal',n);
  for(const {flag,key} of Object.values(awards)){
   try{if(localStorage.getItem(key)==='1')sim[flag]=true}catch{}
  }
@@ -126,13 +254,8 @@ function resize(){
  mouse=null
 }
 function updateAward(){
- let count=0,balance=0;
- for(const [name,{flag,coins}] of Object.entries(awards)){
-  const done=sim[flag],row=$('award-'+name);
-  if(done){count++;balance+=coins}
-  row.classList.toggle('earned',done);
-  row.setAttribute('aria-label',row.textContent+(done?' — открыто':' — закрыто'))
- }
+ const count=Object.values(awards).filter(a=>sim[a.flag]).length,balance=funds();
+ if(book.open)drawBook();
  $('award').classList.toggle('unlocked',count>0);
  $('score').textContent=count+' / '+Object.keys(awards).length;
  $('balance').textContent=String(balance);
@@ -143,7 +266,11 @@ function iconButton(label,kind){
  c.width=c.height=128;c.setAttribute('aria-hidden','true');s.textContent=label;b.append(c,s);Art.badge(c,kind);return b
 }
 function dialog(id=null){
- for(let name of ['progress','confirm'])$(name).hidden=name!==id;
+ $('confirm').hidden=id!=='confirm';
+ if(id==='progress'){
+  end();drawBook();book.hidden=false;if(!book.open)book.showModal()
+ }else if(book.open)book.close();
+ else book.hidden=true;
  $('award').setAttribute('aria-expanded',id==='progress');
  if(id)mouse=null
 }
@@ -549,6 +676,15 @@ function toggle(){
  $('paused').hidden=!sim.paused;
 }
 $('pause').onclick=$('paused').onclick=toggle;
+book.onclose=()=>{
+ book.hidden=true;$('award').setAttribute('aria-expanded','false');
+ last=performance.now();acc=0;$('award').focus()
+};
+book.onclick=e=>{
+ if(e.target!==book)return;
+ const r=book.getBoundingClientRect();
+ if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)book.close()
+};
 $('award').onclick=()=>{updateAward();dialog($('progress').hidden?'progress':null)};
 $('close').onclick=$('cancel').onclick=()=>dialog();
 $('clear').onclick=()=>dialog($('confirm').hidden?'confirm':null);
@@ -982,7 +1118,7 @@ window.addEventListener('pointerup',end);
 window.addEventListener('pointercancel',end);
 window.addEventListener('blur',()=>{end();mouse=null;touches.clear();pinch=null});
 window.addEventListener('keydown',e=>{
- if(shop.open)return;
+ if(shop.open||book.open||offer.open||adBusy)return;
  if((e.ctrlKey||e.metaKey)&&!e.altKey){
   if(e.target?.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return;
   const code=e.code||'Key'+e.key?.toUpperCase();
@@ -1020,7 +1156,7 @@ let last=performance.now(),acc=0;
 document.addEventListener?.('visibilitychange',()=>{last=performance.now();acc=0});
 function frame(now){
  const elapsed=Math.max(0,now-last);last=now;
- if(shop.open){requestAnimationFrame(frame);return}
+ if(shop.open||book.open||offer.open||adBusy){requestAnimationFrame(frame);return}
  // Keep the entire elapsed time, including slow frames. Split long queues
  // over successive renders without discarding any fixed physics steps.
  acc+=elapsed/1000;

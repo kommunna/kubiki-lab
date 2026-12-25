@@ -479,7 +479,7 @@ class Grains{
      if(obj.fluid==='acid'){
       if(!p.spent&&d2<(p.r+s*.08)**2){p.spent=obj.absorbed=true;return true}
      }else if(!obj.fluid&&d2<(s*.068+p.r)**2){
-      if((p.kind==='ash'&&!p.coalAsh||p.kind==='sand')&&p.wetUntil<=t)obj.absorbed=true;
+      if(p.kind==='sand'&&p.wetUntil<=t)obj.absorbed=true;
       p.wetUntil=t+(p.kind==='sand'?dampTime:3);p.fuse=Infinity;p.houston=false
      }
     });

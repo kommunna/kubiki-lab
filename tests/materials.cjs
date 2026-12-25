@@ -67,18 +67,22 @@ for(const heat of [.5,1]){
  run(sim,180);metal.art.heat=heat;run(sim,95);
  assert.equal(!!wood.art.fire,heat===1)
 }
-for(const kind of ['coal','wood']){
- const sim=new S(1000,600,60);sim.space=true;sim.gravity(0,0);
- let body=sim.add(kind,400,300);
+for(const kind of ['wood','coal','brick','stone']){
+ const sim=new S(1200,600,60);sim.space=true;sim.gravity(0,0);
+ const hit=b=>{
+  b.art.cracked=true;
+  b.art.fracturing={x:0,y:-9*b.art.height,nx:0,ny:1};
+  sim.t+=1;sim.shapes.step(sim,b)
+ };
+ const small=sim.shapes.create(sim,kind,'rectangle',{x:40,y:40,w:10,h:10});
+ hit(small);assert.equal(sim.bodies.length,1);
+ let body=sim.shapes.create(sim,kind,'rectangle',{x:100,y:180,w:980,h:80});
  for(let i=1;i<=5;i++){
   const n=sim.bodies.length;
-  for(let j=0;j<(kind==='wood'?2:1);j++){
-   body.art.fracturing={x:0,y:-9*body.art.height,nx:0,ny:1};
-   sim.t+=1;sim.shapes.step(sim,body)
-  }
+  hit(body);
   body=[body,...sim.bodies.slice(n)].reduce((a,b)=>a.area>b.area?a:b);
-  assert.equal(sim.bodies.length,1+Math.min(i,4));
-  assert.equal(body.art.fractures,Math.min(i,4))
+  assert.equal(sim.bodies.length,n+1);
+  assert.equal(body.art.fractures,i)
  }
 }
 function deflection(h,speed,heat=0){
@@ -98,4 +102,4 @@ const thin=deflection(14,22),thick=deflection(60,22);
 assert.equal(deflection(14,3),0);
 assert.ok(thin>thick&&thick>0);
 assert.ok(deflection(60,22,1)>thick);
-console.log('OK: local cooling and drying, join and fracture, hot metal ignition, four splits and thickness-dependent bending');
+console.log('OK: local cooling and drying, join and fracture, hot metal ignition, area-based fracture and thickness-dependent bending');

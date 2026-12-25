@@ -5,38 +5,16 @@ const {Body}=require('../vendor/matter.min.js');
 const events=[];
 const sim=new Sandbox(900,600,60,k=>events.push(k));
 function run(n){for(let i=0;i<n;i++)sim.tick()}
-function fire(b,n){
- for(let i=0;i<n;i++){
-  sim.flame(b.position.x,b.position.y,4);
-  sim.tick()
- }
-}
-function mud(size){
- for(let i=0;i<size;i++)sim.grains.put(sim,'ash',360+i*4,597);
+for(const coalAsh of [false,true]){
+ for(let i=0;i<12;i++)sim.grains.put(sim,'ash',360+i*4,597).coalAsh=coalAsh;
  sim.water.pour(370,591,60,8);
- run(25);
- const lump=sim.bodies.find(b=>b.label==='mud');
- assert.ok(lump);assert.ok(lump.art.water<=8);
- return lump
+ run(120);
+ assert.equal(sim.grains.items.length,12);
+ assert.ok(sim.grains.items.every(p=>p.kind==='ash'));
+ assert.equal(sim.bodies.length,0);
+ sim.clear()
 }
-const seed=mud(12);
-sim.paused=true;run(650);assert.equal(seed.label,'mud');
-sim.paused=false;run(300);
-sim.hold(seed,seed.position);sim.move({x:490,y:490},80);run(150);
-sim.release();run(220);assert.equal(seed.label,'mud');
-run(560);assert.equal(seed.label,'soil');assert.equal(seed.art.bloom,1);
-sim.clear();
-const lump=mud(4);
-fire(lump,120);
-assert.equal(lump.label,'mud');
-assert.ok(!events.some(k=>k==='clay'||k==='brick'));
-sim.clear();
-for(let i=0;i<12;i++)sim.grains.put(sim,'ash',360+i*4,597).coalAsh=true;
-sim.water.pour(370,591,60,8);
-run(45);
-assert.equal(sim.grains.items.length,12);
-assert.equal(sim.bodies.length,0);
-console.log('OK: wood ash, moisture, rest, flower and inert coal ash');
+console.log('OK: both wood and coal ash stay granular in water');
 sim.clear();sim.gravity(0,0);
 const lab=sim.lab;
 const a=sim.add('cube',300,350),b=sim.add('cube',420,350);

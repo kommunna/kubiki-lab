@@ -320,32 +320,6 @@ function waterLayer(c,{path,top,bottom,step,tint}){
  c.translate(0,-step*.24);c.lineWidth=step*.18;c.strokeStyle=tint?.[2]||'#73d7f58a';c.stroke(path);
  c.restore()
 }
-function heated(c,o,t){
- const h=o.heat,s=o.s,hot=Math.max(0,(h-.44)/.56);
- const x=o.hotX||0,y=o.hotY||0;
- if(hot>0){
-  const glow=c.createRadialGradient(x*s,y*s,s*.1,x*s*.52,y*s*.52,s*.91);
-  glow.addColorStop(0,'rgba(255,94,14,'+hot*(.46+.04*Math.sin(t*7))+')');
-  glow.addColorStop(1,'rgba(255,120,23,0)');
-  c.fillStyle=glow;c.fillRect(-s*1.3,-s*1.3,s*2.6,s*2.6)
- }
- paint(c,'iron',0,0,s);
- c.save();c.scale(s/100,s/100);
- c.globalAlpha=Math.min(.98,h*2.3);
- const g=c.createRadialGradient(x*100,y*100,1,x*100,y*100,36+80*h);
- g.addColorStop(0,'rgb(255,'+Math.round(68+161*hot)+','+Math.round(32+84*hot)+')');
- g.addColorStop(.47,'rgba(246,'+Math.round(37+101*hot)+',18,.94)');
- g.addColorStop(1,'rgba(164,38,19,'+(.03+.54*h*h)+')');
- c.fillStyle=g;c.beginPath();c.roundRect(-50,-50,100,100,18);c.fill();
- c.strokeStyle='#ffed9f';c.lineWidth=2;c.globalAlpha=hot*.86;
- c.beginPath();c.roundRect(-47,-48,92,89,16);c.stroke();
- c.globalAlpha=h*.8;
- for(const x of [-34,31])for(const y of [-34,27]){
-  c.beginPath();c.arc(x,y,6,0,2*Math.PI);c.fillStyle='#b43718';c.fill();
-  c.beginPath();c.arc(x,y-1,4,0,2*Math.PI);c.fillStyle='#ffb443';c.fill()
- }
- c.restore()
-}
 function latex(c,variant){
  const [light,dark]=palette[variant];
  const g=c.createRadialGradient(-12,-19,1,1,2,43);
@@ -629,11 +603,6 @@ function shaped(c,b,t){
    line('#ffffff60',2,[[x+i,y],[x+i-h,y+h]]);
    line('#ffffff80',.63,[[x+i+2.6,y],[x+i+2.6-h,y+h]])
   }
-  if(k==='iron'&&o.heat){
-   const hot=c.createRadialGradient(o.hotX*18,o.hotY*18,0,o.hotX*18,o.hotY*18,12+o.heat*18);
-   hot.addColorStop(0,'#ffec64');hot.addColorStop(.42,'#ff6829');hot.addColorStop(1,'#da352100');
-   c.fillStyle=hot;c.globalAlpha=o.heat;c.fill(path,'evenodd');c.globalAlpha=1
-  }
  }
  if(k==='brick'){
   for(let v=0;v<h;v+=7){
@@ -687,7 +656,7 @@ function draw(c,sim,preview){
   else if(o.kind==='bomb'){
    c.scale(o.width,o.height);let d=o.s*.89;c.save();c.translate(0,0);c.scale(d/73,d/73);paint(c,'bomb',7,-11,100,0,sim.t);c.restore();
   }else if(['sponge','slime','coal','wood'].includes(o.kind))material(c,b,sim.t);
-  else if(o.kind==='iron'&&o.heat>0)heated(c,o,sim.t);
+
   else if(o.kind==='brick'&&o.stage)fragment(c,o);
   else if(o.kind==='brick')paint(c,o.kind,0,0,o.s);
   else if(o.kind==='spring'){c.scale(o.width,o.height);paint(c,o.kind,0,0,o.s,Math.max(0,(o.ready-sim.t)/.22))}
@@ -697,7 +666,7 @@ function draw(c,sim,preview){
    c.save();c.scale(o.width*(1+wobble),o.height*(1-wobble));
    paint(c,o.kind,0,0,o.s,o.pair??o.color,sim.t);c.restore()
   }
-  if(o.fissure||o.fire||o.focus||o.damp?.size)Shapes.scorch(c,b);
+  if(o.temper||o.fissure||o.fire||o.focus||o.damp?.size)Shapes.scorch(c,b);
   if(o.heat>.02&&!o.focus&&o.kind!=='iron'&&o.kind!=='ice'&&!o.fire){
    c.save();c.globalAlpha=.52*o.heat;c.fillStyle='#ff5a17';
    if(o.mesh){

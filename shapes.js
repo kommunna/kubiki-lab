@@ -130,11 +130,17 @@ function replace(sim,b,source,groups,mode){
  const old={...o},result=[];
  for(let i=0;i<meshes.length;i++){
   const m=meshes[i],p=places[i];
-  const body=i?sim.add(b.label,p.x,p.y,o.color,a,{stage:o.stage,strength:o.strength}):b;
+  const body=i?sim.add(b.label,p.x,p.y,o.color,a,{stage:o.stage,strength:o.strength,fragment:true}):b;
   if(!body)continue;
   if(i)Object.assign(body.art,old,{pin:null,jet:null,bubble:false,motor:0,targets:old.targets&&new Set(old.targets)});
   const art=body.art;
   if(mode==='edit'){
+   if(old.temper){
+    art.temper=new Map();art.heat=0;
+    for(const [cell,h] of old.temper)if(m.cells.has(cell)){
+     art.temper.set(cell,h);art.heat=Math.max(art.heat,h)
+    }
+   }
    if(['wood','coal','stone','brick','ice'].includes(b.label)){
     art.skin=old.skin||{stock:!old.mesh,cx:source.cx,cy:source.cy,left:source.left,top:source.top,right:source.right,bottom:source.bottom};
     if(m.cells.size>ratio){
@@ -366,6 +372,99 @@ function outline(m){
  }
  Object.defineProperty(m,'path',{value:path});return path
 }
+// The stencil is immutable for a given mask and stays out of undo snapshots.
+// Missing neighbours reflect heat, including along slots cut by the eraser.
+const grids=new WeakMap();
+function stencil(m){
+ let grid=grids.get(m);if(grid)return grid;
+ const ids=Array.from(m.cells),n=ids.length,index=new Map();
+ ids.forEach((v,i)=>index.set(v,i));
+ // Factor the two tridiagonal diffusion operators once per contour.
+ // Each uninterrupted row or column is an independent insulated strip.
+ const k=4.5;
+ const axes=[1,stride].map(step=>{
+  const order=new Int32Array(n),inv=new Float32Array(n),link=new Float32Array(n);
+  let t=0;
+  for(const start of ids){
+   if(index.has(start-step))continue;
+   for(let v=start;index.has(v);v+=step){
+    const l=v!==start,r=index.has(v+step);
+    order[t]=index.get(v);
+    inv[t]=1/(1+k*(l+r)-(l?k*link[t-1]:0));
+    link[t]=r?k*inv[t]:0;t++
+   }
+  }
+  return {order,inv,link}
+ });
+ grid={ids,index,axes,k,a:new Float32Array(n),input:new Float32Array(n),cool:new Float32Array(n)};
+ grids.set(m,grid);return grid
+}
+function metalAt(b,p){
+ const o=b.art;if(!o.temper)return o.heat||0;
+ const m=fuelMask(b),q=local(b,p);
+ return o.temper.get(nearCell(m,q.x+m.cx,q.y+m.cy))||0
+}
+function thermalContact(b,p,power,cold=false){
+ const o=b.art;
+ if(cold&&!o.heat&&!o.input)return;
+ const m=fuelMask(b),q=local(b,p);
+ const i=nearCell(m,q.x+m.cx,q.y+m.cy);if(i==null)return;
+ const patches=cold?(o.sinks??=new Map()):(o.sources??=new Map());
+ const k=key(Math.floor(X(i)/5),Math.floor(Y(i)/5));
+ const hit=patches.get(k);
+ if(hit)hit.power=Math.min(1,hit.power+power);
+ else patches.set(k,{i,power:Math.min(1,power)});
+ if(cold)o.coolant=1;
+ else o.input=Math.min(1,(o.input||0)+power)
+}
+function conduct(b){
+ const o=b.art,m=fuelMask(b),{ids,index,axes,k,a,input,cool}=stencil(m),n=ids.length;
+ const field=o.temper??=new Map(o.heat?ids.map(i=>[i,o.heat]):[]);
+ input.fill(0);cool.fill(0);
+ function stamp(sources,values,r){
+  if(!sources?.size)return;
+  // Four-connected flood, stopped at gaps and holes in the metal.
+  const queue=[];
+  for(const {i,power} of sources.values()){
+   const j=index.get(i);
+   if(j!==undefined&&power>values[j]){values[j]=power;queue.push(i)}
+  }
+  for(let t=0;t<queue.length;t++){
+   const i=queue[t],next=values[index.get(i)]-1/r;
+   if(next<=0)continue;
+   for(const d of neighbours){
+    const j=index.get(i+d);
+    if(j!==undefined&&next>values[j]+.0001){values[j]=next;queue.push(i+d)}
+   }
+  }
+  for(let i=0;i<n;i++)values[i]=Math.min(1,values[i]*2.3);
+  sources.clear()
+ }
+ stamp(o.sources,input,16);stamp(o.sinks,cool,22);
+ for(let i=0;i<n;i++){
+  const h=field.get(ids[i])||0;
+  const big=n>400;
+  const flux=input[i]*(big?1.06:.68)*(1-.55*cool[i])-(input[i]?0:big?.012+.083*h:.095)-cool[i]*(input[i]?.14:1.75);
+  a[i]=Math.max(0,Math.min(1,h+flux/60))
+ }
+ for(const {order,inv,link} of axes){
+  let prev=0;
+  for(let j=0;j<n;j++){
+   const i=order[j];
+   a[i]=(a[i]+prev)*inv[j];prev=link[j]?k*a[i]:0
+  }
+  for(let j=n-2;j>=0;j--)a[order[j]]+=link[j]*a[order[j+1]]
+ }
+ let peak=0;
+ for(let i=0;i<n;i++){
+  const v=Math.min(1,a[i]);
+  if(v>.0001){field.set(ids[i],v);if(v>peak)peak=v}
+  else field.delete(ids[i])
+ }
+ if(!peak)o.temper=null;
+ return peak
+}
+
 // A collision may touch several parts of a bent strip in one tick. Keep
 // the most energetic contact, including the speed contributed by rotation.
 function loadMetal(sim,b,other,pair){
@@ -416,7 +515,9 @@ function bendMetal(sim,b,m,force){
  }
  const center=section(u0,v0);
  const thickness=center.size/N;
- const load=force.intensity*(1+1.35*(o.heat||0));
+ const temp=i=>o.temper?.get(i)??(o.temper?0:o.heat||0);
+ const peak=temp(start);
+ const load=force.intensity*(1+2.35*peak);
  const excess=load-(.36+1.72*thickness**1.5);
  if(excess<=0)return false;
  const depth=Math.min(13,2.4*Math.sqrt(excess)/(.32+thickness));
@@ -430,6 +531,8 @@ function bendMetal(sim,b,m,force){
    if(!line)break;
    v=line.mid;
    let shift=depth*sq(1-sq(j/radius))*Math.min(1.13,Math.sqrt(center.size/line.size));
+   const warmth=temp(sign>0?line.a:line.z);
+   shift*=(1+1.5*warmth)/(1+1.5*peak);
    for(const pin of pins)shift*=Math.max(0,Math.min(1,(Math.abs(pin-u-.5)-1)/5));
    sections.push({...line,shift})
   }
@@ -447,6 +550,16 @@ function bendMetal(sim,b,m,force){
   }
   if(!moved)return false;
   if(cells.size!==m.cells.size||split(cells).length!==1)continue;
+  if(o.temper){
+   const heat=new Map(o.temper);
+   for(const {a,z,shift} of sections){
+    const delta=sign*Math.round(shift*2**(-pass))*along;
+    if(!delta)continue;
+    for(let i=a;i<=z;i+=along)heat.delete(i);
+    for(let i=a;i<=z;i+=along)if(o.temper.has(i))heat.set(i+delta,o.temper.get(i))
+   }
+   o.temper=heat
+  }
   const mass=b.mass;
   replace(sim,b,m,[cells],'deform');
   if(!b.isStatic){Body.setMass(b,mass);inertia(b)}
@@ -508,14 +621,10 @@ function fracture(sim,b,hit){
  const o=b.art,k=b.label,m=o.mesh||stock(b);
  const stage=o.stage||0;
  if(sim.t<o.ready||sim.t<o.nextImpact||b.isStatic)return;
- if((k==='wood'||k==='coal')&&((o.fractures||0)>=4||m.cells.size<2))return;
+ // Area is expressed in material cells, so camera zoom never changes brittleness.
+ const minArea=({wood:24,coal:18,stone:40,brick:46})[k]||18;
+ if(m.cells.size<minArea)return;
  const q=world(b,hit.x,hit.y),s=sim.size;
- if(k==='stone'&&stage){sim.remove(b);sim.grains.pour(sim,q.x,q.y,10,'sand');return}
- if(k==='brick'&&stage>=2){
-  sim.remove(b);
-  for(let i=0;i<14;i++)sim.particle(q.x,q.y,(Math.random()-.5)*s*4,-Math.random()*s*2,s*.05,.44,'dust');
-  return
- }
  const cut=crack(b,hit),{points,vertical,depth,direction}=cut;
  if(k==='wood'&&!o.cracked){
   o.cracked=true;o.ready=sim.t+.28;o.fissure=points.slice(0,Math.ceil(points.length*.62));return
@@ -527,7 +636,7 @@ function fracture(sim,b,hit){
   const f=points[j];
   halves[(vertical?u-f.x:v-f.y)<0?0:1].add(i)
  }
- if(halves.some(g=>!g.size))return;
+ if(halves.some(g=>g.size<4))return;
  // A jagged second strike can cross a previous cut twice. Attach small
  // islands to the neighbouring face rather than spawning disconnected dust.
  const groups=halves.map(side=>split(side)[0]);
@@ -787,6 +896,48 @@ function burn(sim,b){
  const groups=split(cells).slice(0,301-sim.bodies.length);
  replace(sim,b,m,groups,'edit')
 }
+// Render a small, interpolated colour field clipped to the actual silhouette.
+// No per-cell edges are drawn at display resolution.
+const layers=new WeakMap();
+function thermalLayer(c,b,m){
+ const o=b.art,w=m.right-m.left,h=m.bottom-m.top;
+ if(!w||!h)return;
+ let layer=layers.get(b);
+ if(!layer){
+  layer=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(w,h):document.createElement('canvas');
+  layers.set(b,layer)
+ }
+ if(layer.width!==w||layer.height!==h){layer.width=w;layer.height=h}
+ const g=layer.getContext('2d');
+ if(!g.createImageData)return;
+ const image=g.createImageData(w,h),pixels=image.data;
+ function set(i,r,g,b,a){
+  const k=4*((Y(i)-m.top)*w+X(i)-m.left);
+  pixels[k]=r;pixels[k+1]=g;pixels[k+2]=b;pixels[k+3]=a
+ }
+ if(o.temper)for(const [i,t] of o.temper){
+  set(i,212+90*t,41+43*t+163*t**4,24+83*t**5,Math.min(246,370*t))
+ }
+ if(o.damp)for(const [i,v] of o.damp)set(i,50,66,87,115*v);
+ if(o.fire&&o.embers)for(const [i,age] of o.embers){
+  const t=age/(o.kind==='coal'?19:15),glow=Math.exp(-sq((t-.35)/.2));
+  set(i,44+184*glow,27+50*glow,28,Math.min(253,105+570*t))
+ }
+ g.putImageData(image,0,0);
+ c.imageSmoothingEnabled=true;
+ c.drawImage(layer,m.left-m.cx,m.top-m.cy,w,h);
+ if(o.fire&&o.embers){
+  c.fillStyle='#ffcb69';
+  c.beginPath();
+  for(const [i,age] of o.embers){
+   if(age<3||age>10||((i*13+age)%11+11)%11>0)continue;
+   const x=X(i)+.5-m.cx,y=Y(i)+.5-m.cy;
+   c.moveTo(x+.34,y);c.ellipse(x,y,.34,.19,-.5,0,2*Math.PI)
+  }
+  c.fill()
+ }
+}
+
 function scorch(c,b){
  const o=b.art,d=o.s/N,m=fuelMask(b);
  c.save();c.scale(d,d);
@@ -797,25 +948,8 @@ function scorch(c,b){
   for(const p of o.fissure)c.lineTo(p.x-m.cx,p.y-m.cy);
   c.stroke()
  }
- if(o.damp?.size){
-  c.fillStyle='#324257';
-  const alpha=c.globalAlpha;
-  for(const [i,w] of o.damp){
-   c.globalAlpha=alpha*w*.45;c.fillRect(X(i)-m.cx,Y(i)-m.cy,1.02,1.02)
-  }
-  c.globalAlpha=alpha
- }
- if(o.fire&&o.embers){
-  for(const [i,age] of o.embers){
-   const progress=age/(o.kind==='coal'?19:15);
-   const x=X(i)-m.cx,y=Y(i)-m.cy;
-   c.fillStyle=progress<.13?'#aa442376':progress<.29?'#582f25d9':progress<.72?'#36242aee':'#1f1b22';
-   c.fillRect(x,y,1.04,1.04);
-   if(progress>.2&&progress<.87&&((i*13+age)%7+7)%7<2){
-    c.fillStyle=progress<.5?'#ffb43c':'#df4717';c.fillRect(x+.1,y+.25,.82,.39)
-   }
-  }
- }else if(o.focus&&o.heat>.01){
+ if(o.temper||o.damp?.size||o.fire&&o.embers)thermalLayer(c,b,m);
+ if(!o.fire&&o.focus&&o.heat>.01){
   const {x,y}=o.focus;
   const g=c.createRadialGradient(x,y,0,x,y,6);
   g.addColorStop(0,'#a2380d');g.addColorStop(1,'#aa431500');
@@ -950,7 +1084,7 @@ function join(sim,a,b,contact){
  // Carry wet patches and combustion through the very same transform as
  // their material. In particular, never ignite the centre of a new stroke.
  const fields=[];
- for(const name of ['damp','embers','front']){
+ for(const name of ['damp','embers','front','temper']){
   const source=b.art[name];
   if(source?.size)fields.push({name,source,mapped:new Map()})
  }
@@ -1042,8 +1176,8 @@ function resize(sim,session,p,locked){
   }
   const pos=at((mesh.cx-(sx<0?nx:0))*o.s/N,(mesh.cy-(sy<0?ny:0))*o.s/N);
   o.custom=true;o.relax=o.impact=null;o.skin=o.embers=o.fissure=null;
-  if(art.damp||art.embers){
-   for(const field of ['damp','embers','front']){
+  if(art.damp||art.embers||art.temper){
+   for(const field of ['damp','embers','front','temper']){
     if(!art[field]?.size)continue;
     const remap=new Map();
     for(const i of mesh.cells){
@@ -1198,6 +1332,6 @@ function consume(sim,b,hole){
  return true
 }
 
-const Shapes={wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

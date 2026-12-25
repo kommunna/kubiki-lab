@@ -5,17 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=22">
+<link rel="stylesheet" href="style.css?v=29">
 <script defer src="vendor/matter.min.js"></script>
 <script defer src="flip.js?v=22"></script>
-<script defer src="water.js?v=28"></script>
-<script defer src="grains.js?v=28"></script>
-<script defer src="lab.js?v=28"></script>
-<script defer src="shapes.js?v=28"></script>
+<script defer src="water.js?v=29"></script>
+<script defer src="grains.js?v=29"></script>
+<script defer src="lab.js?v=29"></script>
+<script defer src="shapes.js?v=29"></script>
 <script defer src="buoyancy.js?v=26"></script>
-<script defer src="physics.js?v=28"></script>
-<script defer src="art.js?v=28"></script>
-<script defer src="game.js?v=28"></script>
+<script defer src="physics.js?v=29"></script>
+<script defer src="art.js?v=29"></script>
+<script defer src="game.js?v=29"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -111,20 +111,31 @@
  <button id="clear" class="corner" title="Очистить поле" aria-label="Очистить поле"><img alt="" src="vendor/trash.svg"></button>
  <button id="paused" hidden>На паузе <span>Продолжить</span></button>
  <div id="hint" role="status" hidden></div>
- <section id="progress" hidden aria-label="Достижения">
-   <button id="close" aria-label="Закрыть">×</button>
-   <div class="kicker">Достижения <span id="score"></span></div>
-   <ul id="awards">
-    <li id="award-motor">Вечный двигатель</li>
-    <li id="award-vandal">Вандал</li>
-    <li id="award-fire">Тройной огонь</li>
-    <li id="award-houston">Хьюстон, у нас проблема</li>
-    <li id="award-space">В космосе нет кислорода</li>
-    <li id="award-bonds">Крепкие связи</li>
-    <li id="award-omnom">ОМНОМНОМ</li>
-    <li id="award-cooling">Остужение</li>
-   </ul>
- </section>
+ <dialog id="progress" hidden aria-labelledby="bookTitle">
+  <button id="close" aria-label="Закрыть книгу" autofocus>×</button>
+  <div class="spread">
+   <section class="leaf lhs">
+    <header><h2 id="bookTitle">Достижения</h2><span id="score"></span></header>
+    <ol id="leftPage"></ol>
+    <footer><span>★ &nbsp; +10 монет за достижение</span><b>01</b></footer>
+   </section>
+   <section class="leaf rhs">
+    <header><span class="bookMark">КУБИКИ</span><span class="credit"><i>✦</i><span id="bookCoins"></span></span></header>
+    <ol id="rightPage" start="7"></ol>
+    <div class="bookTip"><b>?</b>Нажмите на пустой квадрат, чтобы открыть подсказку.</div>
+    <footer><b>02</b><span>Физическая песочница</span></footer>
+   </section>
+   <div class="binding" aria-hidden="true"></div>
+  </div>
+ </dialog>
+ <dialog id="offer" aria-labelledby="hintTitle">
+  <button id="backToBook" aria-label="Вернуться к книге" autofocus>×</button>
+  <h2 id="hintTitle"></h2>
+  <div id="hintItems"></div><strong id="hintItem"></strong>
+  <p id="hintText"></p>
+  <button id="buyHint"></button><button id="watchHint"></button>
+  <small id="adStatus" role="status"></small>
+ </dialog>
  <div id="confirm" hidden><strong>Очистить поле?</strong><div><button id="cancel">Отмена</button><button id="yes">Очистить</button></div></div>
  <dialog id="shop" aria-labelledby="shopTitle">
   <header><h2 id="shopTitle">Каталоги</h2><span id="funds"></span><button id="closeShop" aria-label="Закрыть витрину" autofocus>×</button></header>

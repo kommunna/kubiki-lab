@@ -167,9 +167,12 @@ const split=new Sandbox(1200,600,60);
 split.add('brick',500,60);
 run(split,95);assert.deepEqual(split.bodies.map(b=>b.art.stage),[1,1]);
 for(let stage=2;stage<=3;stage++){
- split.bodies.forEach((b,i)=>{split.hold(b,{...b.position});split.paused=true;
+ split.bodies.slice(0,4).forEach((b,i)=>{split.hold(b,{...b.position});split.paused=true;
   split.move({x:200+i*200,y:80},100);split.release();split.paused=false});
- run(split,95);assert.equal(split.bodies.length,stage===2?4:0)
+ const cells=split.bodies.reduce((sum,b)=>sum+b.art.mesh.cells.size,0);
+ run(split,95);
+ assert.ok(split.bodies.length>=3);
+ assert.equal(split.bodies.reduce((sum,b)=>sum+b.art.mesh.cells.size,0),cells)
 }
 const rain=new Sandbox(800,600,60);
 const wood=rain.add('wood',400,570);wood.art.focus={x:0,y:-8};rain.ignite(wood);
@@ -181,7 +184,7 @@ assert.ok(rain.water.drops.some(d=>d.y>560));
 rain.gravity(9,-90);run(rain,120);
 assert.ok(rain.water.drops.every(d=>Number.isFinite(d.x)&&d.x>=0&&d.x<800));
 rain.clear();assert.equal(rain.water.drops.length,0);
-console.log('OK: unsupported stack, magnet radius, motor in both orders, 1/2/4/0 brick, water and fire')
+console.log('OK: unsupported stack, magnet radius, motor in both orders, brick fragments, water and fire')
 
 // Both coolants work, but wetting cold metal or just leaving it alone does not.
 for(const method of ['ice','water','air']){
