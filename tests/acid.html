@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Тест кислоты</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4efe9;color:#46382c;font:16px system-ui}
+main{width:min(1280px,100%,158vh);margin:auto}header,footer{margin:12px 16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+b{color:#bc3a34;font-size:21px}a{color:inherit}button{background:#bd3937;color:white;font:inherit;border:0;border-radius:12px;padding:10px 16px;cursor:pointer;margin-left:auto}
+button:disabled{opacity:.55}canvas{display:block;width:100%;background:#faf6f0;border-block:1px solid #e8dfd3}
+output{font-weight:700;font-variant-numeric:tabular-nums}small{color:#735f4a}
+</style>
+<main><header><b>Кислота</b><span>4 блока · 4 000 капель · 1280 × 720</span><button id="restart">Повторить</button><a href="../">К игре</a></header>
+<canvas id="pool" width="1280" height="720"></canvas>
+<footer><output id="result">Подготовка</output><small id="cost"></small></footer></main>
+<script src="../vendor/matter.min.js"></script>
+<script src="../flip.js?v=37"></script>
+<script src="../water.js?v=37"></script>
+<script src="../grains.js?v=37"></script>
+<script src="../lab.js?v=37"></script>
+<script src="../shapes.js?v=37"></script>
+<script src="../buoyancy.js?v=37"></script>
+<script src="../physics.js?v=37"></script>
+<script src="../art.js?v=37"></script>
+<script>
+'use strict';
+(()=>{
+ const ctx=document.getElementById('pool').getContext('2d');
+ const btn=document.getElementById('restart'),out=document.getElementById('result'),cost=document.getElementById('cost');
+ function start(){
+  btn.disabled=true;out.textContent='Подготовка…';cost.textContent='';
+  let seed=21;
+  Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  const sim=new Sandbox(1280,720,60);
+  ['cube','wood','rubber','brick'].forEach((kind,i)=>{
+   const b=sim.shapes.create(sim,kind,'rectangle',{x:58+320*i,y:330,w:204,h:144});
+   b.art.color=2
+  });
+  const water=sim.water;
+  water.pour(640,610,60,4000,'acid');
+  water.drops.forEach((p,i)=>Object.assign(p,{x:8+i%158*8.04,y:715-Math.floor(i/158)*8.05,vx:0,vy:0}));
+  let ticks=0,physics=0,paint=0,startTime,last,acc=0,frames=[],batch=0,waterMs=0,cutMs=0;
+  const step=water.step,cut=sim.shapes.corrode;
+  water.step=function(...args){const t=performance.now();step.apply(this,args);waterMs+=performance.now()-t};
+  sim.shapes.corrode=function(...args){const t=performance.now();cut.apply(this,args);cutMs+=performance.now()-t;batch++};
+  function frame(now){
+   if(document.hidden){sim.shapes.corrode=cut;btn.disabled=false;out.textContent='Тест остановлен. Оставьте вкладку открытой.';return}
+   if(startTime!==undefined)frames.push(now-last);
+   acc+=(now-(last??now))/1000;last=now;
+   const t=performance.now();
+   for(let n=0;n<6&&acc+1e-10>=1/60;n++){sim.tick();ticks++;acc-=1/60}
+   const a=performance.now();physics+=a-t;
+   Art.draw(ctx,sim);paint+=performance.now()-a;
+   if(startTime===undefined&&ticks>=60){
+    startTime=now;physics=paint=waterMs=cutMs=batch=ticks=0;
+    out.textContent='Идёт замер…';
+   }
+   if(ticks<240){requestAnimationFrame(frame);return}
+   sim.shapes.corrode=cut;btn.disabled=false;
+   const p95=frames.sort((a,b)=>a-b)[Math.ceil(frames.length*.95)-1];
+   out.textContent=(1000*frames.length/(now-startTime)).toFixed(1)+' FPS · 95% кадров до '+Math.round(p95)+' мс · '+frames.length+' кадров за '+((now-startTime)/1000).toFixed(2)+' с';
+   const ms=(t,n=ticks)=>(t/n).toFixed(1);
+   cost.textContent='Физика '+ms(physics)+' мс/шаг (жидкость '+ms(waterMs)+', форма '+ms(cutMs)+') · Отрисовка JS '+ms(paint,frames.length)+' мс/кадр · '+batch+' обновлений формы'
+  }
+  requestAnimationFrame(frame)
+ }
+ btn.onclick=start;start()
+})();
+</script></html>
