@@ -258,14 +258,15 @@ class Lab{
       if(r>.64*Math.max(o.width,o.height))continue;
       const v=obj.velocity||{x:obj.vx,y:obj.vy},d=Math.hypot(v.x,v.y)||1;
       const dest={x:o.partner.position.x+v.x/d*s*.86,y:o.partner.position.y+v.y/d*s*.86};
-      if(obj.position){Body.setPosition(obj,dest);Sleeping.set(obj,false)}else Object.assign(obj,dest);
-      obj.portalAt=sim.t+.38
+      if(obj.position){sim.passPortal(obj,b);Body.setPosition(obj,dest);Sleeping.set(obj,false)}else Object.assign(obj,dest);
+      obj.portalAt=sim.t+(obj.position?.09:.38)
       continue
      }
      const radius=.48*Math.max(o.width,o.height);
      if(!obj.position&&r<radius){obj.absorbed=obj.spent=true;continue}
      let dx=p.x-q.x,dy=p.y-q.y;
      if(obj.position){
+      if(!fixed)sim.traceOrbit(obj,b,dx,dy);
       const R=radius*s+(fixed?0:s*.55),{min,max}=obj.bounds;
       if(min.x<=p.x+R&&max.x>=p.x-R&&min.y<=p.y+R&&max.y>=p.y-R){
        if(!(obj.art.biteAt>sim.t)){
@@ -276,7 +277,10 @@ class Lab{
          Body.setVelocity(obj,{x:obj.velocity.x*.52,y:obj.velocity.y*.52});
          Body.setAngularVelocity(obj,obj.angularVelocity*.72)
         }
-        if(!sim.bodies.includes(obj))continue;
+        if(!sim.bodies.includes(obj)){
+         if(eaten&&!sim.bodies.some(v=>!v.isSensor))sim.earn('missing');
+         continue
+        }
         if(!eaten&&r<radius&&!fixed){
          // Pull a hollow rim past the mouth, even on a perfectly centred drop.
          push(obj,s*.026,0)

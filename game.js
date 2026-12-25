@@ -86,10 +86,63 @@ const awards={
  cooling:['Остужение',['iron','fire','cool'],'Раскалите железо и остудите его водой или льдом.'],
  restless:['Неугомонный',['rubber'],'За один бросок отскочите резиной от трёх разных границ поля. Пол и потолок тоже считаются.'],
  oppenheimer:['Оппенгеймер 1',['bomb','bomb:10'],'Одной бомбой запустите цепочку, в которой взорвутся ещё десять бомб. Задайте первой короткий таймер, остальным — длинный.'],
- fifty:['Главное не потерять… Стоп, их же было 5…',['rubber:50'],'Создайте 50 резиновых предметов. Их можно добавлять постепенно, даже после очистки поля.']
+ fifty:['Главное не потерять… Стоп, их же было 5…',['rubber:50'],'Создайте 50 резиновых предметов. Их можно добавлять постепенно, даже после очистки поля.'],
+ snowman:['Слёзы снеговика',['ice','wood','fire'],'Погасите горящий участок дерева каплями, которые стекли с тающего льда.',10],
+ rocket:['Космическая программа',['bomb','any'],'Взрывом бомбы подбросьте предмет от пола до потолка. Попробуйте уменьшить бомбу и подложить её под груз.',10],
+ cycle:['Замкнутый круг',['sand','fire','glass'],'Расплавьте песок, дайте ему остыть и разбейте получившееся стекло.',15],
+ trojan:['Троянский конь',['jelly','bomb'],'Спрячьте бомбу целиком внутри желе и дождитесь взрыва.',15],
+ smith:['Кузнец своего счастья',['iron','fire','cool'],'Раскалите железо, согните горячий участок ударом и остудите металл водой или льдом.',15],
+ firebreak:['Противопожарная полоса',['wood','water','fire'],'Заранее намочите середину доски. Подожгите один конец и дождитесь, пока огонь остановится у мокрой полосы.',20],
+ endless:['Бесконечное падение',['portal:2','any'],'Проведите один предмет десять раз через одну пару порталов в одном направлении. Не берите его в руки.',20],
+ telephone:['Испорченный телефон',['iron','fire','wood'],'Приложите к дереву конец длинной железной полосы. Нагревайте другой конец, пока дерево не загорится. Хватит длины в три кубика.',25],
+ archimedes:['Архимед бы гордился',['iron','nail','any:2'],'Закрепите длинную планку одним гвоздём. Бросьте груз на одно плечо рычага, чтобы подбросить тяжёлый предмет на другом.',30],
+ orbital:['На орбите',['hole','any'],'Добейтесь полного оборота свободного предмета вокруг чёрной дыры. Попробуйте бросить его по касательной.',30],
+ missing:['Ошибка 404. Предмет не найден',['hole'],'Чёрная дыра поглотила последний предмет на поле.'],
+ artist:['Я художник, я так вижу',[],'Вы нарисовали карандашом фигуру площадью больше половины поля.'],
+ sisyphus:['Сизиф',['stone'],'Вы подняли и уронили один и тот же камень десять раз.'],
+ stress:['Это точно антистресс?',['bomb:20'],'За долю секунды взорвались двадцать бомб.'],
+ control:['Всё под контролем',['bomb'],'Вы поставили игру на паузу менее чем за десятую долю секунды до взрыва.'],
+ hands:['Хватит меня трогать',['any'],'Вы взяли один и тот же предмет тридцать раз.'],
+ deadline:['Дедлайн',['bomb'],'Бомба с максимальным таймером дождалась конца полной минуты.'],
+ overload:['Мой компьютер!',[],'Вы разместили на поле все 300 предметов.'],
+ orderly:['Порядок',[],'На поле одновременно оказались все доступные материалы с полки.'],
+ underwater:['Ничего не произошло',['wood','water','fire'],'Вы попытались поджечь полностью погружённое в воду дерево.']
 };
-for(const [id,[title,items,text]] of Object.entries(awards)){
- awards[id]={title,items,text,coins:10,flag:id==='fire'?'won':id,key:'kubiki-lab.'+(id==='fire'?'triple-fire':id)+'.v1'}
+const volumes=[
+ {name:'Открытие',tab:'award',ids:['fire','vandal','restless','snowman','cycle','cooling','fifty','oppenheimer','smith','firebreak','telephone']},
+ {name:'Гравитация',tab:'secondAward',ids:['motor','bonds','omnom','trojan','rocket','houston','space','endless','archimedes','orbital']},
+ {name:'Секреты',tab:'secrets',ids:['missing','artist','sisyphus','stress','control','hands','deadline','overload','orderly','underwater']}
+];
+let volume=0,gravityBook=false;
+const spreads=[0,0,0];
+const revealed=i=>volumes[i].ids.filter(id=>sim[awards[id].flag]);
+const entries=i=>i===2?revealed(i):volumes[i].ids;
+function turnPage(dir){
+ const to=spreads[volume]+dir;
+ if(to<0||to>=Math.ceil(entries(volume).length/6))return;
+ spreads[volume]=to;drawBook();book.scrollTop=0;
+ const page=$(dir>0?'rightPage':'leftPage').parentElement;
+ if(!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  page?.animate?.([{transform:'perspective(900px) rotateY('+(dir*45)+'deg)',opacity:.45},{transform:'none',opacity:1}],{duration:270,easing:'ease-out'})
+}
+function openVolume(i){
+ if(i===1&&!gravityBook||i===2&&!revealed(2).length)return;
+ volume=i;updateAward();dialog('progress');book.scrollTop=0
+}
+function refreshTabs(){
+ volumes.forEach(({name,tab,ids},i)=>{
+  const button=$(tab),n=revealed(i).length;
+  button.hidden=i===1?!gravityBook:i===2&&!n;
+  const title=name+' · '+n+' из '+ids.length;
+  button.title=title;button.setAttribute('aria-label','Достижения · '+title);
+  button.setAttribute('aria-expanded',!!book.open&&i===volume);
+  const fraction=n/ids.length;
+  $('waterline'+i).setAttribute('transform','translate(0 '+(n===0?38:n===ids.length?-3:30-28*fraction)+')')
+ })
+}
+
+for(const [id,[title,items,text,coins=10]] of Object.entries(awards)){
+ awards[id]={title,items,text,coins,flag:id==='fire'?'won':id,key:'kubiki-lab.'+(id==='fire'?'triple-fire':id)+'.v1'}
 }
 const price=2,found=new Set(),book=$('progress'),offer=$('offer');
 let focusHint=null,adBusy=false,adApi;
@@ -108,7 +161,7 @@ function funds(){
  }
  return Math.max(sum,0)
 }
-const extraNames={target:'Хрупкий предмет',any:'Любые предметы',different:'Разные предметы',cool:'Вода или лёд'};
+const extraNames={target:'Хрупкий предмет',any:'Любой предмет',different:'Разные предметы',cool:'Вода или лёд'};
 function clue(item){
  const [k,n]=item.split(':');
  return (extraNames[k]||materials[k])+(n?' × '+n:'')
@@ -122,11 +175,21 @@ function badgeSlot(item,button){
 }
 function drawBook(){
  for(const id of ['leftPage','rightPage'])$(id).replaceChildren();
- Object.entries(awards).forEach(([id,a],i)=>{
+ const v=volumes[volume],all=entries(volume),total=Math.ceil(all.length/6);
+ const spread=spreads[volume]=Math.max(0,Math.min(spreads[volume],total-1)),start=spread*6;
+ const visible=all.slice(start,start+6),left=Math.ceil(visible.length/2);
+ book.dataset.volume=volume;
+ $('bookTitle').textContent=v.name;
+ $('score').textContent=revealed(volume).length+' / '+v.ids.length;
+ $('turnBack').disabled=spread===0;$('turnNext').disabled=spread+1>=total;
+ $('folio').textContent=(spread*2+1)+' – '+(spread*2+2)+'  /  '+total*2;
+ $('bookTip').textContent=volume===2?'Здесь появляются только найденные секреты.':'Нажмите на пустой квадрат, чтобы открыть подсказку.';
+ visible.forEach((id,i)=>{
+  const a=awards[id];
   const done=sim[a.flag],full=done||found.has(id);
   const row=document.createElement('li'),slots=document.createElement('div'),label=document.createElement('button');
   row.className='entry'+(done?' complete':'');
-  const no=document.createElement('span');no.textContent=String(i+1).padStart(2,'0');
+  const no=document.createElement('span');no.textContent=String(start+i+1).padStart(2,'0');
   slots.className='squares';
   a.items.forEach((item,j)=>{
    const sq=document.createElement('button'),seen=full||found.has(id+'.'+j);
@@ -138,9 +201,9 @@ function drawBook(){
   });
   label.textContent=a.title;label.className='entryName';
   label.onclick=()=>details(id,Math.max(0,a.items.findIndex((_,j)=>!found.has(id+'.'+j))));
-  const stamp=document.createElement('span');stamp.className='seal';stamp.textContent='★';
+  const stamp=document.createElement('span');stamp.className='seal';stamp.textContent='★';stamp.title='Награда — '+a.coins+' монет';
   stamp.setAttribute('aria-label',done?'Открыто':'Закрыто');
-  row.append(no,slots,label,stamp);$(i<6?'leftPage':'rightPage').append(row)
+  row.append(no,slots,label,stamp);$(i<left?'leftPage':'rightPage').append(row)
  });
  $('bookCoins').textContent=funds()
 }
@@ -161,7 +224,7 @@ function details(id,j){
  buy.textContent=buy.disabled?'Не хватает монет · '+funds()+' из '+price:'Открыть предмет за '+price+' монеты';
  watch.hidden=full;watch.disabled=!adApi||adBusy;
  watch.textContent=adBusy?'Загрузка…':'▶  Узнать условие за просмотр видео';
- $('adStatus').textContent=full?(done?'Получено 10 монет':'Полное условие открыто'):!adApi?'Видео доступно только в Яндекс Играх при наличии рекламы.':'';
+ $('adStatus').textContent=full?(done?'Получено '+a.coins+' монет':'Полное условие открыто'):!adApi?'Видео доступно только в Яндекс Играх при наличии рекламы.':'';
  if(!offer.open)offer.showModal()
 }
 $('buyHint').onclick=()=>{
@@ -221,9 +284,12 @@ function unlock(name){
  try{localStorage.setItem(reward.key,'1')}catch{}
  if(name==='space')justWon=true;
  updateAward();
- toast('★  '+reward.title+'   +'+reward.coins+' монет',3200)
+ const prefix=volumes[2].ids.includes(name)?'Секрет! ':volumes[1].ids.includes(name)&&!gravityBook?'Гравитация · ':'';
+ toast('★  '+prefix+reward.title+'   +'+reward.coins+' монет',3200)
 }
 function restoreAwards(){
+ gravityBook=gravityBook||read('gravityBook')==='1';
+ sim.materialsNeeded=()=>Object.keys(solids).filter(available);
  readHints();
  sim.rubberTotal=Math.max(sim.rubberTotal,Number(read('rubberTotal'))||0);
  sim.onRubber=n=>remember('rubberTotal',n);
@@ -254,10 +320,9 @@ function resize(){
  mouse=null
 }
 function updateAward(){
- const count=Object.values(awards).filter(a=>sim[a.flag]).length,balance=funds();
+ const balance=funds();
+ refreshTabs();
  if(book.open)drawBook();
- $('award').classList.toggle('unlocked',count>0);
- $('score').textContent=count+' / '+Object.keys(awards).length;
  $('balance').textContent=String(balance);
  $('wallet').setAttribute('aria-label','Монеты: '+balance)
 }
@@ -271,7 +336,7 @@ function dialog(id=null){
   end();drawBook();book.hidden=false;if(!book.open)book.showModal()
  }else if(book.open)book.close();
  else book.hidden=true;
- $('award').setAttribute('aria-expanded',id==='progress');
+ if(id==='progress')refreshTabs();
  if(id)mouse=null
 }
 const defaultOptions={strength:50,radius:6.5,seconds:3,targets:new Set(['iron'])};
@@ -636,23 +701,30 @@ groups.forEach(([label,kind],i)=>{
  const b=iconButton(label,kind);b.onclick=()=>filter(i);$('groups').append(b)
 });
 $('showAll').onclick=()=>filter(-1);
-// The storefront previews collections only. It never writes to the
-// wallet, the achievement flags, or the inventory on the active shelf.
-const shop=$('shop'),covers=['wood','fire','magnet'];
+// Viewing the second collection opens its journal, independently of shelf filters.
+const shop=$('shop'),covers=['wood','hole','cube'];
+const advanced=['magnet','spring','balloon','nail','rope','motor','portal','hole','jelly','slime','bubble','wind','vortex','attract','repel'];
+const collections=[Object.keys(materials).filter(k=>!advanced.includes(k)),advanced,[]];
 function previewBook(index){
  const samples=$('samples');
  samples.replaceChildren();samples.hidden=index<0;
- for(let i=0;i<groups.length;i++)$('book'+i).setAttribute('aria-expanded',i===index);
- if(index<0)return;
- for(const kind of groups[index][2]){
+ for(let i=0;i<3;i++)$('book'+i).setAttribute('aria-expanded',i===index);
+ if(index===1&&!gravityBook){
+  gravityBook=true;remember('gravityBook',1);updateAward()
+ }
+ $('readVolume').hidden=index<0||index>1;
+ $('shopNote').textContent=index===1?'Открыта зелёная закладка «Гравитация».':index===0?'Базовые материалы и их взаимодействия.':gravityBook?'Выберите каталог, чтобы открыть его книгу достижений.':'Откройте «Гравитацию», чтобы получить вторую книгу достижений.';
+ if(index<0||index>1)return;
+ $('readVolume').onclick=()=>{shop.close();openVolume(index)};
+ for(const kind of collections[index].filter(available)){
   const item=document.createElement('span'),canvas=document.createElement('canvas');
   canvas.width=canvas.height=128;canvas.setAttribute('aria-hidden','true');
   Art.badge(canvas,kind);item.append(canvas,materials[kind]);samples.append(item)
  }
 }
-for(const [i,kind] of covers.entries()){
- const book=$('book'+i);
- book.onclick=()=>previewBook(book.getAttribute('aria-expanded')==='true'?-1:i)
+for(const i of [0,1]){
+ const cover=$('book'+i);
+ cover.onclick=()=>previewBook(cover.getAttribute('aria-expanded')==='true'?-1:i)
 }
 $('catalogs').onclick=()=>{
  end();dialog();mouse=null;previewBook(-1);
@@ -666,9 +738,9 @@ shop.onclick=e=>{
  const r=shop.getBoundingClientRect();
  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)shop.close()
 };
-shop.onclose=()=>{last=performance.now();acc=0;$('catalogs').focus()};
+shop.onclose=()=>{last=performance.now();acc=0;if(!book.open)$('catalogs').focus()};
 function toggle(){
- sim.paused=!sim.paused;dialog();
+ sim.paused=!sim.paused;if(sim.paused)sim.onPause();dialog();
  $('pause').setAttribute('aria-pressed',sim.paused);
  $('pause').querySelector('use').setAttribute('href',sim.paused?'#run':'#stop');
  $('pause').title=sim.paused?'Продолжить (пробел)':'Пауза (пробел)';
@@ -677,15 +749,24 @@ function toggle(){
 }
 $('pause').onclick=$('paused').onclick=toggle;
 book.onclose=()=>{
- book.hidden=true;$('award').setAttribute('aria-expanded','false');
- last=performance.now();acc=0;$('award').focus()
+ book.hidden=true;refreshTabs();
+ last=performance.now();acc=0;$(volumes[volume].tab).focus()
 };
 book.onclick=e=>{
  if(e.target!==book)return;
  const r=book.getBoundingClientRect();
  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)book.close()
 };
-$('award').onclick=()=>{updateAward();dialog($('progress').hidden?'progress':null)};
+volumes.forEach(({tab},i)=>$(tab).onclick=()=>openVolume(i));
+$('turnBack').onclick=()=>turnPage(-1);
+$('turnNext').onclick=()=>turnPage(1);
+let swipe;
+book.onpointerdown=e=>{swipe=e.pointerType==='touch'?{x:e.clientX,y:e.clientY}:null};
+book.onpointerup=e=>{
+ if(!swipe)return;
+ const dx=e.clientX-swipe.x,dy=e.clientY-swipe.y;swipe=null;
+ if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.5)turnPage(dx<0?1:-1)
+};
 $('close').onclick=$('cancel').onclick=()=>dialog();
 $('clear').onclick=()=>dialog($('confirm').hidden?'confirm':null);
 $('yes').onclick=()=>{end();checkpoint();selection.clear();sim.clear();dialog();choose(null)};
@@ -1081,6 +1162,7 @@ window.addEventListener('pointermove',e=>{
  }
 });
 function end(e){
+ sim.dirtyField=true;
  if(e&&touches.delete(e.pointerId)&&!touches.size)pinch=null;
  if(!gesture||e&&e.pointerId!==gesture.id)return;
  const g=gesture;gesture=null;
@@ -1118,6 +1200,9 @@ window.addEventListener('pointerup',end);
 window.addEventListener('pointercancel',end);
 window.addEventListener('blur',()=>{end();mouse=null;touches.clear();pinch=null});
 window.addEventListener('keydown',e=>{
+ if(book.open&&!offer.open&&['ArrowLeft','ArrowRight'].includes(e.key)){
+  e.preventDefault();turnPage(e.key==='ArrowRight'?1:-1);return
+ }
  if(shop.open||book.open||offer.open||adBusy)return;
  if((e.ctrlKey||e.metaKey)&&!e.altKey){
   if(e.target?.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return;
@@ -1173,6 +1258,7 @@ function frame(now){
   if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing'].includes(gesture?.mode))sim.tick();
   acc-=1/60;
  }
+ if(sim.paused&&!sim.orderly&&sim.bodies.length>=12&&sim.dirtyField){sim.dirtyField=false;sim.checkField()}
  if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}
 
  refreshOptions();

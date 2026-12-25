@@ -200,6 +200,7 @@ function draw(sim,kind,points,width,solid=true,settings={}){
   b.art.custom=true;
   rebuild(sim,b,mesh,world(b,mesh.cx,mesh.cy),0,{x:0,y:0},0)
  }else replace(sim,b,m,[cells],'edit');
+ if((cells.size-(extend?m.cells.size:0))*(b.art.s/N)**2>sim.w*sim.h*.5)sim.earn('artist');
  return overlap(sim,b)
 }
 function erase(sim,a,z,r){
@@ -563,6 +564,7 @@ function bendMetal(sim,b,m,force){
   const mass=b.mass;
   replace(sim,b,m,[cells],'deform');
   if(!b.isStatic){Body.setMass(b,mass);inertia(b)}
+  if(peak>=.7)o.forged=true;
   o.nextImpact=sim.t+.16;o.custom=true;
   return true
  }
@@ -701,7 +703,7 @@ function steam(sim,b,m,i){
  const p=world(b,X(i)+.5-m.cx,Y(i)+.5-m.cy);
  sim.particle(p.x,p.y,(Math.random()-.5)*o.s,-o.s*.88,o.s*.11,.48,'steam')
 }
-function wetFuel(sim,b,point){
+function wetFuel(sim,b,point,fromIce=false){
  const o=b.art,m=fuelMask(b),q=local(b,point);
  const x=Math.floor(m.cx+q.x),y=Math.floor(m.cy+q.y);
  // Several pressure passes can report the same splash. Treat each small
@@ -717,7 +719,9 @@ function wetFuel(sim,b,point){
   const i=key(x+u,y+v);
   if(!m.cells.has(i))continue;
   wet.set(i,Math.max(wet.get(i)||0,1-r2*.019));
-  if(o.embers?.delete(i)){o.edgeSources=null;steam(sim,b,m,i)}
+  if(o.embers?.delete(i)){
+   if(fromIce&&b.label==='wood')sim.earn('snowman');
+   o.edgeSources=null;steam(sim,b,m,i)}
   o.front?.delete(i)
  }
  if(o.charring&&o.focus&&sq(q.x-o.focus.x)+sq(q.y-o.focus.y)<28)o.charring=false;
@@ -742,7 +746,7 @@ function warmFuel(b,point,amount,cap=1,hold=0){
   spot={i,heat:0,input:0,hold:0};spots.push(spot)
  }
  spot.input=Math.max(spot.input,Math.min(cap,spot.input+amount));
- spot.hold=Math.max(spot.hold,hold)
+ spot.hold=Math.max(spot.hold,hold);return spot
 }
 function heatFuel(sim,b){
  const o=b.art,wet=o.damp;
@@ -777,7 +781,9 @@ function heatFuel(sim,b){
   if(p.heat>=.62&&!o.charring){
    o.focus={x:X(i)+.5-m.cx,y:Y(i)+.5-m.cy};
    if(!o.fire)sim.ignite(b);
-   else o.embers.set(i,0);
+   else if(o.embers)o.embers.set(i,0);
+   if(o.fire&&p.conducted>=sim.t-.05)sim.earn('telephone');
+
    continue
   }
   if(p.heat>peak){peak=p.heat;o.focus={x:X(i)+.5-m.cx,y:Y(i)+.5-m.cy}}
@@ -791,6 +797,20 @@ function kindle(b){
  const o=b.art,m=fuelMask(b),q=o.focus||{x:0,y:0};
  const seed=nearCell(m,q.x+m.cx,q.y+m.cy)??m.cells.values().next().value;
  if(o.damp?.has(seed)){o.fire=false;return}
+ // A firebreak must be wet before ignition, between a lit and a dry end.
+ o.breakLine=null;
+ if(o.kind==='wood'&&o.damp?.size&&Math.max(o.width,o.height)>=1.7){
+  const horizontal=o.width>=o.height;
+  const axis=horizontal?X:Y,lo=horizontal?m.left:m.top,hi=horizontal?m.right:m.bottom;
+  const side=Math.sign((lo+hi)/2-axis(seed));
+  const band=new Set();
+  for(const i of o.damp.keys())if(axis(i)>lo+.22*(hi-lo)&&axis(i)<hi-.22*(hi-lo)&&side*(axis(i)-axis(seed))>2)band.add(i);
+  if(band.size>=4){
+   let far=-Infinity;
+   for(const i of band)far=Math.max(far,axis(i)*side);
+   o.breakLine={horizontal,side,band,far,end:side>0?hi-1:lo,steps:0}
+  }
+ }
  o.embers=new Map([[seed,0]]);o.front=null;o.burnWait=0;o.ashRemainder=0
 }
 // Each frontier cell gets a single temperature-weighted trial per burn
@@ -835,9 +855,11 @@ function advanceFire(sim,b,m,life,interval){
  if(o.spots)for(const p of o.spots){
   if(p.heat>0&&front.has(p.i))front.set(p.i,front.get(p.i)+p.heat)
  }
+ let blocked=false;
  for(const [j,flux] of front){
   const w=o.damp?.get(j);
   if(w){
+   if(o.breakLine?.band.has(j))blocked=true;
    const left=w-interval*.19*Math.min(2,flux);
    if(left<.01)o.damp.delete(j);else o.damp.set(j,left);
    if(flux>.75)steam(sim,b,m,j);
@@ -847,6 +869,15 @@ function advanceFire(sim,b,m,life,interval){
   const chance=heat*(.36+.63*heat);
   if(Math.random()<chance){embers.set(j,0);front.delete(j)}
   else front.set(j,heat)
+ }
+ if(o.breakLine){
+  const line=o.breakLine,axis=line.horizontal?X:Y;
+  line.steps=blocked?line.steps+1:0;
+  if(line.steps>=9){
+   if(![...embers.keys()].some(i=>axis(i)*line.side>line.far)&&
+      [...m.cells].some(i=>axis(i)===line.end))sim.earn('firebreak');
+   o.breakLine=null
+  }
  }
  o.edgeSources=edges;o.front=front;o.fire=embers.size>0;
  return {spent,active}
@@ -1268,7 +1299,7 @@ function castGlass(sim,batch){
  const mesh=geometry(cells),pos={x:mesh.cx*d,y:mesh.cy*d};
  const body=sim.add('glass',pos.x,pos.y);
  if(!body)return false;
- body.art.custom=true;body.art.heat=.24;
+ body.art.fromSand=true;body.art.custom=true;body.art.heat=.24;
  rebuild(sim,body,mesh,pos,0,{x:vx/batch.length,y:vy/batch.length},0);
  return true
 }

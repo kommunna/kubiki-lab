@@ -18,7 +18,7 @@ class Water {
  }
  clear(){this.motion.clear();this.impacts.clear();this.drops.length=0;this.bins.length=0;this.revision++}
  resize(dx,dy){this.revision++;for(const p of this.drops){p.x*=dx;p.y*=dy}}
- pour(x,y,s,count=6,fluid=null){
+ pour(x,y,s,count=6,fluid=null,fromIce=false){
   this.revision++;
   const step=this.spacing=s*.135;
   const cols=Math.ceil(Math.sqrt(count));
@@ -26,7 +26,8 @@ class Water {
    const off=i%cols-(cols-1)/2;
    this.drops.push(drop(x+(off+Math.random()*.22)*step,
     y+(Math.floor(i/cols)-(cols-1)/2+Math.random()*.2)*step,
-    off*.13+Math.random()-.5,Math.random()-.5,fluid))
+    off*.13+Math.random()-.5,Math.random()-.5,fluid));
+   if(fromIce)this.drops.at(-1).fromIce=true
   }
  }
  // Inject one ordered cross-section per tick. Overlapping batches used
@@ -54,10 +55,11 @@ class Water {
  // and velocities, plus optional channels only for drops that need them.
  snapshot(){
   const length=this.drops.length,xyv=new Float64Array(4*length),type=new Uint8Array(length);
-  let warm,portal,spikes;
+  let warm,portal,spikes,ice;
   for(let i=0;i<length;i++){
    const p=this.drops[i],j=i*4;
    xyv[j]=p.x;xyv[j+1]=p.y;xyv[j+2]=p.vx;xyv[j+3]=p.vy;
+   if(p.fromIce)(ice??=new Uint8Array(length))[i]=1;
    if(p.fluid)type[i]=types.indexOf(p.fluid);
    if(p.warm!=null)(warm??=new Float64Array(length))[i]=p.warm;
    if(p.portalAt!=null)(portal??=new Float64Array(length))[i]=p.portalAt;
@@ -66,13 +68,14 @@ class Water {
     spikes[i*2]=p.spike;spikes[i*2+1]=p.dir
    }
   }
-  return {length,xyv,type,warm,portal,spikes,spacing:this.spacing}
+  return {length,xyv,type,warm,portal,spikes,ice,spacing:this.spacing}
  }
- restore({length,xyv,type,warm,portal,spikes,spacing}){
+ restore({length,xyv,type,warm,portal,spikes,ice,spacing}){
   this.spacing=spacing;this.revision++;
   this.drops=new Array(length);
   for(let i=0;i<length;i++){
    const j=i*4,p=drop(xyv[j],xyv[j+1],xyv[j+2],xyv[j+3],types[type[i]]);
+   if(ice?.[i])p.fromIce=true;
    if(warm?.[i])p.warm=warm[i];
    if(portal?.[i])p.portalAt=portal[i];
    if(spikes?.[2*i]){p.spike=spikes[2*i];p.dir=spikes[2*i+1]}
@@ -211,7 +214,7 @@ class Water {
   }
   if(p.fluid)return;
   if(o.kind==='wood'||o.kind==='coal'){
-   sim.shapes.wetFuel(sim,b,{x:p.x-ax*r,y:p.y-ay*r})
+   sim.shapes.wetFuel(sim,b,{x:p.x-ax*r,y:p.y-ay*r},p.fromIce)
   }else if(o.kind==='iron')sim.shapes.thermalContact(b,{x:p.x-ax*r,y:p.y-ay*r},1,true);
   else o.coolant=1
  }

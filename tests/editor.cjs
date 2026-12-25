@@ -18,7 +18,11 @@ for(const modal of [book,offer]){
 book.hidden=true;$('award').focus=()=>{};
 $('award').onclick();assert.ok(book.open);
 const clock=sim.t;frame(last+200);assert.equal(sim.t,clock);
-assert.equal($('leftPage').children.length+$('rightPage').children.length,11);
+const rows=()=>$('leftPage').children.length+$('rightPage').children.length;
+assert.equal(rows(),6);turnPage(1);assert.equal(rows(),5);turnPage(-1);
+assert.ok($('secondAward').hidden&&$('secrets').hidden);
+assert.equal(Object.keys(awards).length,31);
+assert.equal(new Set(volumes.flatMap(v=>v.ids)).size,31);
 details('vandal',1);$('buyHint').onclick();assert.equal(funds(),8);
 $('buyHint').onclick();assert.equal(funds(),8);
 assert.ok(found.has('vandal.1'));assert.ok(!found.has('vandal'));
@@ -36,9 +40,14 @@ storePreview.close=()=>storePreview.open=false;
 $('catalogs').onclick();
 const shownAt=sim.t;
 frame(last+100);assert.equal(sim.t,shownAt);
-for(let i=0;i<3;i++){previewBook(i);assert.equal($('samples').children.length,groups[i][2].length)}
+for(let i=0;i<2;i++){previewBook(i);assert.equal($('samples').children.length,collections[i].filter(available).length)}
+assert.ok(!$('secondAward').hidden&&read('gravityBook'));
+$('secondAward').focus=$('secrets').focus=()=>{};
 $('closeShop').onclick();assert.equal($('balance').textContent,wallet);
 assert.ok(!storePreview.open&&!sim.paused);
+$('secondAward').onclick();assert.equal(volume,1);turnPage(1);assert.equal(rows(),4);book.close();
+sim.earn('hands');assert.ok(!$('secrets').hidden);$('secrets').onclick();assert.equal(rows(),1);
+assert.equal(funds(),18);book.close();
 sim.paused=true;
 const pointer=(x,y)=>({clientX:x,clientY:y,pointerId:1,button:0,type:'pointerup',target:world});
 sim.clear();sim.paused=true;mode('ellipse');choose('iron');
