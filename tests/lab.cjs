@@ -46,10 +46,10 @@ for(const k of ['glass','wood','iron']){
   if(i===9)assert.ok(!b.art.mesh)
   if(i===20)assert.equal(!!b.art.mesh,k==='wood')
  }
- if(k==='glass')assert.ok(!b.art.mesh&&!p.dye);
+ if(k==='glass')assert.ok(!b.art.mesh&&!sim.water.tints.size);
  else{
   assert.ok(b.art.mesh.cells.size>245&&b.art.mesh.cells.size<314);
-  assert.equal(sim.water.fumes.length,0);assert.equal(p.dye.k,k);assert(sim.pick({x:400,y:300}))
+  assert.equal(sim.water.fumes.length,0);assert.equal(sim.water.tints.values().next().value.k,k);assert(sim.pick({x:400,y:300}))
  }
  sim.clear()
 }
@@ -66,10 +66,10 @@ for(const k of ['glass','wood','iron']){
  pool.remove(glass);
  const block=pool.add('cube',180,250,2);pool.nail(block,block.position);
  for(let i=0;i<95;i++)pool.tick();
- assert.ok(block.art.mesh&&pool.water.drops.some(d=>d.dye?.k==='cube'&&d.dye.color===2));
+ assert.ok(block.art.mesh&&[...pool.water.tints.values()].some(d=>d.k==='cube'&&d.color===2));
  for(const b of [...pool.bodies])pool.remove(b);
  for(let i=0;i<120;i++)pool.tick();
- assert(!pool.water.drops.some(d=>d.dye))
+ assert(!pool.water.tints.size)
 }
 console.log('OK: attachments, portals, fluids and hole')
 

@@ -21,11 +21,11 @@ class Water {
  }
  resetReaction(){
   this.reactingUntil=this.nextMist=this.nextPop=0;
-  this.stainTick=-1;this.stained=new Set();
+  this.tints=new Map();
   this.exposure=new WeakMap();this.fumes=[]
  }
  clear(){this.resetReaction();this.motion.clear();this.impacts.clear();this.drops.length=0;this.bins.length=0;this.revision++}
- resize(dx,dy){this.revision++;this.fumes.length=0;for(const p of this.drops){p.x*=dx;p.y*=dy}}
+ resize(dx,dy){this.revision++;this.fumes.length=0;this.tints.clear();for(const p of this.drops){p.x*=dx;p.y*=dy}}
  pour(x,y,s,count=6,fluid=null,fromIce=false){
   this.revision++;
   const step=this.spacing=s*.135;
@@ -63,11 +63,10 @@ class Water {
  // and velocities, plus optional channels only for drops that need them.
  snapshot(){
   const length=this.drops.length,xyv=new Float64Array(4*length),type=new Uint8Array(length);
-  let warm,portal,spikes,ice,dyes,reaction;
+  let warm,portal,spikes,ice,reaction;
   for(let i=0;i<length;i++){
    const p=this.drops[i],j=i*4;
    xyv[j]=p.x;xyv[j+1]=p.y;xyv[j+2]=p.vx;xyv[j+3]=p.vy;
-   if(p.dye)(dyes??=[]).push([i,p.dye]);
    if(p.etchTicks)(reaction??=[]).push([i,p.etchTicks,p.touched]);
    if(p.fromIce)(ice??=new Uint8Array(length))[i]=1;
    if(p.fluid)type[i]=types.indexOf(p.fluid);
@@ -78,9 +77,9 @@ class Water {
     spikes[i*2]=p.spike;spikes[i*2+1]=p.dir
    }
   }
-  return {length,xyv,type,warm,portal,spikes,ice,dyes,reaction,spacing:this.spacing}
+  return {length,xyv,type,warm,portal,spikes,ice,tints:Array.from(this.tints,([id,m])=>[id,{...m}]),reaction,spacing:this.spacing}
  }
- restore({length,xyv,type,warm,portal,spikes,ice,dyes,reaction,spacing}){
+ restore({length,xyv,type,warm,portal,spikes,ice,tints,reaction,spacing}){
   this.resetReaction();this.spacing=spacing;this.revision++;
   this.drops=new Array(length);
   for(let i=0;i<length;i++){
@@ -91,7 +90,7 @@ class Water {
    if(spikes?.[2*i]){p.spike=spikes[2*i];p.dir=spikes[2*i+1]}
    this.drops[i]=p
   }
-  if(dyes)for(const [i,dye] of dyes)this.drops[i].dye=dye;
+  if(tints)for(const [id,m] of tints)this.tints.set(id,{...m});
   if(reaction)for(const [i,n,t] of reaction)Object.assign(this.drops[i],{etchTicks:n,touched:t});
  }
  // Direct-address grid with one empty border and room for off-screen
@@ -103,7 +102,7 @@ class Water {
   if(this.first.length<cells)this.first=new Int32Array(Math.ceil(cells*1.25));
   if(this.next.length<this.drops.length)this.next=new Int32Array(this.drops.length*2)
  }
- separate(step,sim){
+ separate(step,sim,reactive=true){
   const {drops,first,next,stride,rows,range}=this;
   first.fill(-1,0,rows*stride);
   const limit=range*range,rest=step*step;
@@ -118,7 +117,7 @@ class Water {
      for(let j=first[cell];j>=0&&budget-- > 0;j=next[j]){
       const b=drops[j],dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy;
       if(d2>=limit)continue;
-      if(!a.absorbed&&!b.absorbed&&((a.fluid==='acid'&&(b.fluid==='ferro'||b.fluid==='honey'))||
+      if(reactive&&!a.absorbed&&!b.absorbed&&((a.fluid==='acid'&&(b.fluid==='ferro'||b.fluid==='honey'))||
          (b.fluid==='acid'&&(a.fluid==='ferro'||a.fluid==='honey')))){
        const liquid=a.fluid==='acid'?b:a,acid=liquid===b?a:b;
        if(sim&&liquid.touched!==sim.t){
@@ -179,13 +178,14 @@ class Water {
   const dx=p.x-x,dy=p.y-y;
   const co=Math.cos(b.angle),si=Math.sin(b.angle);
   const u=co*dx+si*dy,v=co*dy-si*dx;
+  const patch=o.mesh&&sim.shapes.probe(b,u,v,r);
+  if(o.mesh&&!patch)return;
   const halfX=o.s*o.width/2,halfY=o.s*o.height/2;
   const round=o.kind==='bomb'?Math.min(halfX,halfY):Math.min(halfY*.9,o.kind==='brick'||o.kind==='glass'?o.s*.09:o.s*.196);
   let nx=u-clamp(u,round-halfX,halfX-round),ny=v-clamp(v,round-halfY,halfY-round);
-  let d=Math.hypot(nx,ny);
+  let d=patch?0:Math.hypot(nx,ny);
   const target=(o.kind==='bomb'?round*.89:round)+r;
-  const patch=o.mesh&&sim.shapes.probe(b,u,v,r);
-  if(o.mesh?!patch:d>=target)return;
+  if(!patch&&d>=target)return;
   if(!grain&&sim.lab.touch(p,b)){p.absorbed=true;return}
   if(!grain&&!p.fluid&&o.kind==='sponge'&&o.water<o.capacity&&sim.t>=o.dryUntil){
    o.water++;p.absorbed=true;return
@@ -360,17 +360,19 @@ class Water {
   z.ticks=Math.min(5,z.ticks-delay);film.limit--;
   film.next=t+6/60-1e-6;
   (o.acidHits??=[]).push({x,y});
-  this.stain(sim,p,k,o.color)
+  this.stain(sim,{x,y},k,o.color)
  }
  stain(sim,p,k,color=0){
   const t=sim.t;
   this.reactingUntil=t+.3;
-  // Limit colour sampling by area, so distant contacts can tint independently.
-  const tick=Math.floor(t*10),span=(this.spacing||8)*3;
-  if(this.stainTick!==tick){this.stained.clear();this.stainTick=tick}
+  // Store the location where the surface dissolved. A liquid parcel may
+  // ricochet across the pool on the very next substep. It carries no dye.
+  const span=(this.spacing||8)*1.7;
   const id=Math.floor(p.x/span)+65536*Math.floor(p.y/span);
-  if(this.stained.size>=24||this.stained.has(id))return;
-  this.stained.add(id);p.dye={k,color,t}
+  const m=this.tints.get(id);
+  if(m&&m.k===k&&m.color===color){
+   m.x+=(p.x-m.x)*.22;m.y+=(p.y-m.y)*.22;m.t=t
+  }else this.tints.set(id,{x:p.x,y:p.y,k,color,start:t,t})
  }
  vapor(sim,p,hot){
   const g=sim.engine.gravity,len=Math.hypot(g.x,g.y);
@@ -423,6 +425,7 @@ class Water {
  step(sim){
   if(sim.t<this.reactingUntil)this.fumes.length=0;
   else if(this.fumes.length)this.fumes=this.fumes.filter(f=>sim.t-f.t<1.12);
+  for(const [id,m] of this.tints)if(sim.t-m.t>=1.8)this.tints.delete(id);
   if(!this.drops.length)return;
   const {w,h,size:s,bodies}=sim,g=sim.engine.gravity;
   const step=this.spacing=s*.135,r=.46*step;
@@ -445,10 +448,11 @@ class Water {
   }
   const maxSpeed=s*.29;
   this.impacts.clear();
-  let volume=0,acidCount=0,mixed=false,x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+  let volume=0,acidCount=0,soluble=false,mixed=false,x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
   for(const p of this.drops){
    if(p.fluid){
-    if(p.fluid==='acid'){acidCount++;if(p.dye&&sim.t-p.dye.t>1.8)p.dye=null}
+    if(p.fluid==='acid')acidCount++;
+    else if(p.fluid==='ferro'||p.fluid==='honey')soluble=true
     mixed=true;continue
    }
    volume++;
@@ -470,7 +474,7 @@ class Water {
    }
    // In a pool the pressure solve handles bulk compression. Keep a single
    // short-range spacing pass, and both passes for contacts between liquids.
-   if(k||!pool||mixed)this.separate(step,sim);
+   if(k||!pool||mixed)this.separate(step,sim,soluble&&acidCount>0);
    let remaining=0;
    for(const p of this.drops){
     if(p.absorbed)continue;

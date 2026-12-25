@@ -46,7 +46,7 @@ assert.equal(water.drops.length,3);
 assert.ok(water.drops[1].warm>sim.t);
 run(22);
 assert.equal(sim.grains.items.length,0);
-assert.equal(water.drops[2].dye.k,'sand');
+assert.equal(water.tints.values().next().value.k,'sand');
 const ferro=point(120,150,'ferro');
 Object.assign(ferro,{portalAt:sim.t+.21,spike:.72,dir:-.4});
 point(200,190,'acid');
@@ -54,7 +54,7 @@ const state=sim.snapshot();
 water.drops[0].x=0;sim.clear();sim.restore(state);
 assert.deepEqual(water.snapshot(),state.drops);
 assert.deepEqual(water.drops.map(p=>p.fluid),[null,'honey','acid','ferro','acid']);
-assert.equal(water.drops[2].dye.k,'sand');
+assert.equal(water.tints.values().next().value.k,'sand');
 assert.equal(water.drops[3].portalAt,ferro.portalAt);
 assert.equal(water.drops[3].dir,ferro.dir);
 console.log('OK: dense pool, extreme overlap, field resize, mixed liquids, grain/flame contacts and snapshots')
@@ -86,27 +86,35 @@ for(const [n,detail] of [[1200,3],[4500,2],[10000,1.65]]){
 }
 console.log('OK: closed liquid contours at all three sampling resolutions')
 
-// A dense group of marks still uses one low-opacity, clipped overlay.
-let opacity,blue,draws=0,clipped=false;
+// Two identical pools. Move the drop that originally touched a blue block
+// into the second pool and verify that the colour stays in the first.
+let pixels,draws=0;
 class Canvas {
  getContext(){return {
-  createImageData(w,h){return {data:new Uint8ClampedArray(w*h*4)}},
-  putImageData({data}){
-   opacity=blue=0;
-   for(let i=3;i<data.length;i+=4)if(data[i]>opacity){
-    opacity=data[i];blue=data[i-1]-data[i-3]
-   }
-  }
+  createImageData(w,h){return {data:new Uint8ClampedArray(w*h*4),width:w}},
+  putImageData(image){pixels=image}
  }}
 }
 const tinted=vm.runInNewContext(fs.readFileSync(require.resolve('../art.js'),'utf8')+';Art',{Path2D:Trace,OffscreenCanvas:Canvas});
-ctx.clip=()=>{clipped=true};
-ctx.drawImage=()=>{assert.ok(clipped);draws++};
+let left,right,air;
+ctx.drawImage=(_,sx,sy,w,h,x,y,dw,dh)=>{
+ draws++;
+ const at=u=>4*(Math.floor((300-y)*h/dh)*pixels.width+Math.floor((u-x)*w/dw));
+ left=pixels.data[at(450)+2];right=pixels.data[at(750)+2];air=pixels.data[at(600)+3]
+};
 ctx.arc=()=>assert.fail('Unexpected reaction particle');
 sim.clear();
-for(let i=0;i<80;i++)point(450+i%8,300+(i>>3),'acid').dye={k:'cube',color:2,t:sim.t};
-tinted.draw(ctx,sim);
-assert.equal(draws,1);assert.ok(opacity>50&&opacity<=72&&blue>50);
-sim.t+=1.2;tinted.draw(ctx,sim);assert.ok(opacity>0&&opacity<20);
-sim.t+=.7;tinted.draw(ctx,sim);assert.equal(opacity,0);
-console.log('OK: acid colour stays translucent and fades without ejecting particles')
+for(const x of [450,750])for(let i=-5;i<=5;i++)for(let j=-5;j<=5;j++)point(x+i*s*.135,300+j*s*.135,'acid');
+const carrier=point(450,300,'acid');
+for(let i=-2;i<=2;i++)water.stain(sim,{x:450+i*17,y:300},'cube',2);
+carrier.x=750;
+function compare(dt){
+ sim.t+=dt;water.revision++;tinted.draw(ctx,sim);
+ assert.equal(air,0);
+ return left-right
+}
+const strong=compare(.2);
+assert.equal(draws,1);assert.ok(strong>25&&strong<90);
+const faint=compare(1);
+assert.ok(faint>0&&faint<strong);assert.equal(compare(.7),0);
+console.log('OK: acid colour stays at the contact, blends into the pool and fades')

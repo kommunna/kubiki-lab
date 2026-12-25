@@ -781,7 +781,16 @@ class Sandbox{
  // Camera transforms change the walls too. Only intentional zoom can delete objects.
  expand(w,h,dx=(w-this.w)/2,dy=h-this.h,cull=false){
   if(w===this.w&&h===this.h&&!dx&&!dy)return;
-  this.water.revision++;this.lab.shift(dx,dy);this.setWalls(w,h);this.wakeStack();
+  this.water.revision++;
+  if(dx||dy){
+   const marks=this.water.tints,span=(this.water.spacing||8)*1.7;
+   this.water.tints=new Map();
+   for(const m of marks.values()){
+    m.x+=dx;m.y+=dy;
+    if(m.x>=0&&m.x<=w&&m.y>=0&&m.y<=h)this.water.tints.set(Math.floor(m.x/span)+65536*Math.floor(m.y/span),m)
+   }
+  }
+  this.lab.shift(dx,dy);this.setWalls(w,h);this.wakeStack();
   this.w=w;this.h=h;
   for(const b of [...this.bodies]){
    // Carry partial clipping through small trackpad/pinch events. Without

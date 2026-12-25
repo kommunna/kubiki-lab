@@ -230,7 +230,7 @@ function fragment(c,o){
 // A smooth density field with one contour per connected body of water.
 // Each crossing belongs to one grid edge, shared between neighbouring cells.
 let field;
-function surface(drops,step,detail,tint){
+function surface(drops,step,detail,tint,acid,time){
  // The smoothing radius stays constant in world coordinates. Only the
  // sampling grid changes, not the physical particle radius or volume.
  const cell=step/detail,pad=7;
@@ -259,6 +259,14 @@ function surface(drops,step,detail,tint){
     v[i]+=f*f*f;
     if(!previous&&v[i])cells.push(i)
    }
+  }
+ }
+ if(acid){
+  const layer=acidLayer(acid,time,v,w,h,x0,y0,cell,step,tint);
+  if(layer){
+   for(const i of cells)v[i]=0;
+   cells.length=0;
+   return layer
   }
  }
  const path=new Path2D();
@@ -311,14 +319,19 @@ function surface(drops,step,detail,tint){
  starts.length=cells.length=0;
  return {path,top:y0*cell,bottom:y1,step,tint}
 }
-function waterLayer(c,layer,time){
+function waterLayer(c,layer){
+ if(layer.bitmap){
+  const {bitmap,w,h,x,y,cell}=layer;
+  c.save();c.imageSmoothingEnabled=true;
+  c.drawImage(bitmap,0,0,w,h,x,y,w*cell,h*cell);c.restore();
+  return
+ }
  const {path,top,bottom,step,tint}=layer;
  c.save();
  const blue=c.createLinearGradient(0,top,0,bottom);
  blue.addColorStop(0,tint?.[0]||'#83e3fbbf');blue.addColorStop(1,tint?.[1]||'#329ee7ce');
  c.fillStyle=blue;c.fill(path,'evenodd');
  c.clip(path,'evenodd');c.lineJoin='round';
- if(layer.dyes?.length) pigment(c,layer,time);
  c.lineWidth=step*.48;c.strokeStyle=tint?.[2]||'#c2f6ffc9';c.stroke(path);
  c.translate(0,-step*.24);c.lineWidth=step*.18;c.strokeStyle=tint?.[2]||'#73d7f58a';c.stroke(path);
  c.restore()
@@ -528,54 +541,66 @@ const colors={melt:['#ffda65fa','#ee5226ff','#fff3ad'],honey:['#ffb023ee','#c879
 // Pause, editing gestures and high refresh displays can show a simulation
 // step repeatedly. Keep its contours, including separate liquid colours.
 const contours=new WeakMap();
-// A single soft colour field inside the existing acid clip. Mixing happens
-// on a coarse grid so overlapping contacts cannot turn the liquid opaque.
-let wash;
+// Paint the liquid and diffuse pigment directly into the same density
+// grid. No per-drop sprites and no large, repeatedly clipped canvas paths.
+const acidBuffers=new WeakMap();
 const grainInks={sand:sandColors,ash:ashColors,powder:powderColors};
-function pigment(c,layer,time){
- const {dyes,step}=layer;
- let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
- for(const p of dyes){
-  left=Math.min(left,p.x);right=Math.max(right,p.x);
-  top=Math.min(top,p.y);bottom=Math.max(bottom,p.y)
- }
- const cell=Math.max(step,(right-left)/480,(bottom-top)/320);
- const x0=Math.floor(left/cell)-6,y0=Math.floor(top/cell)-6;
- const w=Math.ceil(right/cell)-x0+7,h=Math.ceil(bottom/cell)-y0+7;
- if(!wash||wash.width<w||wash.height<h){
+function acidLayer(water,time,density,w,h,x0,y0,cell,step,tint){
+ let buffer=acidBuffers.get(water);
+ if(!buffer||buffer.width<w||buffer.height<h){
   if(typeof OffscreenCanvas==='undefined'&&typeof document==='undefined')return;
-  const width=Math.ceil(w/32)*32,height=Math.ceil(h/32)*32;
-  const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(width,height):document.createElement('canvas');
-  canvas.width=width;canvas.height=height;
-  const ctx=canvas.getContext('2d');
+  const width=Math.ceil(w/64)*64,height=Math.ceil(h/64)*64;
+  const bitmap=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(width,height):document.createElement('canvas');
+  bitmap.width=width;bitmap.height=height;
+  const ctx=bitmap.getContext('2d',{willReadFrequently:true});
   if(!ctx)return;
-  wash={canvas,ctx,width,height,image:ctx.createImageData(width,height)}
+  buffer={width,height,bitmap,ctx,image:ctx.createImageData(width,height),mix:new Float32Array(4*width*height)};
+  acidBuffers.set(water,buffer)
  }
- const {canvas,ctx,image,width}=wash,rgba=image.data;
- rgba.fill(0,0,width*h*4);
- for(const p of dyes){
-  const {k,color,t}=p.dye;
-  const u=Math.max(0,(time-t)/1.8);
-  if(u>=1)continue;
+ const {bitmap,ctx,width,image,mix}=buffer,rgba=image.data;
+ const tinting=water.tints.size>0;
+ if(tinting)mix.fill(0,0,w*h*4);
+ // Smoothly accumulate nearby contact colours. Their combined strength
+ // saturates, leaving the liquid visible even between several objects.
+ for(const m of water.tints.values()){
+  const age=Math.max(0,(time-m.t)/1.8);
+  const strength=Math.min(1,(time-m.start)*6)*(1-age)**2;
+  if(age>=1||strength<=0)continue;
+  const {k,color}=m;
   const paint=k==='cube'?palette[color]||palette[0]:inks[k]||colors[k];
   const rgb=parseInt((paint?.[1]||grainInks[k]?.[color]||'#e3d8b3').slice(1,7),16);
-  const x=p.x/cell-x0-.5,y=p.y/cell-y0-.5,r=3.6+u*1.4;
-  const strength=72*(1-u)**1.5;
-  for(let j=Math.ceil(y-r);j<=y+r;j++)for(let i=Math.ceil(x-r);i<=x+r;i++){
-   const f=1-((x-i)**2+(y-j)**2)/(r*r);
-   if(f<=0)continue;
-   const a=strength*f*f,at=(j*width+i)*4,prev=rgba[at+3];
-   const mix=a/(a+prev);
-   rgba[at]+=((rgb>>16)-rgba[at])*mix;
-   rgba[at+1]+=(((rgb>>8)&255)-rgba[at+1])*mix;
-   rgba[at+2]+=((rgb&255)-rgba[at+2])*mix;
-   rgba[at+3]=Math.max(prev,a)
+  const x=m.x/cell-x0,y=m.y/cell-y0,r=step*(6+age*1.6)/cell;
+  const endX=Math.min(w-1,x+r),endY=Math.min(h-1,y+r),inv=1/(r*r);
+  for(let j=Math.max(0,Math.ceil(y-r));j<=endY;j++){
+   const k=1-(y-j)**2*inv;
+   for(let i=Math.max(0,Math.ceil(x-r));i<=endX;i++){
+    const f=k-(x-i)**2*inv;
+    if(f<=0)continue;
+    const a=f*f*f*strength,at=(j*w+i)*4;
+    mix[at]+=a*(rgb>>16);mix[at+1]+=a*((rgb>>8)&255);mix[at+2]+=a*(rgb&255);mix[at+3]+=a
+   }
+  }
+ }
+ const [top,bottom,rim]=tint.map(hex=>parseInt(hex.slice(1,7),16));
+ for(let j=0;j<h;j++){
+  const u=j/h,v=1-u;
+  const red=(top>>16)*v+(bottom>>16)*u,green=((top>>8)&255)*v+((bottom>>8)&255)*u,blue=(top&255)*v+(bottom&255)*u;
+  for(let i=0;i<w;i++){
+   const idx=j*w+i,d=density[idx],a=4*(j*width+i);
+   if(d<.42){rgba[a+3]=0;continue}
+   const edge=Math.max(0,Math.min(1,(1.24-d)*1.5));
+   const offset=idx*4,weight=tinting?mix[offset+3]:0;
+   // A lone ejected droplet has density <= 1 and stays pigment-free.
+   const k=weight>0?.47*Math.min(1,Math.max(0,d-1))/(1.45+weight):0;
+   const base=1-edge-k*weight;
+   rgba[a]=red*base+(rim>>16)*edge+(k?mix[offset]*k:0);
+   rgba[a+1]=green*base+((rim>>8)&255)*edge+(k?mix[offset+1]*k:0);
+   rgba[a+2]=blue*base+(rim&255)*edge+(k?mix[offset+2]*k:0);
+   rgba[a+3]=Math.min(1,(d-.42)*2)*(201+22*u+22*edge)
   }
  }
  ctx.putImageData(image,0,0,0,0,w,h);
- c.save();c.imageSmoothingEnabled=true;
- c.drawImage(canvas,0,0,w,h,x0*cell,y0*cell,w*cell,h*cell);
- c.restore()
+ return {bitmap,w,h,x:(x0-.5)*cell,y:(y0-.5)*cell,cell}
 }
 function fumes(c,water,time){
  if(!water.fumes?.length||time<water.reactingUntil)return;
@@ -620,16 +645,15 @@ function fluids(c,water,time=0){
       return '#'+[1,3,5,7].map(j=>Math.round(channel(color,j)*(1-mix)+channel(target,j)*mix).toString(16).padStart(2,'0')).join('')
      })
     }
-    const resolution=k==='acid'&&drops.length>=500?Math.min(detail,2):drops.length<256?3:detail;
-    const layer=surface(drops,water.spacing,resolution,tint);
-    if(k==='acid')layer.dyes=drops.filter(d=>d.dye);
+    const resolution=k==='acid'&&drops.length>=500?Math.min(detail,2.4):drops.length<256?3:detail;
+    const layer=surface(drops,water.spacing,resolution,tint,k==='acid'?water:null,time);
     layers.push(layer)
    }
    cache.ferro=groups.get('ferro')||[]
   }
   contours.set(water,cache)
  }
- for(const layer of cache.layers)waterLayer(c,layer,time);
+ for(const layer of cache.layers)waterLayer(c,layer);
  fumes(c,water,time);
  for(const d of cache.ferro)if(d.spike){
   c.save();c.translate(d.x,d.y);c.rotate(d.dir);c.scale(water.spacing,water.spacing);
