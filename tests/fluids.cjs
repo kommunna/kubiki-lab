@@ -142,3 +142,46 @@ for(let i=0;i<800;i++)point(450,300,'acid');
 run(1);assert.equal(passes,2);conserved(800);
 water.separate=separate;
 console.log('OK: acid bath fast path, mixed pool and concentrated brush')
+
+// Fresh acid does not decay in storage, on glass or in the air.
+// One step at a corner or with both solver passes still incurs one charge.
+function contact(kind,frames){
+ const a=new Sandbox(400,300,60),b=a.add(kind,200,170);
+ a.water.pour(150,90,60,1,'acid');
+ const p=a.water.drops[0];
+ for(let i=0;i<frames;i++){
+  a.t+=1/60;
+  for(let n=0;n<3;n++)a.water.etch(a,b,p,200,140)
+ }
+ return p
+}
+assert.equal(contact('glass',120).activity,1200);
+assert.equal(contact('wood',1).activity,1186);
+assert.equal(contact('iron',47).activity,25);
+assert.equal(contact('iron',48).absorbed,true);
+assert.equal(contact('stone',48).absorbed,false);
+assert.ok(contact('wood',48).activity>contact('brick',48).activity);
+sim.clear();
+const fresh=point(500,150,'acid');
+run(150);
+assert.equal(fresh.activity,1200);
+water.spend(fresh,'brick',sim.t);
+const saved=sim.snapshot();
+water.spend(fresh,'iron',sim.t+1);
+sim.restore(saved);
+assert.equal(water.drops[0].activity,1178);
+sim.clear();
+const hungry=point(440,320,'acid');
+hungry.activity=1;
+point(441,320,'honey');
+run(1);assert.deepEqual(water.drops.map(p=>p.fluid),['honey']);
+sim.clear();
+point(400,240,'acid').activity=1;
+sim.grains.put(sim,'sand',400,240);run(1);
+assert.equal(water.drops.length,0);
+assert.equal(sim.grains.items.length,1);
+sim.clear();
+point(490,300,'acid').activity=1;
+sim.add('wood',500,300);
+run(1);assert.equal(water.drops.length,0);
+console.log('OK: acid depletion, material costs, one charge per step, inert glass, undo, grains and liquids')

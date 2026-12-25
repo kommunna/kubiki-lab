@@ -4,18 +4,24 @@
 <title>Кубики · Тест кислоты</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4efe9;color:#46382c;font:16px system-ui}
-main{width:min(1280px,100%,158vh);margin:auto}header,footer{margin:12px 16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-b{color:#bc3a34;font-size:21px}a{color:inherit}button{background:#bd3937;color:white;font:inherit;border:0;border-radius:12px;padding:10px 16px;cursor:pointer;margin-left:auto}
+main{width:min(1280px,100%,146vh);margin:auto}header,footer{margin:12px 16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+b{color:#bc3a34;font-size:21px}a{color:inherit}button{background:#bd3937;color:white;font:inherit;border:0;border-radius:12px;padding:10px 16px;cursor:pointer;margin-left:auto}button+button{margin-left:0;background:#655444}
 button:disabled{opacity:.55}canvas{display:block;width:100%;background:#faf6f0;border-block:1px solid #e8dfd3}
 output{font-weight:700;font-variant-numeric:tabular-nums}small{color:#735f4a}
+table{margin:0 16px 16px;width:calc(100% - 32px);font:14px system-ui;font-variant-numeric:tabular-nums;border-collapse:collapse}
+td,th{padding:7px 4px;text-align:right;border-top:1px solid #e8dfd3}
+td:first-child,th:first-child{text-align:left}
+@media(max-width:640px){header,footer{margin:6px;gap:6px}table{font-size:12px;width:100%;margin:0}button{margin-left:0}}
 </style>
-<main><header><b>Тест кислоты</b><span>4 блока · 4 000 капель · 1280 × 720</span><button id="restart">Повторить</button><a href="../">К игре</a></header>
+<main><header><b>Тест кислоты</b><span>4 блока · 4 000 капель · 1280 × 720</span><button id="restart">Повторить</button><button id="compare">Сравнить</button><a href="../">К игре</a></header>
 <canvas id="pool" width="1280" height="720"></canvas>
-<footer><output id="result">Подготовка</output><small id="cost"></small></footer></main>
+<footer><output id="result">Подготовка</output><small id="cost"></small></footer>
+<table hidden id="results"><thead><tr><th>Расход</th><th>FPS</th><th>Капель осталось</th><th>Физика, мс/шаг</th><th>Жидкость, мс/шаг</th><th>Рисование JS, мс/кадр</th></tr></thead><tbody></tbody></table>
+</main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js?v=37"></script>
-<script src="../water.js?v=41"></script>
-<script src="../grains.js?v=37"></script>
+<script src="../water.js?v=44"></script>
+<script src="../grains.js?v=44"></script>
 <script src="../lab.js?v=37"></script>
 <script src="../shapes.js?v=42"></script>
 <script src="../buoyancy.js?v=37"></script>
@@ -26,22 +32,29 @@ output{font-weight:700;font-variant-numeric:tabular-nums}small{color:#735f4a}
 (()=>{
  const ctx=document.getElementById('pool').getContext('2d');
  const btn=document.getElementById('restart'),out=document.getElementById('result'),cost=document.getElementById('cost');
- function start(){
+ const compare=document.getElementById('compare'),results=document.getElementById('results');
+ let comparing=false;
+ function enable(){btn.disabled=compare.disabled=false}
+ function start(pair=false){
+  comparing=pair;
+  compare.disabled=true;results.hidden=true;results.tBodies[0].replaceChildren();
   btn.disabled=true;cost.textContent='';
   out.textContent='Измеряю FPS пустого поля…';
   let first,frames=0;
   function empty(now){
-   if(document.hidden){btn.disabled=false;out.textContent='Вкладка неактивна';return}
+   if(document.hidden){enable();out.textContent='Вкладка неактивна';return}
    if(first===undefined)first=now;else frames++;
    ctx.clearRect(0,0,1280,720);
    ctx.fillStyle='#bd3937';ctx.fillRect(40+frames%1100,675,22,22);
    if(now-first<1800){requestAnimationFrame(empty);return}
-   run((1000*frames/(now-first)).toFixed(1))
+   run((1000*frames/(now-first)).toFixed(1),!pair)
   }
   requestAnimationFrame(empty)
  }
- function run(idle){
+ function run(idle,consume){
   btn.disabled=true;out.textContent='Подготовка…';cost.textContent='Пустое поле '+idle+' FPS';
+  const label=consume?'С расходом':'Без расхода';
+  const random=Math.random;
   let seed=21;
   Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
   const sim=new Sandbox(1280,720,60);
@@ -50,6 +63,8 @@ output{font-weight:700;font-variant-numeric:tabular-nums}small{color:#735f4a}
    b.art.color=2
   });
   const water=sim.water;
+  // Same sandbox and initial conditions in both runs. Only disable depletion.
+  if(!consume)water.spend=()=>{};
   water.pour(640,610,60,4000,'acid');
   water.drops.forEach((p,i)=>Object.assign(p,{x:8+i%158*8.04,y:715-Math.floor(i/158)*8.05,vx:0,vy:0}));
   let ticks=0,physics=0,paint=0,startTime,last,acc=0,frames=[],batch=0,waterMs=0,cutMs=0;
@@ -57,28 +72,28 @@ output{font-weight:700;font-variant-numeric:tabular-nums}small{color:#735f4a}
   water.step=function(...args){const t=performance.now();step.apply(this,args);waterMs+=performance.now()-t};
   sim.shapes.corrode=function(...args){const t=performance.now();cut.apply(this,args);cutMs+=performance.now()-t;batch++};
   function frame(now){
-   if(document.hidden){sim.shapes.corrode=cut;btn.disabled=false;out.textContent='Тест остановлен. Оставьте вкладку открытой.';return}
+   if(document.hidden){sim.shapes.corrode=cut;Math.random=random;enable();out.textContent='Тест остановлен. Оставьте вкладку открытой.';return}
    if(startTime!==undefined)frames.push(now-last);
    acc+=(now-(last??now))/1000;last=now;
    const t=performance.now();
-   for(let n=0;n<6&&acc+1e-10>=1/60;n++){sim.tick();ticks++;acc-=1/60}
+   for(let n=0;n<6&&ticks<(startTime===undefined?60:240)&&acc+1e-10>=1/60;n++){sim.tick();ticks++;acc-=1/60}
    const a=performance.now();physics+=a-t;
    Art.draw(ctx,sim);paint+=performance.now()-a;
    if(startTime===undefined&&ticks>=60){
     startTime=now;physics=paint=waterMs=cutMs=batch=ticks=0;
-    out.textContent='Идёт замер…';
+    out.textContent=label+' · Идёт замер…';
    }
    if(startTime!==undefined&&frames.length%10===0&&frames.length){
-    out.textContent='Замер '+Math.floor(ticks/2.4)+'% · '+(1000*frames.length/(now-startTime)).toFixed(1)+' FPS'
+    out.textContent=label+' · Замер '+Math.floor(ticks/2.4)+'% · '+(1000*frames.length/(now-startTime)).toFixed(1)+' FPS'
    }
    if(ticks<240){requestAnimationFrame(frame);return}
-   sim.shapes.corrode=cut;
+   sim.shapes.corrode=cut;Math.random=random;
    // The browser may schedule frames less often than the initial sample
    // suggested. Measure it again in the same tab, after all work stops.
    const end=now;
    let firstRest,restFrames=0;
    function rest(stamp){
-    if(document.hidden){btn.disabled=false;out.textContent='Вкладка неактивна';return}
+    if(document.hidden){enable();out.textContent='Вкладка неактивна';return}
     if(firstRest===undefined)firstRest=stamp;else restFrames++;
     if(stamp-firstRest<3600){requestAnimationFrame(rest);return}
     const idleAfter=1000*restFrames/(stamp-firstRest);
@@ -86,17 +101,23 @@ output{font-weight:700;font-variant-numeric:tabular-nums}small{color:#735f4a}
     const interval=(end-startTime)/frames.length;
     cost.textContent+=' · Средний интервал '+interval.toFixed(1)+' мс, из них расчёт и команды рисования '+js.toFixed(1)+' мс';
     out.textContent=summary+' · После остановки '+idleAfter.toFixed(1)+' FPS';
-    btn.disabled=false
+    enable()
    }
    const p95=frames.sort((a,b)=>a-b)[Math.ceil(frames.length*.95)-1];
-   const summary=(1000*frames.length/(now-startTime)).toFixed(1)+' FPS · 95% кадров до '+Math.round(p95)+' мс · '+frames.length+' кадров за '+((now-startTime)/1000).toFixed(2)+' с';
+   const fps=(1000*frames.length/(now-startTime)).toFixed(1);
+   const ms=(t,n=ticks)=>(t/n).toFixed(2);
+   const row=results.tBodies[0].insertRow();
+   for(const value of [consume?'Вкл.':'Выкл.',fps,water.drops.length,ms(physics),ms(waterMs),ms(paint,frames.length)])row.insertCell().textContent=value;
+   results.hidden=false;
+   if(comparing&&!consume){run(idle,true);return}
+   const summary=label+' · '+fps+' FPS · 95% кадров до '+Math.round(p95)+' мс · '+frames.length+' кадров за '+((now-startTime)/1000).toFixed(2)+' с';
    out.textContent=summary+' · Проверяю частоту после остановки…';
    requestAnimationFrame(rest);
-   const ms=(t,n=ticks)=>(t/n).toFixed(1);
    cost.textContent='Пустое поле '+idle+' FPS · Физика '+ms(physics)+' мс/шаг (жидкость '+ms(waterMs)+', форма '+ms(cutMs)+') · Отрисовка JS '+ms(paint,frames.length)+' мс/кадр · '+batch+' обновлений формы'
   }
   requestAnimationFrame(frame)
  }
- btn.onclick=start;start()
+ btn.onclick=()=>start();compare.onclick=()=>start(true);
+ start(location.search.includes('compare=1'))
 })();
 </script></html>

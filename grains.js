@@ -555,6 +555,7 @@ class Grains{
      if(obj.fluid==='acid'){
       if(!p.spent&&d2<(p.r+s*.08)**2&&p.etchedAt!==t){
        p.dose=t-p.etchedAt<.12?p.dose+1:1;p.etchedAt=t;
+       water.spend(obj,p.kind,t);
        if(p.dose>=(p.kind==='ash'?6:p.kind==='sand'?22:12)){
         p.spent=true;water.stain(sim,obj,p.kind,p.shade)
        }

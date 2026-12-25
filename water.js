@@ -8,9 +8,17 @@ const {Body}=typeof require==='function'?require('./vendor/matter.min.js'):root.
 // Minimum contact ticks per patch. Tuned for the sandbox materials.
 const resistance={sponge:8,jelly:9,slime:10,mud:10,soil:12,ice:13,wood:15,coal:18,
  cube:20,plastic:22,rubber:25,brick:28,stone:37,iron:43};
+// Game balance, in units of acid activity per active contact tick (60 Hz).
+// A fresh drop can always finish a first reaction on every eligible material.
+const capacity=1200;
+const cost={ash:8,sponge:9,honey:10,jelly:10,slime:11,mud:11,soil:12,powder:12,
+ ice:13,wood:14,coal:15,sand:16,cube:17,plastic:18,rubber:20,ferro:20,
+ brick:22,stone:24,iron:25};
 const types=[null,'acid','ferro','honey','melt'];
 function drop(x,y,vx,vy,fluid=null){
- return {x,y,vx,vy,fluid,freeX:0,freeY:0,absorbed:false}
+ const p={x,y,vx,vy,fluid,freeX:0,freeY:0,absorbed:false};
+ if(fluid==='acid'){p.activity=capacity;p.reactedAt=-1}
+ return p
 }
 class Water {
  constructor(){
@@ -63,10 +71,11 @@ class Water {
  // and velocities, plus optional channels only for drops that need them.
  snapshot(){
   const length=this.drops.length,xyv=new Float64Array(4*length),type=new Uint8Array(length);
-  let warm,portal,spikes,ice,reaction;
+  let warm,portal,spikes,ice,reaction,activity;
   for(let i=0;i<length;i++){
    const p=this.drops[i],j=i*4;
    xyv[j]=p.x;xyv[j+1]=p.y;xyv[j+2]=p.vx;xyv[j+3]=p.vy;
+   if(p.fluid==='acid'&&p.activity<capacity)(activity??=[]).push([i,p.activity]);
    if(p.etchTicks)(reaction??=[]).push([i,p.etchTicks,p.touched]);
    if(p.fromIce)(ice??=new Uint8Array(length))[i]=1;
    if(p.fluid)type[i]=types.indexOf(p.fluid);
@@ -77,9 +86,9 @@ class Water {
     spikes[i*2]=p.spike;spikes[i*2+1]=p.dir
    }
   }
-  return {length,xyv,type,warm,portal,spikes,ice,tints:Array.from(this.tints,([id,m])=>[id,{...m}]),reaction,spacing:this.spacing}
+  return {length,xyv,type,warm,portal,spikes,ice,activity,tints:Array.from(this.tints,([id,m])=>[id,{...m}]),reaction,spacing:this.spacing}
  }
- restore({length,xyv,type,warm,portal,spikes,ice,tints,reaction,spacing}){
+ restore({length,xyv,type,warm,portal,spikes,ice,activity,tints,reaction,spacing}){
   this.resetReaction();this.spacing=spacing;this.revision++;
   this.drops=new Array(length);
   for(let i=0;i<length;i++){
@@ -90,6 +99,7 @@ class Water {
    if(spikes?.[2*i]){p.spike=spikes[2*i];p.dir=spikes[2*i+1]}
    this.drops[i]=p
   }
+  if(activity)for(const [i,amount] of activity)this.drops[i].activity=amount;
   if(tints)for(const [id,m] of tints)this.tints.set(id,{...m});
   if(reaction)for(const [i,n,t] of reaction)Object.assign(this.drops[i],{etchTicks:n,touched:t});
  }
@@ -123,6 +133,7 @@ class Water {
        if(sim&&liquid.touched!==sim.t){
         liquid.etchTicks=sim.t-liquid.touched<.12?liquid.etchTicks+1:1;
         liquid.touched=sim.t;
+        this.spend(acid,liquid.fluid,sim.t);
         if(liquid.etchTicks>=(liquid.fluid==='ferro'?22:12)){
          liquid.absorbed=true;this.stain(sim,acid,liquid.fluid);continue
         }
@@ -334,12 +345,24 @@ class Water {
   this.drops.length=n;
   if(sim.grains.items.length)this.indexContacts()
  }
+ // Each drop pays once per simulation tick, even at seams and during
+ // the second collision pass. Spent drops leave via normal compaction.
+ spend(p,kind,t){
+  if(p.reactedAt===t||p.absorbed)return;
+  const amount=cost[kind];
+  if(!amount)return;
+  p.reactedAt=t;
+  p.activity=Math.max(0,(p.activity??capacity)-amount);
+  if(!p.activity)p.absorbed=true
+ }
  // Aggregate exposure per patch of the material, not per droplet.
  // A deep pool can touch more patches but cannot speed up an individual one.
  etch(sim,b,p,x,y){
   const k=b.label;
   if(k==='glass'||(!sim.shapes.pens.has(k)&&k!=='mud'&&k!=='soil'))return;
+  if(p.absorbed)return;
   const o=b.art,t=sim.t;
+  this.spend(p,k,t);
   let film=this.exposure.get(b);
   if(!film||film.kind!==k){
    film={kind:k,zones:new Map(),tick:-1,limit:0};this.exposure.set(b,film)
