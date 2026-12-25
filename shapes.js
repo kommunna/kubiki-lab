@@ -135,6 +135,15 @@ function replace(sim,b,source,groups,mode){
   if(i)Object.assign(body.art,old,{pin:null,jet:null,bubble:false,motor:0,targets:old.targets&&new Set(old.targets)});
   const art=body.art;
   if(mode==='edit'){
+   if(['wood','coal','stone','brick','ice'].includes(b.label)){
+    art.skin=old.skin||{stock:!old.mesh,cx:source.cx,cy:source.cy,left:source.left,top:source.top,right:source.right,bottom:source.bottom};
+    if(old.embers){
+     art.embers=new Map();
+     for(const [cell,age] of old.embers)if(m.cells.has(cell))art.embers.set(cell,age);
+     if(!art.embers.size){art.fire=false;art.heat=0;art.embers=null}
+    }
+    if(old.focus)art.focus={x:old.focus.x+source.cx-m.cx,y:old.focus.y+source.cy-m.cy}
+   }
    art.relax=null;art.impact=null;art.custom=true;
    const f=m.cells.size/ratio;
    if(old.units)art.units=old.units*f;
@@ -346,7 +355,7 @@ function impact(sim,b,other,speed,pair){
  if(!o||b.isStatic||o.nextImpact>sim.t||o.relax||other.label==='balloon'||sim.grab?.parts.some(p=>p.b===b))return;
  let profile=flexible[b.label];
  if(b.label==='iron'&&o.heat>.55)profile=[.85,.2,0];
- const hard=['wood','brick','stone','ice'].includes(b.label)&&o.custom;
+ const hard=b.label==='ice'&&o.custom;
  if(!profile&&!hard)return;
  const intensity=speed/Math.sqrt(sim.size)*(other.isStatic?1:Math.min(1,Math.sqrt(2*other.mass/(other.mass+(b.isStatic?sim.size**2*.001:b.mass)))));
  if(intensity<(profile?.[0]??1.55)||o.impact?.intensity>=intensity)return;
@@ -365,37 +374,188 @@ function impact(sim,b,other,speed,pair){
  }
  o.impact={p:local(b,p),x,y,intensity,profile,hard}
 }
-// Split the actual mask down its long dimension, keeping every cell, pin
-// and burning fragment. Each chunk may split once more after a new hit.
-function crackCoal(sim,b){
- const o=b.art;
- if(o.fractures>=2||sim.t<o.nextImpact||b.isStatic||sim.bodies.length>=300)return;
- const m=o.mesh||stock(b),alongX=m.right-m.left>=m.bottom-m.top;
- if(m.cells.size<28)return;
+// Coordinates are attached to the material, independent of body rotation.
+function strike(b,pair){
+ const c=pair.collision,pts=c.supports.slice(0,c.supportCount||1).filter(Boolean);
+ const point=pts.length?{x:0,y:0}:b.position;
+ for(const v of pts){point.x+=v.x/pts.length;point.y+=v.y/pts.length}
+ const dir=c.parentA===b?1:-1;
+ const co=Math.cos(b.angle),si=Math.sin(b.angle);
+ return {...local(b,point),nx:dir*(co*c.normal.x+si*c.normal.y),ny:dir*(co*c.normal.y-si*c.normal.x)}
+}
+function crack(b,hit){
+ const m=b.art.mesh||stock(b),p={x:hit.x+m.cx,y:hit.y+m.cy};
+ const vertical=Math.abs(hit.ny)>=Math.abs(hit.nx);
+ const start=vertical?p.x:p.y,depth=vertical?p.y:p.x;
+ const direction=Math.sign(vertical?hit.ny:hit.nx)||1;
+ const width=vertical?m.right-m.left:m.bottom-m.top;
+ const length=vertical?m.bottom-m.top:m.right-m.left;
+ const center=vertical?m.cx:m.cy;
+ const lean=(center-start)*.48+(Math.random()-.5)*Math.min(width*.32,length*.5);
+ const points=[];
+ for(let i=0;i<length+3;i++){
+  const across=start+lean*i/length+(i?Math.sin(i*1.6)*.6+(Math.random()-.5)*1.45:0);
+  points.push(vertical?{x:across,y:depth+i*direction}:{x:depth+i*direction,y:across})
+ }
+ return {points,vertical,depth,direction}
+}
+function fracture(sim,b,hit){
+ const o=b.art,k=b.label,m=o.mesh||stock(b);
+ const stage=o.stage||0;
+ if(sim.t<o.ready||sim.t<o.nextImpact||b.isStatic)return;
+ if(k==='wood'&&stage||k==='coal'&&o.fractures>=2)return;
+ const q=world(b,hit.x,hit.y),s=sim.size;
+ if(k==='stone'&&stage){sim.remove(b);sim.grains.pour(sim,q.x,q.y,10,'sand');return}
+ if(k==='brick'&&stage>=2){
+  sim.remove(b);
+  for(let i=0;i<14;i++)sim.particle(q.x,q.y,(Math.random()-.5)*s*4,-Math.random()*s*2,s*.05,.44,'dust');
+  return
+ }
+ const cut=crack(b,hit),{points,vertical,depth,direction}=cut;
+ if(k==='wood'&&!o.cracked){
+  o.cracked=true;o.ready=sim.t+.28;o.fissure=points.slice(0,Math.ceil(points.length*.62));return
+ }
  const halves=[new Set(),new Set()];
  for(const i of m.cells){
-  const x=X(i)+.5-m.cx,y=Y(i)+.5-m.cy;
-  const cut=(alongX?x:y)+Math.sin((alongX?y:x)*.85)*1.1;
-  halves[cut<0?0:1].add(i)
+  const u=X(i)+.5,v=Y(i)+.5;
+  const j=Math.max(0,Math.min(points.length-1,Math.floor(((vertical?v:u)-depth)*direction)));
+  const f=points[j];
+  halves[(vertical?u-f.x:v-f.y)<0?0:1].add(i)
  }
- if(halves.some(g=>g.size<6))return;
- const groups=halves.flatMap(split);
+ if(halves.some(g=>!g.size))return;
+ // A jagged second strike can cross a previous cut twice. Attach small
+ // islands to the neighbouring face rather than spawning disconnected dust.
+ const groups=halves.map(side=>split(side)[0]);
+ if(groups[0].size+groups[1].size!==m.cells.size){
+  const unseen=new Set(m.cells);
+  for(const g of groups)for(const i of g)unseen.delete(i);
+  while(unseen.size){
+   const before=unseen.size;
+   for(const i of unseen){
+    const owner=groups.find(g=>neighbours.some(d=>g.has(i+d)));
+    if(owner){owner.add(i);unseen.delete(i)}
+   }
+   if(unseen.size===before)break
+  }
+  if(unseen.size)groups.push(...split(unseen))
+ }
  if(groups.length+sim.bodies.length>301)return;
- const a=b.angle+(alongX?0:Math.PI/2),vx=Math.cos(a),vy=Math.sin(a);
- const parts=replace(sim,b,m,groups,'edit');
- for(const part of parts){
+ const axis=b.angle+(vertical?0:Math.PI/2),vx=Math.cos(axis),vy=Math.sin(axis);
+ o.fissure=null;o.cracked=false;
+ for(const part of replace(sim,b,m,groups,'edit')){
   const art=part.art;
-  art.fractures=(art.fractures||0)+1;art.nextImpact=sim.t+.24;
+  art.fractures=(art.fractures||0)+1;art.nextImpact=art.ready=sim.t+.25;
+  if(k!=='coal')art.stage=stage+1;
   if(sim.lab.nails(part).length)continue;
-  const sign=(alongX?art.mesh.cx-m.cx:art.mesh.cy-m.cy)<0?-1:1;
-  const k=sign*sim.size*.022;
-  Body.setVelocity(part,{x:part.velocity.x+vx*k,y:part.velocity.y+vy*k});
-  Body.setAngularVelocity(part,part.angularVelocity+sign*.026)
+  const sign=(vertical?art.mesh.cx-m.cx:art.mesh.cy-m.cy)<0?-1:1;
+  const push=sign*s*.029;
+  Body.setVelocity(part,{x:part.velocity.x*.74+vx*push,y:part.velocity.y*.74+vy*push});
+  Body.setAngularVelocity(part,part.angularVelocity*.5+sign*.043)
  }
+ for(let i=0;i<6;i++)sim.particle(q.x,q.y,(Math.random()-.5)*s*4,-Math.random()*s*2,s*.046,.38,k==='wood'?'chip':'dust')
+}
+// Fire advances along connected fuel cells in local coordinates. Erode the
+// trailing edge in batches, leaving the cold end and its texture in place.
+function hotEdge(b,point){
+ const o=b.art;
+ if(!o.embers)return false;
+ const p=local(b,point),m=o.mesh||stock(b);
+ const x=Math.floor(p.x+m.cx),y=Math.floor(p.y+m.cy);
+ for(let i=-3;i<=3;i++)for(let j=-3;j<=3;j++)if(o.embers.get(key(x+i,y+j))>1)return true;
+ return false
+}
+function kindle(b){
+ const o=b.art,m=o.mesh||stock(b),p=o.focus||{x:0,y:0};
+ let seed,best=Infinity;
+ for(const i of m.cells){
+  const d=sq(X(i)+.5-m.cx-p.x)+sq(Y(i)+.5-m.cy-p.y);
+  if(d<best){best=d;seed=i}
+ }
+ o.embers=new Map([[seed,0]]);o.burnWait=0;o.ashRemainder=0;
+}
+function burn(sim,b){
+ const o=b.art,coal=b.label==='coal',interval=coal?.19:.115,life=coal?19:15;
+ if(!o.embers?.size)kindle(b);
+ o.burnWait-=1/60;if(o.burnWait>0)return;
+ o.burnWait+=interval;
+ const m=o.mesh||stock(b),next=new Map(),spent=[],active=[];
+ for(const [i,age] of o.embers){
+  if(!m.cells.has(i))continue;
+  if(age>=life){spent.push(i);continue}
+  next.set(i,age+1);
+  if(age>1&&age<life-2)active.push(i);
+  for(const d of neighbours)if(m.cells.has(i+d)&&!o.embers.has(i+d))next.set(i+d,0)
+ }
+ o.embers=next;
+ // Sleeping pairs may disappear from the solver. Radiate only from the
+ // currently glowing band, never from the unburnt tip of a long plank.
+ if(active.length){
+  const reach=o.s*.21;
+  for(const other of sim.bodies){
+   const f=other.art;
+   if(other===b||f.fire||f.wetUntil>sim.t||!['wood','coal'].includes(f.kind))continue;
+   const box=other.bounds;
+   if(box.min.x>b.bounds.max.x+reach||box.max.x<b.bounds.min.x-reach||
+      box.min.y>b.bounds.max.y+reach||box.max.y<b.bounds.min.y-reach)continue;
+   for(const i of active){
+    const p=world(b,X(i)+.5-m.cx,Y(i)+.5-m.cy);
+    if(p.x<box.min.x-reach||p.x>box.max.x+reach||p.y<box.min.y-reach||p.y>box.max.y+reach)continue;
+    const q=local(other,p);
+    if(f.mesh?!reaches(other,p,reach):Math.max(Math.abs(q.x),Math.abs(q.y))>N*(.5+reach/f.s))continue;
+    f.focus=q;f.radiantUntil=sim.t+interval*1.35;break
+   }
+  }
+ }
+ for(let j=0;j<Math.min(coal?2:5,Math.ceil(active.length/28));j++){
+  const i=active[Math.floor(Math.random()*active.length)];
+  const p=world(b,X(i)+.5-m.cx,Y(i)+.5-m.cy);
+  sim.flame(p.x,p.y,1,.05,true)
+ }
+ if(!spent.length)return;
+ const cells=new Set(m.cells);
+ for(const i of spent){
+  cells.delete(i);
+  o.ashRemainder=(o.ashRemainder||0)+1;
+  if(o.ashRemainder>=(coal?7:16)||!cells.size){
+   const p=world(b,X(i)+.5-m.cx,Y(i)+.5-m.cy);
+   sim.grains.put(sim,'ash',p.x,p.y,b.velocity.x+(Math.random()-.5)*1.6,b.velocity.y-.5);
+   o.ashRemainder=0
+  }
+ }
+ const groups=split(cells).slice(0,301-sim.bodies.length);
+ replace(sim,b,m,groups,'edit')
+}
+function scorch(c,b){
+ const o=b.art,d=o.s/N,m=o.mesh||stock(b);
+ c.save();c.scale(d,d);
+ if(o.mesh)c.clip(outline(m),'evenodd');
+ else{c.beginPath();c.roundRect(-m.cx,-m.cy,m.right,m.bottom,3);c.clip()}
+ if(o.fissure){
+  c.strokeStyle='#7d4227';c.lineWidth=.68;c.lineJoin='round';c.beginPath();
+  for(const p of o.fissure)c.lineTo(p.x-m.cx,p.y-m.cy);
+  c.stroke()
+ }
+ if(o.fire&&o.embers){
+  for(const [i,age] of o.embers){
+   const progress=age/(o.kind==='coal'?19:15);
+   const x=X(i)-m.cx,y=Y(i)-m.cy;
+   c.fillStyle=progress<.13?'#aa442376':progress<.29?'#582f25d9':progress<.72?'#36242aee':'#1f1b22';
+   c.fillRect(x,y,1.04,1.04);
+   if(progress>.2&&progress<.87&&((i*13+age)%7+7)%7<2){
+    c.fillStyle=progress<.5?'#ffb43c':'#df4717';c.fillRect(x+.1,y+.25,.82,.39)
+   }
+  }
+ }else if(o.focus&&o.heat>.01){
+  const {x,y}=o.focus;
+  const g=c.createRadialGradient(x,y,0,x,y,6);
+  g.addColorStop(0,'#a2380d');g.addColorStop(1,'#aa431500');
+  c.globalAlpha*=Math.min(.9,o.heat*1.6);c.fillStyle=g;c.fillRect(x-6,y-6,12,12)
+ }
+ c.restore()
 }
 function step(sim,b){
  const o=b.art;
- if(o.fracturing){o.fracturing=false;crackCoal(sim,b)}
+ if(o.fracturing){const hit=o.fracturing;o.fracturing=null;fracture(sim,b,hit)}
  if(o.relax?.elastic){
   if(sim.t>=o.relax.at)o.relax=null;
   return
@@ -591,7 +751,7 @@ function resize(sim,session,p,locked){
    mesh=geometry(cells)
   }
   const pos=at((mesh.cx-(sx<0?nx:0))*o.s/N,(mesh.cy-(sy<0?ny:0))*o.s/N);
-  o.custom=true;o.relax=o.impact=null;
+  o.custom=true;o.relax=o.impact=null;o.skin=o.embers=o.fissure=null;
   o.fuelArea=mesh.cells.size/(N*N);
   for(const k of ['units','capacity','released'])if(art[k])o[k]=Math.max(1,Math.round(art[k]*kx*ky));
   if(o.capacity)o.water=Math.min(art.water,o.capacity);
@@ -742,6 +902,6 @@ function consume(sim,b,hole){
  return true
 }
 
-const Shapes={castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={hotEdge,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

@@ -5,10 +5,10 @@ const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const near=(a,b,r)=>Math.abs(a.x-b.x)<r&&Math.abs(a.y-b.y)<r&&dist(a,b)<r;
 const liquids=['acid','honey','ferro'];
-const loose=['sand','snow','powder'];
+const loose=['sand','powder'];
 const ports=['portal','hole'];
-const tools=['rope','motor','jet','bubble'];
-const effects=['vortex','rain','attract','repel'];
+const tools=['rope','motor','bubble'];
+const effects=['vortex','attract','repel'];
 const amount=8;
 function push(b,x,y){
  if(b.isStatic)return;
@@ -191,25 +191,11 @@ class Lab{
  contact(b,other,v){
   if(!b.art||other.isSensor)return;
   const o=b.art,k=b.label,hit=v/Math.sqrt(this.sim.size);
-  if(k==='stone'&&!o.custom&&hit>1.5)o.burst=true;
   if(o.bubble&&hit>.92)o.bubble=false
- }
- burst(b){
-  const sim=this.sim,{x,y}=b.position,s=sim.size,k=b.label,o=b.art;
-  sim.remove(b);
-  if(k==='stone'&&o.stage){sim.grains.pour(sim,x,y,10,'sand');return}
-  const n=4;
-  for(let i=0;i<n;i++){
-   const a=i*2*Math.PI/n;
-   const part=sim.add('stone',x+s*.4*Math.cos(a),y+s*.4*Math.sin(a),i%4,0,{stage:1});
-   if(!part?.art)continue;
-   sim.scaleSolid(part,.45);
-   push(part,s*.05*Math.cos(a),s*(.05*Math.sin(a)-.04))
-  }
  }
  stepBody(b){
   const sim=this.sim,o=b.art,k=b.label,{x,y}=b.position,s=sim.size,g=sim.engine.gravity;
-  if(o.burst){this.burst(b);return true}
+
   if(k==='mud'||k==='soil'||k==='clay')this.earth(b);
   if(o.sticky>sim.t)Body.setVelocity(b,{x:b.velocity.x*.78,y:b.velocity.y*.78});
   if(o.bubble)push(b,-.42*g.x,-.42*g.y);

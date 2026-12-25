@@ -8,6 +8,8 @@ const store=new Map([['kubiki-lab.vandal.v1','1'],['kubiki-lab.motor.v1','1']]);
 const env={structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},assert,console,Sandbox:require(process.cwd()+'/physics.js'),Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
 vm.runInNewContext(["vendor/matter.min.js","lab.js","shapes.js","art.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
 frame(last+20);
+for(const k of ["fan","jet","rain","snow"])assert(!(k in materials));
+for(const k of ["rubber","sponge"])assert(!(k in controls));
 const storePreview=$('shop'),wallet=$('balance').textContent;
 storePreview.showModal=()=>storePreview.open=true;
 storePreview.close=()=>storePreview.open=false;
@@ -62,6 +64,8 @@ sim.nail(beam,{x:135,y:220});
 sim.lab.connect(beam,magnet,{tension:100});
 sim.balloon(magnet);selection.add(beam);selection.add(magnet);
 frame(last+20);
+for(const k of ["fan","jet","rain","snow"])assert(!(k in materials));
+for(const k of ["rubber","sponge"])assert(!(k in controls));
 shortcut('KeyC');
 window.pointermove(pointer(850,400));shortcut('KeyV');
 assert.equal(sim.bodies.length,4);assert.equal(selection.size,2);

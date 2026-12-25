@@ -1,41 +1,31 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const world=$('world'),ctx=world.getContext('2d');
-const solids={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',clay:'Глина',sponge:'Губка',slime:'Слизь',powder:'Порох',coal:'Уголь',sand:'Песок',acid:'Кислота',honey:'Мёд',stone:'Камень',snow:'Снег',plastic:'Пластилин',ferro:'Феррожидкость',jelly:'Желе'};
-const devices={magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',rope:'Верёвка',motor:'Мотор',fan:'Вентилятор',hole:'Чёрная дыра',portal:'Портал',jet:'Двигатель',bubble:'Пузырь'};
-const forces={fire:'Огонь',wind:'Ветер',water:'Вода',vortex:'Вихрь',rain:'Дождь',attract:'Притяжение',repel:'Толчок',};
+const solids={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',clay:'Глина',sponge:'Губка',slime:'Слизь',powder:'Порох',coal:'Уголь',sand:'Песок',acid:'Кислота',honey:'Мёд',stone:'Камень',plastic:'Пластилин',ferro:'Феррожидкость',jelly:'Желе'};
+const devices={magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',rope:'Верёвка',motor:'Мотор',hole:'Чёрная дыра',portal:'Портал',bubble:'Пузырь'};
+const forces={fire:'Огонь',wind:'Ветер',water:'Вода',vortex:'Вихрь',attract:'Притяжение',repel:'Толчок',};
 const groups=[['Материалы','wood',Object.keys(solids)],['Эффекты','fire',Object.keys(forces)],['Объекты','magnet',Object.keys(devices)]];
 const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',bomb:'Бомба',fire:'Огонь',water:'Вода',wind:'Ветер',...solids,...devices,...forces,};
 const notes={
  rope:'Проведите от одного предмета к другому. При прочности 100% верёвка не рвётся.',
  motor:'Нажмите на предмет, чтобы включить или снять мотор. Закрепите ось гвоздём.',
- jet:'Нажмите на предмет, чтобы запустить двигатель. Направление зависит от поворота предмета.',
  bubble:'Нажмите на предмет. Пузырь поднимет его и лопнет от сильного удара.',
  portal:'Установите два портала. Предметы и частицы сохраняют скорость при переходе.',
  hole:'Закручивает предметы и частицы со всего поля. При касании постепенно поглощает материал.',
- fan:'Задайте угол, мощность и дальность потока воздуха.',
  clay:'Смочите глину водой и обожгите. Маленькие комочки соединяются при касании.',
  sand:'Выберите мокрый песок или полейте сухой водой. Насыпайте слоями и формируйте стенки кубиком.',
- snow:'Придавите снег тяжёлым предметом или растопите огнём.',
  honey:'Замедляет предметы. При нагреве становится текучим.',
  acid:'Растворяет материал в месте контакта.',
  ferro:'Следует за магнитами и образует острые гребни.',stone:'Сильные удары превращают камень в щебень, затем в песок.',
  plastic:'Слипается при касании и сохраняет вмятины.',
  jelly:'Перетащите предмет целиком внутрь желе. Потяните за него снова, чтобы достать.',
  vortex:'Удерживайте, чтобы закрутить предметы вокруг курсора.',
- rain:'Удерживайте для дождя над курсором.',
  attract:'Притягивает предметы к курсору.',repel:'Расталкивает предметы вокруг курсора.',
 };
-const angleChoices=[0,45,90,135,180,225,270,315],powerChoices=[.5,1,1.5,2,3];
-const bounceLevels=Array.from({length:11},(_,i)=>10*i);
 const controls={
- rubber:{bounce:['Упругость',bounceLevels,90]},
- sponge:{bounce:['Упругость',bounceLevels,50]},
  sand:{moisture:['Песок',['Сухой','Мокрый']] },
- fan:{angle:['Угол',angleChoices],power:['Сила',powerChoices,1],range:['Дальность',[3,5,8,12],5]},
  rope:{length:['Длина',[50,75,100,125,150,200],100],tension:['Прочность',[10,25,50,75,100],75],stretch:['Растяжение',[0,10,25,50,100],25]},
  motor:{spin:['Скорость',[-6,-3,-1,1,3,6],3]},
- jet:{angle:['Угол',angleChoices,270],power:['Тяга',powerChoices,1],fuel:['Топливо',[1,2,4,8,16],4]},
 };
 const prefs={};
 for(const [kind,defs] of Object.entries(controls)){
@@ -51,7 +41,7 @@ function labOptions(kind){
   const current=editing.length?read(editing[0]):prefs[kind][key];
   for(const v of values){
    const el=document.createElement('option');el.value=v;
-   const unit=({bounce:'%',angle:'°',fuel:' с',period:' с',stretch:'%',tension:'%',length:'%'})[key]||'';
+   const unit=({stretch:'%',tension:'%',length:'%'})[key]||'';
    el.textContent=materials[v]||String(v).replace('.',',')+unit;select.append(el)
   }
   select.value=editing.every(b=>read(b)===current)?current:'';
@@ -61,7 +51,7 @@ function labOptions(kind){
    if(!editing.length)prefs[kind][key]=v;
    for(const b of editing){
     (b.art.settings??={})[key]=v;
-    if(key==='bounce')sim.elasticity(b,v);
+
    }
    select.blur()
   };
@@ -485,7 +475,7 @@ function choose(next,keep=false){
     action==='powder'?'Нажмите для порции или удерживайте, чтобы сыпать порох.':
     action==='nail'?'Один гвоздь даёт вращение, два фиксируют. Чтобы вынуть гвоздь, нажмите на шляпку.':
     action==='balloon'?'Нажмите на предмет, чтобы привязать шарик. Нажмите на шарик, чтобы лопнуть его.':
-    action==='water'?'Удерживайте, чтобы лить воду. Вода тушит дерево.':action==='fire'?'Зажмите кнопку мыши или ведите пальцем, чтобы рисовать огнём':
+    action==='water'?'Удерживайте, чтобы лить воду. Вода тушит дерево.':action==='fire'?'Удерживайте пламя в одной точке. Дерево загорится быстрее угля.':
     action==='bomb'?'Настройте таймер на полке. Пауза остановит отсчёт.':
     action==='magnet'?'Выберите цели магнита в меню «Притягивать».':
     action==='wind'?'Взмахните по полю. Удерживайте, чтобы ветер дул дальше.':
@@ -508,7 +498,7 @@ function shelf(){
  $('showAll').textContent=category===-1?'Полка':'Все';
  for(let kind of items){
   let b=iconButton(materials[kind],kind);b.dataset.kind=kind;
-  const splitNames={ferro:'Ферро­жидкость',fan:'Венти­лятор',attract:'Притя­жение',plastic:'Пласти­лин',jet:'Дви­гатель'};
+  const splitNames={ferro:'Ферро­жидкость',attract:'Притя­жение',plastic:'Пласти­лин',};
   if(splitNames[kind])b.children[1].textContent=splitNames[kind];
   b.setAttribute('aria-label',materials[kind]);b.setAttribute('aria-pressed',kind===tool);
   b.title=notes[kind]||({sponge:'Впитывает воду, сохнет от огня и отжимается при сильном ударе',slime:'Склеивает предметы при касании',powder:'Вспыхивает от огня, боится воды',coal:'Долго тлеет',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];

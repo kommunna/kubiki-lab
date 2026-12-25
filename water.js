@@ -210,7 +210,7 @@ class Water {
   if(o.kind==='wood'||o.kind==='coal'){
    o.wetUntil=sim.t+1.25;
    if(o.fire){
-    o.fire=false;o.charring=false;
+    o.fire=false;o.charring=false;o.embers=null;o.heat=0;o.focus=null;
     for(let i=0;i<5;i++)sim.particle(p.x,p.y,(Math.random()-.5)*o.s,-o.s,o.s*.11,.45,'steam')
    }
   }

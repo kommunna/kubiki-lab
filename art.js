@@ -165,13 +165,12 @@ function paint(c,kind,x,y,size,variant=0,t=0){
   stroke('M22 64 Q33 33 49 56T78 48',9,'#7138a2');
   stroke('M22 60 Q33 29 49 52T78 44',8,'#efd4ff')
  }else if(kind==='magnet'){
-  c.save();c.translate(50,50);c.rotate(.48);c.translate(-50,-50);
-  c.lineCap='butt';
-  stroke('M18 10V54A32 32 0 0 0 50 86',26,'#d94c45');
-  stroke('M50 86A32 32 0 0 0 82 54V10',26,'#506bc9');
-  stroke('M18 9V27M82 9V27',26,'#cbd4da');
-  stroke('M12 12V24M76 12V24',6,'#eff3f6');
-  stroke('M12 31V56Q12 78 34 88 M62 91Q88 83 88 55V31',5,'#ffffff49');
+  c.save();c.beginPath();c.roundRect(0,0,100,100,20);c.clip();
+  rect(0,0,100,100,0,grad('#7997e9','#374ea7'));
+  rect(0,0,50,100,0,grad('#f5776b','#c13538'));
+  path('M0 0H100V22Q96 10 82 10H18Q4 10 0 22Z','#ffffff33');
+  path('M0 70Q2 90 18 90H82Q98 90 100 70V100H0Z','#3c234326');
+  stroke('M14 30Q15 20 25 20',5,'#ffffff77');
   c.restore()
  }else if(kind==='spring'){
   rect(3,83,94,16,6,'#bb4437');rect(3,80,94,12,5,'#ed6a58');
@@ -400,20 +399,6 @@ function material(c,b,t){
  function stroke(path,color,width){
   c.lineCap='round';c.lineJoin='round';c.strokeStyle=color;c.lineWidth=width;c.stroke(new Path2D(path))
  }
- if(kind==='wood'&&o.cracked){
-  const split='M42 1L58 21L40 42L59 52L46 72L52 88 M46 72L26 67L17 74 M58 21L77 15';
-  c.save();c.translate(2,1);stroke(split,'#ffe8a0',5);c.restore();
-  stroke(split,'#854322',4.5)
- }
- if(kind==='wood'&&(o.fire||o.life<4.7)){
-  c.fillStyle='rgba(55,33,26,'+(o.charring?1-o.charTime/1.6:.8*(1-o.life/4.7))+')';
-  c.beginPath();c.roundRect(0,0,100,100,20);c.fill();
-  if(o.charring)stroke('M18 74L39 49L54 54L77 21','#ed8e44',2)
- }
- if(kind==='coal'&&o.fire){
-  stroke('M16 51L34 35L69 39L78 62L56 87 M69 39L92 21','#ce4027',6);
-  stroke('M33 35L69 39L78 62L60 82','#ffbe55',2.4+Math.sin(t*7))
- }
  if(kind==='sponge'&&o.water){
   c.beginPath();c.roundRect(0,0,100,100,20);c.clip();
   const level=100-o.water/o.capacity*100;
@@ -609,8 +594,13 @@ const inks={
 function ink(kind){return (inks[kind]||palette[0])[1]}
 function shaped(c,b,t){
  const o=b.art,k=b.label,m=o.mesh,d=o.s/Shapes.N;
- const path=Shapes.outline(m),x=m.left-m.cx,y=m.top-m.cy,w=m.right-m.left,h=m.bottom-m.top;
+ const path=Shapes.outline(m),skin=o.skin||m,x=skin.left-m.cx,y=skin.top-m.cy,w=skin.right-skin.left,h=skin.bottom-skin.top;
  c.save();c.scale(d,d);c.clip(path,'evenodd');
+ if(skin.stock){
+  c.translate(skin.cx-m.cx,skin.cy-m.cy);
+  if(k!=='brick')c.scale(w/Shapes.N,h/Shapes.N);
+  paint(c,k,0,0,Shapes.N,o.color,t);c.restore();return
+ }
  if(!inks[k]&&k!=='cube'){
   c.scale(1/d,1/d);paint(c,k,0,0,o.s,k==='spring'?0:o.color,t);c.restore();return
  }
@@ -655,7 +645,7 @@ function shaped(c,b,t){
    for(let u=(v%2)*7;u<w;u+=14)line('#95362177',.6,[[x+u,y+v],[x+u,y+v+7]])
   }
  }
- if(o.fire){c.fillStyle='rgba(62,34,32,'+Math.max(0,.84-o.life/6)+')';c.fill(path,'evenodd')}
+
  c.lineWidth=1.6;c.strokeStyle='#512d3b29';c.stroke(path);
  c.translate(0,.55);c.lineWidth=.73;c.strokeStyle='#ffffff67';c.stroke(path);c.restore()
 }
@@ -711,7 +701,8 @@ function draw(c,sim,preview){
    c.save();c.scale(o.width*(1+wobble),o.height*(1-wobble));
    paint(c,o.kind,0,0,o.s,o.pair??o.color,sim.t);c.restore()
   }
-  if(o.heat>.02&&o.kind!=='iron'&&o.kind!=='ice'&&!o.fire){
+  if(o.fissure||o.fire||o.focus)Shapes.scorch(c,b);
+  if(o.heat>.02&&!o.focus&&o.kind!=='iron'&&o.kind!=='ice'&&!o.fire){
    c.save();c.globalAlpha=.52*o.heat;c.fillStyle='#ff5a17';
    if(o.mesh){
     c.scale(o.s/Shapes.N,o.s/Shapes.N);c.fill(Shapes.outline(o.mesh),'evenodd')

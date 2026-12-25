@@ -57,3 +57,35 @@ function run(sim,n){for(let i=0;i<n;i++)sim.tick()}
  run(sim,490);assert.equal(sim.bodies.length,1);assert.equal(sim.bodies[0],hole)
 }
 console.log('OK: sand melt, cooling to shaped glass, snapshots, immersion heating, large plate absorption');
+
+// A surface fire starts locally. The far end remains cold and the board
+// loses area rather than being scaled down about its centre.
+{
+ const sim=new S(900,600,60);
+ const board=sim.shapes.create(sim,'wood','rectangle',{x:200,y:540,w:300,h:60});
+ const area=board.art.mesh.cells.size;
+ for(let i=0;i<60;i++){
+  sim.flame(210,570,3,.18);sim.tick();
+  if(i===18)assert.ok(board.art.heat>0&&!board.art.fire)
+ }
+ assert.ok(board.art.fire);
+ const state=sim.snapshot();
+ run(sim,200);
+ const cells=board.art.mesh.cells;
+ assert.ok(cells.size<area&&cells.size>area*.4);
+ assert.ok(board.art.mesh.left>0&&board.art.mesh.right===90);
+ assert.ok(sim.grains.items.some(p=>p.kind==='ash'));
+ sim.restore(state);
+ assert.ok(sim.bodies[0].art.embers instanceof Map);
+ run(sim,20)
+}
+{
+ const sim=new S(900,600,60);
+ const first=sim.add('wood',300,570),second=sim.add('wood',360,570);
+ const far=sim.add('wood',690,570);
+ for(let i=0;i<60;i++){sim.flame(300,570,3,.18);sim.tick()}
+ assert.ok(first.art.fire&&!second.art.fire);
+ run(sim,130);
+ assert.ok(second.art.fire&&!far.art.fire);
+ run(sim,180);assert.equal(sim.won,false,'one burning log cannot count as three')
+}

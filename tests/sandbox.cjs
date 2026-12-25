@@ -4,6 +4,9 @@ const run=(s,n)=>{for(let i=0;i<n;i++)s.tick()};
 let notices=0;
 const sim=new Sandbox(1200,680,72,()=>notices++);
 const fireRow=()=>[300,500,700].map(x=>sim.add('wood',x,320));
+function torch(scene,b,n){
+ for(let i=0;i<n;i++){scene.flame(b.position.x,b.position.y,3);scene.tick()}
+}
 const row=fireRow();
 sim.paused=true;
 for (let b of row) sim.flame(b.position.x,b.position.y,12);
@@ -17,9 +20,11 @@ assert.equal(sim.count,0);
 sim.paused=false;
 run(sim,1);
 assert.equal(sim.count,0);assert.ok(row.every(b=>b.art.heat>0));run(sim,14);
+assert.equal(sim.count,0);
+for(let i=0;i<50;i++){for(const b of row)sim.flame(b.position.x,b.position.y,3);sim.tick()}
 assert.equal(sim.count,3);
 assert.equal(notices,1);
-run(sim,120);
+run(sim,70);
 assert.equal(notices,1);
 assert.ok(sim.bodies.includes(bomb));
 sim.paused=true;run(sim,300);assert.ok(sim.bodies.includes(bomb));
@@ -33,12 +38,13 @@ const a=t.add('wood',160,665);
 const ice=t.add('ice',480,665);
 const cube=t.add('cube',840,665);
 for(let x of [160,480,840])t.flame(x,665,14);
-run(t,45);
+torch(t,a,53);
 assert.equal(t.count,1);assert.ok(t.bodies.includes(ice)&&ice.art.s<70&&ice.art.s>35);assert.ok(t.water.drops.length>0);assert.ok(t.bodies.includes(cube));
 run(t,360);
 assert.ok(t.water.drops.length>0);t.clear(); // Free-flowing meltwater can now reach and extinguish the first log.
 for(let x of [160,470]){t.add('wood',x,665);t.flame(x,665,12)}
-run(t,16);assert.equal(t.count,2);assert.equal(t.won,false);
+for(let i=0;i<56;i++){for(const b of t.bodies)t.flame(b.position.x,b.position.y,3);t.tick()}
+assert.equal(t.count,2);assert.equal(t.won,false);
 t.clear();t.paused=true;
 const stack=[];
 for(let i=0;i<60;i++)stack.push(t.add('bomb',100+i%10*78,70+Math.floor(i/10)*78));
@@ -289,24 +295,24 @@ function dropAgain(body,x){
  Matter.Body.setPosition(body,{x,y:65});Matter.Sleeping.set(body,false)
 }
 dropAgain(board,450);run(workshop,105);
-assert.deepEqual(workshop.bodies.map(b=>b.art.width),[.5,.5]);
+assert.equal(workshop.bodies.length,2);assert.ok(workshop.bodies.every(b=>b.art.mesh&&b.art.skin));
 workshop.bodies.forEach((b,i)=>dropAgain(b,300+200*i));run(workshop,110);
 assert.equal(workshop.bodies.length,2);
 workshop.clear();
 const log=workshop.add('wood',400,570);
 workshop.flame(400,570);
-run(workshop,16);workshop.gravity(0,0);run(workshop,315);
+torch(workshop,log,58);workshop.gravity(0,0);run(workshop,380);
 assert.equal(workshop.bodies.length,0);assert.ok(workshop.grains.items.length>0&&workshop.grains.items.every(g=>g.kind==='ash'));
 assert.equal(workshop.space,false);
 workshop.clear();
 const zero=workshop.add('wood',400,300);
-workshop.flame(400,300);run(workshop,110);
+torch(workshop,zero,55);run(workshop,110);
 assert.equal(zero.label,'coal');assert.equal(workshop.space,true);
 assert.ok(workshop.add('coal',550,300));assert.deepEqual(boons,['space']);
 workshop.clear();assert.ok(workshop.add('coal',300,300));
-workshop.flame(300,300);run(workshop,360);assert.ok(workshop.bodies[0].art.fire);
+torch(workshop,workshop.bodies[0],95);run(workshop,330);assert.ok(workshop.bodies[0].art.fire);
 const loose=workshop.grains.items.length;
-assert.ok(loose>10&&workshop.bodies[0].art.s<50);
+assert.ok(loose>10&&workshop.bodies[0].art.s===60&&workshop.bodies[0].art.mesh.cells.size<300);
 run(workshop,240);assert.ok(workshop.grains.items.length>loose);assert.equal(workshop.bodies.length,0);assert.ok(workshop.grains.items.length>0&&workshop.grains.items.every(g=>g.kind==='ash'));
 workshop.clear();
 for(const x of [300,390,480,570])workshop.add('powder',x,300);

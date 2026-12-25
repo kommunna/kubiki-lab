@@ -123,7 +123,7 @@ console.log('OK: split pendulums, shape handles, unions, plastic contact, device
  }
  const rubber=bounce('rubber',90),dry=bounce('sponge',50),wet=bounce('sponge',50,180);
  assert.ok(rubber>dry*1.6&&dry>wet*1.5&&wet>0);
- assert.ok(bounce('rubber',0)<.5);
+ assert.equal(bounce('rubber',0),rubber,'material elasticity must be fixed');
  const scene=new Sandbox(900,600,60);scene.space=true;
  const b=scene.shapes.create(scene,'coal','rectangle',{x:350,y:80,w:160,h:60});
  const area=b.art.mesh.cells.size;
@@ -136,4 +136,19 @@ console.log('OK: split pendulums, shape handles, unions, plastic contact, device
  assert.equal(scene.bodies.length,1);
  scene.blast(455,550,false,false);scene.tick();
  assert.equal(scene.bodies.length,2)
+}
+
+// Opposite strikes on identical slabs should leave opposite short ends.
+for(const x of [300,480]){
+ const scene=new (require('../physics.js'))(800,600,60);scene.gravity(0,0);
+ const b=scene.shapes.create(scene,'brick','rectangle',{x:240,y:350,w:300,h:45});
+ const area=b.art.mesh.cells.size;
+ const hammer=scene.add('magnet',x,190);Body.setVelocity(hammer,{x:0,y:23});
+ for(let i=0;i<10;i++)scene.tick();
+ const pieces=scene.bodies.filter(b=>b.label==='brick').sort((a,b)=>a.position.x-b.position.x);
+ assert.equal(pieces.length,2);
+ const [left,right]=pieces.map(q=>q.art.mesh.cells.size);
+ assert.equal(left+right,area);
+ assert.equal(left<right,x===300);
+ assert.deepEqual(pieces[0].art.skin,pieces[1].art.skin)
 }
