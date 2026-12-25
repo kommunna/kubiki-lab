@@ -332,6 +332,7 @@ class Sandbox{
   if(o.wetUntil>this.t||o.fire)return;
   if(o.kind==='wood'||o.kind==='coal'){
    o.fire=true;o.fireSource=b.id;
+   if(o.kind==='wood')this.experiment?.('wood');
    // The outcome is decided at ignition. Changing gravity later is harmless.
    const g=this.engine.gravity;
    o.charring=o.kind==='wood'&&g.x===0&&g.y===0;
@@ -363,6 +364,8 @@ class Sandbox{
  }
  spongeStep(b){
   const o=b.art,s=this.size,{x,y}=b.position;
+  if(o.water>=o.capacity&&!o.saturated)this.experiment?.('sponge');
+  o.saturated=o.water>=o.capacity;
   if(o.water&&o.warming){
    o.evaporation+=Math.min(1,o.warming)*1.1;
    const amount=Math.min(o.water,Math.floor(o.evaporation));
@@ -507,6 +510,9 @@ class Sandbox{
    Shapes.impact(this,obj,other,speed,pair);
    this.lab.contact(obj,other,speed);
    if(obj.label==='stone'&&speed>1.5*Math.sqrt(this.size))obj.art.fracturing=Shapes.strike(obj,pair);
+   if(other===this.walls[1]&&obj.art?.tossUntil>this.t&&!this.grab?.parts.some(p=>p.b===obj)){
+    obj.art.tossUntil=0;this.experiment?.('ceiling')
+   }
    if(obj.label==='sponge'&&other.label!=='balloon')this.squeeze(obj,speed);
    if(obj.label==='slime')obj.art.squash=Math.min(.25,speed/this.size);
    if(obj.label==='wood'&&speed>1.3*Math.sqrt(this.size)&&
@@ -549,6 +555,7 @@ class Sandbox{
   for(const b of this.bodies)if(b.isSleeping)Sleeping.set(b,false)
  }
  shatter(b){
+  if(b.label==='glass')this.experiment?.('glass');
   if(b.art.fromSand)this.earn('cycle');
   const s=this.size;
   const hit=b.art.hit,origin=hit?Shapes.world(b,hit.x,hit.y):b.position;
@@ -910,6 +917,7 @@ class Sandbox{
   const speed=Math.hypot(g.vx,g.vy);
   const k=this.paused||time-g.last>85?0:Math.min(1,this.size*.46/(speed||1));
   for(const {b} of g.parts){
+   if(this.experiment&&g.vy*k<-this.size*.05)b.art.tossUntil=this.t+2;
    if(b.label==='stone'&&b.art.grabY-b.position.y>this.size*.65)b.art.dropped=true;
    if(b.label==='brick'&&speed*k>this.size*.05)b.art.flight={hits:0,slow:0}
   }
@@ -1053,7 +1061,7 @@ class Sandbox{
                    y+Math.sin(a)*side*.55+Math.cos(a)*offset,s,1,null,true)
   }
   o.released=amount;
-  if(gone){this.remove(b);return}
+  if(gone){this.experiment?.('ice');this.remove(b);return}
   this.scaleSolid(b,side/old);
   Sleeping.set(b,false);
  }

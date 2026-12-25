@@ -2,16 +2,30 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const html=fs.readFileSync('index.html','utf8');
 const ctx=new Proxy({}, {get:(o,k)=>k.startsWith('create')?()=>({addColorStop(){}}):()=>{}});
-function create(){return {clientWidth:1365,clientHeight:805,style:{setProperty(){}},firstElementChild:{style:{}},classList:{toggle(){}},dataset:{},children:[],setPointerCapture() {},getContext(){return ctx},append(...nodes){this.children.push(...nodes)},replaceChildren(){this.children=[]},addEventListener(k,f){this[k]=f},querySelector(){return create()},setAttribute(k,v){this[k]=v},getBoundingClientRect(){return {left:0,top:0,width:1365,height:805}}}}
+function create(){return {clientWidth:1365,clientHeight:805,style:{setProperty(){}},firstElementChild:{style:{}},classList:{toggle(){}},dataset:{},children:[],setPointerCapture() {},getContext(){return ctx},append(...nodes){this.children.push(...nodes)},focus(){},replaceChildren(...nodes){this.children=nodes},addEventListener(k,f){this[k]=f},querySelector(){return create()},setAttribute(k,v){this[k]=v},getBoundingClientRect(){return {left:0,top:0,width:1365,height:805}}}}
 const els=Object.fromEntries([...html.matchAll(/ id="(.*?)"/g)].map(g=>[g[1],create()]));
-const store=new Map([['kubiki-lab.motor.v1','1']]);
+const store=new Map();
 const env={structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},assert,console,Sandbox:require(process.cwd()+'/physics.js'),Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
-vm.runInNewContext(["vendor/matter.min.js","lab.js","shapes.js","art.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
+vm.runInNewContext(["vendor/matter.min.js","lab.js","shapes.js","art.js","catalog.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
 frame(last+20);
-assert.ok(available("brick")&&materials.brick);
+assert.ok(!available("brick")&&materials.brick);
+assert.equal(Object.keys(materials).filter(available).length,6);
+assert.equal(funds(),20);
+assert.equal(labTask.income,0);
+assert.ok(!gravityBook);
+remember('gravityBook',1);remember('motor.v1',1);restoreAwards();updateAward();
+assert.equal(funds(),30); // starter + an achievement from an older save
+assert.ok(sim.bodies.every(b=>available(b.label)));
+assert.ok($('gravity').hidden);
+assert.equal(force,9.81);
+assert.equal(prices.map(p=>Object.values(p).reduce((a,b)=>a+b)).join(','),'75,165');
+assert.equal(new Set(collections.flat()).size,Object.keys(materials).length);
+assert(Object.keys(materials).every(k=>collections.flat().includes(k)||k==='coal'));
+assert(volumes.slice(0,2).every(v=>v.ids.every(id=>riddles[id])));
+choose('hole');assert.equal(tool,null);
 for(const k of ["fan","jet","rain","snow","clay"])assert(!(k in materials));
 for(const k of ["rubber","sponge"])assert(!(k in controls));
-for(const modal of [book,offer]){
+for(const modal of [book,offer,parcel]){
  modal.showModal=()=>modal.open=true;
  modal.close=()=>{modal.open=false;modal.onclose?.()}
 }
@@ -23,14 +37,14 @@ assert.equal(rows(),6);turnPage(1);assert.equal(rows(),5);turnPage(-1);
 assert.ok($('secondAward').hidden&&$('secrets').hidden);
 assert.equal(Object.keys(awards).length,31);
 assert.equal(new Set(volumes.flatMap(v=>v.ids)).size,31);
-details('vandal',1);$('buyHint').onclick();assert.equal(funds(),8);
-$('buyHint').onclick();assert.equal(funds(),8);
+details('vandal',1);$('buyHint').onclick();assert.equal(funds(),28);
+$('buyHint').onclick();assert.equal(funds(),28);
 assert.ok(found.has('vandal.1'));assert.ok(!found.has('vandal'));
 let response;
 adApi={showRewardedVideo({callbacks}){response=callbacks}};
 $('watchHint').onclick();response.onClose();assert.ok(!found.has('vandal'));
 $('watchHint').onclick();response.onRewarded();response.onClose();
-assert.ok(found.has('vandal'));assert.equal(funds(),8);
+assert.ok(found.has('vandal'));assert.equal(funds(),28);
 found.clear();readHints();assert.ok(found.has('vandal')&&found.has('vandal.1'));
 $('backToBook').onclick();$('close').onclick();
 assert.ok(!book.open&&!offer.open);
@@ -40,14 +54,49 @@ storePreview.close=()=>storePreview.open=false;
 $('catalogs').onclick();
 const shownAt=sim.t;
 frame(last+100);assert.equal(sim.t,shownAt);
-for(let i=0;i<2;i++){previewBook(i);assert.equal($('samples').children.length,collections[i].filter(available).length)}
-assert.ok(!$('secondAward').hidden&&read('gravityBook'));
+for(let i=0;i<2;i++){previewBook(i);assert.equal($('samples').children.length,collections[i].length)}
+assert.ok($('secondAward').hidden&&!gravityBook);
+selectProduct('hole');buyProduct();assert.ok(!available('hole')&&!parcel.open);
 $('secondAward').focus=$('secrets').focus=()=>{};
 $('closeShop').onclick();assert.equal($('balance').textContent,wallet);
 assert.ok(!storePreview.open&&!sim.paused);
-$('secondAward').onclick();assert.equal(volume,1);turnPage(1);assert.equal(rows(),4);book.close();
+function purchase(k){
+ openShop(section(k),k);const before=funds();
+ $('buyProduct').onclick();assert.ok(parcel.open&&available(k));
+ assert.equal(funds(),before-prices[section(k)][k]);
+ const time=sim.t;frame(last+200);assert.equal(time,sim.t);
+ unpack();assert.equal(parcel.dataset.opened,'true');unpack();
+ assert(!parcel.open);if(k!=='gravity')assert.equal(tool,k)
+}
+purchase('brick');purchase('sand');purchase('iron');
+assert.equal(funds(),3);
+openShop(0,'ice');buyProduct();assert(!available('ice')&&shop.open);
+$('startTask').onclick();
+for(let i=0;i<3;i++)sim.shatter(sim.add('glass',400,200));
+assert.equal(funds(),6);
+purchase('ice');assert.equal(funds(),1);
+paid.clear();labTask.income=0;restoreAwards();
+assert(available('ice')&&available('brick'));assert.equal(funds(),1);
+openShop(0,'ice');buyProduct();assert.equal(funds(),1);assert(!parcel.open);
 sim.earn('hands');assert.ok(!$('secrets').hidden);$('secrets').onclick();assert.equal(rows(),1);
-assert.equal(funds(),18);book.close();
+assert.equal(funds(),11);book.close();
+openVolume(0);details('fire',0);$('buyRiddle').onclick();$('buyRiddle').onclick();
+assert.equal(funds(),6);assert.equal($('hintText').textContent,riddles.fire);offer.close();book.close();
+for(const id of ['vandal','restless','snowman','cycle','cooling'])sim.earn(id);
+assert.ok(!gravityBook&&$('secondAward').hidden);assert.equal(funds(),61);
+sim.earn('fifty');assert.ok(gravityBook&&!$('secondAward').hidden);
+assert(available('wind')&&available('nail')&&!available('gravity'));assert.equal(funds(),91);
+restoreAwards();assert.equal(funds(),91);
+$('secondAward').onclick();assert.equal(volume,1);turnPage(1);assert.equal(rows(),4);book.close();
+purchase('gravity');assert(!$('gravity').hidden);
+purchase('jelly');purchase('spring');assert.equal(funds(),56);
+assert(!available('coal'));sim.earn('space');assert(available('coal'));
+const balanceBefore=funds();
+openShop(1,'hole');buyProduct();assert.ok(parcel.open);
+paid.clear();restoreAwards();assert(available('hole')); // reload before the box opens
+parcel.close();assert.equal(funds(),balanceBefore-25);
+openShop(1,'hole');buyProduct();assert(!parcel.open);assert.equal(funds(),balanceBefore-25);
+console.log('OK: prices, gates, repeatable experiment, purchase, parcel, hints and old saves');
 sim.paused=true;
 const pointer=(x,y)=>({clientX:x,clientY:y,pointerId:1,button:0,type:'pointerup',target:world});
 sim.clear();sim.paused=true;mode('ellipse');choose('iron');

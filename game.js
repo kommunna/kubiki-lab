@@ -105,7 +105,7 @@ const awards={
  hands:['Хватит меня трогать',['any'],'Вы взяли один и тот же предмет тридцать раз.'],
  deadline:['Дедлайн',['bomb'],'Бомба с максимальным таймером дождалась конца полной минуты.'],
  overload:['Мой компьютер!',[],'Вы разместили на поле все 300 предметов.'],
- orderly:['Порядок',[],'На поле одновременно оказались все доступные материалы с полки.'],
+ orderly:['Порядок',[],'На поле одновременно оказались все материалы обоих каталогов.'],
  underwater:['Ничего не произошло',['wood','water','fire'],'Вы попытались поджечь полностью погружённое в воду дерево.']
 };
 const volumes=[
@@ -150,16 +150,8 @@ const read=k=>{try{return localStorage.getItem('kubiki-lab.'+k)}catch{return nul
 function remember(k,v){try{localStorage.setItem('kubiki-lab.'+k,String(v))}catch{}}
 function readHints(){
  for(const [id,a] of Object.entries(awards)){
-  for(const key of [id,...a.items.map((_,j)=>id+'.'+j)])if(read('hint.'+key))found.add(key)
+  for(const key of [id,id+'.riddle',...a.items.map((_,j)=>id+'.'+j)])if(read('hint.'+key))found.add(key)
  }
-}
-function funds(){
- let sum=0;
- for(const [id,a] of Object.entries(awards)){
-  if(sim[a.flag])sum+=a.coins;
-  a.items.forEach((_,j)=>{if(found.has(id+'.'+j))sum-=price})
- }
- return Math.max(sum,0)
 }
 const extraNames={target:'Хрупкий предмет',any:'Любой предмет',different:'Разные предметы',cool:'Вода или лёд'};
 function clue(item){
@@ -197,7 +189,12 @@ function drawBook(){
    sq.title=seen?clue(item):'Открыть предмет '+(j+1);
    sq.setAttribute('aria-label',a.title+' · '+sq.title);
    if(seen)badgeSlot(item,sq);
-   sq.onclick=()=>details(id,j);slots.append(sq)
+   const kind=item.split(':')[0];
+   if(seen&&materials[kind]&&!available(kind)){
+    sq.className+=' inShop';sq.title+=' · В каталог';
+    sq.setAttribute('aria-label',sq.title);sq.onclick=()=>openShop(section(kind),kind)
+   }else sq.onclick=()=>details(id,j);
+   slots.append(sq)
   });
   label.textContent=a.title;label.className='entryName';
   label.onclick=()=>details(id,Math.max(0,a.items.findIndex((_,j)=>!found.has(id+'.'+j))));
@@ -218,19 +215,29 @@ function details(id,j){
   $('hintItems').append(icon)
  });
  $('hintItem').textContent=full?a.items.map(clue).join(' · '):known?clue(a.items[j]):'Предмет '+(j+1)+' из '+a.items.length;
- $('hintText').textContent=full?a.text:known?'Этот предмет уже открыт.':'Откройте один предмет за монеты или узнайте всё условие за просмотр видео.';
+ $('hintText').textContent=full?a.text:known?'Этот предмет уже открыт.':'Можно узнать название предмета или получить загадку о том, что с ним сделать.';
+ const key=id+'.riddle',riddle=$('buyRiddle');
+ riddle.hidden=full||!riddles[id]||found.has(key);riddle.disabled=funds()<riddlePrice||adBusy;
+ if(!full&&found.has(key))$('hintText').textContent=riddles[id];
  const buy=$('buyHint'),watch=$('watchHint');
  buy.hidden=known;buy.disabled=funds()<price;
- buy.textContent=buy.disabled?'Не хватает монет · '+funds()+' из '+price:'Открыть предмет за '+price+' монеты';
+ buy.textContent=buy.disabled?'Не хватает монет · '+funds()+' из '+price:'Узнать предмет за '+price+' монеты';
  watch.hidden=full;watch.disabled=!adApi||adBusy;
  watch.textContent=adBusy?'Загрузка…':'▶  Узнать условие за просмотр видео';
  $('adStatus').textContent=full?(done?'Получено '+a.coins+' монет':'Полное условие открыто'):!adApi?'Видео доступно только в Яндекс Играх при наличии рекламы.':'';
  if(!offer.open)offer.showModal()
 }
+$('buyRiddle').onclick=()=>{
+ if(!focusHint||adBusy)return;
+ const {id,j}=focusHint,key=id+'.riddle';
+ restoreAwards();
+ if(!riddles[id]||sim[awards[id].flag]||found.has(id)||found.has(key)||funds()<riddlePrice)return;
+ found.add(key);remember('hint.'+key,1);updateAward();details(id,j)
+};
 $('buyHint').onclick=()=>{
  if(!focusHint||adBusy)return;
  const {id,j}=focusHint,key=id+'.'+j;
- readHints();
+ restoreAwards();
  if(sim[awards[id].flag]||found.has(id)||found.has(key)||funds()<price)return;
  found.add(key);remember('hint.'+key,1);updateAward();details(id,j)
 };
@@ -282,23 +289,31 @@ function unlock(name){
  const reward=awards[name];
  if(!reward)return;
  try{localStorage.setItem(reward.key,'1')}catch{}
- if(name==='space')justWon=true;
+ const wasLocked=!gravityBook;
+ readPurchases();
+ if(name==='space'||wasLocked&&gravityBook)justWon=true;
  updateAward();
  const prefix=volumes[2].ids.includes(name)?'Секрет! ':volumes[1].ids.includes(name)&&!gravityBook?'Гравитация · ':'';
+ if(wasLocked&&gravityBook){
+  toast('★ '+reward.title+'  +'+reward.coins+' мон. · «Гравитация» открыта! Ещё +'+bonus+' мон.',4800);
+  return
+ }
  toast('★  '+prefix+reward.title+'   +'+reward.coins+' монет',3200)
 }
 function restoreAwards(){
- gravityBook=gravityBook||read('gravityBook')==='1';
- sim.materialsNeeded=()=>Object.keys(solids).filter(available);
+ sim.materialsNeeded=()=>Object.keys(solids).filter(k=>k!=='coal'||sim.space);
  readHints();
  sim.rubberTotal=Math.max(sim.rubberTotal,Number(read('rubberTotal'))||0);
  sim.onRubber=n=>remember('rubberTotal',n);
  for(const {flag,key} of Object.values(awards)){
   try{if(localStorage.getItem(key)==='1')sim[flag]=true}catch{}
  }
+ readPurchases();loadTask()
 }
 window.addEventListener('storage',()=>{
  restoreAwards();updateAward();justWon=true;
+ if(shop.open)previewBook(catalogPage,picked);
+ if(offer.open&&focusHint&&!adBusy)details(focusHint.id,focusHint.j);
 });
 function size(){
  const w=world.clientWidth,h=world.clientHeight,s=Math.round(Math.min(w*.051,h*.099,76));
@@ -314,7 +329,7 @@ function resize(){
   const cx=w*.54,cy=h-s*.5;
   // Nine pieces. The three wood faces can be reached with one brush stroke.
   const layout=[[-1.95,0,'cube',1],[-.93,0,'wood'],[.09,0,'cube',2],[1.11,0,'wood'],[2.13,0,'cube',0],
-   [-.65,1.05,'ice'],[.4,1.06,'wood'],[.02,2.25,'cube',3], [2.67,1.92,'ice']];
+   [-.65,1.05,'glass'],[.4,1.06,'wood'],[.02,2.25,'cube',3], [2.67,1.92,'cube',2]];
   for(let [x,y,k,v] of layout)sim.add(k,cx+s*x,cy-s*y,v,y>1.8?-.21:0);
  }
  mouse=null
@@ -341,9 +356,6 @@ function dialog(id=null){
 }
 const defaultOptions={strength:50,radius:6.5,seconds:3,targets:new Set(['iron'])};
 const targetKinds=['iron','bomb','spring','brick','glass','cube','wood','ice','rubber','magnet','sponge','slime','jelly','stone','plastic','powder','coal'];
-function available(kind){
- return kind!=='coal'||sim.space
-}
 let contextId='',editing=[],expanded=false;
 // Preserve the bottom of the view when making room for the tool strip.
 function fitStrip(){
@@ -641,6 +653,7 @@ function drawTip(){
 
 const shown=new Set();
 function choose(next,keep=false){
+ if(next&&!available(next))return;
  if(next&&Shapes.pens.has(next))ink=next;
  else if(!keep)editor='pointer';
  if(drawing(editor)&&next&&!Shapes.pens.has(next))editor='pointer';
@@ -669,7 +682,7 @@ function shelf(){
  let all=Object.keys(materials).filter(available);
  let items=category===-1?all:groups[category][2].filter(available);
  perPage=pageSize(items.length);
- const pages=Math.ceil(items.length/perPage);
+ const pages=Math.max(1,Math.ceil(items.length/perPage));
  page=Math.max(0,Math.min(pages-1,page));
  $('prev').hidden=$('next').hidden=pages===1;
  $('prev').disabled=page===0;$('next').disabled=page===pages-1;
@@ -677,6 +690,10 @@ function shelf(){
  $('shelf').replaceChildren();$('shelf').style.setProperty('--count',items.length);
  [...$('groups').children].forEach((el,i)=>el.setAttribute('aria-pressed',i===category));
  $('showAll').textContent=category===-1?'Полка':'Все';
+ if(!items.length){
+  const link=document.createElement('button');link.textContent='В каталог';link.className='emptyShelf';
+  link.onclick=()=>openShop(0,'bomb');$('shelf').append(link)
+ }
  for(let kind of items){
   let b=iconButton(materials[kind],kind);b.dataset.kind=kind;
   const splitNames={ferro:'Ферро­жидкость',attract:'Притя­жение',plastic:'Пласти­лин',};
@@ -701,44 +718,15 @@ groups.forEach(([label,kind],i)=>{
  const b=iconButton(label,kind);b.onclick=()=>filter(i);$('groups').append(b)
 });
 $('showAll').onclick=()=>filter(-1);
-// Viewing the second collection opens its journal, independently of shelf filters.
-const shop=$('shop'),covers=['wood','hole','cube'];
-const advanced=['magnet','spring','balloon','nail','rope','motor','portal','hole','jelly','slime','bubble','wind','vortex','attract','repel'];
-const collections=[Object.keys(materials).filter(k=>!advanced.includes(k)),advanced,[]];
-function previewBook(index){
- const samples=$('samples');
- samples.replaceChildren();samples.hidden=index<0;
- for(let i=0;i<3;i++)$('book'+i).setAttribute('aria-expanded',i===index);
- if(index===1&&!gravityBook){
-  gravityBook=true;remember('gravityBook',1);updateAward()
- }
- $('readVolume').hidden=index<0||index>1;
- $('shopNote').textContent=index===1?'Открыта зелёная закладка «Гравитация».':index===0?'Базовые материалы и их взаимодействия.':gravityBook?'Выберите каталог, чтобы открыть его книгу достижений.':'Откройте «Гравитацию», чтобы получить вторую книгу достижений.';
- if(index<0||index>1)return;
- $('readVolume').onclick=()=>{shop.close();openVolume(index)};
- for(const kind of collections[index].filter(available)){
-  const item=document.createElement('span'),canvas=document.createElement('canvas');
-  canvas.width=canvas.height=128;canvas.setAttribute('aria-hidden','true');
-  Art.badge(canvas,kind);item.append(canvas,materials[kind]);samples.append(item)
- }
-}
-for(const i of [0,1]){
- const cover=$('book'+i);
- cover.onclick=()=>previewBook(cover.getAttribute('aria-expanded')==='true'?-1:i)
-}
-$('catalogs').onclick=()=>{
- end();dialog();mouse=null;previewBook(-1);
- $('funds').textContent=$('balance').textContent;
- for(const [i,kind] of covers.entries())Art.badge($('cover'+i),kind);
- shop.showModal()
-};
+const shop=$('shop'),parcel=$('parcel');
+connectShop();
 $('closeShop').onclick=()=>shop.close();
 shop.onclick=e=>{
  if(e.target!==shop)return;
  const r=shop.getBoundingClientRect();
  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)shop.close()
 };
-shop.onclose=()=>{last=performance.now();acc=0;if(!book.open)$('catalogs').focus()};
+shop.onclose=()=>{last=performance.now();acc=0;if(!book.open&&!parcel.open&&document.activeElement===document.body)$('catalogs').focus()};
 function toggle(){
  sim.paused=!sim.paused;if(sim.paused)sim.onPause();dialog();
  $('pause').setAttribute('aria-pressed',sim.paused);
@@ -882,7 +870,7 @@ function dragSelection(g,p,time){
  trackDrag(g,p);
  if(g.saved)sim.move(p,time)
 }
-let zoom=1,dpr=1,pinch=null,angle=0,force=9;
+let zoom=1,dpr=1,pinch=null,angle=0,force=9.81;
 const bound=(v,a,b)=>Math.max(a,Math.min(v,b));
 let lastCrop=-Infinity;
 function camera(z,focus,screen){
@@ -918,6 +906,7 @@ function pinchMetrics(){
  return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))}
 }
 function gravity(){
+ if(!available('gravity')){force=9.81;angle=0}
  sim.gravity(force,angle);
  $('dial').firstElementChild.style.transform='rotate('+angle+'deg)';
  $('dial').title='Наклон '+angle+'°. Двойной щелчок — вниз';
@@ -1170,7 +1159,8 @@ function end(e){
   const p=point(e);
   if(g.mode==='rotate'||g.mode==='resize')trackDrag(g,p);
   if(shapeMode(g.mode)){
-   if(!Shapes.create(sim,g.kind,g.mode,boxAt(g,p,e.shiftKey),{...defaultOptions,settings:prefs[g.kind]}))toast('На поле уже 300 предметов')
+   if(!Shapes.create(sim,g.kind,g.mode,boxAt(g,p,e.shiftKey),{...defaultOptions,settings:prefs[g.kind]}))toast('На поле уже 300 предметов');
+   else sim.experiment?.('draw',g.mode)
   }else if(g.mode==='rotate'){
    turnSelection(g,p,e.shiftKey)
   }else if(g.mode==='resize'){
@@ -1179,7 +1169,8 @@ function end(e){
    if(!sim.paused)Matter.Body.setAngularVelocity(g.pin.bodyB,g.spin)
   }else if(g.mode==='pencil'||g.mode==='eraser'){
    mark(g,p);
-   if(g.mode==='pencil'&&!Shapes.draw(sim,g.kind,g.points,g.width,fillShape,{...defaultOptions,settings:prefs[g.kind]}))toast('На поле уже 300 предметов')
+   if(g.mode==='pencil'&&!Shapes.draw(sim,g.kind,g.points,g.width,fillShape,{...defaultOptions,settings:prefs[g.kind]}))toast('На поле уже 300 предметов');
+   else if(g.mode==='pencil')sim.experiment?.('draw',g.mode)
   }else if(g.mode==='rope'){
    if(!sim.lab.connect(g.from,sim.pick(p),prefs.rope))toast('Потяните к другому предмету',1300)
   }else if(g.mode==='shelf'){
@@ -1203,7 +1194,7 @@ window.addEventListener('keydown',e=>{
  if(book.open&&!offer.open&&['ArrowLeft','ArrowRight'].includes(e.key)){
   e.preventDefault();turnPage(e.key==='ArrowRight'?1:-1);return
  }
- if(shop.open||book.open||offer.open||adBusy)return;
+ if(shop.open||parcel.open||book.open||offer.open||adBusy)return;
  if((e.ctrlKey||e.metaKey)&&!e.altKey){
   if(e.target?.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return;
   const code=e.code||'Key'+e.key?.toUpperCase();
@@ -1241,7 +1232,7 @@ let last=performance.now(),acc=0;
 document.addEventListener?.('visibilitychange',()=>{last=performance.now();acc=0});
 function frame(now){
  const elapsed=Math.max(0,now-last);last=now;
- if(shop.open||book.open||offer.open||adBusy){requestAnimationFrame(frame);return}
+ if(shop.open||parcel.open||book.open||offer.open||adBusy){requestAnimationFrame(frame);return}
  // Keep the entire elapsed time, including slow frames. Split long queues
  // over successive renders without discarding any fixed physics steps.
  acc+=elapsed/1000;

@@ -515,3 +515,115 @@ button:active{transform:scale(.94)}
  #ribbons button{height:39px;padding-bottom:6px}
  #workbench{top:47px}
 }
+
+/* Catalogue tabs, selection and checkout stay visible when the grid scrolls. */
+#shop[open]{display:flex;flex-direction:column;gap:12px;width:min(760px,95vw);max-height:94dvh;padding:20px;overflow:auto}
+#shop>*{flex:none}
+#shop .books{width:100%;margin:0;gap:12px;padding:4px 0 9px}
+#shop .books:before{display:none}
+#shop .volume{position:relative;grid-template-columns:1fr 30%;grid-template-rows:auto auto;aspect-ratio:auto;height:78px;
+ background:linear-gradient(90deg,#27160525 0 3%,#ffffff24 3% 4%,transparent 4%),var(--paper);justify-items:start;
+ padding:12px 6% 12px 10%;align-content:center;gap:4px;box-shadow:0 3px #fff3da,0 5px #ddc7ae,0 7px var(--paper);color:#fff8e6;transition:translate .18s}
+#shop .volume[aria-expanded=true]{translate:0 -3px;box-shadow:0 3px #fff3da,0 5px #ddc7ae,0 7px var(--paper),0 11px 9px #633e243d}
+#shop .volume[aria-expanded=true]:after{content:'';position:absolute;bottom:-14px;left:45%;border:5px solid transparent;border-top:6px solid var(--paper)}
+#shop .volume:not(:disabled):hover{translate:0 -3px}
+#shop .volume:disabled{cursor:default;translate:none;opacity:.65}
+#shop .volume canvas{grid-column:2;grid-row:1/3;width:min(100%,54px)}
+#shop .volume span{display:none}
+#shop .volume strong{font-size:clamp(14px,2.7vw,20px)}
+#shop #gateLabel{display:block;position:absolute;top:14px;left:calc(10% + 40px);font:900 11px/1.35 Nunito}
+.catalogInfo,.checkout,.task{display:flex;gap:9px;align-items:center;font-size:13px}
+#shop #shopNote{margin:0;text-align:left;flex:1}
+#shop #readVolume{margin:0;background:#eadbc5;color:#65482d;font-size:12px;padding:7px 10px}
+#shop #samples{grid-template-columns:repeat(6,minmax(0,1fr));align-content:start;margin:0;max-height:none;min-height:110px;flex:auto;padding:3px;scrollbar-width:thin}
+#samples button{min-width:0;background:#fffcf6;display:grid;place-items:center;gap:2px;border-radius:15px;padding:7px 1px;box-shadow:0 2px #e8dccb}
+#samples button:hover{background:#fff5d5}
+#samples button[aria-pressed=true]{background:#fff3d4;box-shadow:inset 0 0 0 2px #d59935}
+#samples button:focus-visible{outline-offset:0}
+#samples button strong{font-size:12px;line-height:1.2;overflow-wrap:anywhere}
+#samples button small{color:#995e10;font:900 11px/1.4 Nunito}
+#samples button[data-owned=true] small{color:#538046}
+#samples .orbitIcon,#prize .orbitIcon{border-radius:50%;display:grid;place-content:center;background:#fffaee;color:#bc403b;border:2px solid #eadcbe;width:38px;height:38px;font:900 28px/1 Nunito;padding:0;transform:rotate(30deg);box-shadow:0 2px #d5c09b}
+.checkout,.task{border-radius:14px;padding:10px 12px;background:#efe2cf}
+.checkout div,.task div{margin-right:auto;line-height:1.25}
+.checkout strong,.task strong{display:block;font-weight:1000;font-size:15px;margin-bottom:2px}
+.checkout span,.task span{font-size:12px;font-weight:750}
+#buyProduct,#startTask,#buyRiddle{background:var(--red);font-weight:900;color:#fff;padding:11px 16px;flex:none;border-radius:12px}
+#buyProduct:disabled{background:#e2d0b6;color:#735d45;cursor:default}
+.task{background:#e2eddc;color:#375a3c}
+#startTask,#skipTask{background:#fafff5;color:#375a3c;padding:8px 11px}
+#skipTask{padding:4px 8px;font-size:21px}
+#buyRiddle{width:100%;margin-top:8px;font-size:15px;background:#7a5731}
+.slot.inShop:before{content:'↗';position:absolute;right:-4px;top:-5px;color:white;background:#ad8021;font-size:11px;border-radius:50%;padding:0 3px}
+#shelf button.emptyShelf{width:97px;color:var(--red);font-size:14px;align-items:center;justify-content:center}
+@media(max-width:680px){
+ #shop[open]{padding:13px;gap:8px}
+ #shop .books{gap:7px}
+ #shop .volume{height:59px;grid-template-columns:1fr;padding:6px 3% 6px 9%}
+ #shop .volume strong{font-size:clamp(11px,3.3vw,16px)}
+ #shop #gateLabel{font-size:10px;top:11px;left:auto;right:5px}
+ #shop .volume canvas{display:none}
+ #shop #samples{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+ #samples button strong{font-size:10px}
+ #samples button small{font-size:10px}
+ .checkout,.task{padding:8px;gap:5px;font-size:11px}
+ .checkout span,.task span,#shop #shopNote{font-size:11px}
+ #buyProduct,#startTask,#shop #readVolume{padding:9px 8px;font-size:11px}
+ .checkout strong,.task strong{font-size:13px}
+}
+@media(max-width:400px){#shop #samples{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-height:680px){
+ #shop[open]{gap:7px;padding:11px 14px}
+ #shop .volume{height:45px;padding-block:5px;gap:0}
+ #shop .volume canvas{width:34px}
+ #shop #gateLabel{top:5px}
+ #samples canvas,#samples .orbitIcon{width:29px;height:29px}
+ #shop .volume strong{font-size:13px}
+ #samples button{padding-block:5px}
+ .checkout,.task{padding-block:6px}
+}
+@media(max-height:450px) and (min-width:600px){
+ #shop[open]{display:grid;grid-template-columns:minmax(0,1fr) 215px;grid-template-rows:auto auto auto 1fr}
+ #shop header{grid-column:1/3}
+ #shop .books{grid-column:1;grid-row:2}
+ #shop #samples{grid-column:1;grid-row:3/5;grid-template-columns:repeat(4,minmax(0,1fr));max-height:calc(94dvh - 135px)}
+ .catalogInfo,.checkout,.task{grid-column:2;font-size:11px;flex-wrap:wrap;justify-content:center;gap:5px}
+ .checkout,.task{padding:5px 8px}
+ .checkout strong,.task strong,.checkout span,.task span,#shop #shopNote{display:inline;font-size:11px}
+ #buyProduct,#startTask,#shop #readVolume,#skipTask{padding:5px 8px;font-size:12px}
+}
+/* The box lands on the shelf. Its front hides the prize until the lid opens. */
+#parcel{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:transparent;color:#492f22;border:0;margin:0;padding:0;overflow:hidden}
+#parcel::backdrop{background:linear-gradient(#50331d48,#fbf2df9e 72%,#fcf1da20);backdrop-filter:blur(2px)}
+#unbox{position:absolute;bottom:var(--seat);left:clamp(112px,var(--center),100vw - 112px);translate:-50% 0;width:224px;height:min(70dvh,310px);display:flex;align-items:center;justify-content:end;flex-direction:column;--size:min(144px,30dvh);outline-offset:-3px}
+#parcelText{position:absolute;bottom:calc(var(--size)*1.12);font-size:16px;background:#fffaf0;border-radius:22px;padding:9px 17px;box-shadow:0 5px 16px #67441a24;animation:labelIn .25s .57s both}
+#parcel[data-opened=true] #parcelText{bottom:calc(var(--size)*1.86);font-weight:1000;color:#9e342c;animation:giftLabel .25s .28s both}
+.carton{position:relative;width:var(--size);height:calc(var(--size)*.72);transform-origin:50% 100%;animation:land .66s both}
+.carton:before{content:'';position:absolute;inset:85% -13% -7%;border-radius:50%;background:#61331544;filter:blur(5px)}
+.carton>*{position:absolute;display:block}
+.front{inset:14% 0 0;border-radius:2px 2px 9px 9px;background:linear-gradient(90deg,transparent 42%,#ffe8ae99 42% 58%,transparent 58%),linear-gradient(150deg,#f3cc89,#d39955);box-shadow:inset 0 3px #ffda99,inset 0 -4px #99572240;overflow:hidden}
+.front i{position:absolute;top:29%;left:10%;color:#b43c34;transform:rotate(-8deg);border:2px solid;border-radius:4px;font:700 calc(var(--size)*.128)/1 Keds;padding:4%}
+.front b{position:absolute;right:7%;bottom:8%;color:#80532d;letter-spacing:-.14em;font-size:calc(var(--size)*.14)}
+.inside{inset:-8% 0 72%;background:#7d4d2b;clip-path:polygon(9% 0,91% 0,100% 65%,100% 100%,0 100%,0 65%)}
+.flap{top:-8%;width:51%;height:25%;background:linear-gradient(90deg,#ffe4aa 14%,#f4c078 15%);border-bottom:3px solid #b97638;transform-origin:100% 100%;clip-path:polygon(0 0,82% 0,100% 100%,0 100%)}
+.flap.left{left:-51%;scale:-1 1}
+.flap.right{left:49%}
+#prize{inset:0;display:grid;place-items:center;opacity:0}
+#prize canvas,#prize .orbitIcon{width:76%;height:auto;aspect-ratio:1;filter:drop-shadow(0 7px 7px #643f2a28)}
+#prize .orbitIcon{font-size:calc(var(--size)*.5)}
+#parcel[data-opened=true] .flap{animation:unfold .42s ease-out both}
+#parcel[data-opened=true] #prize{animation:popGift .77s .08s cubic-bezier(.15,.83,.33,1.08) both}
+.sparks{left:50%;top:-50%}
+.sparks i{position:absolute;width:9px;height:16px;background:#df4e43;border-radius:4px;rotate:var(--a);opacity:0}
+.sparks i:nth-child(1){--a:55deg}.sparks i:nth-child(2){--a:86deg;background:#5c80cc}.sparks i:nth-child(3){--a:115deg;background:#86b861}
+.sparks i:nth-child(4){--a:-50deg;background:#fbc344}.sparks i:nth-child(5){--a:-84deg;background:#6daf79}.sparks i:nth-child(6){--a:-115deg}
+#parcel[data-opened=true] .sparks i{animation:spark .73s .16s ease-out both}
+@keyframes land{0%{transform:translateY(-105dvh) rotate(-17deg)}59%{transform:translateY(0) scale(1.09,.86)}76%{transform:translateY(-24%) rotate(5deg)}92%{transform:scale(1.04,.96)}100%{transform:none}}
+@keyframes unfold{0%{transform:rotate(0)}70%{transform:rotate(143deg)}100%{transform:rotate(124deg)}}
+@keyframes popGift{0%{opacity:0;transform:translateY(15%) scale(.23)}20%{opacity:1}70%{transform:translateY(-126%) scale(1.09) rotate(8deg)}100%{opacity:1;transform:translateY(-109%) rotate(-7deg)}}
+@keyframes spark{0%{opacity:0;transform:scale(.3)}24%{opacity:1}100%{opacity:0;transform:translateY(calc(-1 * var(--size))) rotate(180deg)}}
+@keyframes labelIn{from{opacity:0;transform:translateY(10px)}}
+@keyframes giftLabel{from{opacity:0;transform:translateY(10px)}}
+@media(prefers-reduced-motion:reduce){
+ #parcel *,#parcel[data-opened=true] *{animation-duration:1ms;animation-delay:0s}
+}

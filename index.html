@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=30">
+<link rel="stylesheet" href="style.css?v=31">
 <script defer src="vendor/matter.min.js"></script>
 <script defer src="flip.js?v=22"></script>
 <script defer src="water.js?v=30"></script>
@@ -13,9 +13,10 @@
 <script defer src="lab.js?v=30"></script>
 <script defer src="shapes.js?v=30"></script>
 <script defer src="buoyancy.js?v=26"></script>
-<script defer src="physics.js?v=30"></script>
+<script defer src="physics.js?v=31"></script>
 <script defer src="art.js?v=30"></script>
-<script defer src="game.js?v=30"></script>
+<script defer src="catalog.js?v=31"></script>
+<script defer src="game.js?v=31"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -36,9 +37,9 @@
    <span id="balance">0</span>
   </div>
  </div>
- <div id="gravity">
+ <div id="gravity" hidden>
   <button id="dial" aria-label="Направление гравитации" title="Поверните стрелку. Двойной щелчок — вниз"><span>↓</span></button>
-  <input id="force" inputmode="decimal" value="9" maxlength="7" aria-label="Сила гравитации в м/с²" title="Сила притяжения, м/с²">
+  <input id="force" inputmode="decimal" value="9,81" maxlength="7" aria-label="Сила гравитации в м/с²" title="Сила притяжения, м/с²">
  </div>
  <div id="scale" role="group" aria-label="Масштаб поля">
   <button id="out" title="Отдалить" aria-label="Отдалить">−</button>
@@ -161,7 +162,7 @@
   <h2 id="hintTitle"></h2>
   <div id="hintItems"></div><strong id="hintItem"></strong>
   <p id="hintText"></p>
-  <button id="buyHint"></button><button id="watchHint"></button>
+  <button id="buyHint"></button><button id="buyRiddle">Загадка за 5 монет</button><button id="watchHint"></button>
   <small id="adStatus" role="status"></small>
  </dialog>
  <div id="confirm" hidden><strong>Очистить поле?</strong><div><button id="cancel">Отмена</button><button id="yes">Очистить</button></div></div>
@@ -176,7 +177,7 @@
    <button class="volume" id="book1" aria-expanded="false" aria-controls="samples">
     <small>№ 02</small><strong>Гравитация</strong>
     <canvas width="256" height="256" id="cover1" aria-hidden="true"></canvas>
-    <span>КУБИКИ</span>
+    <span id="gateLabel"></span>
    </button>
    <button class="volume" id="book2" disabled aria-expanded="false" aria-controls="samples">
     <small>№ 03</small><strong>Скоро</strong>
@@ -184,8 +185,28 @@
     <span>КУБИКИ</span>
    </button>
   </div>
-  <div id="samples" hidden></div>
-  <p id="shopNote"></p><button id="readVolume" hidden>Открыть книгу достижений</button>
+  <div class="catalogInfo"><p id="shopNote"></p><button id="readVolume"></button></div>
+  <div id="samples" aria-label="Предметы"></div>
+  <div class="checkout">
+   <div aria-live="polite"><strong id="chosenName"></strong> <span id="chosenNote"></span></div>
+   <button id="buyProduct"></button>
+  </div>
+  <div class="task">
+   <div><strong id="taskReward"></strong> <span id="taskName"></span></div>
+   <button id="startTask"></button><button id="skipTask" aria-label="Сменить опыт">↻</button>
+  </div>
+ </dialog>
+ <dialog id="parcel" aria-labelledby="parcelText">
+  <button id="unbox" autofocus>
+   <span id="parcelText" aria-live="polite"></span>
+   <span class="carton" aria-hidden="true">
+    <i class="inside"></i>
+    <i class="flap left"></i><i class="flap right"></i>
+    <span class="sparks"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    <span id="prize"></span>
+    <span class="front"><i>КУБИКИ</i><b>↑↑</b></span>
+   </span>
+  </button>
  </dialog>
 </main>
 </body></html>
