@@ -311,18 +311,26 @@ function probe(b,u,v,r){
  if(x<m.left-r/d||y<m.top-r/d||x>m.right+r/d||y>m.bottom+r/d)return;
  if(m.rects.length===1)return rectangleHit(u,v,(m.right-m.left)*d/2,(m.bottom-m.top)*d/2,r);
  const inside=m.cells.has(key(Math.floor(x),Math.floor(y)));
- let best=inside?Infinity:sq(r/d),hit;
  const edges=boundary(m);
- const candidates=!inside&&r<=3*d&&edges.length>100?localEdges(m,x,y):edges;
- if(!candidates)return;
- for(const [x0,y0,x1,y1] of candidates){
-  const a=x1-x0,c=y1-y0,t=Math.min(1,Math.max(0,(x-x0)*a+(y-y0)*c));
-  const dx=x-x0-a*t,dy=y-y0-c*t,d2=dx*dx+dy*dy;
-  if(d2>=best)continue;
-  best=d2;const n=Math.sqrt(best);
-  hit={nx:inside||!n?c:dx/n,ny:inside||!n?-a:dy/n,depth:r+(inside?n:-n)*d}
+ const nearby=r<=3*d&&edges.length>48?localEdges(m,x,y):edges;
+ if(!nearby&&!inside)return;
+ let candidates=nearby||edges,best=inside?Infinity:sq(r/d),hit,hx,hy;
+ // Most drops touch just the outermost cells. Only a deep penetration
+ // requires looking beyond the three-cell margin of a spatial bucket.
+ for(;;){
+  for(let i=0;i<candidates.length;i++){
+   const e=candidates[i],a=e[2]-e[0],c=e[3]-e[1],u=x-e[0],v=y-e[1];
+   const t=Math.min(1,Math.max(0,u*a+v*c));
+   const dx=u-a*t,dy=v-c*t,d2=dx*dx+dy*dy;
+   if(d2>=best)continue;
+   best=d2;hit=e;hx=dx;hy=dy
+  }
+  if(!inside||candidates===edges||best<9)break;
+  candidates=edges
  }
- return hit
+ if(!hit)return;
+ const n=Math.sqrt(best);
+ return {nx:inside||!n?hit[3]-hit[1]:hx/n,ny:inside||!n?hit[0]-hit[2]:hy/n,depth:r+(inside?n:-n)*d}
 }
 function reaches(b,p,r){
  if(p.x<b.bounds.min.x-r||p.x>b.bounds.max.x+r||p.y<b.bounds.min.y-r||p.y>b.bounds.max.y+r)return false;

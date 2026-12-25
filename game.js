@@ -1259,7 +1259,6 @@ window.addEventListener('pointerup',end);
 window.addEventListener('pointercancel',end);
 window.addEventListener('blur',()=>{end();mouse=null;touches.clear();pinch=null});
 window.addEventListener('keydown',e=>{
- if(tray.includes('acid'))primeAudio();
  if(book.open&&!offer.open&&['ArrowLeft','ArrowRight'].includes(e.key)){
   e.preventDefault();turnPage(e.key==='ArrowRight'?1:-1);return
  }
@@ -1304,45 +1303,6 @@ let last=performance.now(),acc=0;
 // A background tab should not simulate minutes of missed input on return.
 document.addEventListener?.('visibilitychange',()=>{last=performance.now();acc=0});
 
-// A single filtered noise loop for all active contacts. The gain envelope
-// fades even if the browser suspends the frame loop in a background tab.
-let sound,muted=read('quietAcid')==='1';
-function primeAudio(){
- if(muted||!window.AudioContext||sound?.ac.state==='running')return;
- try{
-  if(!sound){
-   const ac=new window.AudioContext(),src=ac.createBufferSource(),filter=ac.createBiquadFilter(),gain=ac.createGain();
-   const buffer=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate);
-   const data=buffer.getChannelData(0);
-   for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*(.76+.12*Math.sin(i*.001)+.12*Math.sin(i*.004));
-   src.buffer=buffer;src.loop=true;filter.type='bandpass';filter.frequency.value=4000;filter.Q.value=.68;gain.gain.value=0;
-   src.connect(filter);filter.connect(gain);gain.connect(ac.destination);src.start();
-   sound={ac,gain:gain.gain,last:-1}
-  }
-  if(sound.ac.state==='suspended')sound.ac.resume().catch(()=>{})
- }catch{}
-}
-function playReaction(){
- if(!sound||muted||sim.paused||sim.t>=sim.water.hissUntil)return;
- const {ac,gain}=sound,t=ac.currentTime;
- if(t-sound.last<.05)return;
- sound.last=t;
- gain.cancelScheduledValues(t);
- gain.setTargetAtTime(.052,t,.021);
- gain.setTargetAtTime(0,t+.09,.045)
-}
-function updateHiss(){
- $('hiss').textContent=muted?'Шипение кислоты выключено':'Шипение кислоты включено';
- $('hiss').setAttribute('aria-pressed',!muted)
-}
-updateHiss();
-$('hiss').onclick=()=>{
- muted=!muted;remember('quietAcid',muted?'1':'0');updateHiss();
- if(!muted)primeAudio()
-};
-window.addEventListener('pointerdown',()=>{if(tool==='acid'||gesture?.kind==='acid'||tray.includes('acid'))primeAudio()});
-
-
 function frame(now){
  const elapsed=Math.max(0,now-last);last=now;
  if(shop.open||book.open||offer.open||adBusy){requestAnimationFrame(frame);return}
@@ -1363,7 +1323,6 @@ function frame(now){
   if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing'].includes(gesture?.mode))sim.tick();
   acc-=1/60;
  }
- playReaction();
  if(sim.paused&&!sim.orderly&&sim.bodies.length>=12&&sim.dirtyField){sim.dirtyField=false;sim.checkField()}
  if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}
 

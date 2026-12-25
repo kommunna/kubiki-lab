@@ -49,7 +49,7 @@ for(const k of ['glass','wood','iron']){
  if(k==='glass')assert.ok(!b.art.mesh&&!p.dye);
  else{
   assert.ok(b.art.mesh.cells.size>245&&b.art.mesh.cells.size<314);
-  assert.equal(p.dye.k,k);assert(sim.pick({x:400,y:300}))
+  assert.equal(sim.water.fumes.length,0);assert.equal(p.dye.k,k);assert(sim.pick({x:400,y:300}))
  }
  sim.clear()
 }

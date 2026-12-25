@@ -85,3 +85,28 @@ for(const [n,detail] of [[1200,3],[4500,2],[10000,1.65]]){
   'Unexpected liquid chord at '+n+' drops: '+maxSegment)
 }
 console.log('OK: closed liquid contours at all three sampling resolutions')
+
+// A dense group of marks still uses one low-opacity, clipped overlay.
+let opacity,blue,draws=0,clipped=false;
+class Canvas {
+ getContext(){return {
+  createImageData(w,h){return {data:new Uint8ClampedArray(w*h*4)}},
+  putImageData({data}){
+   opacity=blue=0;
+   for(let i=3;i<data.length;i+=4)if(data[i]>opacity){
+    opacity=data[i];blue=data[i-1]-data[i-3]
+   }
+  }
+ }}
+}
+const tinted=vm.runInNewContext(fs.readFileSync(require.resolve('../art.js'),'utf8')+';Art',{Path2D:Trace,OffscreenCanvas:Canvas});
+ctx.clip=()=>{clipped=true};
+ctx.drawImage=()=>{assert.ok(clipped);draws++};
+ctx.arc=()=>assert.fail('Unexpected reaction particle');
+sim.clear();
+for(let i=0;i<80;i++)point(450+i%8,300+(i>>3),'acid').dye={k:'cube',color:2,t:sim.t};
+tinted.draw(ctx,sim);
+assert.equal(draws,1);assert.ok(opacity>50&&opacity<=72&&blue>50);
+sim.t+=1.2;tinted.draw(ctx,sim);assert.ok(opacity>0&&opacity<20);
+sim.t+=.7;tinted.draw(ctx,sim);assert.equal(opacity,0);
+console.log('OK: acid colour stays translucent and fades without ejecting particles')

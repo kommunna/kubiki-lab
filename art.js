@@ -311,12 +311,14 @@ function surface(drops,step,detail,tint){
  starts.length=cells.length=0;
  return {path,top:y0*cell,bottom:y1,step,tint}
 }
-function waterLayer(c,{path,top,bottom,step,tint}){
+function waterLayer(c,layer,time){
+ const {path,top,bottom,step,tint}=layer;
  c.save();
  const blue=c.createLinearGradient(0,top,0,bottom);
  blue.addColorStop(0,tint?.[0]||'#83e3fbbf');blue.addColorStop(1,tint?.[1]||'#329ee7ce');
  c.fillStyle=blue;c.fill(path,'evenodd');
  c.clip(path,'evenodd');c.lineJoin='round';
+ if(layer.dyes?.length) pigment(c,layer,time);
  c.lineWidth=step*.48;c.strokeStyle=tint?.[2]||'#c2f6ffc9';c.stroke(path);
  c.translate(0,-step*.24);c.lineWidth=step*.18;c.strokeStyle=tint?.[2]||'#73d7f58a';c.stroke(path);
  c.restore()
@@ -526,43 +528,67 @@ const colors={melt:['#ffda65fa','#ee5226ff','#fff3ad'],honey:['#ffb023ee','#c879
 // Pause, editing gestures and high refresh displays can show a simulation
 // step repeatedly. Keep its contours, including separate liquid colours.
 const contours=new WeakMap();
-// Stain only the acid contour. The same particles carry their colour
-// when the pool is stirred, poured out or split.
+// A single soft colour field inside the existing acid clip. Mixing happens
+// on a coarse grid so overlapping contacts cannot turn the liquid opaque.
+let wash;
+const grainInks={sand:sandColors,ash:ashColors,powder:powderColors};
 function pigment(c,layer,time){
- if(!layer.dyes?.length)return;
- c.save();c.clip(layer.path,'evenodd');
- for(const p of layer.dyes){
-  const {k,color,t}=p.dye;
-  const u=Math.min(1,Math.max(0,(time-t)/1.8)),r=layer.step*(2+u*2.7);
-  const paint=k==='cube'?palette[color]||palette[0]:inks[k]||colors[k];
-  const shade=paint?.[1]||({sand:sandColors,ash:ashColors,powder:powderColors}[k]?.[color])||'#e3d8b3';
-  const glow=c.createRadialGradient(p.x,p.y,0,p.x,p.y,r);
-  glow.addColorStop(0,shade);glow.addColorStop(.38,shade);glow.addColorStop(1,shade.slice(0,7)+'00');
-  c.globalAlpha=.78*(1-u)**1.5;
-  c.fillStyle=glow;c.fillRect(p.x-r,p.y-r,2*r,2*r)
+ const {dyes,step}=layer;
+ let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+ for(const p of dyes){
+  left=Math.min(left,p.x);right=Math.max(right,p.x);
+  top=Math.min(top,p.y);bottom=Math.max(bottom,p.y)
  }
+ const cell=Math.max(step,(right-left)/480,(bottom-top)/320);
+ const x0=Math.floor(left/cell)-6,y0=Math.floor(top/cell)-6;
+ const w=Math.ceil(right/cell)-x0+7,h=Math.ceil(bottom/cell)-y0+7;
+ if(!wash||wash.width<w||wash.height<h){
+  if(typeof OffscreenCanvas==='undefined'&&typeof document==='undefined')return;
+  const width=Math.ceil(w/32)*32,height=Math.ceil(h/32)*32;
+  const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(width,height):document.createElement('canvas');
+  canvas.width=width;canvas.height=height;
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return;
+  wash={canvas,ctx,width,height,image:ctx.createImageData(width,height)}
+ }
+ const {canvas,ctx,image,width}=wash,rgba=image.data;
+ rgba.fill(0,0,width*h*4);
+ for(const p of dyes){
+  const {k,color,t}=p.dye;
+  const u=Math.max(0,(time-t)/1.8);
+  if(u>=1)continue;
+  const paint=k==='cube'?palette[color]||palette[0]:inks[k]||colors[k];
+  const rgb=parseInt((paint?.[1]||grainInks[k]?.[color]||'#e3d8b3').slice(1,7),16);
+  const x=p.x/cell-x0-.5,y=p.y/cell-y0-.5,r=3.6+u*1.4;
+  const strength=72*(1-u)**1.5;
+  for(let j=Math.ceil(y-r);j<=y+r;j++)for(let i=Math.ceil(x-r);i<=x+r;i++){
+   const f=1-((x-i)**2+(y-j)**2)/(r*r);
+   if(f<=0)continue;
+   const a=strength*f*f,at=(j*width+i)*4,prev=rgba[at+3];
+   const mix=a/(a+prev);
+   rgba[at]+=((rgb>>16)-rgba[at])*mix;
+   rgba[at+1]+=(((rgb>>8)&255)-rgba[at+1])*mix;
+   rgba[at+2]+=((rgb&255)-rgba[at+2])*mix;
+   rgba[at+3]=Math.max(prev,a)
+  }
+ }
+ ctx.putImageData(image,0,0,0,0,w,h);
+ c.save();c.imageSmoothingEnabled=true;
+ c.drawImage(canvas,0,0,w,h,x0*cell,y0*cell,w*cell,h*cell);
  c.restore()
 }
 function fumes(c,water,time){
+ if(!water.fumes?.length||time<water.reactingUntil)return;
  const r=water.spacing;
- if(!water.fumes?.length)return;
- c.save();c.lineCap='round';
+ c.save();c.lineCap='round';c.lineWidth=r*.32;c.strokeStyle='#a5c750';
  for(const f of water.fumes){
-  const age=time-f.t,u=age/1.12,phase=6.28*f.seed;
-  const rise=r*(.44+u*(3.25+f.seed*1.6));
-  const sway=Math.sin(phase+u*6)*u*r;
-  const x=f.x+rise*f.ax+sway*f.ay,y=f.y+rise*f.ay-sway*f.ax;
-  c.globalAlpha=Math.max(0,Math.sin(Math.PI*u))*.46;
-  c.fillStyle='#bad951';c.beginPath();c.arc(x,y,r*(.27+u*.44),0,Math.PI*2);c.fill();
-  c.globalAlpha*=.89;c.fillStyle='#f6ffc4';c.beginPath();c.arc(x+r*.16,y-r*.05,r*(.14+u*.38),0,Math.PI*2);c.fill();
-  if(!f.hot||age>=.48)continue;
-  const life=age/.48;
-  for(let i=-1;i<=1;i++){
-   const lift=4*life*(1-life)*r*(i?1.2:2.1);
-   const shift=life*i*r*1.7;
-   c.globalAlpha=.89*(1-life);c.strokeStyle='#eaff94';c.lineWidth=r*.14;c.fillStyle='#93c832';
-   c.beginPath();c.arc(f.x+f.ax*lift+f.ay*shift,f.y+f.ay*lift-f.ax*shift,r*(i?.23:.36)*(1-life*.58),0,Math.PI*2);c.fill();c.stroke()
-  }
+  const u=(time-f.t)/1.12,rise=r*(.25+u*2.2);
+  const sway=Math.sin(f.seed*6.28+u*4)*r*.44;
+  const x=f.x+rise*f.ax,y=f.y+rise*f.ay;
+  c.globalAlpha=Math.max(0,Math.sin(Math.PI*u))*.16;
+  c.beginPath();c.moveTo(x,y);
+  c.quadraticCurveTo(x+r*.6*f.ax+sway*f.ay,y+r*.6*f.ay-sway*f.ax,x+r*1.3*f.ax,y+r*1.3*f.ay);
+  c.stroke()
  }
  c.restore()
 }
@@ -594,7 +620,8 @@ function fluids(c,water,time=0){
       return '#'+[1,3,5,7].map(j=>Math.round(channel(color,j)*(1-mix)+channel(target,j)*mix).toString(16).padStart(2,'0')).join('')
      })
     }
-    const layer=surface(drops,water.spacing,drops.length<256?3:detail,tint);
+    const resolution=k==='acid'&&drops.length>=500?Math.min(detail,2):drops.length<256?3:detail;
+    const layer=surface(drops,water.spacing,resolution,tint);
     if(k==='acid')layer.dyes=drops.filter(d=>d.dye);
     layers.push(layer)
    }
@@ -602,7 +629,7 @@ function fluids(c,water,time=0){
   }
   contours.set(water,cache)
  }
- for(const layer of cache.layers){waterLayer(c,layer);pigment(c,layer,time)}
+ for(const layer of cache.layers)waterLayer(c,layer,time);
  fumes(c,water,time);
  for(const d of cache.ferro)if(d.spike){
   c.save();c.translate(d.x,d.y);c.rotate(d.dir);c.scale(water.spacing,water.spacing);

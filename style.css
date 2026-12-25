@@ -777,7 +777,6 @@ button:active{transform:scale(.94)}
 @media(max-width:350px){#shelf button{width:46px}}
 
 
-#hiss{width:100%;margin-top:11px;padding:10px 8px;background:#efe5d6;font-size:14px}
 
 #shelfBar:has(#prev:not([hidden])) #shelfTip{display:none}
 #shelfBar:has(#next:not([hidden])) #shelf{min-width:0}

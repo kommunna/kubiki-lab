@@ -20,7 +20,8 @@ class Water {
   this.next=new Int32Array(256);
  }
  resetReaction(){
-  this.hissUntil=-1;this.nextMist=this.nextPop=this.nextStain=0;
+  this.reactingUntil=this.nextMist=this.nextPop=0;
+  this.stainTick=-1;this.stained=new Set();
   this.exposure=new WeakMap();this.fumes=[]
  }
  clear(){this.resetReaction();this.motion.clear();this.impacts.clear();this.drops.length=0;this.bins.length=0;this.revision++}
@@ -80,7 +81,7 @@ class Water {
   return {length,xyv,type,warm,portal,spikes,ice,dyes,reaction,spacing:this.spacing}
  }
  restore({length,xyv,type,warm,portal,spikes,ice,dyes,reaction,spacing}){
-  this.spacing=spacing;this.revision++;
+  this.resetReaction();this.spacing=spacing;this.revision++;
   this.drops=new Array(length);
   for(let i=0;i<length;i++){
    const j=i*4,p=drop(xyv[j],xyv[j+1],xyv[j+2],xyv[j+3],types[type[i]]);
@@ -122,7 +123,7 @@ class Water {
        const liquid=a.fluid==='acid'?b:a,acid=liquid===b?a:b;
        if(sim&&liquid.touched!==sim.t){
         liquid.etchTicks=sim.t-liquid.touched<.12?liquid.etchTicks+1:1;
-        liquid.touched=sim.t;this.hissUntil=sim.t+.07;
+        liquid.touched=sim.t;
         if(liquid.etchTicks>=(liquid.fluid==='ferro'?22:12)){
          liquid.absorbed=true;this.stain(sim,acid,liquid.fluid);continue
         }
@@ -343,7 +344,9 @@ class Water {
   if(film.tick!==t){
    if(t-film.tick>.25)film.zones.clear();
    else if(film.zones.size>20)for(const [id,z] of film.zones)if(t-z.last>.25)film.zones.delete(id);
-   film.tick=t;film.limit=3
+   // Merge neighbouring cuts into one collider update per body.
+   // Exposure still advances each simulation tick, including between cuts.
+   film.tick=t;film.limit=t>=(film.next||0)?16:0
   }
   const q=sim.shapes.local(b,{x,y}),m=o.mesh;
   const id=Math.floor((q.x+(m?.cx??o.width*9))/5)+65536*Math.floor((q.y+(m?.cy??o.height*9))/5);
@@ -351,21 +354,23 @@ class Water {
   if(z?.last===t)return;
   if(!z||t-z.last>.25){z={ticks:0};film.zones.set(id,z)}
   z.last=t;
-  this.hissUntil=t+.095;
-  if(++z.ticks<(resistance[k]||18)||!film.limit)return;
-  z.ticks=0;film.limit--;
+  this.reactingUntil=t+.3;
+  const delay=resistance[k]||18;
+  if(++z.ticks<delay||!film.limit)return;
+  z.ticks=Math.min(5,z.ticks-delay);film.limit--;
+  film.next=t+6/60-1e-6;
   (o.acidHits??=[]).push({x,y});
   this.stain(sim,p,k,o.color)
  }
  stain(sim,p,k,color=0){
   const t=sim.t;
-  this.hissUntil=t+.13;
-  // Pigment rides a drop rather than staying where the reaction occurred.
-  if(t>=(this.nextStain||0)){
-   this.nextStain=t+.04;
-   p.dye={k,color,t};
-   this.vapor(sim,p,true)
-  }
+  this.reactingUntil=t+.3;
+  // Limit colour sampling by area, so distant contacts can tint independently.
+  const tick=Math.floor(t*10),span=(this.spacing||8)*3;
+  if(this.stainTick!==tick){this.stained.clear();this.stainTick=tick}
+  const id=Math.floor(p.x/span)+65536*Math.floor(p.y/span);
+  if(this.stained.size>=24||this.stained.has(id))return;
+  this.stained.add(id);p.dye={k,color,t}
  }
  vapor(sim,p,hot){
   const g=sim.engine.gravity,len=Math.hypot(g.x,g.y);
@@ -399,7 +404,7 @@ class Water {
    edge=p;
    if(!pop)break;
    if(n<7)continue;
-   const kick=step*(.26+Math.random()*.22);
+   const kick=step*(.055+Math.random()*.05);
    this.nearby(p.x,p.y,step*1.65,q=>{
     if(q.fluid!=='acid')return;
     const side=((q.x-p.x)*uy-(q.y-p.y)*ux)/step;
@@ -416,7 +421,8 @@ class Water {
  }
 
  step(sim){
-  if(this.fumes.length)this.fumes=this.fumes.filter(f=>sim.t-f.t<1.12);
+  if(sim.t<this.reactingUntil)this.fumes.length=0;
+  else if(this.fumes.length)this.fumes=this.fumes.filter(f=>sim.t-f.t<1.12);
   if(!this.drops.length)return;
   const {w,h,size:s,bodies}=sim,g=sim.engine.gravity;
   const step=this.spacing=s*.135,r=.46*step;
@@ -489,7 +495,7 @@ class Water {
    this.indexContacts();indexed=true;
    this.entryWaves(sim,step)
   }
-  if(acidCount&&(sim.t>=this.nextPop||sim.t>=this.nextMist)){
+  if(acidCount&&sim.t>=this.reactingUntil&&(sim.t>=this.nextPop||sim.t>=this.nextMist)){
    if(!indexed){this.indexContacts();indexed=true}
    this.simmer(sim,acidCount)
   }
