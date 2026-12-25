@@ -117,6 +117,6 @@ function flipBook(dir,render){
   {transform:rotate(finish),filter:'brightness(1)'}
  ],{duration,easing,fill:'both'});
  face(top,0,-180*dir);const ending=face(back,180*dir,0);
- bottom.animate([{opacity:1},{opacity:1,offset:.49},{opacity:0,offset:.51},{opacity:0}],{duration,easing,fill:'both'});
+ // Keep the previous spread visible underneath until the new leaf lands.
  ending.onfinish=()=>{if(pageMotion===nodes)stopPageTurn()}
 }
