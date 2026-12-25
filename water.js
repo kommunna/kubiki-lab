@@ -452,9 +452,14 @@ class Water {
   const maxSpeed=s*.29;
   this.impacts.clear();
   let volume=0,acidCount=0,soluble=false,mixed=false,x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+  let acidLeft=Infinity,acidRight=-Infinity,acidTop=Infinity,acidBottom=-Infinity;
   for(const p of this.drops){
    if(p.fluid){
-    if(p.fluid==='acid')acidCount++;
+    if(p.fluid==='acid'){
+     acidCount++;
+     acidLeft=Math.min(acidLeft,p.x);acidRight=Math.max(acidRight,p.x);
+     acidTop=Math.min(acidTop,p.y);acidBottom=Math.max(acidBottom,p.y)
+    }
     else if(p.fluid==='ferro'||p.fluid==='honey')soluble=true
     mixed=true;continue
    }
@@ -463,7 +468,12 @@ class Water {
   }
   // An overfilled source needs both spacing passes until it spreads out.
   const pool=volume>=96&&volume*step*step<2.5*(x1-x0+step)*(y1-y0+step);
+  // For a large pure bath resolve pressure once, but keep both solid
+  // collision passes. Dense brush deposits and mixed liquids need both.
+  const bath=acidCount>=500&&acidCount===this.drops.length&&
+   acidCount*step*step<4*(acidRight-acidLeft+step)*(acidBottom-acidTop+step);
   for(let k=0;k<2;k++){
+   const spacingPass=k===1||(!bath&&(!pool||mixed));
    for(const p of this.drops){
     const visc=p.fluid==='melt' ? .62 : p.fluid==='honey'
      ? .62+.379*clamp(((p.warm||0)-sim.t)/2,0,1) : .999;
@@ -477,14 +487,22 @@ class Water {
    }
    // In a pool the pressure solve handles bulk compression. Keep a single
    // short-range spacing pass, and both passes for contacts between liquids.
-   if(k||!pool||mixed)this.separate(step,sim,soluble&&acidCount>0);
+   if(spacingPass)this.separate(step,sim,soluble&&acidCount>0);
    let remaining=0;
    for(const p of this.drops){
     if(p.absorbed)continue;
     // Particles squeezed between a dissolving edge and the floor
     // must not launch into the air as the collider changes shape.
-    const feedback=p.fluid==='acid' ? .29 : pool&&!p.fluid ? .22 : .76;
-    p.vx+=(p.x-p.freeX)*feedback;p.vy+=(p.y-p.freeY)*feedback;
+    if(spacingPass){
+     if(p.fluid==='acid'){
+      const limit=step*.18,feedback=bath ? .86 : .64;
+      p.vx+=clamp((p.x-p.freeX)*feedback,-limit,limit);
+      p.vy+=clamp((p.y-p.freeY)*feedback,-limit,limit)
+     }else{
+      const feedback=pool&&!p.fluid ? .22 : .76;
+      p.vx+=(p.x-p.freeX)*feedback;p.vy+=(p.y-p.freeY)*feedback
+     }
+    }
     // Keep pressurised water inside the viewport before testing obstacles
     // so it cannot bypass a wall through a gap narrower than its radius.
     this.contain(p,w,h,r);

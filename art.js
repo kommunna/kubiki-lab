@@ -591,7 +591,7 @@ function acidLayer(water,time,density,w,h,x0,y0,cell,step,tint){
    const edge=Math.max(0,Math.min(1,(1.24-d)*1.5));
    const offset=idx*4,weight=tinting?mix[offset+3]:0;
    // A lone ejected droplet has density <= 1 and stays pigment-free.
-   const k=weight>0?.47*Math.min(1,Math.max(0,d-1))/(1.45+weight):0;
+   const k=weight>0 ? .47*Math.min(1,Math.max(0,d-1))/(1.45+weight):0;
    const base=1-edge-k*weight;
    rgba[a]=red*base+(rim>>16)*edge+(k?mix[offset]*k:0);
    rgba[a+1]=green*base+((rim>>8)&255)*edge+(k?mix[offset+1]*k:0);
@@ -645,7 +645,7 @@ function fluids(c,water,time=0){
       return '#'+[1,3,5,7].map(j=>Math.round(channel(color,j)*(1-mix)+channel(target,j)*mix).toString(16).padStart(2,'0')).join('')
      })
     }
-    const resolution=k==='acid'&&drops.length>=500?Math.min(detail,2.4):drops.length<256?3:detail;
+    const resolution=drops.length<256||(k==='acid'&&drops.length<8000)?3:detail;
     const layer=surface(drops,water.spacing,resolution,tint,k==='acid'?water:null,time);
     layers.push(layer)
    }

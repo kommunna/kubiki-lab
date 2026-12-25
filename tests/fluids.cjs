@@ -118,3 +118,17 @@ assert.equal(draws,1);assert.ok(strong>25&&strong<90);
 const faint=compare(1);
 assert.ok(faint>0&&faint<strong);assert.equal(compare(.7),0);
 console.log('OK: acid colour stays at the contact, blends into the pool and fades')
+
+// Only a dispersed, pure acid pool takes the single spacing pass.
+sim.clear();
+let passes=0;
+const separate=water.separate;
+water.separate=function(...args){passes++;return separate.apply(this,args)};
+for(let i=0;i<800;i++)point(100+(i%80)*9.4,400+Math.floor(i/80)*9.4,'acid');
+run(1);assert.equal(passes,1);conserved(800);
+point(800,730);passes=0;run(1);assert.equal(passes,2);conserved(801);
+sim.clear();passes=0;
+for(let i=0;i<800;i++)point(450,300,'acid');
+run(1);assert.equal(passes,2);conserved(800);
+water.separate=separate;
+console.log('OK: acid bath fast path, mixed pool and concentrated brush')
