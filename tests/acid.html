@@ -72,9 +72,26 @@ output{font-weight:700;font-variant-numeric:tabular-nums}small{color:#735f4a}
     out.textContent='Замер '+Math.floor(ticks/2.4)+'% · '+(1000*frames.length/(now-startTime)).toFixed(1)+' FPS'
    }
    if(ticks<240){requestAnimationFrame(frame);return}
-   sim.shapes.corrode=cut;btn.disabled=false;
+   sim.shapes.corrode=cut;
+   // The browser may schedule frames less often than the initial sample
+   // suggested. Measure it again in the same tab, after all work stops.
+   const end=now;
+   let firstRest,restFrames=0;
+   function rest(stamp){
+    if(document.hidden){btn.disabled=false;out.textContent='Вкладка неактивна';return}
+    if(firstRest===undefined)firstRest=stamp;else restFrames++;
+    if(stamp-firstRest<3600){requestAnimationFrame(rest);return}
+    const idleAfter=1000*restFrames/(stamp-firstRest);
+    const js=(physics+paint)/frames.length;
+    const interval=(end-startTime)/frames.length;
+    cost.textContent+=' · Средний интервал '+interval.toFixed(1)+' мс, из них расчёт и команды рисования '+js.toFixed(1)+' мс';
+    out.textContent=summary+' · После остановки '+idleAfter.toFixed(1)+' FPS';
+    btn.disabled=false
+   }
    const p95=frames.sort((a,b)=>a-b)[Math.ceil(frames.length*.95)-1];
-   out.textContent=(1000*frames.length/(now-startTime)).toFixed(1)+' FPS · 95% кадров до '+Math.round(p95)+' мс · '+frames.length+' кадров за '+((now-startTime)/1000).toFixed(2)+' с';
+   const summary=(1000*frames.length/(now-startTime)).toFixed(1)+' FPS · 95% кадров до '+Math.round(p95)+' мс · '+frames.length+' кадров за '+((now-startTime)/1000).toFixed(2)+' с';
+   out.textContent=summary+' · Проверяю частоту после остановки…';
+   requestAnimationFrame(rest);
    const ms=(t,n=ticks)=>(t/n).toFixed(1);
    cost.textContent='Пустое поле '+idle+' FPS · Физика '+ms(physics)+' мс/шаг (жидкость '+ms(waterMs)+', форма '+ms(cutMs)+') · Отрисовка JS '+ms(paint,frames.length)+' мс/кадр · '+batch+' обновлений формы'
   }
