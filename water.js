@@ -204,16 +204,14 @@ class Water {
    p.vx-=ay*slide*.23;p.vy+=ax*slide*.23;
    return true
   }
-  if(p.fluid==='melt'&&p.warm>sim.t+1)o.input=Math.min(1,(o.input||0)+.16);
-  if(p.fluid)return;
-  o.coolant=1;
-  if(o.kind==='wood'||o.kind==='coal'){
-   o.wetUntil=sim.t+1.25;
-   if(o.fire){
-    o.fire=false;o.charring=false;o.embers=null;o.heat=0;o.focus=null;
-    for(let i=0;i<5;i++)sim.particle(p.x,p.y,(Math.random()-.5)*o.s,-o.s,o.s*.11,.45,'steam')
-   }
+  if(p.fluid==='melt'&&p.warm>sim.t+1){
+   if(o.kind==='wood'||o.kind==='coal')sim.shapes.warmFuel(b,{x:p.x-ax*r,y:p.y-ay*r},.16);
+   else o.input=Math.min(1,(o.input||0)+.16)
   }
+  if(p.fluid)return;
+  if(o.kind==='wood'||o.kind==='coal'){
+   sim.shapes.wetFuel(sim,b,{x:p.x-ax*r,y:p.y-ay*r})
+  }else o.coolant=1
  }
  // Redirect displaced surface particles around the two shoulders of an
  // entering body. No water is created: the spray falls back into the pool.

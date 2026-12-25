@@ -78,8 +78,8 @@ class Lab{
  init(b,opt){
   const sim=this.sim,o=b.art,k=b.label;
   if(k!=='hole'&&opt.settings)o.settings={...opt.settings};
-  if(k==='mud'||k==='clay'){
-   o.units=opt.units??amount;o.water=k==='mud'?3:0;o.rest=0;o.bake=0;
+  if(k==='mud'){
+   o.units=opt.units??amount;o.water=3;o.rest=0;
    this.lump(b)
   }
   if(k==='jelly'){b.restitution=.76;o.wobble=0}
@@ -95,9 +95,6 @@ class Lab{
   if(!o.mesh)reshape(b,.46+.63*u,.27+.36*u);
   this.sim.contain(b)
  }
- unlock(k){
-  if(!this.sim[k+'Open']){this.sim[k+'Open']=true;this.sim.notify(k)}
- }
  // Gather wet ash locally, and combine small lumps without counting a grain twice.
  settle(){
   const sim=this.sim,list=sim.grains.items,s=sim.size;
@@ -110,13 +107,13 @@ class Lab{
    if(p.kind==='sand'&&p.heat>=1){
     sim.water.molten(sim,p);p.spent=changed=true;continue
    }
-   const product=p.kind==='ash'&&p.wetUntil>sim.t?'mud':
+   const product=p.kind==='ash'&&!p.coalAsh&&p.wetUntil>sim.t?'mud':
     p.kind==='snow'&&p.compact?'ice':null;
    if(!product||sim.bodies.length>=300)continue;
    const batch=[];
    collect??=sim.grains.neighbourhood(sim);
    collect(p.x,p.y,s*(product==='mud'?1.25:.72),q=>{
-    if(q.kind===p.kind)batch.push(q);
+    if(q.kind===p.kind&&!q.coalAsh)batch.push(q);
     return batch.length===(product==='mud'?16:24)
    });
    if(product!=='mud'&&batch.length<8)continue;
@@ -132,13 +129,13 @@ class Lab{
    changed=true
   }
   if(changed)sim.grains.items=list.filter(p=>!p.spent);
-  const earth=sim.bodies.filter(b=>b.label==='clay'||b.label==='mud');
+  const earth=sim.bodies.filter(b=>b.label==='mud');
   for(const a of earth){
    const o=a.art;
    if(o.custom||o.units>=amount||!sim.bodies.includes(a))continue;
    for(const b of earth){
     if(b.art.custom||b===a||a.label!==b.label||!sim.bodies.includes(b)||!near(a.position,b.position,s*(o.width+b.art.width)*.59))continue;
-    o.units+=b.art.units;o.short=false;o.wetted=o.wetted||b.art.wetted;o.water=Math.min(8,o.water+b.art.water);o.rest=0;
+    o.units+=b.art.units;o.water=Math.min(8,o.water+b.art.water);o.rest=0;
     sim.remove(b);this.lump(a);break
    }
   }
@@ -153,24 +150,10 @@ class Lab{
    o.kind=b.label='soil';o.bloom=0;return
   }
   if(!hot)return;
-  if(o.kind==='clay'&&(!o.wetted||o.units<amount)){
-   if(o.units<amount&&!o.short&&o.wetted){o.short=true;sim.notify('short')}
-   return
-  }
   if(o.water>0){
    o.water=Math.max(0,o.water-.105);
    if((o.steam=(o.steam||0)+1)%5===0)sim.particle(x+(Math.random()-.5)*s*.55,y-s*.28,0,-s,s*.14,.55,'steam');
    if(o.water>0)return
-  }
-  if(o.kind==='mud'){
-   b.label=o.kind='clay';o.wetted=false;o.dryAt=sim.t+.65;
-   this.unlock('clay');return
-  }
-  if(++o.bake>=55){
-   o.kind=b.label='brick';o.stage=0;o.ready=sim.t+.45;
-   if(!o.mesh)reshape(b,1.25,.68);else o.custom=true;
-   if(!b.isStatic)Body.setDensity(b,.0032);
-   sim.contain(b);this.unlock('brick')
   }
  }
  // Return true for a consumed drop. Other liquids never count as water.
@@ -183,8 +166,8 @@ class Lab{
    if(p.fluid==='honey'&&!(p.warm>sim.t+.65))o.sticky=sim.t+.1;
    return false
   }
-  if((k==='mud'||k==='clay'&&!(o.dryAt>sim.t))&&o.water<8){
-   o.water=Math.min(8,o.water+1);o.rest=0;o.wetted=true;return true
+  if(k==='mud'&&o.water<8){
+   o.water=Math.min(8,o.water+1);o.rest=0;return true
   }
   return false
  }
@@ -196,7 +179,7 @@ class Lab{
  stepBody(b){
   const sim=this.sim,o=b.art,k=b.label,{x,y}=b.position,s=sim.size,g=sim.engine.gravity;
 
-  if(k==='mud'||k==='soil'||k==='clay')this.earth(b);
+  if(k==='mud'||k==='soil')this.earth(b);
   if(o.sticky>sim.t)Body.setVelocity(b,{x:b.velocity.x*.78,y:b.velocity.y*.78});
   if(o.bubble)push(b,-.42*g.x,-.42*g.y);
   if(o.jet?.fuel>0){

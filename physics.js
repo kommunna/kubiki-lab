@@ -47,7 +47,7 @@ class Sandbox{
   const width=half?.5:kind==='brick'?(stage===0?1.25:.625):1;
   const height=kind==='brick'?(stage===2?.34:.68):1;
   x=clamp(x,s*width/2,this.w-s*width/2); y=clamp(y,s*height/2,this.h-s*height/2);
-  const density=({sponge:.00042,slime:.00114,stone:.004,clay:.0018,mud:.0015,coal:.0007,wood:.0007,iron:.0028,brick:.0032,glass:.00085,spring:.002,rubber:.0008,magnet:.006})[kind]||.001;
+  const density=({sponge:.00042,slime:.00114,stone:.004,mud:.0015,coal:.0007,wood:.0007,iron:.0028,brick:.0032,glass:.00085,spring:.002,rubber:.0008,magnet:.006})[kind]||.001;
   const opt={label:kind,density,friction:kind==='ice'?.025:kind==='slime'?.98:.51,frictionStatic:kind==='ice'?.07:.8,
    restitution:kind==='bomb'?.36:kind==='slime'?.015:.18,frictionAir:kind==='rubber'?.002:.012};
   const b=kind==='bomb'?Bodies.circle(x,y,s*.445,opt):Bodies.rectangle(x,y,s*width,s*height,{...opt,chamfer:{radius:s*Math.min(height*.45,kind==='brick'||kind==='glass'?.09:.196),quality:4}});
@@ -257,7 +257,7 @@ class Sandbox{
   const o=b.art,{x,y}=b.position,s=o.s;
   if(o.charring){
    // Keep the original rigid body, pins, strings and momentum.
-   o.skin=o.fissure=o.embers=o.focus=null;
+   o.skin=o.fissure=o.embers=o.front=o.focus=o.spots=null;o.heat=0;
    b.label=o.kind='coal';o.life=9;o.fire=o.charring=o.cracked=false;
    o.wetUntil=this.t+1.15;
    if(!this.space){this.space=true;this.notify('space')}
@@ -833,21 +833,15 @@ class Sandbox{
  }
  heatAt(x,y,reach,power,weak=false){
   for(let b of this.bodies){
-   const o=b.art;if(b.isSensor||o.fire)continue;
-   const dx=Math.abs(b.position.x-x),dy=Math.abs(b.position.y-y);
-   if(o.mesh?!Shapes.reaches(b,{x,y},reach):Math.hypot(dx,dy)>o.s*.55+reach)continue;
-   let cap=1,amount=power*14;
+   const o=b.art;if(b.isSensor||o.charring||o.fire&&weak)continue;
+   if(o.mesh){
+    if(!Shapes.reaches(b,{x,y},reach))continue
+   }else if((b.position.x-x)**2+(b.position.y-y)**2>(o.s*.55+reach)**2)continue;
    if(o.kind==='wood'||o.kind==='coal'){
-    if(o.wetUntil>this.t)continue;
-    if(weak){cap=.36;amount*=.27}
-    const pos=Shapes.local(b,{x,y});
-    if(!o.focus||o.heat<.015)o.focus=pos;
-    const distance=Math.hypot(pos.x-o.focus.x,pos.y-o.focus.y);
-    if(distance>10&&o.heat>.04)continue;
-    const mix=o.input? .016:.14;
-    o.focus.x+=(pos.x-o.focus.x)*mix;o.focus.y+=(pos.y-o.focus.y)*mix
+    if(!(o.wetUntil>this.t))Shapes.warmFuel(b,{x,y},power*(weak?3.78:42),weak?.36:1);
+    continue
    }
-   o.input=Math.max(o.input||0,Math.min(cap,(o.input||0)+amount));
+   o.input=Math.min(1,(o.input||0)+power*14);
    if(o.kind==='iron'){
     // Store the flame centroid in the rotating local coordinates of the plate.
     const u=(x-b.position.x)/o.s,v=(y-b.position.y)/o.s;
@@ -866,23 +860,20 @@ class Sandbox{
   for(const pair of this.engine.pairs.list){
    if(!pair.isActive)continue;
    const a=pair.bodyA.parent.art,b=pair.bodyB.parent.art;
-   if(a&&b&&!!a.fire!==!!b.fire){
-    const from=a.fire?pair.bodyA.parent:pair.bodyB.parent,to=a.fire?pair.bodyB.parent:pair.bodyA.parent;
-    const o=to.art;
-    if((o.kind==='wood'||o.kind==='coal')&&!(o.wetUntil>this.t)){
-     const c=pair.collision;
-     for(let i=0;i<c.supportCount;i++){
-      const point=c.supports[i];
-      if(!Shapes.hotEdge(from,point))continue;
-      o.focus=Shapes.local(to,point);
-      o.input=Math.max(o.input||0,.72);
-      break
-     }
-    }
-   }
    const iron=a?.kind==='iron'?a:b,ice=iron===a?b:a;
    if(iron?.kind!=='iron'||!ice||iron.heat<=0)continue;
-   if(['mud','clay'].includes(ice.kind)&&iron.heat>.35)ice.input=1;
+   if(ice.kind==='wood'&&iron.heat>.64){
+    const wood=iron===a?pair.bodyB.parent:pair.bodyA.parent;
+    const metal=iron===a?pair.bodyA.parent:pair.bodyB.parent;
+    const c=pair.collision;
+    for(let i=0;i<c.supportCount;i++){
+     const point=c.supports[i],q=Shapes.local(metal,point);
+     const offset=Math.hypot(q.x/Shapes.N-(iron.hotX||0),q.y/Shapes.N-(iron.hotY||0));
+     const heat=iron.heat*Math.max(.45,1-.13*offset);
+     if(heat>.62)Shapes.warmFuel(wood,point,Math.min(1,.62+1.6*(heat-.62)))
+    }
+   }
+   if(ice.kind==='mud'&&iron.heat>.35)ice.input=1;
    if(ice.kind!=='ice')continue;
    iron.coolant=1;
    ice.input=Math.min(1,(ice.input||0)+Math.min(1,iron.heat*2))
@@ -890,7 +881,8 @@ class Sandbox{
  }
  temperature(b){
   const o=b.art,s=this.size,{x,y}=b.position;
-  const input=Math.max(o.input||0,o.radiantUntil>this.t?.73:0),prior=o.heat||0;
+  if(o.kind==='wood'||o.kind==='coal'){Shapes.heatFuel(this,b);return}
+  const input=o.input||0,prior=o.heat||0;
   o.input=0;
   // Coolant removes heat after the source moves away. While the source
   // is present it limits the rate rather than blocking heat altogether.
@@ -900,13 +892,15 @@ class Sandbox{
   if(o.kind==='iron'){
    const loss=input?0:.095+.86*coolant;
    const mix=o.flux?(prior>.025?.18:1):.027;
-   const targetX=o.flux?clamp(o.fluxX/o.flux*1.35,-.49,.49):0;
-   const targetY=o.flux?clamp(o.fluxY/o.flux*1.35,-.49,.49):0;
+   const m=o.mesh;
+   const targetX=!o.flux?0:m?clamp(o.fluxX/o.flux,(m.left-m.cx)/Shapes.N,(m.right-m.cx)/Shapes.N):clamp(o.fluxX/o.flux*1.35,-.49,.49);
+   const targetY=!o.flux?0:m?clamp(o.fluxY/o.flux,(m.top-m.cy)/Shapes.N,(m.bottom-m.cy)/Shapes.N):clamp(o.fluxY/o.flux*1.35,-.49,.49);
    o.hotX=(o.hotX||0)*(1-mix)+targetX*mix;
    o.hotY=(o.hotY||0)*(1-mix)+targetY*mix;
    o.flux=o.fluxX=o.fluxY=0;
    o.heat=clamp(prior+(energy*.41-loss)*dt,0,1);
    if(o.heat>=.76)o.glowing=true;
+   if(o.heat>.64&&!b.isStatic){if(b.isSleeping)Sleeping.set(b,false);b.sleepCounter=0}
    if(coolant&&prior>.12&&this.t>=(o.steamAt||0)){
     o.steamAt=this.t+.065;
     for(let i=0;i<3;i++)this.particle(x+rand(-.48,.48)*s,y-s*.45,rand(-.6,.6)*s,rand(-2,-.8)*s,s*rand(.09,.2),rand(.4,.8),'steam')
@@ -918,14 +912,10 @@ class Sandbox{
    return
   }
   if(o.kind!=='ice'){
-   const rate=o.kind==='wood'?.78:o.kind==='coal'?.44:.67;
-   o.heat=clamp(prior+dt*(o.fire ? .45 : input ? energy*rate : -.16-coolant*.62),0,1);
-   if(o.kind==='wood'||o.kind==='coal'){
-    if(input&&o.heat>=.62)this.ignite(b)
-   }
+   o.heat=clamp(prior+dt*(input?energy*.67:-.16-coolant*.62),0,1);
    if(o.kind==='bomb'&&o.heat>.12)o.fuse=Math.min(o.fuse,.22);
    if(o.kind==='sponge')o.warming=Math.min(1,o.heat*3);
-   if(o.kind==='mud'||o.kind==='clay')o.input=o.heat>.13?o.heat:0;
+   if(o.kind==='mud')o.input=o.heat>.13?o.heat:0;
    return
   }
   // Heat retained by ice continues melting it after the flame moves on.

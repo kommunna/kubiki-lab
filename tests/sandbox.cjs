@@ -172,7 +172,7 @@ for(let stage=2;stage<=3;stage++){
  run(split,95);assert.equal(split.bodies.length,stage===2?4:0)
 }
 const rain=new Sandbox(800,600,60);
-const wood=rain.add('wood',400,570);wood.art.fire=true;
+const wood=rain.add('wood',400,570);wood.art.focus={x:0,y:-8};rain.ignite(wood);
 rain.paused=true;rain.water.pour(400,370,60,30);
 const stationary=JSON.stringify(rain.water.drops);run(rain,40);
 assert.equal(JSON.stringify(rain.water.drops),stationary);

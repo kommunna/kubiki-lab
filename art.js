@@ -9,7 +9,7 @@ function paint(c,kind,x,y,size,variant=0,t=0){
  function grad(a,b){const g=c.createLinearGradient(10,0,78,98);g.addColorStop(0,a);g.addColorStop(1,b);return g}
  function path(d,col){c.fillStyle=col;c.fill(new Path2D(d))}
  function stroke(d,w,col){c.strokeStyle=col;c.lineWidth=w;c.lineCap='round';c.stroke(new Path2D(d))}
- const earth={mud:['#a76d49','#6c4633'],clay:['#e69a72','#bc603e'],soil:['#8e6246','#563a2d']};
+ const earth={mud:['#a76d49','#6c4633'],soil:['#8e6246','#563a2d']};
  const drops={acid:['#ccec58','#59aa42'],honey:['#ffca52','#e38419'],ferro:['#708198','#212939']};
  if(earth[kind]){
   rect(0,0,100,100,26,grad(...earth[kind]));
@@ -492,12 +492,8 @@ function detail(c,b,sim){
  c.save();c.scale(s/100,s/100);c.lineCap='round';
  function dot(x,y,r,col){c.fillStyle=col;c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill()}
  function stroke(d,w,col){c.lineWidth=w;c.strokeStyle=col;c.stroke(new Path2D(d))}
- if(k==='mud'||k==='clay'){
+ if(k==='mud'){
   if(o.water)stroke('M-25 -9Q-14 -14 5 -10',5,'#b4e1f4');
-  if(k==='clay'){
-   c.fillStyle='#ffe2bd';c.fillRect(-28,12,56,4);
-   c.fillStyle=o.short?'#a44238':'#854232';c.fillRect(-28,12,56*Math.min(1,o.units/8),4)
-  }
  }
  if(k==='soil'){
   const f=o.bloom;
@@ -586,7 +582,7 @@ function fluids(c,water,time=0){
 
 const inks={
  wood:['#ffd474','#eeb03a'],ice:['#b8f1f3','#79c8e3'],glass:['#ebffffab','#90d8e193'],
- iron:['#d4dce6','#8693ac'],brick:['#f28b62','#c54f39'],clay:['#eca476','#b75c41'],
+ iron:['#d4dce6','#8693ac'],brick:['#f28b62','#c54f39'],
  mud:['#a76d49','#6c4633'],soil:['#8e6246','#563a2d'],stone:['#aeabac','#646373'],
  rubber:['#bf94eb','#8146b8'],jelly:['#ff96bc','#d83a75'],slime:['#b2f99c','#37b797'],
  sponge:['#ffe681','#ee9e36'],plastic:['#d498ef','#8650bd'],coal:['#5c596a','#262334']
@@ -618,7 +614,7 @@ function shaped(c,b,t){
    c.stroke()
   }
  }
- if(k==='sponge'||k==='slime'||k==='stone'||k==='clay'){
+ if(k==='sponge'||k==='slime'||k==='stone'){
   c.fillStyle=k==='sponge'?'#ad562366':k==='slime'?'#f0ffd787':'#532b372e';
   for(let i=0;i<w;i+=4)for(let j=0;j<h;j+=4){
    const f=Math.sin(i*37+j*23);
@@ -701,7 +697,7 @@ function draw(c,sim,preview){
    c.save();c.scale(o.width*(1+wobble),o.height*(1-wobble));
    paint(c,o.kind,0,0,o.s,o.pair??o.color,sim.t);c.restore()
   }
-  if(o.fissure||o.fire||o.focus)Shapes.scorch(c,b);
+  if(o.fissure||o.fire||o.focus||o.damp?.size)Shapes.scorch(c,b);
   if(o.heat>.02&&!o.focus&&o.kind!=='iron'&&o.kind!=='ice'&&!o.fire){
    c.save();c.globalAlpha=.52*o.heat;c.fillStyle='#ff5a17';
    if(o.mesh){

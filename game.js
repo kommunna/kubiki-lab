@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const world=$('world'),ctx=world.getContext('2d');
-const solids={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',clay:'Глина',sponge:'Губка',slime:'Слизь',powder:'Порох',coal:'Уголь',sand:'Песок',acid:'Кислота',honey:'Мёд',stone:'Камень',plastic:'Пластилин',ferro:'Феррожидкость',jelly:'Желе'};
+const solids={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',sponge:'Губка',slime:'Слизь',powder:'Порох',coal:'Уголь',sand:'Песок',acid:'Кислота',honey:'Мёд',stone:'Камень',plastic:'Пластилин',ferro:'Феррожидкость',jelly:'Желе'};
 const devices={magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',rope:'Верёвка',motor:'Мотор',hole:'Чёрная дыра',portal:'Портал',bubble:'Пузырь'};
 const forces={fire:'Огонь',wind:'Ветер',water:'Вода',vortex:'Вихрь',attract:'Притяжение',repel:'Толчок',};
 const groups=[['Материалы','wood',Object.keys(solids)],['Эффекты','fire',Object.keys(forces)],['Объекты','magnet',Object.keys(devices)]];
@@ -12,7 +12,6 @@ const notes={
  bubble:'Нажмите на предмет. Пузырь поднимет его и лопнет от сильного удара.',
  portal:'Установите два портала. Предметы и частицы сохраняют скорость при переходе.',
  hole:'Закручивает предметы и частицы со всего поля. При касании постепенно поглощает материал.',
- clay:'Смочите глину водой и обожгите. Маленькие комочки соединяются при касании.',
  sand:'Выберите мокрый песок или полейте сухой водой. Насыпайте слоями и формируйте стенки кубиком.',
  honey:'Замедляет предметы. При нагреве становится текучим.',
  acid:'Растворяет материал в месте контакта.',
@@ -91,14 +90,7 @@ function toast(message,life=2200){
  toastTimer=setTimeout(()=>$('hint').hidden=true,life)
 }
 function unlock(name){
- if(name==='mud'){toast('Оставьте грязь в покое для роста цветка или высушите огнём.',3500);return}
- if(name==='short'){toast('Для кирпича нужно больше глины. Соедините комочки.',3000);return}
- if(name==='clay'||name==='brick'){
-  try{localStorage.setItem('kubiki-lab.'+name+'.v1','1')}catch{}
-  justWon=true;
-  toast(name==='clay'?'Глина открыта бесплатно. Смочите её и обожгите ещё раз.':'Кирпич открыт бесплатно',3400);
-  return
- }
+ if(name==='mud'){toast('Оставьте грязь в покое, чтобы вырос цветок.',3500);return}
  const reward=awards[name];
  if(!reward)return;
  try{localStorage.setItem(reward.key,'1')}catch{}
@@ -107,9 +99,6 @@ function unlock(name){
  toast('★  '+$('award-'+name).textContent+'   +'+reward.coins+' монет',3200)
 }
 function restoreAwards(){
- for(const k of ['clay','brick']){
-  try{if(localStorage.getItem('kubiki-lab.'+k+'.v1')==='1')sim[k+'Open']=true}catch{}
- }
  for(const {flag,key} of Object.values(awards)){
   try{if(localStorage.getItem(key)==='1')sim[flag]=true}catch{}
  }
@@ -159,9 +148,9 @@ function dialog(id=null){
  if(id)mouse=null
 }
 const defaultOptions={strength:50,radius:6.5,seconds:3,targets:new Set(['iron'])};
-const targetKinds=['iron','bomb','spring','brick','glass','cube','wood','ice','rubber','magnet','sponge','slime','clay','jelly','stone','plastic','powder','coal'];
+const targetKinds=['iron','bomb','spring','brick','glass','cube','wood','ice','rubber','magnet','sponge','slime','jelly','stone','plastic','powder','coal'];
 function available(kind){
- return (kind!=='clay'||sim.clayOpen)&&(kind!=='brick'||sim.brickOpen||sim.vandal)&&(kind!=='coal'||sim.space)
+ return kind!=='coal'||sim.space
 }
 let contextId='',editing=[],expanded=false;
 // Preserve the bottom of the view when making room for the tool strip.
@@ -475,7 +464,7 @@ function choose(next,keep=false){
     action==='powder'?'Нажмите для порции или удерживайте, чтобы сыпать порох.':
     action==='nail'?'Один гвоздь даёт вращение, два фиксируют. Чтобы вынуть гвоздь, нажмите на шляпку.':
     action==='balloon'?'Нажмите на предмет, чтобы привязать шарик. Нажмите на шарик, чтобы лопнуть его.':
-    action==='water'?'Удерживайте, чтобы лить воду. Вода тушит дерево.':action==='fire'?'Удерживайте пламя в одной точке. Дерево загорится быстрее угля.':
+    action==='water'?'Удерживайте, чтобы лить воду. Направьте струю на горящий участок.':action==='fire'?'Удерживайте пламя в одной точке. Дерево загорится быстрее угля.':
     action==='bomb'?'Настройте таймер на полке. Пауза остановит отсчёт.':
     action==='magnet'?'Выберите цели магнита в меню «Притягивать».':
     action==='wind'?'Взмахните по полю. Удерживайте, чтобы ветер дул дальше.':
@@ -501,7 +490,7 @@ function shelf(){
   const splitNames={ferro:'Ферро­жидкость',attract:'Притя­жение',plastic:'Пласти­лин',};
   if(splitNames[kind])b.children[1].textContent=splitNames[kind];
   b.setAttribute('aria-label',materials[kind]);b.setAttribute('aria-pressed',kind===tool);
-  b.title=notes[kind]||({sponge:'Впитывает воду, сохнет от огня и отжимается при сильном ударе',slime:'Склеивает предметы при касании',powder:'Вспыхивает от огня, боится воды',coal:'Долго тлеет',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
+  b.title=notes[kind]||({sponge:'Впитывает воду, сохнет от огня и отжимается при сильном ударе',slime:'Склеивает предметы при касании',powder:'Вспыхивает от огня, боится воды',wood:'Сырая древесина сначала сохнет. Раскалённое железо может поджечь сухое дерево.',coal:'Долго тлеет',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
   b.addEventListener('pointerdown',e=>{
    if(e.button!==0||gesture)return;
    dialog();b.setPointerCapture(e.pointerId);

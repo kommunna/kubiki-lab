@@ -107,7 +107,7 @@ class Grains{
    const side=Math.random()<.5?-1:1;
    const u=side*o.width*o.s*.56,v=(Math.random()-.5)*o.s*.83;
    const x=u*Math.cos(a)-v*Math.sin(a),y=u*Math.sin(a)+v*Math.cos(a);
-   this.put(sim,'ash',b.position.x+x,b.position.y+y,b.velocity.x*.6+x*.035,b.velocity.y*.6+y*.035)
+   this.put(sim,'ash',b.position.x+x,b.position.y+y,b.velocity.x*.6+x*.035,b.velocity.y*.6+y*.035).coalAsh=b.label==='coal'
   }
  }
  // Lazily bucket final positions only on ticks with local transformations
@@ -479,7 +479,7 @@ class Grains{
      if(obj.fluid==='acid'){
       if(!p.spent&&d2<(p.r+s*.08)**2){p.spent=obj.absorbed=true;return true}
      }else if(!obj.fluid&&d2<(s*.068+p.r)**2){
-      if((p.kind==='ash'||p.kind==='sand')&&p.wetUntil<=t)obj.absorbed=true;
+      if((p.kind==='ash'&&!p.coalAsh||p.kind==='sand')&&p.wetUntil<=t)obj.absorbed=true;
       p.wetUntil=t+(p.kind==='sand'?dampTime:3);p.fuse=Infinity;p.houston=false
      }
     });
