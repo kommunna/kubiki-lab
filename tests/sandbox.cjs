@@ -171,6 +171,7 @@ for(let stage=2;stage<=3;stage++){
   split.move({x:200+i*200,y:80},100);split.release();split.paused=false});
  const cells=split.bodies.reduce((sum,b)=>sum+b.art.mesh.cells.size,0);
  run(split,95);
+ if(stage===3){assert.equal(split.bodies.length,0);break}
  assert.ok(split.bodies.length>=3);
  assert.equal(split.bodies.reduce((sum,b)=>sum+b.art.mesh.cells.size,0),cells)
 }

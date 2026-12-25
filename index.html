@@ -5,18 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=31">
+<link rel="stylesheet" href="style.css?v=32">
 <script defer src="vendor/matter.min.js"></script>
 <script defer src="flip.js?v=22"></script>
 <script defer src="water.js?v=30"></script>
 <script defer src="grains.js?v=30"></script>
 <script defer src="lab.js?v=30"></script>
-<script defer src="shapes.js?v=30"></script>
+<script defer src="shapes.js?v=32"></script>
 <script defer src="buoyancy.js?v=26"></script>
 <script defer src="physics.js?v=31"></script>
 <script defer src="art.js?v=30"></script>
-<script defer src="catalog.js?v=31"></script>
-<script defer src="game.js?v=31"></script>
+<script defer src="catalog.js?v=32"></script>
+<script defer src="game.js?v=32"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -107,6 +107,7 @@
     <g transform="rotate(10 27 21)"><rect x="16" y="4" width="27" height="34" fill="#aa3334" rx="3"/><rect x="17" y="31" width="25" height="5" fill="#fff1ce" rx="2"/><rect x="16" y="3" width="27" height="30" fill="#da5250" rx="3"/><path stroke="#b53a37" stroke-width="2" d="M21 3v30"/><path fill="#fff4d8" d="M32 9q0 8 8 9-8 1-8 9-1-8-8-9 7-1 8-9"/></g>
    </svg>Каталоги
   </button>
+  <button id="openAll" hidden>Открыть все</button>
   <button id="prev" hidden aria-label="Предыдущие предметы">‹</button>
   <div id="shelf" role="toolbar" aria-label="Полка предметов"></div>
   <button id="next" hidden aria-label="Следующие предметы">›</button>
@@ -152,7 +153,7 @@
    <div class="binding" aria-hidden="true"></div>
    <div class="turns">
     <button id="turnBack" aria-label="Предыдущий разворот">←</button>
-    <div><strong id="folio" aria-live="polite"></strong><small id="bookTip"></small></div>
+
     <button id="turnNext" aria-label="Следующий разворот">→</button>
    </div>
   </div>
@@ -167,46 +168,68 @@
  </dialog>
  <div id="confirm" hidden><strong>Очистить поле?</strong><div><button id="cancel">Отмена</button><button id="yes">Очистить</button></div></div>
  <dialog id="shop" aria-labelledby="shopTitle">
-  <header><h2 id="shopTitle">Каталоги</h2><span id="funds"></span><button id="closeShop" aria-label="Закрыть витрину" autofocus>×</button></header>
-  <div class="books">
-   <button class="volume" id="book0" aria-expanded="false" aria-controls="samples">
-    <small>№ 01</small><strong>Открытие</strong>
-    <canvas width="256" height="256" id="cover0" aria-hidden="true"></canvas>
-    <span>КУБИКИ</span>
-   </button>
-   <button class="volume" id="book1" aria-expanded="false" aria-controls="samples">
-    <small>№ 02</small><strong>Гравитация</strong>
-    <canvas width="256" height="256" id="cover1" aria-hidden="true"></canvas>
-    <span id="gateLabel"></span>
-   </button>
-   <button class="volume" id="book2" disabled aria-expanded="false" aria-controls="samples">
-    <small>№ 03</small><strong>Скоро</strong>
-    <canvas width="256" height="256" id="cover2" aria-hidden="true"></canvas>
-    <span>КУБИКИ</span>
-   </button>
+  <header>
+   <h2 id="shopTitle">Каталоги</h2>
+   <span id="funds"></span>
+   <button id="settings">Режим игры</button>
+   <button id="closeShop" aria-label="Закрыть витрину" autofocus>×</button>
+  </header>
+  <div class="catalogSpread">
+   <section class="coverArt">
+    <small id="serial"></small><h3 id="catalogName"></h3>
+    <svg viewBox="0 0 240 246" aria-hidden="true">
+     <g fill="#fff3cd"><path id="glint" d="M37 60q2 17 14 18Q39 79 37 96 35 79 23 78q12-1 14-18Z"/><use href="#glint" x="170" y="52"/><use href="#glint" transform="translate(114 178) scale(.5)"/></g>
+     <g class="discovery">
+      <g transform="translate(126 189) rotate(-8)"><rect x="-81" y="-26" width="162" height="54" rx="14" fill="#334d93"/><rect x="-81" y="-32" width="162" height="54" rx="14" fill="#7195dd"/></g>
+      <g transform="translate(91 120) rotate(12)"><rect x="-44" y="-37" width="88" height="88" rx="18" fill="#d98b20"/><rect x="-44" y="-44" width="88" height="88" rx="18" fill="#ffd061"/>
+       <g fill="#fff9e8"><ellipse cx="-12" cy="-6" rx="9" ry="15"/><ellipse cx="12" cy="-6" rx="9" ry="15"/></g>
+       <g fill="#372b2c"><circle cx="-8" cy="-11" r="5"/><circle cx="16" cy="-11" r="5"/></g>
+      </g>
+      <g transform="translate(155 45) rotate(24)"><rect x="-31" y="-25" width="62" height="62" rx="13" fill="#51834b"/><rect x="-31" y="-31" width="62" height="62" rx="13" fill="#97cc72"/></g>
+     </g>
+     <g class="galaxy" transform="rotate(-27 122 122)">
+      <circle cx="120" cy="122" r="74" fill="#ffcc5e"/><circle cx="99" cy="90" r="21" fill="#eda541"/>
+      <circle cx="140" cy="168" r="12" fill="#eda541"/>
+      <path d="M46 111C-52 155 272 154 194 111" fill="none" stroke="#fff1d2" stroke-width="11" stroke-linecap="round"/>
+      <rect x="162" y="21" width="42" height="42" rx="9" fill="#e67160"/>
+      <circle cx="28" cy="174" r="13" fill="#77bce6"/>
+     </g>
+    </svg>
+    <b>КУБИКИ</b>
+   </section>
+   <section class="storeLeaf">
+    <div class="catalogInfo"><p id="shopNote"></p><button id="readVolume">Достижения</button></div>
+    <div id="samples" aria-label="Предметы"></div>
+    <div class="checkout">
+     <div aria-live="polite"><strong id="chosenName"></strong> <span id="chosenNote"></span></div>
+     <button id="buyProduct"></button>
+    </div>
+   </section>
   </div>
-  <div class="catalogInfo"><p id="shopNote"></p><button id="readVolume"></button></div>
-  <div id="samples" aria-label="Предметы"></div>
-  <div class="checkout">
-   <div aria-live="polite"><strong id="chosenName"></strong> <span id="chosenNote"></span></div>
-   <button id="buyProduct"></button>
-  </div>
-  <div class="task">
-   <div><strong id="taskReward"></strong> <span id="taskName"></span></div>
-   <button id="startTask"></button><button id="skipTask" aria-label="Сменить опыт">↻</button>
-  </div>
+  <footer>
+   <div class="books">
+    <button class="volume" id="book0" aria-label="Открытие" aria-controls="samples"><small>01</small><canvas width="128" height="128" id="cover0"></canvas></button>
+    <button class="volume" id="book1" aria-label="Гравитация" aria-controls="samples"><small>02</small><canvas width="128" height="128" id="cover1"></canvas></button>
+    <button class="volume" id="book2" disabled><small>03</small><strong>?</strong><span>Скоро</span></button>
+   </div>
+   <div class="task" id="task">
+    <div><strong id="taskReward"></strong> <span id="taskName"></span></div>
+    <button id="startTask"></button><button id="skipTask" aria-label="Сменить опыт">↻</button>
+   </div>
+   <button id="toShelf">К полке</button>
+  </footer>
  </dialog>
- <dialog id="parcel" aria-labelledby="parcelText">
-  <button id="unbox" autofocus>
-   <span id="parcelText" aria-live="polite"></span>
-   <span class="carton" aria-hidden="true">
-    <i class="inside"></i>
-    <i class="flap left"></i><i class="flap right"></i>
-    <span class="sparks"><i></i><i></i><i></i><i></i><i></i><i></i></span>
-    <span id="prize"></span>
-    <span class="front"><i>КУБИКИ</i><b>↑↑</b></span>
-   </span>
-  </button>
+ <dialog id="options" aria-labelledby="optionsTitle">
+  <button id="cancelOptions" aria-label="Закрыть настройки">×</button>
+  <h2 id="optionsTitle">Режим игры</h2>
+  <p id="modeText"></p>
+  <button id="switchMode"></button>
+  <button id="askReset">Сбросить прогресс…</button>
+  <section id="resetPanel" hidden>
+   <strong>Начать игру заново?</strong>
+   <p>Удалятся достижения, покупки, посылки, подсказки, монеты и настройки полки в этом браузере. Поле очистится. Вы начнёте с 20 монетами и шестью предметами.</p>
+   <button id="keepSave">Отмена</button><button id="resetSave">Сбросить навсегда</button>
+  </section>
  </dialog>
 </main>
 </body></html>

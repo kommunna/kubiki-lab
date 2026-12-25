@@ -115,18 +115,19 @@ const volumes=[
 ];
 let volume=0,gravityBook=false;
 const spreads=[0,0,0];
+const spreadSize=()=>window.innerWidth<=760?4:8;
 const revealed=i=>volumes[i].ids.filter(id=>sim[awards[id].flag]);
 const entries=i=>i===2?revealed(i):volumes[i].ids;
 function turnPage(dir){
  const to=spreads[volume]+dir;
- if(to<0||to>=Math.ceil(entries(volume).length/6))return;
+ if(to<0||to>=Math.ceil(entries(volume).length/spreadSize()))return;
  spreads[volume]=to;drawBook();book.scrollTop=0;
  const page=$(dir>0?'rightPage':'leftPage').parentElement;
  if(!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   page?.animate?.([{transform:'perspective(900px) rotateY('+(dir*45)+'deg)',opacity:.45},{transform:'none',opacity:1}],{duration:270,easing:'ease-out'})
 }
 function openVolume(i){
- if(i===1&&!gravityBook||i===2&&!revealed(2).length)return;
+ if(sandboxMode||i===1&&!gravityBook||i===2&&!revealed(2).length)return;
  volume=i;updateAward();dialog('progress');book.scrollTop=0
 }
 function refreshTabs(){
@@ -167,15 +168,16 @@ function badgeSlot(item,button){
 }
 function drawBook(){
  for(const id of ['leftPage','rightPage'])$(id).replaceChildren();
- const v=volumes[volume],all=entries(volume),total=Math.ceil(all.length/6);
- const spread=spreads[volume]=Math.max(0,Math.min(spreads[volume],total-1)),start=spread*6;
- const visible=all.slice(start,start+6),left=Math.ceil(visible.length/2);
+ const v=volumes[volume],all=entries(volume),count=spreadSize(),total=Math.ceil(all.length/count);
+ const spread=spreads[volume]=Math.max(0,Math.min(spreads[volume],total-1)),start=spread*count;
+ const visible=all.slice(start,start+count),left=Math.ceil(visible.length/2);
  book.dataset.volume=volume;
  $('bookTitle').textContent=v.name;
  $('score').textContent=revealed(volume).length+' / '+v.ids.length;
  $('turnBack').disabled=spread===0;$('turnNext').disabled=spread+1>=total;
- $('folio').textContent=(spread*2+1)+' – '+(spread*2+2)+'  /  '+total*2;
- $('bookTip').textContent=volume===2?'Здесь появляются только найденные секреты.':'Нажмите на пустой квадрат, чтобы открыть подсказку.';
+ const arrows=$('turnBack').parentElement;
+ if(arrows)arrows.hidden=total<=1;
+ book.setAttribute('aria-description','Разворот '+(spread+1)+' из '+total);
  visible.forEach((id,i)=>{
   const a=awards[id];
   const done=sim[a.flag],full=done||found.has(id);
@@ -286,12 +288,14 @@ function toast(message,life=2200){
  toastTimer=setTimeout(()=>$('hint').hidden=true,life)
 }
 function unlock(name){
+ if(sandboxMode)return;
  const reward=awards[name];
  if(!reward)return;
  try{localStorage.setItem(reward.key,'1')}catch{}
  const wasLocked=!gravityBook;
  readPurchases();
- if(name==='space'||wasLocked&&gravityBook)justWon=true;
+ if(name==='space'){giftItems(['coal']);justWon=true}
+ if(wasLocked&&gravityBook){giftItems(['nail','wind']);justWon=true}
  updateAward();
  const prefix=volumes[2].ids.includes(name)?'Секрет! ':volumes[1].ids.includes(name)&&!gravityBook?'Гравитация · ':'';
  if(wasLocked&&gravityBook){
@@ -301,6 +305,9 @@ function unlock(name){
  toast('★  '+prefix+reward.title+'   +'+reward.coins+' монет',3200)
 }
 function restoreAwards(){
+ if(sandboxMode){
+  sim.space=true;readPurchases();loadTray();return
+ }
  sim.materialsNeeded=()=>Object.keys(solids).filter(k=>k!=='coal'||sim.space);
  readHints();
  sim.rubberTotal=Math.max(sim.rubberTotal,Number(read('rubberTotal'))||0);
@@ -308,9 +315,11 @@ function restoreAwards(){
  for(const {flag,key} of Object.values(awards)){
   try{if(localStorage.getItem(key)==='1')sim[flag]=true}catch{}
  }
- readPurchases();loadTask()
+ readPurchases();loadTray();loadTask()
 }
-window.addEventListener('storage',()=>{
+window.addEventListener('storage',event=>{
+ if(event.key==='kubiki-lab.resetAt'||event.key==='kubiki-lab.sandbox'){window.location.reload();return}
+ if(!event.key?.startsWith('kubiki-lab.'))return;
  restoreAwards();updateAward();justWon=true;
  if(shop.open)previewBook(catalogPage,picked);
  if(offer.open&&focusHint&&!adBusy)details(focusHint.id,focusHint.j);
@@ -323,7 +332,7 @@ function resize(){
  let [w,h,s]=size();dpr=Math.min(devicePixelRatio||1,2);
  world.width=Math.round(w*dpr);world.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
  view=world.getBoundingClientRect();
- if(sim){end();camera(zoom);shelf()}else{
+ if(sim){end();camera(zoom);shelf();if(book.open)drawBook()}else{
   sim=new Sandbox(w,h,s,unlock);
   restoreAwards();
   const cx=w*.54,cy=h-s*.5;
@@ -335,7 +344,7 @@ function resize(){
  mouse=null
 }
 function updateAward(){
- const balance=funds();
+ const balance=sandboxMode?'∞':funds();
  refreshTabs();
  if(book.open)drawBook();
  $('balance').textContent=String(balance);
@@ -597,9 +606,9 @@ function mode(k){
  if(drawing(k)&&Shapes.pens.has(chosen)&&available(chosen))ink=chosen;
  editor=k;
  if(drawing(k)){
-  if(!available(ink))ink='cube';
+  if(!available(ink)||!tray.includes(ink))ink=tray.find(k=>Shapes.pens.has(k)&&available(k))||'cube';
   category=0;page=0;shelf();
-  const index=groups[0][2].filter(available).indexOf(ink);
+  const index=shelfItems(0).indexOf(ink);
   page=Math.floor(index/perPage);shelf();
   choose(ink,true)
  }else choose(null,true);
@@ -678,9 +687,19 @@ function choose(next,keep=false){
  }
  syncTools()
 }
+function shelfTarget(e,source){
+ const el=document.elementFromPoint?.(e.clientX,e.clientY)?.closest('#shelf button');
+ const kind=el?.dataset.kind||el?.dataset.parcel;
+ return kind&&kind!==source?el:null
+}
+function moveItem(source,target){
+ const from=tray.indexOf(source),to=tray.indexOf(target);
+ if(from<0||to<0||from===to)return;
+ tray.splice(from,1);tray.splice(to,0,source);
+ saveTray();shelf()
+}
 function shelf(){
- let all=Object.keys(materials).filter(available);
- let items=category===-1?all:groups[category][2].filter(available);
+ let items=shelfItems(category);
  perPage=pageSize(items.length);
  const pages=Math.max(1,Math.ceil(items.length/perPage));
  page=Math.max(0,Math.min(pages-1,page));
@@ -692,9 +711,10 @@ function shelf(){
  $('showAll').textContent=category===-1?'Полка':'Все';
  if(!items.length){
   const link=document.createElement('button');link.textContent='В каталог';link.className='emptyShelf';
-  link.onclick=()=>openShop(0,'bomb');$('shelf').append(link)
+  link.onclick=()=>openShop(0,category===2?'bomb':category===1?'fire':'cube');$('shelf').append(link)
  }
  for(let kind of items){
+  if(parcels.has(kind)){$('shelf').append(parcelSlot(kind));continue}
   let b=iconButton(materials[kind],kind);b.dataset.kind=kind;
   const splitNames={ferro:'Ферро­жидкость',attract:'Притя­жение',plastic:'Пласти­лин',};
   if(splitNames[kind])b.children[1].textContent=splitNames[kind];
@@ -708,6 +728,7 @@ function shelf(){
   b.addEventListener('click',e=>{if(e.detail===0)choose(kind===tool&&!drawing(editor)?null:kind)});
   $('shelf').append(b)
  }
+ tickDeliveries()
 }
 function filter(i){
  page=0;category=category===i?-1:i;
@@ -718,7 +739,7 @@ groups.forEach(([label,kind],i)=>{
  const b=iconButton(label,kind);b.onclick=()=>filter(i);$('groups').append(b)
 });
 $('showAll').onclick=()=>filter(-1);
-const shop=$('shop'),parcel=$('parcel');
+const shop=$('shop');
 connectShop();
 $('closeShop').onclick=()=>shop.close();
 shop.onclick=e=>{
@@ -726,7 +747,7 @@ shop.onclick=e=>{
  const r=shop.getBoundingClientRect();
  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)shop.close()
 };
-shop.onclose=()=>{last=performance.now();acc=0;if(!book.open&&!parcel.open&&document.activeElement===document.body)$('catalogs').focus()};
+shop.onclose=()=>{last=performance.now();acc=0;if(!book.open&&document.activeElement===document.body)$('catalogs').focus()};
 function toggle(){
  sim.paused=!sim.paused;if(sim.paused)sim.onPause();dialog();
  $('pause').setAttribute('aria-pressed',sim.paused);
@@ -1142,7 +1163,15 @@ window.addEventListener('pointermove',e=>{
   case 'swing':trackDrag(gesture,p);swing(gesture,p);sim.carry();break;
   case 'pencil':case 'eraser':mark(gesture,p);break;
   case 'rope':gesture.to=p;break;
-  case 'shelf':gesture.over=inField(p);break;
+  case 'shelf':{
+   gesture.over=inField(p);
+   const target=gesture.over?null:shelfTarget(e,gesture.kind);
+   if(target!==gesture.target){
+    gesture.target?.classList.remove('slotOver');target?.classList.add('slotOver');
+    gesture.target=target
+   }
+   break
+  }
   case 'pan':sim.expand(sim.w,sim.h,p.x-gesture.focus.x,p.y-gesture.focus.y);gesture.focus=p;break;
   case 'select':marquee(gesture,p);break;
   case 'duplicate':dragCopy(gesture,p);break;
@@ -1155,6 +1184,7 @@ function end(e){
  if(e&&touches.delete(e.pointerId)&&!touches.size)pinch=null;
  if(!gesture||e&&e.pointerId!==gesture.id)return;
  const g=gesture;gesture=null;
+ if(g.mode==='shelf')g.target?.classList.remove('slotOver');
  if(e?.type==='pointerup'){
   const p=point(e);
   if(g.mode==='rotate'||g.mode==='resize')trackDrag(g,p);
@@ -1174,7 +1204,9 @@ function end(e){
   }else if(g.mode==='rope'){
    if(!sim.lab.connect(g.from,sim.pick(p),prefs.rope))toast('Потяните к другому предмету',1300)
   }else if(g.mode==='shelf'){
-   if(inField(p)){if(g.kind==='rope')choose('rope');else{checkpoint();place(g.kind,p);choose(null)}}
+   const target=shelfTarget(e,g.kind);
+   if(target)moveItem(g.kind,target.dataset.kind||target.dataset.parcel);
+   else if(inField(p)){if(g.kind==='rope')choose('rope');else{checkpoint();place(g.kind,p);choose(null)}}
    else if(!g.over)choose(tool===g.kind&&!drawing(editor)?null:g.kind)
   }else if(g.mode==='paint'){stroke(g,p,e.timeStamp);if(g.kind==='wind'&&inField(p))puff(p)}
   else if(g.mode==='select')marquee(g,p);
@@ -1194,7 +1226,7 @@ window.addEventListener('keydown',e=>{
  if(book.open&&!offer.open&&['ArrowLeft','ArrowRight'].includes(e.key)){
   e.preventDefault();turnPage(e.key==='ArrowRight'?1:-1);return
  }
- if(shop.open||parcel.open||book.open||offer.open||adBusy)return;
+ if(shop.open||book.open||offer.open||adBusy)return;
  if((e.ctrlKey||e.metaKey)&&!e.altKey){
   if(e.target?.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return;
   const code=e.code||'Key'+e.key?.toUpperCase();
@@ -1232,7 +1264,7 @@ let last=performance.now(),acc=0;
 document.addEventListener?.('visibilitychange',()=>{last=performance.now();acc=0});
 function frame(now){
  const elapsed=Math.max(0,now-last);last=now;
- if(shop.open||parcel.open||book.open||offer.open||adBusy){requestAnimationFrame(frame);return}
+ if(shop.open||book.open||offer.open||adBusy){requestAnimationFrame(frame);return}
  // Keep the entire elapsed time, including slow frames. Split long queues
  // over successive renders without discarding any fixed physics steps.
  acc+=elapsed/1000;

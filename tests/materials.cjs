@@ -75,14 +75,21 @@ for(const kind of ['wood','coal','brick','stone']){
   sim.t+=1;sim.shapes.step(sim,b)
  };
  const small=sim.shapes.create(sim,kind,'rectangle',{x:40,y:40,w:10,h:10});
- hit(small);assert.equal(sim.bodies.length,1);
+ const mineral=kind==='brick'||kind==='stone';
+ hit(small);assert.equal(sim.bodies.length,mineral?0:1);
  let body=sim.shapes.create(sim,kind,'rectangle',{x:100,y:180,w:980,h:80});
- for(let i=1;i<=5;i++){
+ for(let i=1;i<=(mineral?2:5);i++){
   const n=sim.bodies.length;
   hit(body);
   body=[body,...sim.bodies.slice(n)].reduce((a,b)=>a.area>b.area?a:b);
   assert.equal(sim.bodies.length,n+1);
   assert.equal(body.art.fractures,i)
+ }
+ if(mineral){
+  const before=sim.grains.items.length;
+  hit(body);assert(!sim.bodies.includes(body));
+  if(kind==='stone')assert(sim.grains.items.slice(before).some(p=>p.kind==='sand'));
+  else assert.equal(sim.grains.items.length,before)
  }
 }
 function deflection(h,speed,heat=0){

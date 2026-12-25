@@ -5,7 +5,7 @@ const ctx=new Proxy({}, {get:(o,k)=>k.startsWith('create')?()=>({addColorStop(){
 function create(){return {clientWidth:1365,clientHeight:805,style:{setProperty(){}},firstElementChild:{style:{}},classList:{toggle(){}},dataset:{},children:[],setPointerCapture() {},getContext(){return ctx},append(...nodes){this.children.push(...nodes)},focus(){},replaceChildren(...nodes){this.children=nodes},addEventListener(k,f){this[k]=f},querySelector(){return create()},setAttribute(k,v){this[k]=v},getBoundingClientRect(){return {left:0,top:0,width:1365,height:805}}}}
 const els=Object.fromEntries([...html.matchAll(/ id="(.*?)"/g)].map(g=>[g[1],create()]));
 const store=new Map();
-const env={structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},assert,console,Sandbox:require(process.cwd()+'/physics.js'),Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
+const env={structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},assert,console,Sandbox:require(process.cwd()+'/physics.js'),Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{location:{reload(){this.calls=(this.calls||0)+1}},innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
 vm.runInNewContext(["vendor/matter.min.js","lab.js","shapes.js","art.js","catalog.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
 frame(last+20);
 assert.ok(!available("brick")&&materials.brick);
@@ -25,7 +25,7 @@ assert(volumes.slice(0,2).every(v=>v.ids.every(id=>riddles[id])));
 choose('hole');assert.equal(tool,null);
 for(const k of ["fan","jet","rain","snow","clay"])assert(!(k in materials));
 for(const k of ["rubber","sponge"])assert(!(k in controls));
-for(const modal of [book,offer,parcel]){
+for(const modal of [book,offer,$('options')]){
  modal.showModal=()=>modal.open=true;
  modal.close=()=>{modal.open=false;modal.onclose?.()}
 }
@@ -33,7 +33,7 @@ book.hidden=true;$('award').focus=()=>{};
 $('award').onclick();assert.ok(book.open);
 const clock=sim.t;frame(last+200);assert.equal(sim.t,clock);
 const rows=()=>$('leftPage').children.length+$('rightPage').children.length;
-assert.equal(rows(),6);turnPage(1);assert.equal(rows(),5);turnPage(-1);
+assert.equal(rows(),8);turnPage(1);assert.equal(rows(),3);turnPage(-1);
 assert.ok($('secondAward').hidden&&$('secrets').hidden);
 assert.equal(Object.keys(awards).length,31);
 assert.equal(new Set(volumes.flatMap(v=>v.ids)).size,31);
@@ -54,30 +54,41 @@ storePreview.close=()=>storePreview.open=false;
 $('catalogs').onclick();
 const shownAt=sim.t;
 frame(last+100);assert.equal(sim.t,shownAt);
-for(let i=0;i<2;i++){previewBook(i);assert.equal($('samples').children.length,collections[i].length)}
+for(let i=0;i<2;i++){previewBook(i);assert.equal($('samples').children.length,collections[i].length+i)}
 assert.ok($('secondAward').hidden&&!gravityBook);
-selectProduct('hole');buyProduct();assert.ok(!available('hole')&&!parcel.open);
+selectProduct('hole');buyProduct();assert.ok(!available('hole')&&!parcels.size);
 $('secondAward').focus=$('secrets').focus=()=>{};
 $('closeShop').onclick();assert.equal($('balance').textContent,wallet);
 assert.ok(!storePreview.open&&!sim.paused);
 function purchase(k){
- openShop(section(k),k);const before=funds();
- $('buyProduct').onclick();assert.ok(parcel.open&&available(k));
+ if(!shop.open)openShop(section(k),k);else previewBook(section(k),k);
+ const before=funds();
+ $('buyProduct').onclick();assert.ok(shop.open&&parcels.has(k)&&!available(k));
  assert.equal(funds(),before-prices[section(k)][k]);
- const time=sim.t;frame(last+200);assert.equal(time,sim.t);
- unpack();assert.equal(parcel.dataset.opened,'true');unpack();
- assert(!parcel.open);if(k!=='gravity')assert.equal(tool,k)
+ const time=sim.t;frame(last+200);assert.equal(sim.t,time);
+ unpack([k]);assert(!opening.has(k))
 }
-purchase('brick');purchase('sand');purchase('iron');
+function deliverReady(){
+ const batch=[...parcels.keys()];
+ for(const k of batch)parcels.set(k,Date.now()-1);
+ $('toShelf').onclick();tickDeliveries();
+ if(batch.length>1){assert(!$('openAll').hidden);$('openAll').onclick()}
+ else unpack(batch);
+ assert.equal(opening.size,batch.length);
+ finishUnpacking(batch);
+ for(const k of batch)assert(available(k));
+ assert(!parcels.size&&!opening.size)
+}
+purchase('brick');purchase('sand');purchase('iron');deliverReady();
 assert.equal(funds(),3);
 openShop(0,'ice');buyProduct();assert(!available('ice')&&shop.open);
 $('startTask').onclick();
 for(let i=0;i<3;i++)sim.shatter(sim.add('glass',400,200));
 assert.equal(funds(),6);
-purchase('ice');assert.equal(funds(),1);
+purchase('ice');deliverReady();assert.equal(funds(),1);
 paid.clear();labTask.income=0;restoreAwards();
 assert(available('ice')&&available('brick'));assert.equal(funds(),1);
-openShop(0,'ice');buyProduct();assert.equal(funds(),1);assert(!parcel.open);
+openShop(0,'ice');buyProduct();assert.equal(funds(),1);assert(!tray.includes('ice'));buyProduct();shop.close();assert(tray.includes('ice'));
 sim.earn('hands');assert.ok(!$('secrets').hidden);$('secrets').onclick();assert.equal(rows(),1);
 assert.equal(funds(),11);book.close();
 openVolume(0);details('fire',0);$('buyRiddle').onclick();$('buyRiddle').onclick();
@@ -87,15 +98,17 @@ assert.ok(!gravityBook&&$('secondAward').hidden);assert.equal(funds(),61);
 sim.earn('fifty');assert.ok(gravityBook&&!$('secondAward').hidden);
 assert(available('wind')&&available('nail')&&!available('gravity'));assert.equal(funds(),91);
 restoreAwards();assert.equal(funds(),91);
-$('secondAward').onclick();assert.equal(volume,1);turnPage(1);assert.equal(rows(),4);book.close();
-purchase('gravity');assert(!$('gravity').hidden);
-purchase('jelly');purchase('spring');assert.equal(funds(),56);
+$('secondAward').onclick();assert.equal(volume,1);turnPage(1);assert.equal(rows(),2);book.close();
+purchase('gravity');deliverReady();assert(!$('gravity').hidden);
+purchase('jelly');purchase('spring');deliverReady();assert.equal(funds(),56);
 assert(!available('coal'));sim.earn('space');assert(available('coal'));
 const balanceBefore=funds();
-openShop(1,'hole');buyProduct();assert.ok(parcel.open);
-paid.clear();restoreAwards();assert(available('hole')); // reload before the box opens
-parcel.close();assert.equal(funds(),balanceBefore-25);
-openShop(1,'hole');buyProduct();assert(!parcel.open);assert.equal(funds(),balanceBefore-25);
+purchase('hole');
+paid.clear();parcels.clear();restoreAwards();
+assert(!available('hole')&&parcels.has('hole')&&tray.includes('hole'));
+assert.equal(funds(),balanceBefore-25);
+deliverReady();openShop(1,'hole');buyProduct();shop.close();
+assert.equal(funds(),balanceBefore-25);assert(!tray.includes('hole'));
 console.log('OK: prices, gates, repeatable experiment, purchase, parcel, hints and old saves');
 sim.paused=true;
 const pointer=(x,y)=>({clientX:x,clientY:y,pointerId:1,button:0,type:'pointerup',target:world});
@@ -209,4 +222,20 @@ assert.ok(sim.t-t0<=.2+.00001);
 frame(last+16);frame(last+18);
 assert.ok(Math.abs(sim.t-t0-23/60)<1e-6,'carry all elapsed time over to the next frames');
 console.log('OK: paused mixed liquids, undo/redo and bounded catch-up');
+moveItem('cube','wood');const order=tray.slice();loadTray();
+assert.equal(tray.join(),order.join());assert(tray.indexOf('cube')>tray.indexOf('wood'));
+const realTray=read('shelf');
+switchMode();assert.equal(read('sandbox'),'1');
+sandboxMode=true;sim=new Sandbox(1200,600,60,unlock);paid.clear();restoreAwards();
+assert(Object.keys(materials).every(available)&&available('gravity')&&sim.add('coal',130,250));
+assert.equal(tray.length,Object.keys(materials).length);
+sim.earn('orbital');assert(!read('orbital.v1'));
+openShop(0,'cube');buyProduct();assert.equal(read('shelf'),realTray);
+settings();resetProgress();assert.equal(read('sandbox'),'1');
+$('askReset').onclick();$('keepSave').onclick();resetProgress();assert(read('owned.iron'));
+remember('other',1);$('askReset').onclick();resetProgress();
+assert.equal(window.location.calls,2);
+assert(!read('owned.iron')&&!read('shelf')&&!read('sandbox')&&!read('hint.vandal.1')&&!read('experiment')&&!read('motor.v1'));
+assert.equal(read('other'),'1');
+console.log('OK: sandbox, independent shelves, bulk deliveries and guarded progress reset');
 `,env);

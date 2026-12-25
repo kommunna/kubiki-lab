@@ -35,19 +35,84 @@ const riddles={
  archimedes:'Нужны точка опоры, длинное плечо и груз, который ударит по другому концу.',
  orbital:'Цельтесь мимо центра притяжения. Одного полного витка достаточно.'
 };
+// Old saves use "1" for ownership. A delivery timestamp in the same slot
+// commits the charge and the parcel together. Opening converts it to "1".
+const parcels=new Map(),opening=new Set(),deliveryDelay=3000;
+let sandboxMode=false,tray=[],clockId;
 function available(k){
+ if(sandboxMode)return k==='gravity'||Object.hasOwn(materials,k);
  if(k==='coal')return !!sim.space;
  const i=section(k);
- return (!i||gravityBook)&&(prices[i][k]===0||paid.has(k))
+ return (!i||gravityBook)&&(prices[i][k]===0||paid.has(k)&&!parcels.has(k))
 }
 function readPurchases(){
- for(const table of prices)for(const k of Object.keys(table))
-  if(table[k]&&read('owned.'+k)==='1')paid.add(k);
- gravityBook=revealed(0).length>=gate;
+ for(const table of prices)for(const k of Object.keys(table)){
+  if(!table[k]||sandboxMode)continue;
+  const stamp=Number(read('owned.'+k));
+  if(stamp>0)paid.add(k);
+  if(stamp>1)parcels.set(k,stamp);
+  else if(stamp===1)parcels.delete(k)
+ }
+ gravityBook=sandboxMode||revealed(0).length>=gate;
  $('gravity').hidden=!available('gravity');
  $('force').disabled=$('dial').disabled=$('gravity').hidden
 }
+function trayKey(){return sandboxMode?'freeShelf':'shelf'}
+function saveTray(){remember(trayKey(),JSON.stringify(tray))}
+function loadTray(){
+ let list;
+ try{list=JSON.parse(read(trayKey()))}catch{}
+ if(!Array.isArray(list))list=Object.keys(materials).filter(available);
+ tray=[...new Set(list.filter(k=>Object.hasOwn(materials,k)&&available(k)||parcels.has(k)))];
+ for(const k of parcels.keys())if(!tray.includes(k))tray.push(k)
+}
+function shelfItems(i){
+ return tray.filter(k=>i===-1||groups[i][2].includes(k))
+}
+function showItems(k){
+ category=-1;
+ page=Math.floor(Math.max(0,tray.indexOf(k))/pageSize(tray.length));shelf();syncTools()
+}
+function adjustTray(k){
+ if(!available(k)||k==='gravity')return;
+ if(tray.includes(k)){
+  tray=tray.filter(x=>x!==k);if(tool===k){editor='pointer';choose(null)}
+ }else tray.push(k);
+ saveTray();showItems(k);previewBook(catalogPage,k)
+}
+function giftItems(kinds){
+ for(const k of kinds)if(!tray.includes(k))tray.push(k);
+ saveTray()
+}
+function settings(){
+ $('modeText').textContent=sandboxMode?
+ 'Сейчас открыты все предметы. Вернитесь в основную игру, чтобы продолжить с сохранённым балансом и покупками. При переходе поле очистится.':
+ 'В песочнице сразу доступны все предметы и гравитация. У неё своя полка. Монеты и достижения основной игры не изменятся. При переходе поле очистится.';
+ $('switchMode').textContent=sandboxMode?'Вернуться в основную игру':'Включить песочницу';
+ $('resetPanel').hidden=true;$('askReset').hidden=false;
+ $('options').showModal()
+}
+function resetProgress(){
+ if(!$('options').open||$('resetPanel').hidden)return;
+ try{
+  // Restrict resetting to this game's own keys, including legacy hints.
+  const keys=['rubberTotal','experiment','shelf','freeShelf','gravityBook','sandbox'];
+  for(const k of collections.flat())keys.push('owned.'+k);
+  for(const [id,a] of Object.entries(awards)){
+   localStorage.removeItem(a.key);
+   keys.push('hint.'+id,'hint.'+id+'.riddle',...a.items.map((_,j)=>'hint.'+id+'.'+j))
+  }
+  for(const key of keys)localStorage.removeItem('kubiki-lab.'+key);
+  remember('resetAt',Date.now());window.location.reload()
+ }catch{$('modeText').textContent='Браузер не разрешил сбросить сохранение.'}
+}
+function switchMode(){
+ const v=sandboxMode?'0':'1';remember('sandbox',v);
+ if(read('sandbox')===v)window.location.reload();
+ else $('modeText').textContent='Разрешите сохранение данных в браузере для смены режима.'
+}
 function funds(){
+ if(sandboxMode)return 0;
  let sum=starter+(gravityBook?bonus:0)+labTask.income;
  for(const k of paid)sum-=prices[section(k)][k];
  for(const [id,a] of Object.entries(awards)){
@@ -127,97 +192,133 @@ function selectProduct(k,scroll=false){
    balloon:'Привяжите к предмету, чтобы поднять его в воздух.',nail:'Закрепляет предмет в точке удара.',slime:'Склеивает предметы при касании.',
    wind:'Ведите по полю, чтобы задать направление.',glass:'Рассыпается от сильного удара.'})[k]||'Можно использовать без ограничений.';
  const b=$('buyProduct');
- b.disabled=locked||(!own&&missing>0);
- b.textContent=locked?'Закрыто':own?'Выбрать':missing>0?'Не хватает '+missing+' мон.':'Купить за '+cost+' мон.';
+ const pending=parcels.has(k),gift=k==='coal'&&!own;
+ b.disabled=locked||gift||(!own&&!pending&&missing>0);
+ if(gift)$('chosenNote').textContent='Награда за «В космосе нет кислорода».';
+ if(pending)$('chosenNote').textContent='Коробка ждёт на полке. Можно заказать ещё предметы.';
+ b.textContent=locked?'Закрыто':gift?'За достижение':pending?'К посылке':own?
+   k==='gravity'?'К регулятору':tray.includes(k)?'Убрать с полки':'+ На полку':
+   missing>0?'Не хватает '+missing+' мон.':'Купить за '+cost+' мон.';
  b.setAttribute('aria-label',productName(k)+' · '+b.textContent)
 }
 function previewBook(index,focus){
- catalogPage=index;
- const samples=$('samples'),locked=index===1&&!gravityBook;
+ catalogPage=index;shop.dataset.page=index;
+ const samples=$('samples'),locked=index===1&&!gravityBook,previous=focus?samples.scrollTop:0;
  samples.replaceChildren();
- $('funds').textContent=funds();
+ $('funds').textContent=sandboxMode?'∞':funds();
  for(let i=0;i<2;i++)$('book'+i).setAttribute('aria-expanded',i===index);
  const n=revealed(0).length;
- $('gateLabel').textContent=gravityBook?'Открыто':'★ '+n+' / '+gate;
- $('shopNote').textContent=gravityBook?'Покупка навсегда. Размещайте сколько угодно.':
-  'Гравитация и +20 мон. за 6 достижений «Открытия» · '+n+'/6';
+ $('serial').textContent='КАТАЛОГ  /  0'+(index+1);
+ $('catalogName').textContent=volumes[index].name;
+ $('shopNote').textContent=sandboxMode?'Все предметы открыты. Соберите свою полку.':gravityBook?
+  'Добавляйте предметы на полку в нужном порядке.':'«Гравитация» и +20 мон. за достижения «Открытия» · '+n+'/6';
+ $('readVolume').hidden=sandboxMode;
  $('readVolume').textContent=locked?'К первой книге':'Достижения';
  $('readVolume').onclick=()=>{shop.close();openVolume(locked?0:index)};
- const list=collections[index];
+ $('task').hidden=sandboxMode;
+ $('toShelf').textContent=parcels.size?'К посылкам · '+parcels.size:'К полке';
+ const list=index===1?[...collections[1],'coal']:collections[0];
  for(const k of list){
   const item=document.createElement('button'),name=document.createElement('strong'),tag=document.createElement('small');
   const owned=available(k),cost=prices[index][k];
   item.dataset.kind=k;item.dataset.owned=owned;
-  name.textContent=productName(k);tag.textContent=owned?(k==='gravity'?'✓ Доступно':'✓ На полке'):cost?cost+' мон.':'Бесплатно';
+  name.textContent=productName(k);
+  tag.textContent=parcels.has(k)?'В коробке':owned?(k==='gravity'?'✓ Доступно':tray.includes(k)?'✓ На полке':'+ На полку'):
+   k==='coal'?'★ Награда':cost?cost+' мон.':'Бесплатно';
   item.append(productIcon(k),name,tag);
   item.onclick=()=>selectProduct(k);
   samples.append(item)
  }
- const k=list.includes(focus)?focus:list.find(x=>!available(x)&&prices[index][x]<=funds())||list.find(x=>!available(x))||list[0];
- showTask();selectProduct(k);
- samples.scrollTop=0
+ const k=list.includes(focus)?focus:list.find(x=>!available(x)&&!paid.has(x)&&prices[index][x]<=funds())||list[0];
+ showTask();selectProduct(k);samples.scrollTop=previous
 }
 function openShop(index=catalogPage,focus){
  end();dialog();mouse=null;
- for(const [i,kind] of ['wood','hole','cube'].entries())Art.badge($('cover'+i),kind);
+ for(const [i,kind] of ['wood','hole'].entries())Art.badge($('cover'+i),kind);
  previewBook(index,focus);shop.showModal();
  if(focus)selectProduct(focus,true)
 }
-function equip(k){
- editor='pointer';category=-1;
+function goToShelf(k){
+ shop.close();showItems(k||parcels.keys().next().value);
  if(k==='gravity'){
-  choose(null);shelf();$('dial').focus();
-  toast('Поверните стрелку или нажмите на число для изменения гравитации.',3600);return
+  $('dial').focus();toast('Поверните стрелку или нажмите на число для изменения гравитации.',3200)
  }
- const list=Object.keys(materials).filter(available);
- page=Math.floor(list.indexOf(k)/pageSize(list.length));
- choose(k);shelf();syncTools()
 }
 function buyProduct(){
- if(!shop.open||!picked||parcel.open)return;
+ if(!shop.open||!picked)return;
  const k=picked,cost=prices[catalogPage][k];
- if(available(k)){shop.close();equip(k);return}
+ if(parcels.has(k)||k==='gravity'&&available(k)){goToShelf(k);return}
+ if(available(k)){adjustTray(k);return}
  restoreAwards();
- if(!cost||available(k)||catalogPage===1&&!gravityBook||funds()<cost){
+ if(!cost||paid.has(k)||catalogPage===1&&!gravityBook||funds()<cost){
   previewBook(catalogPage,k);return
  }
- paid.add(k);remember('owned.'+k,1);readPurchases();
- updateAward();shop.close();deliver(k)
+ const deadline=Date.now()+deliveryDelay;
+ paid.add(k);parcels.set(k,deadline);remember('owned.'+k,deadline);
+ giftItems([k]);updateAward();showItems(k);previewBook(catalogPage,k)
 }
-let delivery=null,parcelTimer;
-function deliver(k){
- delivery=k;choose(null);category=-1;page=0;shelf();
- $('prize').replaceChildren(productIcon(k));
- $('parcelText').textContent='Нажмите на коробку';
- $('unbox').setAttribute('aria-label','Распаковать · '+productName(k));
- parcel.dataset.opened='false';
- parcel.showModal();alignParcel()
+function parcelSlot(k){
+ const b=document.createElement('button');b.dataset.parcel=k;b.className='parcelSlot';
+ const box=document.createElement('i');box.className='box';
+ for(const part of ['lidL','lidR','stamp']){
+  const face=document.createElement('i');face.className=part;box.append(face)
+ }
+ const prize=productIcon(k);prize.className=k==='gravity'?'orbitIcon prize':'prize';
+ const text=document.createElement('span');text.className='countdown';
+ b.append(box,prize,text);
+ b.onclick=()=>unpack([k]);b.title=productName(k);
+ return b
 }
-function alignParcel(){
- const r=$('shelf').getBoundingClientRect();
- parcel.style.setProperty('--seat',Math.max(0,window.innerHeight-r.top-r.height*.55)+'px');
- parcel.style.setProperty('--center',r.left+r.width/2+'px')
+function tickDeliveries(){
+ clearTimeout(clockId);
+ const now=Date.now();
+ for(const b of $('shelf').children){
+  const k=b.dataset.parcel;if(!k)continue;
+  const seconds=Math.max(0,Math.ceil((parcels.get(k)-now)/1000));
+  b.disabled=seconds>0||opening.has(k);
+  b.dataset.state=opening.has(k)?'opening':seconds?'waiting':'ready';
+  const label=opening.has(k)?productName(k):seconds?seconds+' с':'Открыть';
+  b.children[2].textContent=label;b.setAttribute('aria-label',productName(k)+' · '+label)
+ }
+ const ready=[...parcels].filter(([k,at])=>at<=now&&!opening.has(k)).length;
+ $('openAll').hidden=ready<2;$('openAll').textContent='Открыть все · '+ready;
+ if([...parcels.values()].some(t=>t>now))clockId=setTimeout(tickDeliveries,180)
 }
-function unpack(){
- if(!delivery)return;
- if(parcel.dataset.opened==='true'){parcel.close();return}
- parcel.dataset.opened='true';
- $('parcelText').textContent=productName(delivery);
- $('unbox').setAttribute('aria-label','Продолжить');
- parcelTimer=setTimeout(()=>parcel.close(),window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?500:1450)
+function unpack(kinds){
+ const batch=kinds.filter(k=>parcels.has(k)&&!opening.has(k)&&parcels.get(k)<=Date.now());
+ if(!batch.length)return;
+ for(const k of batch)opening.add(k);
+ tickDeliveries();
+ setTimeout(()=>finishUnpacking(batch),window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?0:720)
+}
+function finishUnpacking(batch){
+ for(const k of batch){
+  opening.delete(k);parcels.delete(k);remember('owned.'+k,1);
+  if(k==='gravity')tray=tray.filter(x=>x!==k)
+ }
+ saveTray();readPurchases();shelf();syncTools();
+ if(shop.open)previewBook(catalogPage,picked);
+ if(batch.includes('gravity'))toast('Гравитация открыта. Управление в левом верхнем углу.',3400);
+ else if(batch.length>1)toast('Распаковано предметов · '+batch.length,1700)
 }
 function connectShop(){
+ sandboxMode=read('sandbox')==='1';
+ $('wallet').title=sandboxMode?'Песочница':'Монеты';
+ $('ribbons').hidden=sandboxMode;
+ $('settings').textContent=sandboxMode?'Песочница · Режимы':'Режим игры';
+ $('settings').onclick=settings;
+ $('cancelOptions').onclick=()=>$('options').close();
+ $('switchMode').onclick=switchMode;
+ $('askReset').onclick=()=>{$('resetPanel').hidden=false;$('askReset').hidden=true;$('keepSave').focus()};
+ $('keepSave').onclick=()=>{$('resetPanel').hidden=true;$('askReset').hidden=false};
+ $('resetSave').onclick=resetProgress;
+ $('toShelf').onclick=()=>goToShelf();
+ $('openAll').onclick=()=>unpack([...parcels.keys()]);
  $('catalogs').onclick=()=>openShop();
  for(const i of [0,1])$('book'+i).onclick=()=>previewBook(i);
  $('buyProduct').onclick=buyProduct;
  $('skipTask').onclick=()=>{nextTask();showTask()};
  $('startTask').onclick=()=>{
   labTask.active=true;saveTask();shop.close();toast(experiments[labTask.index][1],3200)
- };
- $('unbox').onclick=unpack;
- window.addEventListener('resize',()=>{if(parcel.open)alignParcel()});
- parcel.onclose=()=>{
-  clearTimeout(parcelTimer);last=performance.now();acc=0;
-  const k=delivery;delivery=null;if(k)equip(k)
  }
 }

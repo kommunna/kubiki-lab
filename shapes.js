@@ -619,12 +619,29 @@ function crack(b,hit){
  }
  return {points,vertical,depth,direction}
 }
+// Two generations of fragments. A further hard impact pulverises each
+// fragment independently. Sample the actual mask, including rotated shapes.
+function crumble(sim,b,m){
+ const s=sim.size,stone=b.label==='stone';
+ const cells=[...m.cells],count=Math.max(2,Math.min(stone?320:42,Math.round(cells.length*(stone?.26:.12))));
+ for(let i=0;i<count;i++){
+  const id=cells[Math.floor((i+Math.random())*cells.length/count)];
+  const p=world(b,X(id)+.5-m.cx,Y(id)+.5-m.cy);
+  const vx=b.velocity.x*.34+s*(Math.random()-.5)*.064;
+  const vy=b.velocity.y*.17-s*Math.random()*.055;
+  if(stone)sim.grains.put(sim,'sand',p.x,p.y,vx,vy);
+  else sim.particle(p.x,p.y,vx*52,vy*42,s*(.025+Math.random()*.055),.32+Math.random()*.26,'dust')
+ }
+ sim.remove(b)
+}
 function fracture(sim,b,hit){
  const o=b.art,k=b.label,m=o.mesh||stock(b);
  const stage=o.stage||0;
  if(sim.t<o.ready||sim.t<o.nextImpact||b.isStatic)return;
  // Area is expressed in material cells, so camera zoom never changes brittleness.
  const minArea=({wood:24,coal:18,stone:40,brick:46})[k]||18;
+ const mineral=k==='brick'||k==='stone';
+ if(mineral&&((o.fractures||0)>=2||m.cells.size<minArea))return crumble(sim,b,m);
  if(m.cells.size<minArea)return;
  const q=world(b,hit.x,hit.y),s=sim.size;
  const cut=crack(b,hit),{points,vertical,depth,direction}=cut;
@@ -638,7 +655,10 @@ function fracture(sim,b,hit){
   const f=points[j];
   halves[(vertical?u-f.x:v-f.y)<0?0:1].add(i)
  }
- if(halves.some(g=>g.size<4))return;
+ if(halves.some(g=>g.size<4)){
+  if(mineral)crumble(sim,b,m);
+  return
+ }
  // A jagged second strike can cross a previous cut twice. Attach small
  // islands to the neighbouring face rather than spawning disconnected dust.
  const groups=halves.map(side=>split(side)[0]);
