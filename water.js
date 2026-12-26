@@ -478,29 +478,24 @@ class Water {
   }
   const maxSpeed=s*.29;
   this.impacts.clear();
-  let volume=0,acidCount=0,soluble=false,mixed=false,x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
-  let acidLeft=Infinity,acidRight=-Infinity,acidTop=Infinity,acidBottom=-Infinity;
+  // Water and acid displace one another. Only these parcels participate
+  // in the shared pressure solve. Chemistry and buoyancy remain separate.
+  let volume=0,acidCount=0,soluble=false,melt=false,x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
   for(const p of this.drops){
-   if(p.fluid){
-    if(p.fluid==='acid'){
-     acidCount++;
-     acidLeft=Math.min(acidLeft,p.x);acidRight=Math.max(acidRight,p.x);
-     acidTop=Math.min(acidTop,p.y);acidBottom=Math.max(acidBottom,p.y)
-    }
-    else if(p.fluid==='ferro'||p.fluid==='honey')soluble=true
-    mixed=true;continue
+   if(p.fluid==='acid')acidCount++;
+   else if(p.fluid){
+    if(p.fluid==='ferro'||p.fluid==='honey')soluble=true;
+    if(p.fluid==='melt')melt=true;
+    continue
    }
    volume++;
    x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y)
   }
   // An overfilled source needs both spacing passes until it spreads out.
   const pool=volume>=96&&volume*step*step<2.5*(x1-x0+step)*(y1-y0+step);
-  // For a large pure bath resolve pressure once, but keep both solid
-  // collision passes. Dense brush deposits and mixed liquids need both.
-  const bath=acidCount>=500&&acidCount===this.drops.length&&
-   acidCount*step*step<4*(acidRight-acidLeft+step)*(acidBottom-acidTop+step);
+  const uniform=volume===this.drops.length&&(!acidCount||acidCount===volume);
   for(let k=0;k<2;k++){
-   const spacingPass=k===1||(!bath&&(!pool||mixed));
+   const spacingPass=k===1||!pool||!uniform;
    for(const p of this.drops){
     const visc=p.fluid==='melt' ? .62 : p.fluid==='honey'
      ? .62+.379*clamp(((p.warm||0)-sim.t)/2,0,1) : .999;
@@ -522,7 +517,7 @@ class Water {
     // must not launch into the air as the collider changes shape.
     if(spacingPass){
      if(p.fluid==='acid'){
-      const limit=step*.18,feedback=bath ? .86 : .64;
+      const limit=step*.18,feedback=pool ? .22 : .64;
       p.vx+=clamp((p.x-p.freeX)*feedback,-limit,limit);
       p.vy+=clamp((p.y-p.freeY)*feedback,-limit,limit)
      }else{
@@ -569,7 +564,7 @@ class Water {
     f.type='steam';f.lastHeat=sim.t;f.vy=-s;f.vx*=.3;f.life=Math.min(f.life,.38);return true
    })
   }
-  if(mixed&&this.drops.some(p=>p.fluid==='melt'&&p.warm<=sim.t)){
+  if(melt&&this.drops.some(p=>p.fluid==='melt'&&p.warm<=sim.t)){
    if(!indexed)this.indexContacts();
    this.vitrify(sim,step)
   }

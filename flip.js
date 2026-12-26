@@ -1,5 +1,5 @@
 'use strict';
-// A staggered (MAC) grid for water. All velocities are pixels per sandbox tick.
+// A staggered (MAC) grid for water and acid. All velocities are pixels per sandbox tick.
 // Particle positions and velocities remain authoritative between ticks, so the
 // grid is scratch space and never has to be saved in the history.
 (function(root){
@@ -43,7 +43,7 @@ class Flip {
  deposit(drops){
   const {u,v,wu,wv,du,dv,dx,dy,stride,density,kind,n}=this;
   for(const p of drops){
-   if(p.fluid)continue;
+   if(p.fluid&&p.fluid!=='acid')continue;
    const x=p.x/dx+1,y=p.y/dy+1,i=Math.floor(x),j=Math.floor(y);
    const cx=Math.floor(x-.5),cy=Math.floor(y-.5),fx=x-.5-cx,fy=y-.5-cy;
    scatter(u,wu,i+cy*stride,stride,x-i,fy,p.vx);
@@ -123,7 +123,7 @@ class Flip {
   for(let i=0;i<n;i++){du[i]=u[i]-du[i];dv[i]=v[i]-dv[i]}
   const limit2=(step*.94)**2;
   for(const p of drops){
-   if(p.fluid)continue;
+   if(p.fluid&&p.fluid!=='acid')continue;
    const x=p.x/dx+1,y=p.y/dy+1,i=Math.floor(x),j=Math.floor(y);
    if(kind[i+j*stride]!==WATER)continue;
    const cx=Math.floor(x-.5),cy=Math.floor(y-.5),fx=x-.5-cx,fy=y-.5-cy;

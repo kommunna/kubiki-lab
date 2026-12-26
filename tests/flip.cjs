@@ -68,3 +68,32 @@ const settled=level();
 assert.ok(water.drops.every(p=>Number.isFinite(p.vx+p.vy)&&p.y>=settled-step*2&&
  !sim.shapes.contains(slab,p.x-slab.position.x,p.y-slab.position.y)));
 console.log('OK: projection, displacement, two waves, spray, settling and water conservation');
+
+// Hold the acid brush in a single place near the floor. Local repulsion
+// alone used to let the bottom layers collapse as more parcels arrived.
+{
+ const basin=new Sandbox(360,360,60),ds=basin.water.drops;
+ const random=Math.random;
+ try{
+  Math.random=rand;
+  for(let i=0;i<1200;i++){
+   if(i%3===0)basin.lab.pour('acid',180,335,3);
+   basin.tick()
+  }
+  const check=(length,depth)=>{
+   assert.equal(ds.length,1200);
+   assert.ok(ds.every(p=>p.fluid==='acid'&&p.activity===1200&&Number.isFinite(p.x+p.y+p.vx+p.vy)));
+   const heights=ds.map(depth).sort((a,b)=>a-b);
+   const target=ds.length*step*step*.89/length;
+   // Ignore isolated spray and also check the middle of the pool.
+   assert.ok(Math.abs(heights[Math.floor(.99*ds.length)]-target)<target*.12);
+   assert.ok(Math.abs(heights[ds.length/2]-target/2)<target*.12)
+  };
+  for(let i=0;i<180;i++)basin.tick();
+  check(basin.w,p=>basin.h-p.y);
+  basin.gravity(9,90);
+  for(let i=0;i<300;i++)basin.tick();
+  check(basin.h,p=>p.x)
+ }finally{Math.random=random}
+}
+console.log('OK: acid poured at one point holds its depth under vertical and sideways gravity')
