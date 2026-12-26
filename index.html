@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=50">
+<link rel="stylesheet" href="style.css?v=51">
 <script defer src="vendor/matter.min.js"></script>
 <script defer src="flip.js?v=47"></script>
 <script defer src="water.js?v=49"></script>
@@ -15,7 +15,7 @@
 <script defer src="buoyancy.js?v=47"></script>
 <script defer src="physics.js?v=47"></script>
 <script defer src="art.js?v=49"></script>
-<script defer src="catalog.js?v=49"></script>
+<script defer src="catalog.js?v=51"></script>
 <script defer src="journal.js?v=34"></script>
 <script defer src="game.js?v=50"></script>
 </head>
@@ -213,12 +213,20 @@
   <header>
    <h2 id="shopTitle">Каталоги</h2>
    <span id="funds"></span>
+   <details id="experimentsMenu">
+    <summary>Опыты</summary>
+    <div class="task">
+     <div><strong id="taskReward"></strong> <span id="taskName"></span></div>
+     <button id="startTask"></button><button id="skipTask" aria-label="Сменить опыт">↻</button>
+    </div>
+   </details>
    <button id="settings">Режим игры</button>
    <button id="closeShop" aria-label="Закрыть витрину" autofocus>×</button>
   </header>
   <div class="catalogSpread">
-   <section class="coverArt" id="coverArt">
-    <small id="serial"></small><h3 id="catalogName"></h3>
+   <div class="booklet" id="booklet">
+    <section class="coverArt" id="coverArt" data-view="cover">
+    <small class="serial" id="serial"></small><h3 id="catalogName"></h3>
     <svg viewBox="0 0 240 246" aria-hidden="true">
      <g fill="#fff3cd"><path id="glint" d="M37 60q2 17 14 18Q39 79 37 96 35 79 23 78q12-1 14-18Z"/><use href="#glint" x="170" y="52"/><use href="#glint" transform="translate(114 178) scale(.5)"/></g>
      <g class="discovery">
@@ -237,29 +245,26 @@
       <circle cx="28" cy="174" r="13" fill="#77bce6"/>
      </g>
     </svg>
-    <div id="portrait" hidden></div>
-    <div id="profile" hidden><h3 id="productTitle"></h3><p id="description"></p>
-     <button id="buyProduct" hidden><span id="actionText"></span><span id="priceTag" hidden></span></button>
-     <div id="chosenNote" role="status"></div>
+    <div class="portrait" id="portrait" hidden></div>
+    <div class="profile" id="profile" hidden><h3 id="productTitle"></h3><p id="description"></p>
+     <button class="buyProduct" id="buyProduct" hidden><span id="actionText"></span><span class="priceTag" id="priceTag" hidden></span></button>
+     <div class="chosenNote" id="chosenNote" role="status"></div>
     </div>
     <b>КУБИКИ</b>
-   </section>
+    </section>
+    <div class="binding" aria-hidden="true"></div>
+   </div>
    <section class="storeLeaf">
     <div class="catalogInfo"><p id="shopNote"></p><button id="readVolume">Достижения</button></div>
     <div id="samples" aria-label="Предметы"></div>
    </section>
   </div>
   <footer>
-   <div class="books">
-    <button class="volume" id="book0" aria-label="Открытие" aria-controls="samples"><small>01</small><canvas width="128" height="128" id="cover0"></canvas></button>
-    <button class="volume" id="book1" aria-label="Гравитация" aria-controls="samples"><small>02</small><canvas width="128" height="128" id="cover1"></canvas></button>
+   <nav class="books" aria-label="Выбор буклета">
+    <button class="volume" id="book0" aria-label="Открытие" aria-controls="samples"><small>01</small><canvas width="128" height="128" id="cover0"></canvas><span>Открытие</span></button>
+    <button class="volume" id="book1" aria-label="Гравитация" aria-controls="samples"><small>02</small><canvas width="128" height="128" id="cover1"></canvas><span>Гравитация</span></button>
     <button class="volume" id="book2" disabled><small>03</small><strong>?</strong><span>Скоро</span></button>
-   </div>
-   <div class="task" id="task">
-    <div><strong id="taskReward"></strong> <span id="taskName"></span></div>
-    <button id="startTask"></button><button id="skipTask" aria-label="Сменить опыт">↻</button>
-   </div>
-   <button id="toShelf">К полке</button>
+   </nav>
   </footer>
   <div id="shelfBar"><div id="shelfTip"><strong>Моя полка</strong><span id="shelfHelp">Перетащите сюда предметы</span></div></div>
  </dialog>

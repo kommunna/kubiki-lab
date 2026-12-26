@@ -217,9 +217,34 @@ const profiles={
  coal:'Получается из дерева, если поджечь его в невесомости. Долго тлеет и рассыпается в золу.',
  gravity:'Поверните стрелку, чтобы задать направление притяжения. Нажмите на число и введите ноль для невесомости.'
 };
+// The visible sheet stays interactive. Only the outgoing page is animated,
+// so a quick second selection can immediately replace the previous turn.
+let turningLeaf=null;
+function stopLeaf(){
+ turningLeaf?.remove();turningLeaf=null
+}
+function turnLeaf(){
+ stopLeaf();
+ const face=$('coverArt');
+ if(!shop.open||!face.cloneNode||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
+ const leaf=face.cloneNode(true);
+ leaf.removeAttribute('id');
+ for(const el of leaf.querySelectorAll('[id]'))el.removeAttribute('id');
+ leaf.inert=true;leaf.setAttribute('aria-hidden','true');
+ const pic=face.querySelector('canvas');
+ if(pic)leaf.querySelector('canvas').getContext('2d').drawImage(pic,0,0);
+ leaf.style.height=face.offsetHeight+'px';
+ leaf.classList.add('turningLeaf');
+ turningLeaf=leaf;
+ const finish=e=>{if(e.target===leaf&&turningLeaf===leaf)stopLeaf()};
+ leaf.onanimationend=leaf.onanimationcancel=finish;
+ $('booklet').append(leaf);
+ leaf.scrollTop=face.scrollTop
+}
 function portrait(k){
  const visible=!!k;
  $('coverArt').dataset.view=visible?'item':'cover';
+ $('coverArt').scrollTop=0;
  $('portrait').hidden=$('profile').hidden=!visible;
  if(!k)return;
  $('portrait').replaceChildren(productIcon(k,512));
@@ -228,6 +253,7 @@ function portrait(k){
 }
 let catalogPage=0,picked=null;
 function selectProduct(k,scroll=false){
+ if(picked!==k)turnLeaf();
  picked=k;portrait(k);
  const locked=catalogPage===1&&!gravityBook,own=available(k);
  const cost=prices[catalogPage][k],missing=cost-funds();
@@ -239,7 +265,7 @@ function selectProduct(k,scroll=false){
  const pending=parcels.has(k),gift=k==='coal'&&!ownedItem(k);
  const sale=!locked&&!gift&&!own&&!pending;
  const action=locked?'Закрыто':gift?'За достижение':pending?'Показать коробку':sale?'Купить':
-   k==='gravity'?'К регулятору':tray.includes(k)?'Убрать с полки':'Добавить на полку';
+   k==='gravity'?'К регулятору':tray.includes(k)?'Убрать с полки':'На полку';
  b.hidden=false;b.disabled=locked||gift||(sale&&missing>0);
  $('actionText').textContent=action;
  price.hidden=!sale;price.textContent=sale?cost:'';
@@ -250,6 +276,7 @@ function selectProduct(k,scroll=false){
   tray.includes(k)?'Можно вернуть бесплатно.':'Бесплатно · доставка 3 с';
 }
 function previewBook(index,focus){
+ if(catalogPage!==index||!focus)stopLeaf();
  catalogPage=index;shop.dataset.page=index;
  const samples=$('samples'),locked=index===1&&!gravityBook,previous=focus?samples.scrollTop:0;
  samples.replaceChildren();
@@ -264,8 +291,7 @@ function previewBook(index,focus){
  $('readVolume').hidden=sandboxMode;
  $('readVolume').textContent=locked?'К первой книге':'Достижения';
  $('readVolume').onclick=()=>{shop.close();openVolume(locked?0:index)};
- $('task').hidden=sandboxMode;
- $('toShelf').textContent='К игре';
+ $('experimentsMenu').hidden=sandboxMode;
  const list=index===1?[...collections[1],'coal']:collections[0];
  for(const k of list){
   const item=document.createElement('button'),name=document.createElement('strong'),tag=document.createElement('small');
@@ -379,7 +405,10 @@ function connectShop(){
  $('askReset').onclick=()=>{$('resetPanel').hidden=false;$('askReset').hidden=true;$('keepSave').focus()};
  $('keepSave').onclick=()=>{$('resetPanel').hidden=true;$('askReset').hidden=false};
  $('resetSave').onclick=resetProgress;
- $('toShelf').onclick=()=>goToShelf();
+ const menu=$('experimentsMenu');
+ shop.addEventListener('pointerdown',e=>{if(menu.open&&!menu.contains(e.target))menu.open=false});
+ shop.addEventListener('cancel',e=>{if(menu.open){e.preventDefault();menu.open=false}});
+ shop.addEventListener('close',()=>{menu.open=false;stopLeaf()});
  $('openAll').onclick=()=>unpack([...parcels.keys()]);
  $('catalogs').onclick=()=>openShop();
  for(const i of [0,1])$('book'+i).onclick=()=>previewBook(i);

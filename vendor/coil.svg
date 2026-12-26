@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="34" viewBox="0 0 28 34">
+ <defs>
+  <linearGradient id="wire" x2=".28" y2="1">
+   <stop stop-color="#392f2a"/><stop offset=".18" stop-color="#928575"/>
+   <stop offset=".32" stop-color="#fff5db"/><stop offset=".49" stop-color="#9d9486"/>
+   <stop offset=".83" stop-color="#473b36"/><stop offset="1" stop-color="#796c62"/>
+  </linearGradient>
+ </defs>
+ <circle cx="20" cy="15.5" r="4.3" fill="#ffefbb" opacity=".66"/>
+ <circle cx="20" cy="14.5" r="4" fill="#352925"/>
+ <path d="M10 25C-1 24 0 9 13 10Q19 10 20 16" stroke="#392316" opacity=".32" stroke-width="4.4" fill="none" stroke-linecap="round"/>
+ <path d="M10 23C-1 22 0 7 13 8Q19 8 20 14" stroke="#4c403b" stroke-width="4.3" fill="none" stroke-linecap="round"/>
+ <path d="M10 23C-1 22 0 7 13 8Q19 8 20 14" stroke="url(#wire)" stroke-width="3" fill="none" stroke-linecap="round"/>
+</svg>

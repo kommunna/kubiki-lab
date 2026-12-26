@@ -60,6 +60,14 @@ const storePreview=$('shop'),wallet=$('balance').textContent;
 storePreview.showModal=()=>storePreview.open=true;
 storePreview.close=()=>storePreview.open=false;
 $('catalogs').onclick();
+assert.equal($('coverArt').dataset.view,'cover');
+selectProduct('cube');
+assert.equal($('coverArt').dataset.view,'item');
+assert.equal($('actionText').textContent,'На полку');
+$('book1').onclick();
+assert.equal($('coverArt').dataset.view,'cover');
+$('book0').onclick();
+assert.equal($('coverArt').dataset.view,'cover');
 assert.equal(tray.length,0);
 for(let index=0;index<=1;index++){
  previewBook(index);
@@ -100,7 +108,7 @@ function purchase(k){
 function deliverReady(){
  const batch=[...parcels.keys()];
  for(const k of batch)parcels.set(k,Date.now()-1);
- $('toShelf').onclick();tickDeliveries();
+ $('closeShop').onclick();tickDeliveries();
  if(batch.length>1){assert(!$('openAll').hidden);$('openAll').onclick()}
  else unpack(batch);
  assert.equal(opening.size,batch.length);
