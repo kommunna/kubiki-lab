@@ -6,8 +6,75 @@
 const LEFT=1,RIGHT=2,BASE=4,PASSES=4;
 // Inactive tiles carry no work. The border supplies fixed contacts to
 // active tiles but must never lose support at the edge of the work set.
-const BORDER=1,ACTIVE=2;
+const BORDER=1,ACTIVE=2,SOURCE=3;
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(v,hi));
+
+// Cache support flags and contact counts only in regions of resting sand.
+// The grid itself is rebuilt: body collision queries still need every
+// grain, and no dynamic constraint is ever reused between predictions.
+class SupportCache {
+ constructor(capacity,cells){
+  this.length=0;
+  this.ids=new Uint32Array(capacity);
+  this.cell=new Int32Array(capacity);
+  this.x=new Float64Array(capacity);
+  this.y=new Float64Array(capacity);
+  this.contacts=new Uint32Array(capacity);
+  this.dirty=new Uint8Array(cells)
+ }
+ mark(cell,cols){
+  const flags=this.dirty;
+  if(flags[cell]===SOURCE)return;
+  // Changes affect the 3x3 neighbourhood. Include the next ring for
+  // pairs where the later endpoint supplies an earlier grain's support.
+  for(let dy=-2;dy<=2;dy++){
+   const k=cell+dy*cols;
+   for(let dx=-2;dx<=2;dx++){
+    const level=Math.abs(dx)===2||Math.abs(dy)===2?BORDER:ACTIVE;
+    if(flags[k+dx]<level)flags[k+dx]=level
+   }
+  }
+  flags[cell]=SOURCE
+ }
+ begin(sand,n,pitch,full){
+  const {work,cols,rows,locked,x,y,seat,degree}=sand;
+  const {ids,cell,dirty,contacts}=this;
+  const cold=!this.length;
+  if(cold)cell.fill(0);
+  else dirty.fill(0,0,cols*rows);
+  for(let a=0;a<n;a++){
+   const i=full?a:work[a],k=2+Math.floor(x[i]/pitch)+cols*(2+Math.floor(y[i]/pitch));
+   const old=cell[i];
+   if(cold)dirty[k]=SOURCE;
+   else if(!old||!locked[i]||x[i]!==this.x[i]||y[i]!==this.y[i]){
+    if(old&&old!==k)this.mark(old,cols);
+    this.mark(k,cols)
+   }
+   // Negative entries belong to this scan. Positive ones left over
+   // from the last scan are departures (including a shrinking work set).
+   cell[i]=-k;
+   // NaN forces a recheck on the transition from moving to locked.
+   this.x[i]=locked[i]?x[i]:NaN;
+   this.y[i]=y[i];
+   contacts[i]=(degree[i]<<3)|seat[i]
+  }
+  for(let a=0;a<this.length;a++){
+   const i=ids[a];
+   if(cell[i]>0){this.mark(cell[i],cols);cell[i]=0}
+  }
+  this.length=n
+ }
+ finish(sand,n,full){
+  const {seat,degree,work}=sand;
+  const {ids,cell,dirty,contacts}=this;
+  for(let a=0;a<n;a++){
+   const i=full?a:work[a],k=-cell[i];
+   ids[a]=i;cell[i]=k;
+   // Border contributions are partial. Keep the last complete result.
+   if(dirty[k]<ACTIVE){degree[i]=contacts[i]>>3;seat[i]=contacts[i]&7}
+  }
+ }
+}
 class PBDSand extends Grains {
  constructor(){
   super();
@@ -16,10 +83,11 @@ class PBDSand extends Grains {
   this.changedSupports=new Set();
   this.previous=[];
   this.workCount=0;
+  this.cache=null;this.cacheSupports=false;
   this.pairs=new Uint32Array(0)
  }
  clear(){
-  super.clear();this.poses.clear();this.previous.length=this.workCount=0;this.revision++
+  super.clear();this.poses.clear();this.cache=null;this.previous.length=this.workCount=0;this.revision++
  }
  pour(sim,x,y,n=15){
   const start=this.items.length,first=super.pour(sim,x,y,n,'sand2');
@@ -84,9 +152,9 @@ class PBDSand extends Grains {
  syncItems(reset){
   const {items,previous,locked,quiet,degree,x,y}=this;
   let end=previous.length;
-  if(reset)end=0;
+  if(reset){this.cache=null;end=0}
   else if(end&&previous[end-1]!==items[end-1]){
-   let to=0;
+   this.cache=null;let to=0;
    for(let from=0;from<end;from++){
     const p=previous[from];
     if(items[to]!==p){this.wakeBox(p.x,p.y);continue}
@@ -122,37 +190,68 @@ class PBDSand extends Grains {
   first.fill(-1,0,cols*rows);
   let count=0,{pairs}=this;
   const limit=pitch*pitch,full=n===this.items.length;
+  let cache=this.cache;
+  if(this.cacheSupports){
+   if(!cache||cache.ids.length<x.length||cache.dirty.length<cols*rows){
+    this.cache=cache=new SupportCache(x.length,cols*rows)
+   }
+   cache.begin(this,n,pitch,full)
+  }else if(cache){cache.length=0;cache=null}
   for(let a=0;a<n;a++){
    const i=full?a:work[a];
-   const px=x[i],py=y[i],cell=2+Math.floor(px/pitch)+cols*(2+Math.floor(py/pitch));
+   const px=x[i],py=y[i],cell=cache?-cache.cell[i]:2+Math.floor(px/pitch)+cols*(2+Math.floor(py/pitch));
+   if(cache&&!cache.dirty[cell]){
+    next[i]=first[cell];first[cell]=i;
+    continue
+   }
    let local=0;
+   const ri=radii[i],li=locked[i];
+   let deg=0,bits=0;
    // Bound pathological heaps drawn at the same point during pause.
-   nearby:for(let row=cell-cols;row<=cell+cols;row+=cols)for(let k=row-1;k<=row+1;k++){
-    for(let j=first[k];j>=0;j=next[j]){
+   nearby:for(let row=cell-cols;row<=cell+cols;row+=cols){
+    // Load the three cell heads together. Keep the previous left-to-right
+    // pair order: changing it would also change the friction solver.
+    let left=first[row-1],middle=first[row],right=first[row+1];
+    while(left>=0||middle>=0||right>=0){
+     let j;
+     if(left>=0){j=left;left=next[j]}
+     else if(middle>=0){j=middle;middle=next[j]}
+     else{j=right;right=next[j]}
      const dx=px-x[j],dy=py-y[j];
      const d2=dx*dx+dy*dy;
      if(d2>limit)continue;
-     if(++local>24)break nearby;
-     // Recheck support even for sleeping pairs. The small skin absorbs
-     // solver error. A gap after digging releases the layers above it.
-     const span=radii[i]+radii[j];
+     if(++local>24){
+      // The safety cap makes membership depend on traversal order.
+      // Rebuild this exceptional batch without cached support.
+      if(cache){
+       this.cacheSupports=false;
+       return this.neighbours(n,pitch,gx,gy)
+      }
+      break nearby
+     }
+     // Keep the original contact tolerance for slightly separated grains.
+     const span=ri+radii[j];
      if(d2<(span+pitch*.038)**2){
       const down=dx*gx+dy*gy,cross=dx*gy-dy*gx;
-      if(locked[i]&&down>span*.15)seat[j]|=BASE;
-      if(locked[j]&&down< -span*.15)seat[i]|=BASE;
-      if(down> -span*.08)seat[j]|=cross<0?LEFT:RIGHT;
-      if(down<  span*.08)seat[i]|=cross>0?LEFT:RIGHT;
-      degree[i]++;degree[j]++
+      const margin=span*.08;
+      // Each side bit is LEFT (1) or RIGHT (2). The sign test is
+      // reversed at the opposite endpoint, including aligned contacts.
+      seat[j]|=BASE*(li & (down>span*.15)) | (down> -margin)*(1+(cross>=0));
+      bits|=BASE*(locked[j] & (down< -span*.15)) | (down<margin)*(1+(cross<=0));
+      deg++;degree[j]++
      }
-     if(locked[i]&&locked[j])continue;
+     if(li&&locked[j])continue;
      if(count===pairs.length){
       const larger=new Uint32Array(Math.max(n*12,count*2));larger.set(pairs);this.pairs=pairs=larger
      }
      pairs[count++]=i;pairs[count++]=j;
     }
    }
+   // Only earlier grains are in the grid, so this is i's first write.
+   degree[i]=deg;seat[i]=bits;
    next[i]=first[cell];first[cell]=i
   }
+  if(cache)cache.finish(this,n,full);
   return count
  }
  // Resolve each pair along its own normal. Tangential displacement is
@@ -282,6 +381,8 @@ class PBDSand extends Grains {
   }
   const size=this.workCount=this.selectTiles(n,moving),full=size===n;
   if(asleep&&!size)return;
+  // Sorting out stable contacts only pays off when most grains are at rest.
+  this.cacheSupports=moving*2<size;
   if(reset||this.count!==n||asleep)this.calm=0;
   this.idle=false;this.revision++;this.list=items;this.count=n;
   this.gx=gx;this.gy=gy;this.w=w;this.h=h;this.scale=s;
@@ -298,7 +399,7 @@ class PBDSand extends Grains {
    for(let a=0;a<size;a++){
     const i=full?a:work[a],p=items[i];
     const touching=degree[i]>0||p.support;
-    x0[i]=p.x;y0[i]=p.y;seat[i]=degree[i]=0;
+    x0[i]=p.x;y0[i]=p.y;
     if(locked[i]){x[i]=p.x;y[i]=p.y;continue}
     // A persistent contact already balances most of the load. Predict
     // only its residual so it does not have to spring back every step.

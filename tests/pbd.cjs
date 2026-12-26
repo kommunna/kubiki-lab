@@ -13,6 +13,46 @@ function valid(sim,n){
  }
 }
 {
+ // Compare incremental support against a fresh scan on exactly the
+ // same predictions. Check pair order as well as which grains touch.
+ const sim=new S(900,600,60),q=sim.pbd;
+ for(let i=0;i<256;i++)q.put(sim,'sand2',40+i%32*6,110+Math.floor(i/32)*6);
+ sim.tick();
+ const n=q.items.length,g=q.pitch;
+ q.locked.fill(1);
+ for(let i=0;i<n;i++){
+  q.x[i]=40+i%32*6;q.y[i]=110+Math.floor(i/32)*6;
+  q.radii[i]=3
+ }
+ function compare(excluded=-1){
+  let m=0;
+  for(let i=0;i<n;i++)if(i!==excluded)q.work[m++]=i;
+  const cached=q.cache,priorDegree=q.degree.slice(),priorSeat=q.seat.slice();
+  q.cache=null;q.cacheSupports=false;
+  const fresh=q.neighbours(m,g,0,1);
+  const expected=q.pairs.slice(0,fresh),degree=q.degree.slice(),seat=q.seat.slice();
+  q.degree.set(priorDegree);q.seat.set(priorSeat);
+  q.cache=cached;q.cacheSupports=true;
+  const count=q.neighbours(m,g,0,1);
+  assert.deepEqual(q.pairs.slice(0,count),expected);
+  for(let a=0;a<m;a++){
+   const i=q.work[a];
+   assert.equal(q.degree[i],degree[i]);
+   assert.equal(q.seat[i],seat[i])
+  }
+ }
+ compare();compare();
+ assert.ok(q.cache.dirty.every(v=>!v),'stationary cells should reuse support');
+ q.locked[33]=0;q.x[33]+=.4;compare();
+ assert.equal(q.cache.dirty[q.cache.cell[255]],0,'distant contacts should remain cached');
+ q.x[33]+=138;compare(); // change both origin and destination
+ q.locked[33]=1;compare();
+ compare(129);compare(); // a grain leaves the work set, then comes back
+ for(let i=0;i<35;i++)q.x[i]=q.y[i]=80;
+ compare();assert.ok(!q.cacheSupports,'dense painted overlaps must use the capped search')
+ seed=21;
+}
+{
  const sim=new S(900,600,60);
  sim.paused=true;sim.add('sand2',200,70);sim.add('sand',200,70);
  const state=sim.snapshot();run(sim,8);
