@@ -155,6 +155,12 @@ dragTest(380,330,500,350);assert(Shapes.bounds(disc).w>280);
 sim.clear();$('shapeToggle').onclick();$('ring').onclick();choose('wood');
 dragTest(100,100,300,300);assert(sim.pick({x:115,y:200}));
 assert(!sim.pick({x:200,y:200}));assert.equal(sim.bodies[0].art.mesh.primitive,'ring');
+let focusedShape;
+for(const k of Object.keys(shapeNames))$(k).focus=()=>{focusedShape=k};
+for(const [id,key,expected] of [['ellipse','ArrowUp','line'],['rectangle','ArrowDown','line'],['line','ArrowDown','ellipse']]){
+ $('shapeList').onkeydown({target:{id},key,preventDefault(){},stopPropagation(){}});
+ assert.equal(focusedShape,expected)
+}
 sim.clear();$('rectangle').onclick();choose('wood');dragTest(120,130,360,210);
 assert.equal(sim.bodies[0].art.mesh.primitive,'rectangle');
 assert(sim.pick({x:125,y:135})&&!sim.pick({x:200,y:230}));

@@ -497,7 +497,7 @@ $('shapeToggle').onkeydown=e=>{
 $('shapeList').onkeydown=e=>{
  const kinds=Object.keys(shapeNames),index=kinds.indexOf(e.target.id);
  if(['ArrowDown','ArrowUp'].includes(e.key)){
-  e.preventDefault();$(kinds[(index+(e.key==='ArrowDown'?1:2))%3]).focus()
+  e.preventDefault();$(kinds[(index+kinds.length+(e.key==='ArrowDown'?1:-1))%kinds.length]).focus()
  }
  if(e.key==='Escape'){shapePopup(false);$('shapeToggle').focus()}
  if(e.key==='Tab')shapePopup(false);

@@ -736,7 +736,12 @@ button:active{transform:scale(.94)}
 #shop[open] .catalogSpread{flex:1;min-height:0;height:auto;grid-template-rows:minmax(0,1fr)}
 #shop footer{padding:5px 4px 2px}
 #shop .storeLeaf{min-width:0;gap:7px}
-#shop #samples{min-height:0;grid-auto-rows:max-content;gap:7px}
+#shop #samples{min-height:0;grid-auto-rows:minmax(max-content,1fr);gap:7px}
+#shop #samples button{align-content:center;row-gap:4px}
+@media(min-width:931px) and (min-height:851px){
+ #shop #samples{--tile:clamp(50px,calc(15dvh - 76px),64px)}
+ #samples button strong{font-size:13px}
+}
 #shop #samples button,#shop #dock,#shop #dock *{touch-action:none}
 #samples button[data-state=locked]{background:linear-gradient(#ede9e0,#f6f3eb);color:#756d63}
 #samples button[data-state=locked] canvas,#samples button[data-state=locked] .orbitIcon{filter:grayscale(.95);opacity:.48}
