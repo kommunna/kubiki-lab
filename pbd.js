@@ -2,6 +2,7 @@
 // Dry sand experiment. Shares emission, swept solid geometry and load
 // transfer with Grains, but grain motion never uses the column pile solver.
 (function(root,Grains){
+const {Body,Sleeping}=typeof require==='function'?require('./vendor/matter.min.js'):root.Matter;
 // The two downhill sides are relative to the current gravity vector.
 const LEFT=1,RIGHT=2,BASE=4,PASSES=4;
 // Inactive tiles carry no work. The border supplies fixed contacts to
@@ -80,6 +81,7 @@ class PBDSand extends Grains {
   super();
   this.revision=0;
   this.poses=new Map();
+  this.sleepers=new Set();
   this.changedSupports=new Set();
   this.previous=[];
   this.workCount=0;
@@ -87,7 +89,79 @@ class PBDSand extends Grains {
   this.pairs=new Uint32Array(0)
  }
  clear(){
+  this.wakeAll();
   super.clear();this.poses.clear();this.cache=null;this.previous.length=this.workCount=0;this.revision++
+ }
+ // Capture the load tracks in the same graph as the bodies. A bed at
+ // rest needs no per-grain snapshot beyond the positions already saved.
+ restState(){
+  if(!this.sleepers.size)return null;
+  const loads=Array.from(this.sleepers,b=>[b,this.tracks.get(b)]);
+  const stable=this.idle&&this.count===this.items.length&&this.list===this.items;
+  return {loads,poses:stable?this.poses:null}
+ }
+ restoreRest(sim,state){
+  if(!state)return;
+  for(const [b,track] of state.loads){
+   this.tracks.set(b,track);
+   if(state.poses&&b.isSleeping)this.sleepers.add(b);
+   else Sleeping.set(b,false)
+  }
+  if(!state.poses||!this.sleepers.size)return;
+  const n=this.items.length;
+  this.ensureCapacity(n,true);
+  this.syncItems(true);
+  for(let i=0;i<n;i++){
+   const p=this.items[i];
+   this.x[i]=p.x;this.y[i]=p.y;this.locked[i]=1
+  }
+  this.poses=state.poses;this.list=this.items;this.count=n;
+  this.w=sim.w;this.h=sim.h;this.scale=sim.size;
+  this.gx=sim.engine.gravity.x;this.gy=sim.engine.gravity.y;
+  this.idle=true;this.sleepBounds=null;this.fast=this.calm=0
+ }
+ wakeAll(){
+  for(const b of this.sleepers)Sleeping.set(b,false);
+  this.sleepers.clear()
+ }
+ // Matter can discard an explicit velocity on a sleeping body before
+ // integration. Respect external impulses, even on the first frame back.
+ beforeStep(){
+  for(const b of this.sleepers){
+   if(b.isSleeping&&(b.velocity.x||b.velocity.y||b.angularVelocity||b.torque))Sleeping.set(b,false)
+  }
+ }
+ activeUnder(b){
+  const {tiles,stride,tileSize,wide,high}=this;
+  const left=Math.max(0,Math.floor(b.bounds.min.x/tileSize));
+  const right=Math.min(wide-1,Math.floor(b.bounds.max.x/tileSize));
+  const top=Math.max(0,Math.floor(b.bounds.min.y/tileSize));
+  const bottom=Math.min(high-1,Math.floor(b.bounds.max.y/tileSize));
+  for(let y=top;y<=bottom;y++)for(let x=left;x<=right;x++){
+   if(tiles[(y+1)*stride+x+1]===ACTIVE)return true
+  }
+  return false
+ }
+ // Use the same footprint and active tiles as the grains. A distant
+ // stream should neither wake a resting load nor keep it from sleeping.
+ syncRest(sim,solids){
+  for(const b of solids){
+   const track=this.tracks.get(b);
+   if(!track)continue;
+   if(track.time!==sim.t){track.quiet=0;continue}
+   const active=this.changedSupports.has(b.id+1)||
+    (!this.idle&&(this.workCount===this.items.length||this.activeUnder(b)));
+   if(active||!track.balanced){
+    track.quiet=0;
+    if(this.sleepers.delete(b))Sleeping.set(b,false);
+    continue
+   }
+   if(this.sleepers.has(b))continue;
+   track.quiet=(track.quiet||0)+1;
+   if(track.quiet<4)continue;
+   Body.setVelocity(b,{x:0,y:0});Body.setAngularVelocity(b,0);
+   Sleeping.set(b,true);this.sleepers.add(b)
+  }
  }
  pour(sim,x,y,n=15){
   const start=this.items.length,first=super.pour(sim,x,y,n,'sand2');
@@ -144,7 +218,22 @@ class PBDSand extends Grains {
   if(poses.size!==solids.length)for(const [b,old] of poses){
    if(solids.includes(b))continue;
    this.wakeBox(old.left,old.top,old.right,old.bottom);
-   changedSupports.add(b.id+1);poses.delete(b)
+   changedSupports.add(b.id+1);poses.delete(b);
+   if(this.sleepers.delete(b))Sleeping.set(b,false)
+  }
+ }
+ ensureCapacity(n,reset){
+  if(!this.x||this.x.length<n){
+   const cap=Math.max(256,n*2);
+   // Preserve the last solved positions for externally displaced grains.
+   for(const [key,Type] of [['x',Float64Array],['y',Float64Array],['locked',Uint8Array],
+                           ['quiet',Uint8Array],['degree',Uint16Array]]){
+    const old=this[key];this[key]=new Type(cap);
+    if(old&&!reset)this[key].set(old)
+   }
+   this.x0=new Float64Array(cap);this.y0=new Float64Array(cap);
+   this.radii=new Float64Array(cap);this.seat=new Uint8Array(cap);
+   this.tileOf=new Uint32Array(cap);this.work=new Uint32Array(cap);this.probe={}
   }
  }
  // The eraser compacts items in place. Slide the old per-grain state
@@ -323,7 +412,7 @@ class PBDSand extends Grains {
  step(sim){
   const {items}=this,n=items.length;
   this.workCount=0;
-  if(!n){this.poses.clear();this.previous.length=0;this.list=null;this.idle=false;return}
+  if(!n){this.wakeAll();this.poses.clear();this.previous.length=0;this.list=null;this.idle=false;return}
   const {size:s,w,h,engine}=sim,{x:gx,y:gy}=engine.gravity;
   const gravity=Math.hypot(gx,gy)||1,ux=gx/gravity,uy=gy/gravity;
   const solids=sim.bodies.filter(b=>!b.isSensor&&!b.pocket);
@@ -346,21 +435,17 @@ class PBDSand extends Grains {
   else this.tiles.fill(0,0,tileCount);
   // Compare poses after load transfer. A block can move by a fraction of
   // a pixel under gravity each tick, then settle back on the same grains.
-  if(solids.some(b=>!b.isStatic))this.support(sim,true);
-  this.trackSolids(solids);
-  if(!this.changedSupports.size&&asleep&&!items.some(p=>p.vx||p.vy||!p.rest||p.portalAt>sim.t))return;
-  if(!this.x||this.x.length<n){
-   const cap=Math.max(256,n*2);
-   // Preserve the last solved positions for externally displaced grains.
-   for(const [key,Type] of [['x',Float64Array],['y',Float64Array],['locked',Uint8Array],
-                           ['quiet',Uint8Array],['degree',Uint16Array]]){
-    const old=this[key];this[key]=new Type(cap);
-    if(old&&!reset)this[key].set(old)
-   }
-   this.x0=new Float64Array(cap);this.y0=new Float64Array(cap);
-   this.radii=new Float64Array(cap);this.seat=new Uint8Array(cap);
-   this.tileOf=new Uint32Array(cap);this.work=new Uint32Array(cap);this.probe={}
+  if(reset)this.wakeAll();
+  for(const b of this.sleepers){
+   const track=this.tracks.get(b);
+   if(!b.isSleeping){
+    track.quiet=0;this.sleepers.delete(b)
+   }else track.time=sim.t
   }
+  if(solids.some(b=>!b.isStatic&&!this.sleepers.has(b)))this.support(sim,true);
+  this.trackSolids(solids);
+  if(!this.changedSupports.size&&asleep&&!items.some(p=>p.vx||p.vy||!p.rest||p.portalAt>sim.t))return this.syncRest(sim,solids);
+  this.ensureCapacity(n,reset);
   this.syncItems(reset);
   const {x,y,x0,y0,radii,locked,quiet,seat,degree,work,tiles,tileOf}=this;
   if(reset)this.fast=0;
@@ -380,7 +465,7 @@ class PBDSand extends Grains {
    peak=Math.max(peak,p.vx*p.vx+p.vy*p.vy)
   }
   const size=this.workCount=this.selectTiles(n,moving),full=size===n;
-  if(asleep&&!size)return;
+  if(asleep&&!size)return this.syncRest(sim,solids);
   // Sorting out stable contacts only pays off when most grains are at rest.
   this.cacheSupports=moving*2<size;
   if(reset||this.count!==n||asleep)this.calm=0;
@@ -458,6 +543,7 @@ class PBDSand extends Grains {
    this.sleepBounds=onBody?null:{left,right,top,bottom};
    this.idle=true;locked.fill(1,0,n)
   }
+  this.syncRest(sim,solids)
  }
 }
 if(typeof module!=='undefined')module.exports=PBDSand;else root.PBDSand=PBDSand

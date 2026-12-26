@@ -586,6 +586,7 @@ class Grains{
    bed[c]=z+p.r;surface[c]=i
   }
   for(const b of bodies){
+   if(projectContacts&&this.sleepers.has(b))continue;
    if(b.isStatic||b.isSensor||b.pocket||sim.grab?.parts.some(p=>p.b===b)||sim.lab.nails(b).length)continue;
    const lo=Math.max(0,Math.floor(b.bounds.min[u]/pitch)),hi=Math.min(cols-1,Math.floor(b.bounds.max[u]/pitch));
    if(hi<lo)continue;
@@ -698,6 +699,10 @@ class Grains{
    Body.setPosition(b,{[u]:b.position[u],[v]:b.position[v]-sign*lift});
    Body.setVelocity(b,{[u]:b.velocity[u]*(1-.21*coverage),[v]:b.velocity[v]-sign*stop});
    Body.setAngularVelocity(b,clamp(turn*.75,-.16,.16));
+   // Only the sand solver knows whether the grains below are still active.
+   // Report a supported landing, never an impact or a one-sided contact.
+   if(projectContacts)track.balanced=seated&&restMin<across&&across<restMax&&
+    Math.abs(b.velocity[u])<s*.0002&&Math.abs(b.angularVelocity)<.0001&&b.speed<s*.005;
    if(impulse>pitch*.6){
     for(let c=Math.max(0,lo-1);c<=Math.min(cols-1,hi+1);c++){
      const p=items[c<lo||c>hi?surface[c]:contacts[c]];

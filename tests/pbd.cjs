@@ -259,7 +259,42 @@ for(const layout of [107,21]){
  assert.ok(high-low<2,'lost support after landing: '+(high-low));
  assert.ok(rotation<Math.PI/180,'continued rocking on the bed: '+rotation);
  assert.ok(q.idle,'resting load kept the bed moving');
+ assert.ok(b.isSleeping&&b.speed===0&&b.angularSpeed===0,'bed slept while its load stayed active');
  q.clear();run(sim,100);assert.ok(b.position.y>700,'invisible support after clearing sand')
+}
+{
+ // A sleeping load must follow its local contacts, including after undo.
+ seed=21;
+ const sim=new S(900,600,60),q=sim.pbd;sim.gravity(9.81,0);
+ for(let i=0;i<1800;i++)q.put(sim,'sand2',30+i%125*6.7,140+Math.floor(i/125)*7);
+ run(sim,230);
+ const left=sim.add('iron',220,70),right=sim.add('cube',668,70);
+ run(sim,360);
+ assert.ok(q.idle&&left.isSleeping&&right.isSleeping);
+ const pose=b=>[b.position.x,b.position.y,b.angle];
+ const a=pose(left),z=pose(right),state=sim.snapshot();
+ const revision=q.revision;
+ run(sim,120);
+ assert.deepEqual(pose(left),a);assert.deepEqual(pose(right),z);
+ assert.equal(q.revision,revision);
+ sim.shapes.erase(sim,{x:140,y:a[1]+64},{x:300,y:a[1]+64},32);
+ sim.tick();
+ assert.ok(!left.isSleeping&&right.isSleeping,'only the undermined load should wake');
+ run(sim,120);
+ assert.ok(left.position.y>a[1]+30);
+ assert.deepEqual(pose(right),z);
+
+ sim.restore(structuredClone(state));sim.gravity(9.81,0);
+ run(sim,90);
+ const [iron,cube]=sim.bodies;
+ assert.ok(q.idle&&iron.isSleeping&&cube.isSleeping);
+ assert.deepEqual(pose(iron),a);assert.deepEqual(pose(cube),z);
+ assert.deepEqual(q.items,state.pbd,'undo must not compact the bed again');
+ Body.setVelocity(iron,{x:3,y:-5});sim.tick();
+ assert.ok(!iron.isSleeping&&iron.position.y<a[1]-3,'lost external impulse');
+ assert.ok(cube.isSleeping);
+ sim.gravity(9.81,90);sim.tick();
+ assert.ok(!cube.isSleeping&&!q.idle,'gravity change must wake the bed and its loads')
 }
 Math.random=random;
 console.log('OK: PBD, pause, undo, eraser, gravity, sleep, thin shelf, load, sweep, blast, pressure and local wake')

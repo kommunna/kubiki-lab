@@ -703,7 +703,7 @@ class Sandbox{
   const {t,w,h,bodies,balloons,particles,rings,gusts,links,count}=this;
   const {queue,joints}=this.lab;
   const snapshot=structuredClone({t,w,h,bodies,balloons,particles,rings,gusts,links,count,
-   queue,joints,items:this.grains.items,pbd:this.pbd.items,
+   queue,joints,items:this.grains.items,pbd:this.pbd.items,sandRest:this.pbd.restState(),
    gravity:this.engine.gravity,clock:this.engine.timing.timestamp});
   snapshot.drops=this.water.snapshot();return snapshot
  }
@@ -716,6 +716,7 @@ class Sandbox{
   Object.assign(this.engine.gravity,state.gravity);
   this.lab.queue=state.queue;this.lab.joints=state.joints;
   this.water.restore(state.drops);this.grains.items=state.items;this.pbd.items=state.pbd||[];
+  this.pbd.restoreRest(this,state.sandRest);
   Composite.add(this.engine.world,[...bodies,...state.joints,...balloons.flatMap(f=>[f.orb,f.rope])])
  }
  // A jelly pocket stores real bodies, including live fuses and their settings.
@@ -860,10 +861,12 @@ class Sandbox{
   }
  }
  gravity(force,angle){
-  const rad=angle*Math.PI/180;
-  this.engine.gravity.x=-Math.sin(rad)*force/10;
-  this.engine.gravity.y=Math.cos(rad)*force/10;
-  for(const b of this.bodies)Sleeping.set(b,false)
+  const rad=angle*Math.PI/180,g=this.engine.gravity;
+  const x=-Math.sin(rad)*force/10,y=Math.cos(rad)*force/10;
+  // The UI reapplies the same gravity when restoring an undo snapshot.
+  const changed=g.x!==x||g.y!==y;
+  g.x=x;g.y=y;
+  for(const b of this.bodies)if(changed||!this.pbd.sleepers.has(b))Sleeping.set(b,false)
  }
  // A single nail is a physical hinge. Sample along the tip's arc rather
  // than testing only the final angle, including when a pointer wraps at pi.
@@ -1369,6 +1372,7 @@ class Sandbox{
   this.t+=dt;
   const s=this.size;
   this.pack();this.lab.before();this.inflate();this.pull();this.blow();this.stick();
+  if(this.pbd.sleepers.size)this.pbd.beforeStep();
   this.integrate();this.carry();
   if(this.fusions.length){
    const merged=new Map();
