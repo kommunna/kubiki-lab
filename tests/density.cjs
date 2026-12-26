@@ -126,7 +126,40 @@ function grain(s,x,y,r=3){
  for(let x=45;x<435;x+=6.5)for(let y=296;y<477;y+=6.5)grain(s,x,y);
  s.hold(b,b.position,[b],0);s.move({x:240,y:274},16);close(b.position.y,274);
 }
-console.log('OK: compression, sand packing, local peaks, thin gaps, straight strokes, idle, undo and scale');
+// Press a settled bed next to a fixed plate. Grains under the tool can
+// escape to the right, but the pressure must not disturb the far side.
+function sideExit(){
+ let seed=13;
+ Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ const s=new Sandbox(600,460,60),q=s.pbd;
+ s.gravity(9.81,0);
+ const wall=s.shapes.create(s,'iron','rectangle',{x:78,y:125,w:10,h:335});
+ Body.setStatic(wall,true);
+ for(let y=174;y<380;y+=6.85)for(let x=6;x<598;x+=6.7){
+  if(x<74||x>94)q.put(s,'sand2',x,y)
+ }
+ for(let f=0;f<450&&!q.idle;f++)s.tick();
+ assert.ok(q.idle);
+ const count=q.items.length,start=Math.min(...q.items.map(p=>p.y-p.r))-30;
+ const isolated=q.items.filter(p=>p.x<76).map(p=>[p,p.x,p.y]);
+ const tracked=q.items.filter(p=>p.x>90&&p.x<510);
+ assert.ok(isolated.length&&tracked.length);
+ const bar=s.shapes.create(s,'iron','rectangle',{x:90,y:start-5,w:420,h:10});
+ s.hold(bar,bar.position,[bar],0);
+ for(let f=1;f<=30;f++){
+  s.move({x:300,y:start+(445-start)*f/30},16.667*f);
+  s.tick()
+ }
+ assert.ok(tracked.some(p=>p.x>510),'sand did not reach the free edge');
+ assert.ok(tracked.every(p=>p.x>=90),'sand crossed the plate');
+ for(const [p,x,y] of isolated){close(p.x,x);close(p.y,y)}
+ assert.equal(q.items.length,count)
+}
+{
+ const random=Math.random;
+ try{sideExit()}finally{Math.random=random}
+}
+console.log('OK: compression, sand packing, side outlet, thin gaps, straight strokes, idle, undo and scale');
 
 // Optional stress scene. Same pointer targets and seeds as the original
 // compression repro. The tool may stop early, but must enter the pile.
@@ -141,6 +174,7 @@ function press(seed){
  const bar=s.shapes.create(s,'iron','rectangle',{x:90,y:y-5,w:720,h:10});
  s.hold(bar,bar.position,[bar],0);
  const start=595-bar.position.y;
+ const tagged=q.items.filter(p=>p.x>=90&&p.x<=810&&p.y>bar.position.y+5);
  for(let tick=0;tick<=360;tick++){
   if(tick>0){
    if(tick<=30)s.move({x:450,y:595-(start+(10-start)*tick/30)},16.667*tick);
@@ -152,13 +186,22 @@ function press(seed){
   if(tick===360)assert.ok(q.idle,'persistent movement under the stationary press');
   if(![0,5,10,20,30,120,360].includes(tick))continue;
   const gap=595-bar.position.y;
+  let left=0,right=0;
+  for(const p of tagged){
+   if(p.x<90)left++;
+   if(p.x>810)right++
+  }
+  if(tick===30){
+   assert.ok(left>0&&right>0,'sand did not reach both open edges');
+   assert.ok(gap<start-40,'the blade stopped before displacing the bed')
+  }
   let under=0,sum=0;
   for(const p of q.items)if(p.x>=90&&p.x<=810&&p.y>bar.position.y+5){
    under++;sum+=Math.PI*p.r*p.r
   }
   if(gap>0&&gap<=30)close(d.second.mean,sum/(720*gap));
   assert.equal(q.items.length,5400);
-  rows.push({seed,tick,gap:gap.toFixed(1),under,facePct:Math.round(100*d.second.mean),peakPct:Math.round(100*d.peak)})
+  rows.push({seed,tick,gap:gap.toFixed(1),under,left,right,facePct:Math.round(100*d.second.mean),peakPct:Math.round(100*d.peak)})
  }
  return rows
 }

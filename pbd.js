@@ -110,7 +110,7 @@ class SandPress extends PackingGrid {
   // Reject mostly hollow shapes, but allow stair steps on thin strokes.
   const width=right-left,pitch=sim.size*.5;
   if(width<4*pitch||b.area<.62*width*(front-back))return;
-  const travel=Math.abs(normal);
+  const travel=Math.abs(normal),lo=left,hi=right,face=front;
   // Measure from the last simulated pose, even for multiple pointer
   // events between ticks. Use the requested offset along the tangent.
   front+=(g.fromX+part.dx)*nx+(g.fromY+part.dy)*ny;
@@ -147,11 +147,116 @@ class SandPress extends PackingGrid {
   }
   if(allowed>=travel)return;
   const blocked=travel-Math.max(0,allowed);
+  part.sandLoad={tx,ty,nx,ny,lo,hi,face,blocked};
   // Only shorten pointer components pushing into the pile. Never add
   // sideways motion or store the rejected distance as a throw impulse.
   const fraction=1-blocked/(Math.max(0,nx*dx)+Math.max(0,ny*dy));
   if(nx*dx>0){g.x=g.fromX+dx*fraction;if(nx*g.vx>0)g.vx=0}
   if(ny*dy>0){g.y=g.fromY+dy*fraction;if(ny*g.vy>0)g.vy=0}
+ }
+}
+
+// Local pressure projection, only while a broad held face is blocked.
+// Tangent and normal coordinates put the pressing edge on a row boundary.
+// The patch has a closed rim: only reachable loose cells can accept sand.
+class PressFlow {
+ prepare(count){
+  if(this.p?.length>=count)return;
+  const n=count*2;
+  this.p=new Float32Array(n);this.fill=new Float32Array(n);
+  this.right=new Uint8Array(n);this.down=new Uint8Array(n);
+  this.open=new Uint8Array(n);this.queue=new Int32Array(n)
+ }
+ move(sand,sim,part,solids){
+  const {tx,ty,nx,ny,lo,hi,face,blocked}=part.sandLoad;
+  part.sandLoad=null;
+  const {w,h,size}=sim,tool=part.b;
+  const across=Math.max(4,Math.min(56,Math.round((hi-lo)/(.5*size))));
+  const pitch=(hi-lo)/across,margin=6,depth=4;
+  const W=2+across+2*margin,H=2+margin+depth,n=W*H;
+  this.prepare(n);
+  const {p,fill,right,down,open,queue}=this;
+  p.fill(0,0,n);fill.fill(0,0,n);right.fill(0,0,n);down.fill(0,0,n);open.fill(0,0,n);
+  const x=tool.position.x,y=tool.position.y;
+  const left=tx*x+ty*y+lo-margin*pitch,top=nx*x+ny*y+face-margin*pitch;
+  const begin=1+margin,end=begin+across,base=begin*W;
+  const loose=.38,packed=.61,unit=Math.PI/(pitch*pitch);
+  const items=sand.items;
+  for(let i=0;i<items.length;i++){
+   const q=items[i],u=(tx*q.x+ty*q.y-left)/pitch,v=(nx*q.x+ny*q.y-top)/pitch;
+   if(u<0||u>=W-2||v<0||v>=H-2)continue;
+   fill[1+Math.floor(u)+(1+Math.floor(v))*W]+=unit*q.r*q.r
+  }
+  // Cull distant bodies once, before testing cell links and grain paths.
+  const halfU=(W-2)*pitch*.5,halfV=(H-2)*pitch*.5;
+  const cx=tx*(left+halfU)+nx*(top+halfV),cy=ty*(left+halfU)+ny*(top+halfV);
+  const rx=Math.abs(tx)*halfU+Math.abs(nx)*halfV+size*.2;
+  const ry=Math.abs(ty)*halfU+Math.abs(ny)*halfV+size*.2;
+  const nearby=solids.filter(({bounds:{min,max}})=>max.x>=cx-rx&&min.x<=cx+rx&&max.y>=cy-ry&&min.y<=cy+ry);
+  const walls=nearby.filter(o=>o!==tool),probe={x:0,y:0,r:size*.04};
+  // Check both ways: a sweep starting inside a solid can move out of it.
+  function clear(x,y,dx,dy){
+   if(!walls.length)return true;
+   probe.x=x;probe.y=y;
+   if(Grains.clearance(probe,dx,dy,walls)<1)return false;
+   probe.x+=dx;probe.y+=dy;
+   return Grains.clearance(probe,-dx,-dy,walls)===1
+  }
+  let tail=0;
+  // 0 = solid, 1 = occupied, 2 = reachable from an outlet.
+  for(let j=1;j<H-1;j++)for(let i=1;i<W-1;i++){
+   if(j<begin&&i>=begin&&i<end)continue;
+   const u=left+(i-.5)*pitch,v=top+(j-.5)*pitch;
+   const px=tx*u+nx*v,py=ty*u+ny*v,k=j*W+i;
+   if(px<0||px>w||py<0||py>h)continue;
+   if(open[k-1]&&clear(px,py,-pitch*tx,-pitch*ty))right[k-1]=1;
+   if(open[k-W]&&clear(px,py,-pitch*nx,-pitch*ny))down[k-W]=1;
+   if(fill[k]<loose){open[k]=2;queue[tail++]=k}
+   else open[k]=1
+  }
+  for(let head=0;head<tail;head++){
+   const k=queue[head];
+   if(right[k-1]&&open[k-1]===1){open[k-1]=2;queue[tail++]=k-1}
+   if(right[k]&&open[k+1]===1){open[k+1]=2;queue[tail++]=k+1}
+   if(down[k-W]&&open[k-W]===1){open[k-W]=2;queue[tail++]=k-W}
+   if(down[k]&&open[k+W]===1){open[k+W]=2;queue[tail++]=k+W}
+  }
+  // Apply a bounded inward flux to contacted cells. Solve pressure only
+  // in sand connected to free space, never in a sealed pocket.
+  const source=Math.min(blocked,size*.025);
+  let live=false;
+  for(let i=begin;i<end;i++)if(open[base+i]===2&&fill[base+i]>packed){live=true;break}
+  if(!live)return;
+  // Bounded successive over-relaxation on at most 68 x 10 cells.
+  for(let pass=0;pass<64;pass++){
+   for(let k=W+1;k<n-W-1;k++){
+    if(open[k]!==2||fill[k]<loose)continue;
+    const L=right[k-1],R=right[k],T=down[k-W],B=down[k];
+    const flux=k>=base+begin&&k<base+end&&fill[k]>packed?source:0;
+    const avg=(flux+L*p[k-1]+R*p[k+1]+T*p[k-W]+B*p[k+W])/(L+R+T+B);
+    p[k]=Math.max(0,p[k]+1.79*(avg-p[k]))
+   }
+  }
+  // Move grain centres, not velocities. The ordinary contact passes
+  // resolve small residuals without storing compression as bounce.
+  for(let i=0;i<items.length;i++){
+   const q=items[i],u=(tx*q.x+ty*q.y-left)/pitch,v=(nx*q.x+ny*q.y-top)/pitch;
+   if(u<0||u>=W-2||v<0||v>=H-2)continue;
+   const l=Math.floor(u),j=Math.floor(v),k=1+l+(1+j)*W;
+   if(open[k]!==2)continue;
+   const fx=u-l,fy=v-j;
+   const du=(1-fx)*right[k-1]*(p[k-1]-p[k])+fx*right[k]*(p[k]-p[k+1]);
+   const input=k>=base+begin&&k<base+end&&fill[k]>packed?source:down[k-W]*(p[k-W]-p[k]);
+   const dv=(1-fy)*input+fy*down[k]*(p[k]-p[k+W]);
+   const speed2=du*du+dv*dv;
+   if(speed2<(size*.001)**2)continue;
+   const m=Math.min(1,size*.09/Math.sqrt(speed2));
+   const dx=(tx*du+nx*dv)*m,dy=(ty*du+ny*dv)*m;
+   const safe=Grains.clearance(q,dx,dy,nearby);
+   if(!safe)continue;
+   q.x=clamp(q.x+dx*safe,q.r,w-q.r);q.y=clamp(q.y+dy*safe,q.r,h-q.r);
+   q.rest=false;q.support=0
+  }
  }
 }
 
@@ -268,6 +373,7 @@ class SupportCache {
 }
 class PBDSand extends Grains {
  limitCompression(sim,g){
+  for(const part of g.parts)part.sandLoad=null;
   if(g.x===g.fromX&&g.y===g.fromY)return;
   for(const part of g.parts){
    const {b,ex,ey}=part;
@@ -659,6 +765,10 @@ class PBDSand extends Grains {
   }
   if(solids.some(b=>!b.isStatic&&!this.sleepers.has(b)))this.support(sim,true);
   sim.barriers?.sweep(sim,items);
+  if(sim.grab)for(const part of sim.grab.parts)if(part.sandLoad){
+   if(!this.flow)this.flow=new PressFlow();
+   this.flow.move(this,sim,part,solids)
+  }
   this.trackSolids(solids);
   if(!this.changedSupports.size&&asleep&&!items.some(p=>p.vx||p.vy||!p.rest||p.portalAt>sim.t))return this.syncRest(sim,solids);
   this.ensureCapacity(n,reset);

@@ -910,5 +910,7 @@ class Grains{
   }
  }
 }
+// The pressure pass uses the same swept grain vs. solid test.
+Grains.clearance=clearance;
 if(typeof module!=='undefined')module.exports=Grains;else root.Grains=Grains
 })(globalThis);
