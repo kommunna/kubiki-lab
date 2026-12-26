@@ -97,3 +97,41 @@ console.log('OK: projection, displacement, two waves, spray, settling and water 
  }finally{Math.random=random}
 }
 console.log('OK: acid poured at one point holds its depth under vertical and sideways gravity')
+
+// Pour the heaviest liquid last. After the stream settles, check the
+// actual parcels, not just the colour of the overlapping surface layers.
+{
+ const scene=new Sandbox(720,480,60),water=scene.water;
+ const layers=['water','ferro','honey'];
+ const check=height=>{
+  const means=layers.map(kind=>{
+   const ps=water.drops.filter(p=>(p.fluid||'water')===kind);
+   assert.equal(ps.length,600);
+   return ps.reduce((total,p)=>total+height(p),0)/ps.length
+  });
+  assert.ok(means[0]>means[1]+18&&means[1]>means[2]+18,means.join(','))
+ };
+ for(let i=0;i<600;i++){
+  water.stream(360,140,60,scene.engine.gravity,layers[Math.floor(i/200)]);
+  scene.tick()
+ }
+ for(let i=0;i<420;i++)scene.tick();
+ check(p=>scene.h-p.y);
+ scene.gravity(9,90);
+ for(let i=0;i<430;i++)scene.tick();
+ check(p=>p.x)
+}
+{
+ const scene=new Sandbox(300,300,60),water=scene.water;
+ scene.gravity(0,0);
+ for(const [fluid,y] of [['acid',140],['water',140+step]]){
+  scene.lab.pour(fluid,150,y,1);
+  Object.assign(water.drops.at(-1),{x:150,y,vx:0,vy:0})
+ }
+ for(let i=0;i<60;i++)scene.tick();
+ assert.ok(Math.abs(water.drops[0].y-140)<.1,'no preferred direction in zero gravity');
+ scene.gravity(9,0);
+ scene.tick();
+ assert.ok(water.drops[0].vy>water.drops[1].vy,'acid should sink relative to water')
+}
+console.log('OK: density layers, sideways gravity, preserved volume and zero-gravity suspension')

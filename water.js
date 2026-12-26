@@ -27,10 +27,10 @@ const media={
 function medium(kind){return kind?media[kind]:media.water}
 function drop(x,y,vx,vy,fluid=null){
  if(fluid==='water')fluid=null;
- const {viscosity:visc,tension}=medium(fluid);
+ const {density,viscosity:visc,tension}=medium(fluid);
  // Keep one particle layout even after mixing, heating and magnetism.
  // Snapshots still allocate optional arrays only for active properties.
- return {x,y,vx,vy,fluid,visc,tension,freeX:0,freeY:0,absorbed:false,
+ return {x,y,vx,vy,fluid,density,visc,tension,drift:0,freeX:0,freeY:0,absorbed:false,
   activity:fluid==='acid'?capacity:0,reactedAt:-1,etchTicks:0,touched:-1,
   warm:null,heatedAt:-1,spike:0,dir:0,fromIce:false,portalAt:null}
 }
@@ -127,9 +127,10 @@ class Water {
   if(this.first.length<cells)this.first=new Int32Array(Math.ceil(cells*1.25));
   if(this.next.length<this.drops.length)this.next=new Int32Array(this.drops.length*2)
  }
- separate(step,sim,reactive=true,thick=true){
+ separate(step,sim,reactive=true,thick=true,margin=0){
   const {drops,first,next,stride,rows,range}=this;
   first.fill(-1,0,rows*stride);
+  const g=margin?sim.engine.gravity:null;
   const limit=range*range,rest=step*step;
   for(let i=0;i<drops.length;i++){
    const a=drops[i];
@@ -157,6 +158,19 @@ class Water {
         }
        }
       }
+      // Exchange equal and opposite impulses only between touching
+      // parcels. A heavy parcel above or beside a light one can sink.
+      // Once the pair is vertically ordered, stop driving the interface.
+      if(margin&&a.density!==b.density&&!a.absorbed&&!b.absorbed){
+       const diff=a.density-b.density;
+       const along=g.x*dx+g.y*dy;
+       if(diff>0?along>-margin:along<margin){
+        let amount=diff/(.25+Math.abs(diff));
+        // Cap both accumulated impulses together, preserving their sum.
+        amount=clamp(amount,Math.max(-1-a.drift,b.drift-1),Math.min(1-a.drift,b.drift+1));
+        a.drift+=amount;b.drift-=amount
+       }
+      }
       if(d2<.000001){
        const offset=(i&1?1:-1)*step*.04;
        if(i&2){x+=offset;b.x-=offset}else{y+=offset;b.y-=offset}
@@ -172,7 +186,8 @@ class Water {
       }
       const q=.43*(step/Math.sqrt(d2)-1),sx=dx*q,sy=dy*q;
       x-=sx;y-=sy;b.x+=sx;b.y+=sy;
-      const coupling=thick ? .012+(a.visc+b.visc)*.132 : .012;
+      // Keep viscosity inside each phase but let unlike layers slide.
+      const coupling=thick&&a.fluid===b.fluid ? .012+(a.visc+b.visc)*.132 : .012;
       const kx=(b.vx-vx)*coupling,ky=(b.vy-vy)*coupling;
       vx+=kx;vy+=ky;b.vx-=kx;b.vy-=ky
      }
@@ -500,8 +515,11 @@ class Water {
   this.impacts.clear();
   // Every parcel occupies the same volume, also across material
   // boundaries. Solve one pressure field and one neighbour list for all.
+  const firstKind=this.drops[0].fluid;
+  let mixed=false;
   let acidCount=0,soluble=false,melt=false,x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
   for(const p of this.drops){
+   if(p.fluid!==firstKind)mixed=true;
    if(p.fluid==='acid')acidCount++;
    else if(p.fluid==='honey'){
     soluble=true;
@@ -513,6 +531,11 @@ class Water {
   // An overfilled source needs both spacing passes until it spreads out.
   const volume=this.drops.length;
   const pool=volume>=96&&volume*step*step<2.5*(x1-x0+step)*(y1-y0+step);
+  // Use projected separation along gravity. At zero gravity there is no
+  // preferred direction. Apply drift once even with two spacing passes.
+  const gravity=mixed?Math.hypot(g.x,g.y):0;
+  const margin=step*.85*gravity;
+  const drive=step*.19/Math.max(1,gravity);
   const feedback=pool ? .22 : .76;
   for(let k=0;k<2;k++){
    const spacingPass=k===1||!pool;
@@ -525,13 +548,17 @@ class Water {
     p.x+=p.vx*.5;p.y+=p.vy*.5;
     p.freeX=p.x;p.freeY=p.y
    }
-   if(spacingPass)this.separate(step,sim,soluble&&acidCount>0,soluble||melt);
+   if(spacingPass)this.separate(step,sim,soluble&&acidCount>0,soluble||melt,k===1?margin:0);
    let remaining=0;
    for(const p of this.drops){
     if(p.absorbed)continue;
     if(spacingPass){
      p.vx+=(p.x-p.freeX)*feedback;
      p.vy+=(p.y-p.freeY)*feedback
+    }
+    if(p.drift){
+     const push=drive*p.drift;
+     p.vx+=g.x*push;p.vy+=g.y*push;p.drift=0
     }
     // Keep pressurised water inside the viewport before testing obstacles
     // so it cannot bypass a wall through a gap narrower than its radius.
