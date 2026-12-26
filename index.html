@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=52">
+<link rel="stylesheet" href="style.css?v=53">
 <script defer src="vendor/matter.min.js"></script>
 <script defer src="flip.js?v=47"></script>
 <script defer src="water.js?v=49"></script>
@@ -15,12 +15,30 @@
 <script defer src="buoyancy.js?v=47"></script>
 <script defer src="physics.js?v=47"></script>
 <script defer src="art.js?v=49"></script>
-<script defer src="catalog.js?v=51"></script>
+<script defer src="catalog.js?v=53"></script>
 <script defer src="journal.js?v=34"></script>
-<script defer src="game.js?v=50"></script>
+<script defer src="game.js?v=53"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+
+     <g id="coverStars" fill="#fff3cd"><path id="glint" d="M37 60q2 17 14 18Q39 79 37 96 35 79 23 78q12-1 14-18Z"/><use href="#glint" x="170" y="52"/><use href="#glint" transform="translate(114 178) scale(.5)"/></g>
+     <g id="redPrint">
+      <g transform="translate(126 189) rotate(-8)"><rect x="-81" y="-26" width="162" height="54" rx="14" fill="#334d93"/><rect x="-81" y="-32" width="162" height="54" rx="14" fill="#7195dd"/></g>
+      <g transform="translate(91 120) rotate(12)"><rect x="-44" y="-37" width="88" height="88" rx="18" fill="#d98b20"/><rect x="-44" y="-44" width="88" height="88" rx="18" fill="#ffd061"/>
+       <g fill="#fff9e8"><ellipse cx="-12" cy="-6" rx="9" ry="15"/><ellipse cx="12" cy="-6" rx="9" ry="15"/></g>
+       <g fill="#372b2c"><circle cx="-8" cy="-11" r="5"/><circle cx="16" cy="-11" r="5"/></g>
+      </g>
+      <g transform="translate(155 45) rotate(24)"><rect x="-31" y="-25" width="62" height="62" rx="13" fill="#51834b"/><rect x="-31" y="-31" width="62" height="62" rx="13" fill="#97cc72"/></g>
+     </g>
+     <g id="greenPrint" transform="rotate(-27 122 122)">
+      <circle cx="120" cy="122" r="74" fill="#ffcc5e"/><circle cx="99" cy="90" r="21" fill="#eda541"/>
+      <circle cx="140" cy="168" r="12" fill="#eda541"/>
+      <path d="M46 111C-52 155 272 154 194 111" fill="none" stroke="#fff1d2" stroke-width="11" stroke-linecap="round"/>
+      <rect x="162" y="21" width="42" height="42" rx="9" fill="#e67160"/>
+      <circle cx="28" cy="174" r="13" fill="#77bce6"/>
+     </g>
+
 <symbol id="star" viewBox="0 0 32 32"><path d="M14.4 3.6Q16 0 17.6 3.6L21 11l8 .7q3.5.3 1 2.9l-6.2 5.5 1.8 8q.7 3.2-2.2 1.6L16 25.4l-7.4 4.3q-2.9 1.6-2.2-1.6l1.8-8L2 14.6q-2.5-2.6 1-2.9l8-.7Z"/></symbol>
 <linearGradient id="goldShell" x2="0" y2="1">
  <stop stop-color="#fff5a2"/><stop offset="1" stop-color="#ffe080"/>
@@ -225,30 +243,15 @@
   </header>
   <div class="catalogSpread">
    <div class="booklet" id="booklet">
+    <div class="pageStack" aria-hidden="true"></div>
     <section class="coverArt" id="coverArt" data-view="cover">
     <small class="serial" id="serial"></small><h3 id="catalogName"></h3>
     <svg viewBox="0 0 240 246" aria-hidden="true">
-     <g fill="#fff3cd"><path id="glint" d="M37 60q2 17 14 18Q39 79 37 96 35 79 23 78q12-1 14-18Z"/><use href="#glint" x="170" y="52"/><use href="#glint" transform="translate(114 178) scale(.5)"/></g>
-     <g class="discovery">
-      <g transform="translate(126 189) rotate(-8)"><rect x="-81" y="-26" width="162" height="54" rx="14" fill="#334d93"/><rect x="-81" y="-32" width="162" height="54" rx="14" fill="#7195dd"/></g>
-      <g transform="translate(91 120) rotate(12)"><rect x="-44" y="-37" width="88" height="88" rx="18" fill="#d98b20"/><rect x="-44" y="-44" width="88" height="88" rx="18" fill="#ffd061"/>
-       <g fill="#fff9e8"><ellipse cx="-12" cy="-6" rx="9" ry="15"/><ellipse cx="12" cy="-6" rx="9" ry="15"/></g>
-       <g fill="#372b2c"><circle cx="-8" cy="-11" r="5"/><circle cx="16" cy="-11" r="5"/></g>
-      </g>
-      <g transform="translate(155 45) rotate(24)"><rect x="-31" y="-25" width="62" height="62" rx="13" fill="#51834b"/><rect x="-31" y="-31" width="62" height="62" rx="13" fill="#97cc72"/></g>
-     </g>
-     <g class="galaxy" transform="rotate(-27 122 122)">
-      <circle cx="120" cy="122" r="74" fill="#ffcc5e"/><circle cx="99" cy="90" r="21" fill="#eda541"/>
-      <circle cx="140" cy="168" r="12" fill="#eda541"/>
-      <path d="M46 111C-52 155 272 154 194 111" fill="none" stroke="#fff1d2" stroke-width="11" stroke-linecap="round"/>
-      <rect x="162" y="21" width="42" height="42" rx="9" fill="#e67160"/>
-      <circle cx="28" cy="174" r="13" fill="#77bce6"/>
-     </g>
+     <use href="#coverStars"/><use class="discovery" href="#redPrint"/><use class="galaxy" href="#greenPrint"/>
     </svg>
     <div class="portrait" id="portrait" hidden></div>
     <div class="profile" id="profile" hidden><h3 id="productTitle"></h3><p id="description"></p>
      <button class="buyProduct" id="buyProduct" hidden><span id="actionText"></span><span class="priceTag" id="priceTag" hidden></span></button>
-     <div class="chosenNote" id="chosenNote" role="status"></div>
     </div>
     <b>КУБИКИ</b>
     </section>
@@ -259,14 +262,26 @@
     <div id="samples" aria-label="Предметы"></div>
    </section>
   </div>
-  <footer>
+  <div class="shelves">
    <nav class="books" aria-label="Выбор буклета">
-    <button class="volume" id="book0" aria-label="Открытие" aria-controls="samples"><small>01</small><canvas width="128" height="128" id="cover0"></canvas><span>Открытие</span></button>
-    <button class="volume" id="book1" aria-label="Гравитация" aria-controls="samples"><small>02</small><canvas width="128" height="128" id="cover1"></canvas><span>Гравитация</span></button>
-    <button class="volume" id="book2" disabled><small>03</small><strong>?</strong><span>Скоро</span></button>
+    <button class="volume" id="book0" aria-label="Открытие" aria-controls="samples">
+     <small>КАТАЛОГ / 01</small><span>Открытие</span>
+     <svg viewBox="0 0 240 246" aria-hidden="true"><use href="#coverStars"/><use href="#redPrint"/></svg>
+     <b>КУБИКИ</b>
+    </button>
+    <button class="volume" id="book1" aria-label="Гравитация" aria-controls="samples">
+     <small>КАТАЛОГ / 02</small><span>Гравитация</span>
+     <svg viewBox="0 0 240 246" aria-hidden="true"><use href="#coverStars"/><use href="#greenPrint"/></svg>
+     <b>КУБИКИ</b>
+    </button>
+    <button class="volume" id="book2" aria-label="Третий каталог скоро" disabled>
+     <small>КАТАЛОГ / 03</small><span>Скоро</span>
+     <svg viewBox="0 0 240 246" aria-hidden="true"><use href="#coverStars"/><text x="120" y="188" text-anchor="middle" fill="#fff6dd" font-size="190" font-weight="1000">?</text></svg>
+     <b>КУБИКИ</b>
+    </button>
    </nav>
-  </footer>
-  <div id="shelfBar"><div id="shelfTip"><strong>Моя полка</strong><span id="shelfHelp">Перетащите сюда предметы</span></div></div>
+   <div id="shelfBar"><div id="shelfTip"><strong>Моя полка</strong><span id="shelfHelp"></span></div></div>
+  </div>
  </dialog>
  <dialog id="options" aria-labelledby="optionsTitle">
   <button id="cancelOptions" aria-label="Закрыть настройки">×</button>

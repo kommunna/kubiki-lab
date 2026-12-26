@@ -466,7 +466,7 @@ let page=0,perPage=12;
 function pageSize(count){
  const w=window.innerWidth,small=w<=720,short=window.innerHeight<=540;
  const slot=small?(short?48:56):64;
- const room=shop.open?Math.min(w*.96,1020)-105:w-(small?116:w<1160?158:260);
+ const room=shop.open?$('shelfBar').clientWidth-(small?38:48):w-(small?116:w<1160?158:260);
  return Math.max(2,Math.floor((room-8-(room-8<slot*count?64:0))/slot))
 }
 $('prev').onclick=()=>{page--;shelf()};
@@ -653,7 +653,7 @@ function mode(k){
    ink='cube';editor='pointer';choose(null);
    const waiting=tray.find(k=>Shapes.pens.has(k)&&parcels.has(k));
    if(waiting){showItems(waiting);toast('Сначала откройте коробку с материалом.');return}
-   openShop(0,'cube');$('chosenNote').textContent='Для рисования добавьте на полку материал и откройте коробку.';return
+   openShop(0,'cube');$('shopNote').textContent='Для рисования добавьте на полку материал и откройте коробку.';return
   }
   showItems(ink);
   choose(ink,true)

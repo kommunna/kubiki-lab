@@ -217,14 +217,14 @@ const profiles={
  coal:'Получается из дерева, если поджечь его в невесомости. Долго тлеет и рассыпается в золу.',
  gravity:'Поверните стрелку, чтобы задать направление притяжения. Нажмите на число и введите ноль для невесомости.'
 };
-// The visible sheet stays interactive. Only the outgoing page is animated,
-// so a quick second selection can immediately replace the previous turn.
-let turningLeaf=null;
+// Keep the rendered portrait on its outgoing sheet. New turns start
+// underneath earlier ones, so quick selections need not snap the top page shut.
+const turningLeaves=new Set();
 function stopLeaf(){
- turningLeaf?.remove();turningLeaf=null
+ for(const leaf of turningLeaves)leaf.remove();
+ turningLeaves.clear()
 }
 function turnLeaf(){
- stopLeaf();
  const face=$('coverArt');
  if(!shop.open||!face.cloneNode||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
  const leaf=face.cloneNode(true);
@@ -232,13 +232,20 @@ function turnLeaf(){
  for(const el of leaf.querySelectorAll('[id]'))el.removeAttribute('id');
  leaf.inert=true;leaf.setAttribute('aria-hidden','true');
  const pic=face.querySelector('canvas');
- if(pic)leaf.querySelector('canvas').getContext('2d').drawImage(pic,0,0);
- leaf.style.height=face.offsetHeight+'px';
+ if(pic)leaf.querySelector('canvas').replaceWith(pic);
  leaf.classList.add('turningLeaf');
- turningLeaf=leaf;
- const finish=e=>{if(e.target===leaf&&turningLeaf===leaf)stopLeaf()};
+ const finish=e=>{
+  if(e.target!==leaf||e.animationName!=='turnLeaf')return;
+  turningLeaves.delete(leaf);leaf.remove()
+ };
  leaf.onanimationend=leaf.onanimationcancel=finish;
- $('booklet').append(leaf);
+ // Bound the layer count even for repeated keyboard activation.
+ if(turningLeaves.size>=4){
+  const first=turningLeaves.values().next().value;
+  first.remove();turningLeaves.delete(first)
+ }
+ turningLeaves.add(leaf);
+ face.after(leaf);
  leaf.scrollTop=face.scrollTop
 }
 function portrait(k){
@@ -270,10 +277,9 @@ function selectProduct(k,scroll=false){
  $('actionText').textContent=action;
  price.hidden=!sale;price.textContent=sale?cost:'';
  b.setAttribute('aria-label',productName(k)+' · '+action+(sale?' за '+cost+' монет':''));
- $('chosenNote').textContent=locked?'Откройте второй каталог.':gift?'Награда за «В космосе нет кислорода».':
-  sale&&missing>0?'Не хватает '+missing+' мон.':sale?'Покупка навсегда · доставка 3 с':
-  pending?'Коробка уже на полке.':k==='gravity'?'Регулятор в левом верхнем углу.':
-  tray.includes(k)?'Можно вернуть бесплатно.':'Бесплатно · доставка 3 с';
+ b.title=locked?'Откройте второй каталог':gift?'Награда за «В космосе нет кислорода»':
+  sale&&missing>0?'Не хватает '+missing+' мон.':pending?'Коробка уже на полке':'';
+ if(b.title)b.setAttribute('aria-label',productName(k)+' · '+action+' · '+b.title);
 }
 function previewBook(index,focus){
  if(catalogPage!==index||!focus)stopLeaf();
@@ -314,14 +320,12 @@ function previewBook(index,focus){
  if(list.includes(focus))selectProduct(focus);
  else{
   picked=null;portrait(null);$('buyProduct').hidden=true;
-  $('chosenNote').textContent='';
  }
  samples.scrollTop=previous
 }
 function openShop(index=catalogPage,focus){
  end();dialog();mouse=null;
  const first=tray[page*perPage];
- for(const [i,kind] of ['wood','hole'].entries())Art.badge($('cover'+i),kind);
  previewBook(index,focus);
  $('shelfBar').append($('dock'));
  if(!shop.open)shop.showModal();
