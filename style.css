@@ -310,10 +310,8 @@ button:active{transform:scale(.94)}
 #catalogs svg{width:44px}
 #dock #catalogs:is(:hover,:focus-visible){color:var(--red);background:#fff8e9}
 @media(prefers-reduced-motion:no-preference){
- #catalogs svg{overflow:visible}
- #catalogs svg g{transform-origin:50% 85%;transition:rotate .28s cubic-bezier(.2,1.7,.45,1),translate .28s}
- #catalogs:is(:hover,:focus-visible) svg g:first-child{rotate:-12deg;translate:-2px -2px}
- #catalogs:is(:hover,:focus-visible) svg g:last-child{rotate:10deg;translate:2px -3px}
+ #catalogs svg{overflow:visible;transform-origin:50% 85%;transition:transform .22s ease-out}
+ #catalogs:is(:hover,:focus-visible) svg{transform:translateY(-2px) rotate(-4deg)}
 }
 #shop{color:var(--ink);background:transparent;overflow:auto;border:0;box-shadow:none}
 #shop,#shop *{touch-action:pan-y}
@@ -445,7 +443,8 @@ button:active{transform:scale(.94)}
  .leaf header{height:48px}
 }
 /* Illustrated catalogues. The active cover and its index share a binding. */
-#shop[open]{--paper:#c33d38;--light:#e15a48;--shade:#952626;--tile:clamp(36px,5.9dvh,61px);
+#shop[open],#book0{--paper:#c33d38;--light:#e15a48;--shade:#952626}
+#shop[open]{--tile:clamp(36px,5.9dvh,61px);
  width:min(1020px,96vw);max-width:96vw;max-height:96dvh;background:transparent;display:flex;flex-direction:column;
  gap:16px;padding:20px 24px 24px;color:#493b30;overflow:auto;scrollbar-width:thin}
 #shop[data-page="1"],#book1{--paper:#387238;--shade:#285f32;--light:#68a64e}
@@ -611,7 +610,8 @@ button:active{transform:scale(.94)}
 #shelf .parcelSlot:disabled{cursor:default}
 #shelf .parcelSlot[data-state=ready]{color:#a12727}
 .parcelSlot .box{display:block;width:var(--box);height:calc(var(--box)*.8);margin-bottom:13px;
- position:relative;border-radius:4px;background:linear-gradient(90deg,transparent 42%,#ffe8ae9e 42% 58%,transparent 58%),linear-gradient(145deg,#f3cc89,#d39955);box-shadow:inset 0 -3px #99572240;transform-origin:50% 100%;animation:landBox .46s ease-out}
+ position:relative;border-radius:4px;background:linear-gradient(90deg,transparent 42%,#ffe8ae9e 42% 58%,transparent 58%),linear-gradient(145deg,#f3cc89,#d39955);box-shadow:inset 0 -3px #99572240;transform-origin:50% 100%}
+.parcelSlot[data-arriving=true] .box{animation:landBox .46s ease-out var(--arrival-offset)}
 .box .stamp{position:absolute;inset:23% 0 auto;z-index:1;transform:rotate(-8deg)}
 .box .stamp:before{content:'КУБИКИ';font:700 calc(.14 * var(--box))/1 Keds;border:1px solid;color:#a52e26;padding:2px;border-radius:2px}
 .box .lidL,.box .lidR{position:absolute;top:-3px;background:#efb864;width:53%;height:8px;box-shadow:0 2px #96572470;border-radius:2px}
@@ -621,10 +621,10 @@ button:active{transform:scale(.94)}
 #shelf .parcelSlot .orbitIcon{height:var(--box)}
 .parcelSlot[data-state=ready] .box:before{content:'✦';position:absolute;top:-22px;right:-5px;color:#ffb510;font-size:21px;text-shadow:0 1px 2px #7f4e1344;animation:twinkle 1s infinite alternate}
 .parcelSlot[data-state=ready]:hover .box{translate:0 -4px}
-.parcelSlot[data-state=opening] .lidL{animation:lidLeft .35s both}
-.parcelSlot[data-state=opening] .lidR{animation:lidRight .35s both}
-.parcelSlot[data-state=opening] .box{animation:vanishBox .62s both}
-.parcelSlot[data-state=opening] .prize{animation:revealItem .69s both}
+.parcelSlot[data-state=opening] .lidL{animation:lidLeft .35s var(--unpack-offset,0ms) both}
+.parcelSlot[data-state=opening] .lidR{animation:lidRight .35s var(--unpack-offset,0ms) both}
+.parcelSlot[data-state=opening] .box{animation:vanishBox .62s var(--unpack-offset,0ms) both}
+.parcelSlot[data-state=opening] .prize{animation:revealItem .69s var(--unpack-offset,0ms) both}
 @keyframes landBox{0%{transform:translateY(-120%) rotate(-12deg)}60%{transform:scale(1.09,.86)}80%{transform:translateY(-12%)}}
 @keyframes lidLeft{to{transform:rotate(-133deg)}}
 @keyframes lidRight{to{transform:rotate(133deg)}}
@@ -766,6 +766,29 @@ button:active{transform:scale(.94)}
 #dock #clear:active{transform:rotate(3deg) scaleX(.94)}
 #dock #next{z-index:1;border-radius:0 9px 9px 0;margin-left:-5px}
 #dock #next:not([hidden])+#clear{align-self:center;margin-bottom:0}
+/* At the catalog width the perspective shelf top tapers more than
+   the small game shelf. Extend the tab under that slope. */
+#shelfBar #dock #clear{margin-left:-32px;padding-left:28px;width:76px;margin-bottom:1px;
+ height:55px;transform:none;border-radius:0 13px 13px 0}
+#shelfBar #dock #shelf:before{border-radius:8px 4px 5px 11px}
+#shelfBar #dock #shelf:after{border-radius:13px 6px 5px 9px}
+#shelfBar #dock #next:not([hidden]){order:1;margin:0 0 0 2px;border-radius:10px}
+#shelfBar #dock #next:not([hidden])+#clear{align-self:flex-end}
+@media(max-width:720px),(max-height:600px){
+ #shelfBar #dock #clear{width:63px;height:44px;padding-left:25px;margin-left:-29px}
+}
+#dock:has(#clearMenu:not([hidden])){z-index:10}
+#clearMenu{position:absolute;z-index:3;right:0;bottom:calc(100% + var(--strip) + 10px);
+ display:grid;grid-template-columns:1fr 1fr;gap:7px;width:194px;padding:12px;border-radius:17px;
+ background:#fffdf6;box-shadow:0 3px #d5bd98,0 8px 24px #53311c30;text-align:center}
+#clearMenu:after{content:'';position:absolute;right:15px;bottom:-6px;background:#fffdf6;width:14px;height:14px;
+ transform:rotate(45deg);border-radius:2px;box-shadow:2px 2px #d5bd98}
+#clearMenu strong{grid-column:1/-1;color:#503b2b;font-size:15px;font-weight:1000}
+#clearMenu button{border-radius:11px;font-size:14px;font-weight:900;display:grid;place-items:center;gap:4px;
+ background:#f6ecdb;padding:8px 4px;color:#533e31}
+#clearMenu svg{width:25px}
+#clearMenu button:hover{background:#ffdfcd;color:#a02f2b}
+#clear[aria-expanded=true] .binLid{transform:rotate(28deg)}
 @media(prefers-reduced-motion:reduce){
  #dock #clear,#dock #clear svg,#clear .binLid{transition:none}
 }

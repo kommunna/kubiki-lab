@@ -37,7 +37,7 @@ const riddles={
 };
 // Old saves use "1" for ownership. A delivery timestamp in the same slot
 // commits the charge and the parcel together. Opening converts it to "1".
-const parcels=new Map(),opening=new Set(),deliveryDelay=3000;
+const parcels=new Map(),opening=new Map(),deliveryDelay=3000;
 let sandboxMode=false,tray=[],clockId;
 function ownedItem(k){
  if(sandboxMode)return k==='gravity'||Object.hasOwn(materials,k);
@@ -324,10 +324,11 @@ function previewBook(index,focus){
  samples.scrollTop=previous
 }
 function openShop(index=catalogPage,focus){
+ clearMenu(false);
  end();dialog();mouse=null;
  const first=tray[page*perPage];
  previewBook(index,focus);
- $('shelfBar').append($('dock'));
+ moveDock('shelfBar');
  if(!shop.open)shop.showModal();
  showItems(focus&&tray.includes(focus)?focus:first);
  if(focus)selectProduct(focus,true)
@@ -352,6 +353,22 @@ function buyProduct(at=tray.length){
  paid.add(k);parcels.set(k,deadline);remember('owned.'+k,deadline);
  tray.splice(at,0,k);saveTray();updateAward();showItems(k);previewBook(catalogPage,k)
 }
+// The dock moves between the game and the catalog. If reparenting or
+// paging restarts a CSS animation, resume it at the actual delivery age.
+function parcelMotion(b,k){
+ const now=Date.now(),arrival=parcels.get(k)-deliveryDelay;
+ const age=Math.max(0,now-arrival);
+ b.dataset.arriving=age<460;
+ b.style.setProperty('--arrival-offset',-age+'ms');
+ const start=opening.get(k)?.start;
+ b.style.setProperty('--unpack-offset',start==null?'0ms':Math.min(0,start-now)+'ms')
+}
+function moveDock(id){
+ const holder=$(id),dock=$('dock');
+ if(dock.parentNode===holder)return;
+ holder.append(dock);
+ for(const b of $('shelf').children)if(b.dataset.parcel)parcelMotion(b,b.dataset.parcel)
+}
 function parcelSlot(k){
  const b=document.createElement('button');b.dataset.parcel=k;b.className='parcelSlot';
  const box=document.createElement('i');box.className='box';
@@ -361,6 +378,7 @@ function parcelSlot(k){
  const prize=productIcon(k);prize.className=k==='gravity'?'orbitIcon prize':'prize';
  const text=document.createElement('span');text.className='countdown';
  b.append(box,prize,text);
+ parcelMotion(b,k);
  b.onpointerdown=e=>startShelfDrag(e,k,b,false);
  b.onclick=e=>{if(!e?.detail)unpack([k])};b.title=productName(k);
  return b
@@ -383,11 +401,13 @@ function tickDeliveries(){
 function unpack(kinds){
  const batch=kinds.filter(k=>parcels.has(k)&&!opening.has(k)&&parcels.get(k)<=Date.now());
  if(!batch.length)return;
- for(const k of batch)opening.add(k);
+ const start=Date.now();
+ for(const k of batch)opening.set(k,{batch,start});
  tickDeliveries();
- setTimeout(()=>finishUnpacking(batch),window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?0:720)
+ setTimeout(()=>finishUnpacking(batch.filter(k=>opening.get(k)?.batch===batch)),window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?0:720)
 }
 function finishUnpacking(batch){
+ if(!batch.length)return;
  for(const k of batch){
   opening.delete(k);parcels.delete(k);
   if(!sandboxMode&&paid.has(k))remember('owned.'+k,1);
@@ -429,6 +449,15 @@ function focusSlot(k){
  if(parcels.has(k)){unpack([k]);return}
  if(shop.open){previewBook(k==='coal'?1:section(k),k);selectProduct(k,true)}
  else choose(k===tool&&!drawing(editor)?null:k)
+}
+function clearTray(){
+ // Removing a paid parcel cancels the box, never the purchase. Clearing
+ // opening invalidates old callbacks even if the same item is reordered.
+ if(!sandboxMode)for(const k of parcels.keys())if(paid.has(k))remember('owned.'+k,1);
+ opening.clear();parcels.clear();tray=[];page=0;saveTray();
+ if(tool||drawing(editor))choose(null);
+ syncGravityAccess();shelf();syncTools();refreshOptions(true);
+ if(shop.open)previewBook(catalogPage,picked)
 }
 function removeSlot(k){
  if(!tray.includes(k)||opening.has(k)||k==='gravity')return;

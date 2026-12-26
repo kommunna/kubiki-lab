@@ -762,13 +762,32 @@ function shelf(){
  $('prev').hidden=$('next').hidden=pages===1;
  $('prev').disabled=page===0;$('next').disabled=page===pages-1;
  items=items.slice(page*perPage,(page+1)*perPage);
- $('shelf').replaceChildren();$('shelf').style.setProperty('--count',items.length);
+ const row=$('shelf'),slots=new Map();
+ row.style.setProperty('--count',items.length);
+ const bin=$('clear');
+ bin.title=(shop.open?'Очистить полку':'Что очистить?')+' · Перетащите сюда предмет, чтобы убрать с полки';
+ bin.setAttribute('aria-label',shop.open?'Очистить полку':'Что очистить?');
+ // Keep matching nodes attached. Rebuilding the row would restart every
+ // parcel's landing, lid and reveal animations when just one slot changes.
+ for(const b of [...row.children]){
+  const k=b.dataset.kind||b.dataset.parcel;
+  if(!items.includes(k)||parcels.has(k)!==!!b.dataset.parcel)row.removeChild(b);
+  else slots.set(k,b)
+ }
  if(!items.length){
   const link=document.createElement('button');link.textContent=shop.open?(window.matchMedia?.('(pointer:coarse)').matches?'Удерживайте и тяните сюда':'＋ Перетащите предмет сюда'):'＋ Собрать полку';link.className='emptyShelf';
   link.onclick=()=>shop.open?$('samples').children[0]?.focus():openShop(0,'cube');$('shelf').append(link)
  }
- for(let kind of items){
-  if(parcels.has(kind)){$('shelf').append(parcelSlot(kind));continue}
+ for(const [i,kind] of items.entries()){
+  const current=row.children[i]||null,old=slots.get(kind);
+  if(old){
+   if(old!==current){
+    row.insertBefore(old,current);
+    if(old.dataset.parcel)parcelMotion(old,kind)
+   }
+   continue
+  }
+  if(parcels.has(kind)){row.insertBefore(parcelSlot(kind),current);continue}
   let b=iconButton(materials[kind],kind);b.dataset.kind=kind;
   const splitNames={ferro:'Ферро­жидкость',attract:'Притя­жение',plastic:'Пласти­лин',};
   if(splitNames[kind])b.children[1].textContent=splitNames[kind];
@@ -776,7 +795,7 @@ function shelf(){
   b.title=notes[kind]||({sponge:'Впитывает воду, сохнет от огня и отжимается при сильном ударе',slime:'Склеивает предметы при касании',powder:'Вспыхивает от огня, боится воды',wood:'Сырая древесина сначала сохнет. Раскалённое железо может поджечь сухое дерево.',coal:'Долго тлеет',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
   b.onpointerdown=e=>startShelfDrag(e,kind,b,false);
   b.onclick=e=>{if(!e.detail)focusSlot(kind)};
-  $('shelf').append(b)
+  row.insertBefore(b,current)
  }
  tickDeliveries()
 }
@@ -788,7 +807,7 @@ shop.onclick=e=>{
  const r=shop.getBoundingClientRect();
  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)shop.close()
 };
-shop.onclose=()=>{if(!shop.open){end();const first=tray[page*perPage];$('dockHome').append($('dock'));showItems(first)}last=performance.now();acc=0;if(!book.open&&document.activeElement===document.body)$('catalogs').focus()};
+shop.onclose=()=>{if(!shop.open){end();const first=tray[page*perPage];moveDock('dockHome');showItems(first)}last=performance.now();acc=0;if(!book.open&&document.activeElement===document.body)$('catalogs').focus()};
 function toggle(){
  sim.paused=!sim.paused;if(sim.paused)sim.onPause();dialog();
  $('pause').setAttribute('aria-pressed',sim.paused);
@@ -821,7 +840,30 @@ book.onpointerup=e=>{
  if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.5)turnPage(dx<0?1:-1)
 };
 $('close').onclick=()=>dialog();
+function clearMenu(show){
+ $('clearMenu').hidden=!show;
+ $('clear').setAttribute('aria-expanded',show);
+ if(show)$('emptyTray').focus()
+}
 $('clear').onclick=()=>{
+ if(shop.open){clearTray();return}
+ clearMenu($('clearMenu').hidden)
+};
+document.addEventListener?.('pointerdown',e=>{
+ if(!$('clearMenu').hidden&&!$('clearMenu').contains(e.target)&&!$('clear').contains(e.target))clearMenu(false)
+});
+$('clearMenu').onkeydown=e=>{
+ e.stopPropagation();
+ if(e.key==='Escape'){clearMenu(false);$('clear').focus()}
+};
+$('clearMenu').onfocusout=e=>{
+ if(e.relatedTarget&&!$('clearMenu').contains(e.relatedTarget)&&!$('clear').contains(e.relatedTarget))clearMenu(false)
+};
+$('emptyTray').onclick=()=>{
+ clearMenu(false);clearTray();$('clear').focus()
+};
+$('emptyField').onclick=()=>{
+ clearMenu(false);$('clear').focus();
  if(!sim.bodies.length&&!sim.grains.items.length&&!sim.water.drops.length&&!sim.particles.length&&!sim.rings.length&&!sim.gusts.length)return;
  end();checkpoint();selection.clear();sim.clear();dialog();choose(null);refreshOptions(true)
 };

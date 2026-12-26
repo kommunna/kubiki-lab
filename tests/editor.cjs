@@ -2,7 +2,9 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const html=fs.readFileSync('index.html','utf8');
 const ctx=new Proxy({}, {get:(o,k)=>k.startsWith('create')?()=>({addColorStop(){}}):()=>{}});
-function create(){return {clientWidth:1365,clientHeight:805,style:{setProperty(){}},firstElementChild:{style:{}},classList:{toggle(){},add(){},remove(){}},remove(){},dataset:{},children:[],setPointerCapture() {},getContext(){return ctx},append(...nodes){this.children.push(...nodes)},focus(){},replaceChildren(...nodes){this.children=nodes},addEventListener(k,f){this[k]=f},querySelector(){return create()},setAttribute(k,v){this[k]=v},getBoundingClientRect(){return {left:0,top:0,width:1365,height:805}}}}
+function create(){return {clientWidth:1365,clientHeight:805,style:{setProperty(){}},firstElementChild:{style:{}},classList:{toggle(){},add(){},remove(){}},remove(){},dataset:{},children:[],setPointerCapture() {},getContext(){return ctx},append(...nodes){this.children.push(...nodes)},focus(){},removeChild(b){this.children.splice(this.children.indexOf(b),1)},
+insertBefore(b,ref){if(this.children.includes(b))this.removeChild(b);this.children.splice(ref?this.children.indexOf(ref):this.children.length,0,b)},
+replaceChildren(...nodes){this.children=nodes},addEventListener(k,f){this[k]=f},querySelector(){return create()},setAttribute(k,v){this[k]=v},getBoundingClientRect(){return {left:0,top:0,width:1365,height:805}}}}
 const els=Object.fromEntries([...html.matchAll(/ id="(.*?)"/g)].map(g=>[g[1],create()]));
 const store=new Map();
 const env={structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},assert,console,Sandbox:require(process.cwd()+'/physics.js'),Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{location:{reload(){this.calls=(this.calls||0)+1}},innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
@@ -85,8 +87,15 @@ for(let index=0;index<=1;index++){
 }
 openShop(0,'cube');buyProduct();
 assert(!available('cube')&&parcels.has('cube'));assert.equal(funds(),28);
+const firstBox=$('shelf').children[0];
 parcels.clear();restoreAwards();assert(parcels.has('cube'));
 previewBook(0,'wood');buyProduct();assert(parcels.has('wood'));
+assert.equal($('shelf').children[0],firstBox);
+const secondBox=$('shelf').children[1];
+parcels.set('cube',Date.now()-1);unpack(['cube']);
+assert.equal(firstBox.dataset.state,'opening');assert.equal(secondBox.dataset.state,'waiting');
+finishUnpacking(['cube']);assert.equal($('shelf').children[1],secondBox);
+assert.equal(secondBox.dataset.state,'waiting');
 deliverReady();assert(available('cube')&&available('wood'));
 openShop(0);
 const shownAt=sim.t;
@@ -192,7 +201,9 @@ assert(Math.abs(sim.bodies[0].angle-Math.PI/2)<.01);
 undoKey();assert(Math.abs(sim.bodies[0].angle)<.01);
 dragTest(250,300,460,440);
 assert(sim.pick({x:460,y:440}));undoKey();assert(sim.pick({x:250,y:300}));
-$('clear').onclick();assert(!sim.bodies.length);undoKey();assert(sim.pick({x:250,y:300}));
+const shelfBeforeClear=tray.slice();
+$('clear').onclick();assert(!$('clearMenu').hidden&&sim.bodies.length);
+$('emptyField').onclick();assert.deepEqual(tray,shelfBeforeClear);assert(!sim.bodies.length);undoKey();assert(sim.pick({x:250,y:300}));
 sim.clear();Shapes.create(sim,'jelly','rectangle',{x:170,y:170,w:530,h:290});
 mode('pointer');sim.omnom=false;
 for(const [i,t] of ['wood','iron','spring'].entries()){choose(t);dragTest(250+i*125,320,250+i*125,320)}
@@ -263,7 +274,7 @@ sim.clear();mode('pointer');sim.paused=true;undoStack.length=redoStack.length=0;
 sim.water.pour(540,370,sim.size,2300);
 sim.lab.pour('ferro',970,180,4);frame(last+20);
 const wet=sim.water.snapshot();
-$('clear').onclick();frame(last+20);assert.equal(sim.water.drops.length,0);
+$('clear').onclick();$('emptyField').onclick();frame(last+20);assert.equal(sim.water.drops.length,0);
 undoKey();assert.equal(sim.water.drops.length,wet.length);
 assert.equal(sim.water.drops.at(-1).fluid,'ferro');
 assert.equal(sim.water.drops[3].x,wet.xyv[12]);
@@ -303,7 +314,18 @@ if(other!=='water'){
 dragOnShelf(slot('water'),'water',false,$('clear'));
 assert(!tray.includes('water')&&!parcels.has('water'));
 assert.equal(sim.water.drops.length,sceneCount);assert.ok(available('water'));
-assert.ok(shop.open);shop.close();
+assert.ok(shop.open);
+previewBook(0,'water');buyProduct();
+assert(parcels.has('water'));$('clear').onclick();
+assert(shop.open&&$('clearMenu').hidden&&!tray.length&&!parcels.size);
+assert.equal(sim.water.drops.length,sceneCount);assert.equal(funds(),beforeCart);
+assert(available('ice')&&available('water'));
+loadTray();assert(!tray.length);
+previewBook(0,'ice');buyProduct();shop.close();
+assert(parcels.has('ice'));parcels.set('ice',Date.now()-1);unpack(['ice']);
+$('clear').onclick();assert(!$('clearMenu').hidden&&tray.length);
+$('emptyTray').onclick();assert(!tray.length&&!opening.size&&!parcels.size);
+loadTray();assert(!tray.length&&available('ice'));assert.equal(sim.water.drops.length,sceneCount);
 const realTray=read('shelf');
 switchMode();assert.equal(read('sandbox'),'1');
 sandboxMode=true;sim=new Sandbox(1200,600,60,unlock);paid.clear();restoreAwards();
