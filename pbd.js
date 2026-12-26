@@ -14,10 +14,10 @@ const clamp=(v,lo,hi)=>Math.max(lo,Math.min(v,hi));
 // overlaps its neighbours. Use an equal-area square to share this between
 // adjacent cells without visiting neighbours or rasterising circles.
 class PackingGrid {
- sample(sand,pitch,left,top,right,bottom){
+ sample(sand,pitch,left,top,right,bottom,axes){
   const {items,revision}=sand,n=items.length;
   if(right<=left||bottom<=top)return null;
-  if(sand.idle&&this.version===revision&&this.count===n&&this.pitch===pitch&&
+  if(!axes&&sand.idle&&this.version===revision&&this.count===n&&this.pitch===pitch&&
      this.left===left&&this.top===top&&this.right===right&&this.bottom===bottom)return this;
   const w=right-left,h=bottom-top;
   const cols=Math.max(1,Math.round(w/pitch)),rows=Math.max(1,Math.round(h/pitch));
@@ -29,8 +29,10 @@ class PackingGrid {
   for(let i=0;i<n;i++){
    const p=items[i];
    // Select by centre, so the two sides of a thin wall stay separate.
-   if(p.x<left||p.x>right||p.y<top||p.y>bottom)continue;
-   const x=p.x-left,y=p.y-top,d=Math.sqrt(Math.PI)*p.r,a=d*d;
+   const u0=axes?axes.tx*p.x+axes.ty*p.y:p.x;
+   const v0=axes?axes.nx*p.x+axes.ny*p.y:p.y;
+   if(u0<left||u0>right||v0<top||v0>bottom)continue;
+   const x=u0-left,y=v0-top,d=Math.sqrt(Math.PI)*p.r,a=d*d;
    const col=Math.max(0,Math.floor((x-d/2)/dx)),row=Math.max(0,Math.floor((y-d/2)/dy));
    const k=row*cols+col;
    // Cell pitch is several grain diameters. At the outer boundary the
@@ -54,6 +56,102 @@ class PackingGrid {
   this.dx=dx;this.dy=dy;this.cols=cols;this.rows=rows;
   this.peak=peak;this.index=index;this.mean=area/(w*h);
   return this
+ }
+}
+
+// Sample in the frame of the pressing face. The long edge also identifies
+// a straight line drawn on a slight slope, where the mask has stair steps.
+class SandPress extends PackingGrid {
+ // A pinned plate spanning the stroke is also a floor. Ignore the sand
+ // on its far side. Do not treat the bounding box of a tilted wall as
+ // a floor or bridge the opening in a compound body.
+ floor(sim,g,left,right,front){
+  const {tx,ty,nx,ny}=this;
+  let edge=Math.max(0,nx*sim.w)+Math.max(0,ny*sim.h);
+  if(nx&&ny)return edge;
+  const axis=nx?'x':'y',side=nx?'y':'x',dir=nx||ny,across=tx||ty;
+  for(const body of sim.bodies){
+   if(g.members.has(body)||body.isSensor||body.pocket||!(body.isStatic||sim.lab.nails(body).length))continue;
+   if(Math.abs(Math.sin(2*body.angle))>.0001)continue;
+   for(let i=body.parts.length===1?0:1;i<body.parts.length;i++){
+    const {min,max}=body.parts[i].bounds;
+    if((across>0?min:max)[side]*across>left+.01||(across>0?max:min)[side]*across<right-.01)continue;
+    const wall=(dir>0?min:max)[axis]*dir;
+    if(wall>front&&wall<edge)edge=wall
+   }
+  }
+  return edge
+ }
+ stroke(sand,sim,g,part){
+  const {b}=part;
+  const vertices=b.vertices;
+  let length=0,tx=0,ty=0;
+  let prev=vertices[vertices.length-1];
+  for(const p of vertices){
+   const x=p.x-prev.x,y=p.y-prev.y,d=x*x+y*y;
+   if(d>length){length=d;tx=x;ty=y}
+   prev=p
+  }
+  if(!length)return;
+  length=Math.sqrt(length);tx/=length;ty/=length;
+  if(Math.abs(tx)<1e-8)tx=0;
+  if(Math.abs(ty)<1e-8)ty=0;
+  const dx=g.x-g.fromX,dy=g.y-g.fromY,normal=ty*dx-tx*dy;
+  if(Math.abs(normal)<1e-6)return;
+  const sign=Math.sign(normal),nx=ty*sign,ny=-tx*sign;
+  let left=Infinity,right=-Infinity,back=Infinity,front=-Infinity;
+  for(const p of vertices){
+   const x=p.x-b.position.x,y=p.y-b.position.y;
+   const u=tx*x+ty*y,v=nx*x+ny*y;
+   left=Math.min(left,u);right=Math.max(right,u);
+   back=Math.min(back,v);front=Math.max(front,v)
+  }
+  // Leave the ordinary plow alone for tools under two cubes wide.
+  // Reject mostly hollow shapes, but allow stair steps on thin strokes.
+  const width=right-left,pitch=sim.size*.5;
+  if(width<4*pitch||b.area<.62*width*(front-back))return;
+  const travel=Math.abs(normal);
+  // Measure from the last simulated pose, even for multiple pointer
+  // events between ticks. Use the requested offset along the tangent.
+  front+=(g.fromX+part.dx)*nx+(g.fromY+part.dy)*ny;
+  const tangent=(g.x+part.dx)*tx+(g.y+part.dy)*ty;
+  left+=tangent;right+=tangent;
+  this.tx=tx;this.ty=ty;this.nx=nx;this.ny=ny;
+  const edge=this.floor(sim,g,left,right,front);
+  if(!this.sample(sand,pitch,left,front,right,edge,this)||!this.peak)return;
+  // Sum equivalent solid depths across overlapping strips. Three cells
+  // smooth out isolated grains without averaging over the entire blade.
+  let allowed=travel;
+  const span=3,layerCapacity=.93*pitch;
+  for(let i=0;i<=this.cols-span;i++){
+   let filled=0,near=Infinity;
+   for(let j=0;j<this.rows;j++){
+    const k=j*this.cols+i;
+    const packing=(this.cells[k]+this.cells[k+1]+this.cells[k+2])/span;
+    if(filled<layerCapacity&&filled+packing*this.dy>=layerCapacity){
+     near=j*this.dy+(layerCapacity-filled)/packing
+    }
+    filled+=packing*this.dy
+   }
+   if(filled<sim.size*.1)continue; // Less than one layer can roll away.
+   const u=left+(i+span/2)*this.dx;
+   let stop=edge;
+   if(nx&&ny){
+    stop=Math.min(((nx>0?sim.w:0)-u*tx)/nx,((ny>0?sim.h:0)-u*ty)/ny)
+   }
+   // Reserve 10% void space in the column. In deep sand, keep the first
+   // cell below 93% on average to leave room for local variation. These
+   // are projection targets, not clamps on the readings or particle count.
+   allowed=Math.min(allowed,stop-front-filled/.90);
+   if(filled>2*pitch)allowed=Math.min(allowed,near-pitch)
+  }
+  if(allowed>=travel)return;
+  const blocked=travel-Math.max(0,allowed);
+  // Only shorten pointer components pushing into the pile. Never add
+  // sideways motion or store the rejected distance as a throw impulse.
+  const fraction=1-blocked/(Math.max(0,nx*dx)+Math.max(0,ny*dy));
+  if(nx*dx>0){g.x=g.fromX+dx*fraction;if(nx*g.vx>0)g.vx=0}
+  if(ny*dy>0){g.y=g.fromY+dy*fraction;if(ny*g.vy>0)g.vy=0}
  }
 }
 
@@ -169,6 +267,16 @@ class SupportCache {
  }
 }
 class PBDSand extends Grains {
+ limitCompression(sim,g){
+  if(g.x===g.fromX&&g.y===g.fromY)return;
+  for(const part of g.parts){
+   const {b,ex,ey}=part;
+   const mesh=b.art.mesh;
+   if(b.isSensor||!mesh||mesh.primitive==='ellipse'||mesh.primitive==='ring'||Math.hypot(ex,ey)<sim.size)continue;
+   if(!this.pressGrid)this.pressGrid=new SandPress();
+   this.pressGrid.stroke(this,sim,g,part)
+  }
+ }
  // Created only when requested. Consumers keeping history must copy scalars.
  measureDensity(sim){
   if(!this.density)this.density=new SandDensity();

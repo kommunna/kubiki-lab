@@ -1025,7 +1025,8 @@ class Sandbox{
    g.vx-=n.x*into;g.vy-=n.y*into
   }
   g.x=x;g.y=y;g.last=time;
-  this.anchor(g,x,y);this.carry();
+  if(!this.paused&&this.pbd.items.length)this.pbd.limitCompression(this,g);
+  this.anchor(g,g.x,g.y);this.carry();
   if(this.paused){
    for(const f of this.balloons)if(g.parts.some(p=>p.b===f.owner)){
     Body.translate(f.orb,{x:x-g.fromX,y:y-g.fromY});this.contain(f.orb)

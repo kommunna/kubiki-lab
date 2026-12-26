@@ -68,10 +68,68 @@ function grain(s,x,y,r=3){
  assert.equal(q.measureDensity(s).field.cols,20);
  close(area(d.field),9*Math.PI);
 }
-console.log('OK: sand packing, local peaks, thin gaps, straight strokes, idle, undo and scale');
+{
+ // Drive the same blade towards each boundary. No debug sampling before
+ // the move. Several mouse events between physics ticks still share a bed.
+ for(const vertical of [true,false])for(const direction of [1,-1]){
+  const s=new Sandbox(480,480,60),q=s.pbd;
+  const point=(u,v)=>{
+   if(direction<0)v=480-v;
+   return vertical?{x:u,y:v}:{x:v,y:u}
+  };
+  const b=s.shapes.create(s,'iron','rectangle',{x:60,y:235,w:360,h:10});
+  if(!vertical)Body.setAngle(b,Math.PI/2);
+  Body.setPosition(b,point(240,160));
+  for(let u=28;u<=452;u+=6.5)for(let v=300;v<=477;v+=6.5){
+   const {x,y}=point(u,v);grain(s,x,y)
+  }
+  const along=p=>{const v=vertical?p.y:p.x;return direction>0?v:480-v};
+  const depth=()=>along(b.position);
+  const count=q.items.length;
+  s.hold(b,b.position,[b],0);
+  s.move(point(240,225),5);close(depth(),225);
+  s.move(point(240,465),10);
+  const stop=depth();
+  assert.ok(stop>285&&stop<340,'the bar must reach the sand and reserve space for it');
+  s.move(point(240,465),15);close(depth(),stop);
+  assert.equal(q.density,undefined);
+  s.tick();
+  assert.ok(q.measureDensity(s).peak<1.4);
+  assert.equal(q.items.length,count);
+  assert.ok(q.items.every(p=>Math.abs((vertical?p.x:p.y)-240)>180||along(p)>=depth()+5));
+  s.move(point(266,depth()),30);close(vertical?b.position.x:b.position.y,266);
+  s.tick();s.move(point(266,160),45);close(depth(),160)
+ }
+}
+{
+ // Rotating a rectangle or drawing a sloped line must not bypass the
+ // limit. A vertical pointer stroke should not send the bar sideways.
+ for(const angle of [.1,-.03,null]){
+  const s=new Sandbox(480,480,60),q=s.pbd;
+  const b=angle===null?s.shapes.draw(s,'iron',[{x:60,y:150},{x:420,y:170}],15,false)
+    :s.shapes.create(s,'iron','rectangle',{x:60,y:155,w:360,h:10});
+  if(angle!==null)Body.setAngle(b,angle);
+  for(let x=28;x<=452;x+=6.5)for(let y=300;y<=477;y+=6.5)grain(s,x,y);
+  s.hold(b,b.position,[b],0);s.move({x:240,y:465},16);s.tick();
+  const front=Math.max(...b.vertices.map(v=>v.y));
+  assert.ok(front>300&&front<350);close(b.position.x,240);
+  assert.ok(q.measureDensity(s).peak<1.4);
+  s.release(17);close(b.velocity.y,0)
+ }
+}
+{
+ // Sand on the far side of a fixed shelf cannot stop the blade in air.
+ const s=new Sandbox(480,480,60);
+ const plate=y=>s.shapes.create(s,'iron','rectangle',{x:30,y,w:420,h:10});
+ const b=plate(60),shelf=plate(280);
+ Body.setStatic(shelf,true);
+ for(let x=45;x<435;x+=6.5)for(let y=296;y<477;y+=6.5)grain(s,x,y);
+ s.hold(b,b.position,[b],0);s.move({x:240,y:274},16);close(b.position.y,274);
+}
+console.log('OK: compression, sand packing, local peaks, thin gaps, straight strokes, idle, undo and scale');
 
-// Optional stress scene. Keep wall motion fixed across versions, but don't
-// require the current failure (thousands of grains trapped in a 10px gap).
+// Optional stress scene. Same pointer targets and seeds as the original
+// compression repro. The tool may stop early, but must enter the pile.
 function press(seed){
  const s=new Sandbox(900,600,60),q=s.pbd,rows=[];
  let state=seed;
@@ -89,6 +147,9 @@ function press(seed){
    s.tick()
   }
   const d=q.measureDensity(s);
+  assert.ok(d.peak<1.25,'excessive packing in the bed');
+  if(tick===30)assert.ok(bar.position.y>y+25,'stopped before touching the sand');
+  if(tick===360)assert.ok(q.idle,'persistent movement under the stationary press');
   if(![0,5,10,20,30,120,360].includes(tick))continue;
   const gap=595-bar.position.y;
   let under=0,sum=0;
