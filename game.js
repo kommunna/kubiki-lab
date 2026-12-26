@@ -613,11 +613,9 @@ function drawHandles(b){
  ctx.restore()
 }
 function swing(g,p){
- const j=g.pin,b=j.bodyB,now=Math.atan2(p.y-j.pointA.y,p.x-j.pointA.x);
+ const j=g.pin,now=Math.atan2(p.y-j.pointA.y,p.x-j.pointA.x);
  const da=now-g.previous;
- g.previous=now;g.spin=bound(Math.atan2(Math.sin(da),Math.cos(da)),-.25,.25);
- Matter.Body.rotate(b,da,j.pointA);sim.lab.bind(j,b);Matter.Body.setVelocity(b,{x:0,y:0});
- Matter.Body.setAngularVelocity(b,0);Matter.Sleeping.set(b,false)
+ g.previous=now;g.spin=sim.swing(j,Math.atan2(Math.sin(da),Math.cos(da)))
 }
 
 const widths={pencil:44,eraser:52,line:22};

@@ -74,6 +74,7 @@ assert.equal(tray.length,0);
 for(let index=0;index<=1;index++){
  previewBook(index);
  for(const i of $('samples').children){
+  assert.ok(!i.children.some(tag=>tag.textContent==='✓'));
   i.onclick();
   if(!index){
    const sale=prices[0][i.dataset.kind]>0;

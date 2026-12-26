@@ -300,7 +300,7 @@ function previewBook(index,focus){
  $('experimentsMenu').hidden=sandboxMode;
  const list=index===1?[...collections[1],'coal']:collections[0];
  for(const k of list){
-  const item=document.createElement('button'),name=document.createElement('strong'),tag=document.createElement('small');
+  const item=document.createElement('button'),name=document.createElement('strong');
   const owned=ownedItem(k),cost=prices[index][k];
   const state=owned?parcels.has(k)?'parcel':tray.includes(k)?'shelf':'owned':
    locked||!cost?'locked':'sale';
@@ -309,10 +309,14 @@ function previewBook(index,focus){
   item.title=locked?'Каталог закрыт':state==='locked'?'За достижение':state==='parcel'?'В коробке':
    state==='sale'?'Купить за '+cost+' монет':state==='shelf'?'На полке':k==='gravity'?'Доступно':'Открыто · перетащите на полку';
   name.textContent=productName(k);
-  tag.textContent=state==='sale'?cost:state==='locked'?'':state==='parcel'?'Коробка':'✓';
   item.setAttribute('aria-label',name.textContent+' · '+item.title);
-  tag.setAttribute('aria-hidden','true');
-  item.append(productIcon(k),name,tag);
+  item.append(productIcon(k),name);
+  if(state==='sale'||state==='parcel'){
+   const tag=document.createElement('small');
+   tag.textContent=state==='sale'?cost:'Коробка';
+   tag.setAttribute('aria-hidden','true');
+   item.append(tag)
+  }
   item.onclick=e=>{if(!e?.detail)selectProduct(k)};
   samples.append(item)
  }

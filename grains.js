@@ -6,9 +6,40 @@ const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const {Body}=typeof require==='function'?require('./vendor/matter.min.js'):root.Matter;
 const dampTime=120;
 const softness={sand:1,powder:1.13,snow:1.32,ash:1.48};
+// Relative shear resistance: loose grains flow, damp sand holds a face.
+// Select a different repose threshold and sliding friction per material.
+const repose={sand:.72,powder:.54,snow:1.13,ash:.75};
+const grip={sand:.46,powder:.32,snow:.58,ash:.28};
 const damp=(p,t)=>p.kind==='sand'&&p.wetUntil>t;
 const stride=65536;
 const key=(x,y,s)=>Math.floor(x/s)+stride*Math.floor(y/s);
+// Sweep a grain centre through the expanded convex faces ahead of a plow.
+// Do this only for displaced grains near another solid, not for the bed.
+function clearance(p,dx,dy,barriers){
+ let limit=1;
+ for(const b of barriers){
+  const {min,max}=b.bounds,r=p.r;
+  if(p.x+Math.max(0,dx)<min.x-r||p.x+Math.min(0,dx)>max.x+r||
+     p.y+Math.max(0,dy)<min.y-r||p.y+Math.min(0,dy)>max.y+r)continue;
+  for(let i=b.parts.length>1?1:0;i<b.parts.length;i++){
+   const vs=b.parts[i].vertices;
+   let enter=-Infinity,exit=limit,closest=-Infinity,approach=false;
+   let a=vs[vs.length-1];
+   for(const v of vs){
+    const nx=v.y-a.y,ny=a.x-v.x,len=Math.sqrt(nx*nx+ny*ny),d=nx*(p.x-a.x)+ny*(p.y-a.y)-r*len;
+    const speed=nx*dx+ny*dy;
+    if(d>closest*len){closest=d/len;approach=speed<0}
+    if(speed<0)enter=Math.max(enter,-d/speed);
+    else if(speed>0)exit=Math.min(exit,-d/speed);
+    else if(d>=0){exit=-Infinity;break}
+    if(exit<=enter)break;
+    a=v
+   }
+   if(enter<exit&&exit>0&&(enter>=0||approach))limit=Math.max(0,enter)
+  }
+ }
+ return limit
+}
 class Grains{
  constructor(){
   this.idle=false;this.items=[];this.first=new Int32Array(0);this.next=new Int32Array(0);
@@ -22,11 +53,13 @@ class Grains{
   if(!length||b.isSensor||!this.items.length)return;
   const {x:gx,y:gy}=sim.engine.gravity,g=Math.hypot(gx,gy);
   const ax=dx/length,ay=dy/length;
-  if(!g||Math.abs(ax*gy-ay*gx)<.45*g)return;
+  const across=g&&Math.abs(ax*gy-ay*gx)>=.45*g;
   const {min,max}=b.bounds,pad=s*.06;
   const left=min.x-Math.max(0,dx)-pad,right=max.x-Math.min(0,dx)+pad;
   const top=min.y-Math.max(0,dy)-pad,base=max.y-Math.min(0,dy)+pad;
   const push=Math.min(s*.077,length*.72);
+  const barriers=sim.bodies.filter(o=>o!==b&&!o.pocket&&!o.isSensor&&
+   o.bounds.max.x>=left-3.3*s&&o.bounds.min.x<=right+3.3*s&&o.bounds.max.y>=top-3.3*s&&o.bounds.min.y<=base+3.3*s);
   let touched=false;
   for(const p of this.items){
    if(p.x<left||p.x>right||p.y<top||p.y>base)continue;
@@ -47,12 +80,32 @@ class Grains{
    }
    if(!reach)continue;
    touched=true;
-   p.x+=ax*reach;p.y+=ay*reach;
+   const travel=barriers.length?clearance(p,ax*reach,ay*reach,barriers):1;
+   const x=p.x+ax*reach,y=p.y+ay*reach;
+   // At the end of a stroke the front may meet a plate or the edge
+   // of the field. Let compressed grains escape along either shoulder.
+   if(travel<1||x<p.r||x>sim.w-p.r||y<p.r||y>sim.h-p.r){
+    const vertical=Math.abs(ay)>Math.abs(ax),u=vertical?'x':'y',v=vertical?'y':'x';
+    const width=vertical?sim.w:sim.h;
+    const low=min[u]-p.r,high=max[u]+p.r;
+    const dir=low>=p.r&&(high>width-p.r||p[u]-low<high-p[u])?-1:1;
+    const dest=clamp(dir<0?low:high,p.r,width-p.r),offset=dest-p[u];
+    const along=vertical?ay:ax;
+    const escape=vertical?clearance(p,offset,0,barriers):clearance(p,0,offset,barriers);
+    p[u]+=offset*escape;
+    p[v]=clamp(p[v]+along*reach*travel*.66,p.r,(vertical?sim.h:sim.w)-p.r);
+    p[vertical?'vx':'vy']=dir*push;
+    p[vertical?'vy':'vx']=0;
+    p.rest=false;p.support=0;
+    continue
+   }
+   p.x=x;p.y=y;
    const kick=Math.max(0,(damp(p,sim.t)?.62:1)*push-(p.vx*ax+p.vy*ay));
-   p.vx+=ax*kick-gx/g*kick*.045;p.vy+=ay*kick-gy/g*kick*.045;
+   const rise=g&&across?kick*.045/g:0;
+   p.vx+=ax*kick-gx*rise;p.vy+=ay*kick-gy*rise;
    p.rest=false;p.support=0
   }
-  if(!touched)return;
+  if(!touched||!across)return;
   // Pass pressure along short rows ahead of the blade. Slight compression
   // lets excess sand rise into a berm instead of translating the whole bed.
   const side=Math.abs(gx)>Math.abs(gy),u=side?'y':'x',v=side?'x':'y';
@@ -72,7 +125,8 @@ class Grains{
    for(const p of row){
     const d=(p[u]-edge)*dir;
     if(d>limit+pitch*1.6)break;
-    const shift=clamp(limit+p.r-d,0,pitch*1.5);
+    let shift=clamp(limit+p.r-d,0,pitch*1.5);
+    if(shift&&barriers.length)shift*=clearance(p,side?0:dir*shift,side?dir*shift:0,barriers);
     if(shift>0){
      p.rest=false;p[u]+=dir*shift;
      const rise=Math.min(shift*.03,pitch*.035);
@@ -180,7 +234,8 @@ class Grains{
       p.x-=nx*offset;p.y-=ny*offset;q.x+=nx*offset;q.y+=ny*offset;
       const vx=q.vx-p.vx,vy=q.vy-p.vy;
       const normal=Math.min(0,nx*vx+ny*vy)*.52;
-      const friction=(ny*vx-nx*vy)*.18;
+      const limit=(offset-normal)*(grip[p.kind]+grip[q.kind])*.5;
+      const friction=clamp((ny*vx-nx*vy)*.5,-limit,limit);
       const ix=normal*nx+friction*ny,iy=normal*ny-friction*nx;
       p.vx+=ix;p.vy+=iy;q.vx-=ix;q.vy-=iy
      }
@@ -220,7 +275,7 @@ class Grains{
    const below=lanes[col],q=items[below];
    const wet=damp(p,sim.t),backed=!!p.support;
    const base=q?(sign>0?depth-(side?q.x:q.y):(side?q.x:q.y)):0;
-   const floor=q?base+(r+q.r)*.94:r;
+   const floor=q?base+(r+q.r)*(p.kind==='ash'?1:.94):r;
    // Revalidate the support chain from the bottom up. Lose a support,
    // turn gravity or apply an impulse and the affected grains wake up.
    p.rest=false;
@@ -233,27 +288,35 @@ class Grains{
    }else if((!q||q.rest)&&z<=floor+cell*.04&&dz>=-cell*.05){
     // A lateral transfer is possible only if there is at least one layer
     // of free space. Resolve it once, recording the new lane immediately.
-    let drop=0,level=base-cell*1.12;
-    if(q&&!wet&&base>cell){
+    const slope=repose[p.kind];
+    let drop=0,level=floor-cell*slope;
+    if(q&&(!wet||floor>depth-cell||floor-z>cell*2)&&base>cell){
      for(let k=0;k<2;k++){
       const d=(i+k)&1?1:-1;
       if(col+d<0||col+d>=cols)continue;
       const n=items[lanes[col+d]];
       const height=n?(sign>0?depth-(side?n.x:n.y):(side?n.x:n.y)):0;
-      if(height<level&&(floor-z>cell*.94||heights[col+d]<level)){level=height;drop=d}
+      if(height>=level||height>=base+cell*.04)continue;
+      const excess=floor-z;
+      if(excess>cell*.94||heights[col+d]<level){level=height;drop=d}
      }
     }
     // Hysteresis prevents immediate reversals between neighbouring lanes.
     if(drop&&p.slip*drop<0)drop=0;
     p.slip=drop?drop*5:p.slip-Math.sign(p.slip);
     if(drop){
-     col+=drop;u=(col+.5+(p.shade-1.5)*.064)*pitch;
+     // Cross the shared edge by a fraction of a diameter. Keep
+     // lateral momentum instead of centering every grain in a slot.
+     col+=drop;u=(col+.5-drop*(.24+p.shade*.025))*pitch;
      du=drop*cell*.22;dz=Math.max(dz,cell*.4)
     }else{
      const excess=floor-z;
      z=Math.min(floor,z+cell);
-     du*=wet?.04:.41;
-     if(!wet&&excess>cell*.94&&!this.settling){
+     const pressure=Math.max(0,dz)+Math.max(0,excess)*.25;
+     const shear=wet?.91:grip[p.kind];
+     du-=clamp(du,-pressure*shear,pressure*shear);
+     du*=wet?.06:.63;
+     if(excess>cell*.94&&(!wet||excess>cell*2)&&!this.settling){
       const left=heights[col-1]??Infinity,right=heights[col+1]??Infinity;
       du=(left===right?((i&1)?1:-1):left<right?-1:1)*cell*.5
      }
@@ -265,6 +328,39 @@ class Grains{
     z+=Math.min(floor-z,cell*.04)
    }else if(q&&wet&&q.kind==='sand'&&q.wetUntil>sim.t&&z-floor<cell*.28){
     dz+=(z-floor)*.22
+   }
+   // Cross-lane position constraints. The last grain on each side
+   // already has its vertical support. Project the pair apart only
+   // across gravity so that a resting contact cannot pump a pile up.
+   // No all-pairs pass, extra grid or per-grain neighbour allocations.
+   for(let dir=-1;dir<=1;dir+=2){
+    const c=col+dir;
+    if(c<0||c>=cols||lanes[c]<0)continue;
+    const n=items[lanes[c]],span=(r+n.r)*.94;
+    const gap=z-(sign>0?depth-(side?n.x:n.y):(side?n.x:n.y));
+    if(Math.abs(gap)>=span)continue;
+    const nu=side?n.y:n.x,dist=dir*(nu-u);
+    if(dist>=span||dist*dist+gap*gap>=span*span)continue;
+    const overlap=Math.sqrt(span*span-gap*gap)-dist;
+    const edge=(col+(dir>0?1:0))*pitch;
+    const adjust=overlap*.34;
+    u-=dir*Math.min(adjust,Math.max(0,pitch*.90-dir*(edge-u)));
+    const shift=dir*Math.min(adjust,Math.max(0,pitch*.90-dir*(nu-edge)));
+    if(side)n.y+=shift;else n.x+=shift;
+    // Transfer closing speed but bound sliding friction by compression.
+    const vn=side?n.vy:n.vx,closing=dir*(du-vn);
+    if(closing>0&&!p.rest&&!n.rest){
+     const push=dir*closing*.46;
+     du-=push;
+     if(side)n.vy+=push;else n.vx+=push;
+     if(Math.abs(push)>.05*cell)n.rest=false
+    }
+    if(!p.rest&&!n.rest&&Math.abs(gap)<span*.65){
+     const shear=(overlap+Math.max(0,closing))*(wet?.78:grip[p.kind]);
+     const drag=clamp((dz-sign*(side?n.vx:n.vy))*.5,-shear,shear);
+     dz-=drag;
+     if(side)n.vx+=sign*drag;else n.vy+=sign*drag
+    }
    }
    if(p.rest&&Math.abs(du)<cell*.05){du=dz=0}
    lanes[col]=i;
@@ -294,8 +390,11 @@ class Grains{
    this.contacts=new Int32Array(cols*2)
   }
   if(!this.order||this.order.length<rows)this.order=new Int32Array(rows*2);
-  if(!this.foundation||this.foundation.length<this.items.length)this.foundation=new Int32Array(this.items.length*2);
-  const {items,order,next,bed,bottom,surface,foundation,contacts}=this;
+  if(!this.foundation||this.foundation.length<this.items.length){
+   this.foundation=new Int32Array(this.items.length*2);
+   this.baseHeight=new Float32Array(this.items.length*2)
+  }
+  const {items,order,next,bed,bottom,surface,foundation,baseHeight,contacts}=this;
   order.fill(-1,0,rows);bed.fill(0,0,cols);surface.fill(-1,0,cols);
   for(let i=0;i<items.length;i++){
    const p=items[i],z=base-sign*p[v];
@@ -314,6 +413,9 @@ class Grains{
    // Reuse the consumed sort link for the layer below each solid.
    // Sand on top of a block must neither lift it nor hide the bed below.
    const prev=surface[c];
+   // Measure compaction depth from the supporting plate, not from
+   // the bottom of the screen when a pile rests on a raised platform.
+   baseHeight[i]=p.support?z-p.r:prev<0?0:baseHeight[prev];
    foundation[i]=p.support||(prev<0?0:foundation[prev]);
    next[i]=p.support||prev<0?prev:next[prev];
    bed[c]=z+p.r;surface[c]=i
@@ -351,7 +453,7 @@ class Grains{
     contacts[c]=i;
     if(i<0||overlap<=0)continue;
     const grain=items[i];
-    layer+=base-sign*grain[v]+grain.r;
+    layer+=base-sign*grain[v]+grain.r-baseHeight[i];
     yieldSum+=damp(grain,sim.t) ? .22 : softness[grain.kind]??1;
     hits++;peak=Math.max(peak,overlap);load+=overlap;moment+=overlap*((c+.5)*pitch-b.position[u])
    }
@@ -372,7 +474,7 @@ class Grains{
     const compliance=yieldSum/hits;
     const depth=s*(1-Math.exp(-pressure*compliance*(.092*gravity+.063*energy)));
     const start=center+lift;
-    const sink=Math.min(depth,s*.68,layer/hits*Math.min(.58,.46*compliance));
+    const sink=Math.min(depth,s*.68,layer/hits*Math.min(.48,.46*compliance));
     track={axis:v,sign,start,x:across,target:start-sink};
     this.tracks.set(b,track)
    }

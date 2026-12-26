@@ -7,6 +7,42 @@ const {Bodies,Body,Composite,Engine,Query,Sleeping}=M;
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const rand=(a,b)=>a+(b-a)*Math.random();
 const dt=1/60;
+// Sweep one convex part along a translation. Each separating axis gives a
+// time interval of overlap. Intersect them to catch even a thin moving edge.
+// The offset is virtual so that testing a group never mutates its members.
+function sweepPart(a,b,x,y,dx,dy,hit){
+ const left=a.bounds.min,right=a.bounds.max,lo=b.bounds.min,hi=b.bounds.max;
+ if(right.x+x+Math.max(0,dx)<lo.x||left.x+x+Math.min(0,dx)>hi.x||
+    right.y+y+Math.max(0,dy)<lo.y||left.y+y+Math.min(0,dy)>hi.y)return;
+ let enter=-Infinity,exit=1,nx=0,ny=0,depth=Infinity,px=0,py=0;
+ for(const part of [a,b])for(const axis of part.axes){
+  const u=axis.x,v=axis.y,speed=dx*u+dy*v;
+  let amin=Infinity,amax=-Infinity,bmin=Infinity,bmax=-Infinity;
+  for(const p of a.vertices){
+   const q=p.x*u+p.y*v;amin=Math.min(amin,q);amax=Math.max(amax,q)
+  }
+  for(const p of b.vertices){
+   const q=p.x*u+p.y*v;bmin=Math.min(bmin,q);bmax=Math.max(bmax,q)
+  }
+  const shift=x*u+y*v,l=bmin-amax-shift,r=bmax-amin-shift;
+  if(Math.abs(speed)<1e-8){
+   if(l>=-1e-6||r<=1e-6)return
+  }else{
+   const t=(speed>0?l:r)/speed;
+   exit=Math.min(exit,(speed>0?r:l)/speed);
+   if(t>enter){enter=t;nx=speed>0?-u:u;ny=speed>0?-v:v}
+   if(enter>=exit||enter>=hit.t||exit<=0)return
+  }
+  if(-l<depth){depth=-l;px=-u;py=-v}
+  if(r<depth){depth=r;px=u;py=v}
+ }
+ // Matter allows a tiny initial overlap. Always allow separating motion.
+ if(enter<0){
+  if(dx*px+dy*py>=-1e-7)return;
+  nx=px;ny=py;enter=0
+ }
+ hit.t=enter;hit.x=nx;hit.y=ny;hit.body=b.parent
+}
 class Sandbox{
  constructor(w,h,size,notify=()=>{}){
   this.engine=Engine.create({enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
@@ -487,7 +523,7 @@ class Sandbox{
    this.fusions.push({a,b,p:{x:(p.x+q.x)/2,y:(p.y+q.y)/2,nx:n.x,ny:n.y}});
    pair.isSensor=true;return
   }
-  const speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y);
+  const speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y)*(this.flightRate||1);
   for(const [obj,other] of [[a,b],[b,a]]){
    if((obj.label==='sponge'||obj.label==='rubber')&&!obj.isStatic&&other.isStatic&&
       speed>Math.sqrt(this.size)*.24&&!this.lab.nails(obj).length&&!this.grab?.parts.some(p=>p.b===obj)){
@@ -828,6 +864,40 @@ class Sandbox{
   this.engine.gravity.y=Math.cos(rad)*force/10;
   for(const b of this.bodies)Sleeping.set(b,false)
  }
+ // A single nail is a physical hinge. Sample along the tip's arc rather
+ // than testing only the final angle, including when a pointer wraps at pi.
+ swing(pin,angle){
+  const b=pin.bodyB,pivot=pin.pointA;
+  let radius=0;
+  for(const p of b.vertices)radius=Math.max(radius,Math.hypot(p.x-pivot.x,p.y-pivot.y));
+  const obstacles=this.bodies.filter(o=>o!==b&&!o.pocket&&!o.isSensor&&
+   o.bounds.max.x>=pivot.x-radius&&o.bounds.min.x<=pivot.x+radius&&
+   o.bounds.max.y>=pivot.y-radius&&o.bounds.min.y<=pivot.y+radius&&
+   M.Detector.canCollide(b.collisionFilter,o.collisionFilter));
+  const depth=()=>{
+   let max=0;
+   for(const v of b.vertices)max=Math.max(max,-v.x,v.x-this.w,-v.y,v.y-this.h);
+   for(let i=b.parts.length>1?1:0;i<b.parts.length;i++){
+    for(const c of Query.collides(b.parts[i],obstacles))max=Math.max(max,c.depth)
+   }
+   return max
+  };
+  const n=Math.max(1,Math.ceil(Math.abs(angle)*radius/(this.size*.055)));
+  const step=angle/n;
+  let previous=depth(),moved=0;
+  for(let i=0;i<n;i++){
+   Body.rotate(b,step,pivot);
+   const next=depth();
+   if(next>.05&&next>previous+1e-6){
+    Body.rotate(b,-step,pivot);
+    break
+   }
+   previous=next;moved+=step
+  }
+  this.lab.bind(pin,b);Body.setVelocity(b,{x:0,y:0});
+  Body.setAngularVelocity(b,0);Sleeping.set(b,false);
+  return Math.abs(moved-angle)<1e-6?clamp(moved,-.25,.25):0
+ }
  hold(b,p,group=[b],time){
   this.release();this.wakeStack();
   this.finalSweep=null;
@@ -848,12 +918,85 @@ class Sandbox{
    const ey=Math.max(...b.vertices.map(v=>Math.abs(v.y-b.position.y)));
    return {b,dx:b.position.x-p.x,dy:b.position.y-p.y,angle:b.angle,ex,ey}
   });
-  this.grab={parts,x:p.x,y:p.y,fromX:p.x,fromY:p.y,vx:0,vy:0,last:time}
+  this.grab={parts,members:new Set(parts.map(p=>p.b)),x:p.x,y:p.y,fromX:p.x,fromY:p.y,vx:0,vy:0,last:time}
+ }
+ // Resolve against actual convex parts, not a bounding rectangle spanning
+ // empty cutouts. A shared translation keeps the selection rigid.
+ dragPath(g,dx,dy,preview=false,secondary=false){
+  let x=0,y=0;
+  if(preview)g.blocked=null;
+  const hit={t:1,x:0,y:0};
+  for(let pass=0;pass<3&&(Math.abs(dx)+Math.abs(dy))>1e-7;pass++){
+   hit.t=1;
+   for(const {b:a} of g.parts){
+    if(a.isSensor)continue;
+    const min=a.bounds.min,max=a.bounds.max;
+    if(pass&&!secondary){
+     // Sliding along an oblique face can extend beyond the pointer bounds.
+     for(const v of a.vertices){
+      const tx=dx>0?(this.w-x-v.x)/dx:dx<0?(-x-v.x)/dx:Infinity;
+      const ty=dy>0?(this.h-y-v.y)/dy:dy<0?(-y-v.y)/dy:Infinity;
+      if(Math.min(tx,ty)<hit.t){
+       hit.t=Math.max(0,Math.min(tx,ty));hit.body=null;
+       hit.x=tx<ty?-Math.sign(dx):0;hit.y=tx<ty?0:-Math.sign(dy)
+      }
+     }
+    }
+    const l=min.x+x+Math.min(0,dx),r=max.x+x+Math.max(0,dx);
+    const top=min.y+y+Math.min(0,dy),bottom=max.y+y+Math.max(0,dy);
+    for(const b of this.bodies){
+     if(b.isSensor||b.pocket||b.art.broken||b.bounds.max.x<l||b.bounds.min.x>r||
+        b.bounds.max.y<top||b.bounds.min.y>bottom||g.members.has(b))continue;
+     if(preview&&!b.isStatic&&!this.lab.nails(b).length)continue;
+     if(b.label==='jelly'&&a.label!=='jelly'||a.label==='plastic'&&b.label==='plastic')continue;
+     if(!M.Detector.canCollide(a.collisionFilter,b.collisionFilter))continue;
+     for(let i=a.parts.length>1?1:0;i<a.parts.length;i++){
+      for(let j=b.parts.length>1?1:0;j<b.parts.length;j++){
+       sweepPart(a.parts[i],b.parts[j],x,y,dx,dy,hit)
+      }
+     }
+    }
+   }
+   // Matter splits the positional correction between both bodies.
+   // Return the handle's share to a free target only if its path is clear.
+   if(!preview&&!secondary&&hit.t<1&&hit.body){
+    const b=hit.body;
+    if(!b.isStatic&&!this.lab.nails(b).length){
+     const m=(dx*hit.x+dy*hit.y)*(1-hit.t)-.001;
+     const sx=m*hit.x,sy=m*hit.y;
+     let fits=true;
+     for(const v of b.vertices)if(v.x+sx<0||v.x+sx>this.w||v.y+sy<0||v.y+sy>this.h){fits=false;break}
+     if(fits){
+      const offset=this.dragPath({parts:[{b}],members:new Set([...g.members,b])},sx,sy,false,true);
+      if(Math.abs(offset.x-sx)+Math.abs(offset.y-sy)<1e-5){
+       Sleeping.set(b,false);
+       Body.translate(b,offset);
+       continue
+      }
+     }
+     // A pinned-in target has nowhere to rebound along this normal.
+     const closing=b.velocity.x*hit.x+b.velocity.y*hit.y;
+     if(closing>0)Body.setVelocity(b,{x:b.velocity.x-closing*hit.x,y:b.velocity.y-closing*hit.y})
+    }
+   }
+   x+=dx*hit.t;y+=dy*hit.t;
+   if(hit.t>=1)break;
+   // Remove only the blocked component so the handle slides along walls.
+   const normal=hit.x*dx+hit.y*dy;
+   dx=(dx-hit.x*normal)*(1-hit.t);dy=(dy-hit.y*normal)*(1-hit.t);
+   if(preview)(g.blocked??=[]).push({x:hit.x,y:hit.y});
+   else if(!secondary){
+    const into=Math.min(0,g.vx*hit.x+g.vy*hit.y);
+    g.vx-=hit.x*into;g.vy-=hit.y*into
+   }
+  }
+  return {x,y}
  }
  anchor(g,x,y){
   for(const {b,dx,dy,angle} of g.parts){
    Body.setVelocity(b,{x:0,y:0});
    Body.setAngularVelocity(b,0);
+   b.positionImpulse.x=b.positionImpulse.y=0;
    Body.setAngle(b,angle);
    Body.setPosition(b,{x:x+dx,y:y+dy});
   }
@@ -865,13 +1008,18 @@ class Sandbox{
    left=Math.max(left,ex-dx);right=Math.min(right,this.w-ex-dx);
    top=Math.max(top,ey-dy);bottom=Math.min(bottom,this.h-ey-dy)
   }
-  const x=clamp(p.x,left,right),y=clamp(p.y,top,bottom);
+  const travel=this.dragPath(g,clamp(p.x,left,right)-g.x,clamp(p.y,top,bottom)-g.y,true);
+  const x=g.x+travel.x,y=g.y+travel.y;
   if(g.x===x&&g.y===y)return;
   // Only free flight uses a filtered velocity. Pointer tracking is one-to-one.
   const elapsed=Math.max(1,time-(g.last??time-16));
   const mix=g.last==null?1:1-Math.exp(-elapsed/12);
   g.vx+=(1000*dt*(x-g.x)/elapsed-g.vx)*mix;
   g.vy+=(1000*dt*(y-g.y)/elapsed-g.vy)*mix;
+  if(g.blocked)for(const n of g.blocked){
+   const into=Math.min(0,g.vx*n.x+g.vy*n.y);
+   g.vx-=n.x*into;g.vy-=n.y*into
+  }
   g.x=x;g.y=y;g.last=time;
   this.anchor(g,x,y);this.carry();
   if(this.paused){
@@ -881,37 +1029,93 @@ class Sandbox{
    g.fromX=x;g.fromY=y
   }
  }
+ // A thin thrown piece can cross a thin wall in one tick. Only subdivide
+ // when its swept bounds approach another solid. Timers, grains and
+ // liquids still advance once, regardless of the number of solver steps.
+ flightSteps(){
+  let steps=1;
+  for(const a of this.bodies){
+   if(a.isSensor||a.isStatic||a.pocket||a.isSleeping)continue;
+   const span=a.art.s*Math.min(a.art.width,a.art.height);
+   const v=a.velocity;
+   const speed=Math.max(Math.abs(v.x),Math.abs(v.y));
+   if(span>this.size*.4||speed<span*.48||speed<this.size*.03)continue;
+   for(const b of this.bodies){
+    if(a===b||b.isSensor||b.pocket)continue;
+    const dx=v.x-b.velocity.x,dy=v.y-b.velocity.y;
+    if(a.bounds.max.x+Math.max(0,dx)<b.bounds.min.x||a.bounds.min.x+Math.min(0,dx)>b.bounds.max.x||
+       a.bounds.max.y+Math.max(0,dy)<b.bounds.min.y||a.bounds.min.y+Math.min(0,dy)>b.bounds.max.y)continue;
+    steps=Math.max(steps,Math.ceil(Math.hypot(dx,dy)/(.55*span)));
+    if(steps>=10)return 10
+   }
+  }
+  return steps
+ }
  integrate(){
   const g=this.grab||this.finalSweep;
   this.water.motion.clear();
-  if(!g){this.buoyancy.prepare(this);Engine.update(this.engine,1000*dt);return}
+  if(!g){
+   this.buoyancy.prepare(this);
+   const n=this.flightSteps();
+   this.flightRate=n;
+   for(let i=0;i<n;i++)Engine.update(this.engine,1000*dt/n);
+   this.flightRate=1;
+   return
+  }
   // Replay the pointer displacement in one tick. Short steps preserve contacts
   // even when a whole row was crossed between two animation frames.
   const dx=g.x-g.fromX,dy=g.y-g.fromY;
-  if(this.grains.items.length)for(const {b} of g.parts)this.grains.plow(this,b,dx,dy);
   if(this.water.drops.length){
    const k=Math.min(1,this.size*.32/(Math.hypot(dx,dy)||1));
    for(const {b} of g.parts)this.water.motion.set(b,{x:dx*k,y:dy*k})
   }
   this.buoyancy.prepare(this);
-  const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/(this.size*.28)));
+  const thin=g.parts.some(({b})=>b.art.mesh||Math.min(b.art.height,b.art.width)<.35);
+  const steps=Math.max(this.flightSteps(),Math.ceil(Math.hypot(dx,dy)/(this.size*(thin?.115:.25))));
   // Let a dragged object enter jelly without pushing the host away.
   for(const part of g.parts){
    const b=part.b;
    part.mask=b.collisionFilter.mask;
+   // A stationary handle must transmit the reaction to an incoming body.
+   // Keep inverse mass finite for pairs against fixed walls and pins.
+   part.im=b.inverseMass;part.ii=b.inverseInertia;
+   if(!dx&&!dy){b.inverseMass*=.005;b.inverseInertia*=.005}
    if(b.label!=='jelly')b.collisionFilter.mask&=~2
   }
-  this.anchor(g,g.fromX,g.fromY);
+  let x=g.fromX,y=g.fromY;
+  this.anchor(g,x,y);
   for(let i=1;i<=steps;i++){
    for(const {b} of g.parts){
     Sleeping.set(b,false);
     Body.setVelocity(b,{x:dx,y:dy})
    }
    Engine.update(this.engine,1000*dt/steps);
-   this.anchor(g,g.fromX+dx*i/steps,g.fromY+dy*i/steps);
+   // The solver has pushed loose bodies. Advance only through the space
+   // they actually vacated, including at the screen boundary.
+   if(dx||dy){
+    for(const b of this.bodies){
+     if(b.isStatic||g.members.has(b))continue;
+     if(b.bounds.min.x<0||b.bounds.min.y<0||b.bounds.max.x>this.w||b.bounds.max.y>this.h){
+      this.contain(b);
+      // The boundary rebound should not re-enter the held body at the
+      // full speed of a pointer that crossed the screen in a single tick.
+      if(b.speed>this.size*.38)Body.setSpeed(b,this.size*.38)
+     }
+     if(Math.abs(b.angularVelocity)>.5)Body.setAngularVelocity(b,Math.sign(b.angularVelocity)*.5)
+    }
+    this.anchor(g,x,y);
+    const move=this.dragPath(g,g.fromX+dx*i/steps-x,g.fromY+dy*i/steps-y);
+    x+=move.x;y+=move.y
+   }
+   this.anchor(g,x,y);
   }
-  for(const part of g.parts)part.b.collisionFilter.mask=part.mask;
-  g.fromX=g.x;g.fromY=g.y;
+  for(const part of g.parts){
+   part.b.collisionFilter.mask=part.mask;
+   part.b.inverseMass=part.im;part.b.inverseInertia=part.ii
+  }
+  g.x=x;g.y=y;
+  if(this.grains.items.length)for(const {b} of g.parts)this.grains.plow(this,b,x-g.fromX,y-g.fromY);
+  g.fromX=x;g.fromY=y;
   if(g===this.finalSweep){
    this.finalSweep=null;this.throwGroup(g,g.throwScale)
   }
