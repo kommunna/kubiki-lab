@@ -82,6 +82,7 @@ function valid(sim,n){
  for(let f=0;f<100;f++){
   if(f%3===0)sim.lab.pour('sand2',765,72,3);
   sim.tick();
+  assert.ok(sand.workCount<ps.length/2,'a narrow stream should not scan the entire bed for contacts');
   for(const [p,x,y] of base)drift=Math.max(drift,Math.hypot(p.x-x,p.y-y))
  }
  assert.ok(drift<.3,'distant ripple: '+drift);
@@ -94,6 +95,49 @@ function valid(sim,n){
  }
  sim.gravity(9.81,90);run(sim,25);
  assert.ok(!sand.idle&&ps.some(p=>p.vx<-1),'gravity must wake resting layers');
+}
+{
+ // Two independently supported heaps. The falling left heap crosses
+ // several tile boundaries while the right shelf must remain asleep.
+ seed=21;
+ const sim=new S(1300,810,60),q=sim.pbd;
+ function shelf(x){
+  const b=sim.shapes.create(sim,'cube','rectangle',{x:x-218,y:465,w:436,h:16});
+  Body.setStatic(b,true);
+  const grains=Array.from({length:580},(_,i)=>
+   q.put(sim,'sand2',x+(i%29-14)*6.8,130+Math.floor(i/29)*7));
+  return {b,grains}
+ }
+ const left=shelf(245),right=shelf(1055);
+ run(sim,400);assert.ok(q.idle);
+ const stationary=()=>right.grains.map(p=>[p.x,p.y,p.support]);
+ const before=stationary();
+ const passing=sim.add('cube',650,150);
+ run(sim,5);assert.ok(q.idle);assert.equal(q.workCount,0);
+ sim.remove(passing);sim.remove(left.b);
+ sim.tick();
+ assert.ok(q.workCount>0&&q.workCount<=left.grains.length);
+ const distant=new Set(right.grains);
+ for(let i=0;i<q.workCount;i++)assert.ok(!distant.has(q.items[q.work[i]]));
+ run(sim,360);
+ assert.ok(q.idle&&left.grains.every(p=>p.y>620),'support loss must propagate up through the tiles');
+ assert.deepEqual(stationary(),before);
+
+ // Removal compacts the array and moves the indices of the entire
+ // right heap. Its sleep state and shelf contacts must follow the grains.
+ sim.shapes.erase(sim,{x:10,y:780},{x:540,y:780},30);
+ const top=q.items.filter(p=>p.x<540&&p.y<730);
+ assert.ok(top.length>0);
+ sim.tick();assert.ok(q.workCount>0&&q.workCount<q.items.length/2);
+ run(sim,300);
+ assert.ok(q.idle&&top.every(p=>p.y>745),'unsupported sand stayed suspended after erasing');
+ assert.deepEqual(stationary(),before);
+
+ sim.wind(245,800,0,-1,3);sim.tick();
+ assert.ok(q.workCount>0&&q.workCount<q.items.length/2,'wind must reactivate only local grains');
+ assert.deepEqual(stationary(),before);
+ sim.gravity(9.81,90);sim.tick();
+ assert.equal(q.workCount,q.items.length,'all tiles need a new support check after rotation')
 }
 {
  seed=21;

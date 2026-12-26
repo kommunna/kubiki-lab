@@ -4,16 +4,22 @@
 (function(root,Grains){
 // The two downhill sides are relative to the current gravity vector.
 const LEFT=1,RIGHT=2,BASE=4,PASSES=4;
+// Inactive tiles carry no work. The border supplies fixed contacts to
+// active tiles but must never lose support at the edge of the work set.
+const BORDER=1,ACTIVE=2;
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(v,hi));
 class PBDSand extends Grains {
  constructor(){
   super();
   this.revision=0;
   this.poses=new Map();
+  this.changedSupports=new Set();
+  this.previous=[];
+  this.workCount=0;
   this.pairs=new Uint32Array(0)
  }
  clear(){
-  super.clear();this.poses.clear();this.revision++
+  super.clear();this.poses.clear();this.previous.length=this.workCount=0;this.revision++
  }
  pour(sim,x,y,n=15){
   const start=this.items.length,first=super.pour(sim,x,y,n,'sand2');
@@ -34,14 +40,90 @@ class PBDSand extends Grains {
  plow(sim,b,dx,dy){
   super.plow(sim,b,dx,dy,true)
  }
+ // Tile width follows the grain diameter. Two pitches cover travel during
+ // a tick plus the contact radius. One extra tile supplies the fixed rim.
+ wakeBox(left,top,right=left,bottom=top){
+  const {tiles,stride,tileSize,wide,high,pitch}=this,pad=2*pitch;
+  const x0=Math.max(0,Math.floor((left-pad)/tileSize));
+  const x1=Math.min(wide-1,Math.floor((right+pad)/tileSize));
+  const y0=Math.max(0,Math.floor((top-pad)/tileSize));
+  const y1=Math.min(high-1,Math.floor((bottom+pad)/tileSize));
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+   const k=(y+1)*stride+x+1;
+   if(tiles[k]===ACTIVE)continue;
+   tiles[k]=ACTIVE;
+   for(let j=k-stride;j<=k+stride;j+=stride){
+    for(let b=j-1;b<=j+1;b++)if(!tiles[b])tiles[b]=BORDER
+   }
+  }
+ }
+ // Trigger both ends of a move, including a removed body's old footprint.
+ // A moving body only releases grains that actually rested on that body.
+ trackSolids(solids){
+  const {poses,changedSupports}=this;
+  changedSupports.clear();
+  for(const b of solids){
+   const old=poses.get(b);
+   if(old&&old.mesh===b.art.mesh&&old.width===b.art.width&&old.height===b.art.height&&
+      Math.abs(b.angle-old.a)<=.001&&Math.abs(b.position.x-old.x)+Math.abs(b.position.y-old.y)<=.12)continue;
+   if(old)this.wakeBox(old.left,old.top,old.right,old.bottom);
+   const {min,max}=b.bounds;
+   this.wakeBox(min.x,min.y,max.x,max.y);
+   changedSupports.add(b.id+1);
+   poses.set(b,{...b.position,a:b.angle,mesh:b.art.mesh,width:b.art.width,height:b.art.height,
+    left:min.x,top:min.y,right:max.x,bottom:max.y})
+  }
+  if(poses.size!==solids.length)for(const [b,old] of poses){
+   if(solids.includes(b))continue;
+   this.wakeBox(old.left,old.top,old.right,old.bottom);
+   changedSupports.add(b.id+1);poses.delete(b)
+  }
+ }
+ // The eraser compacts items in place. Slide the old per-grain state
+ // along with surviving references and wake only the holes left behind.
+ syncItems(reset){
+  const {items,previous,locked,quiet,degree,x,y}=this;
+  let end=previous.length;
+  if(reset)end=0;
+  else if(end&&previous[end-1]!==items[end-1]){
+   let to=0;
+   for(let from=0;from<end;from++){
+    const p=previous[from];
+    if(items[to]!==p){this.wakeBox(p.x,p.y);continue}
+    previous[to]=p;
+    locked[to]=locked[from];quiet[to]=quiet[from];degree[to]=degree[from];
+    x[to]=x[from];y[to]=y[from];to++
+   }
+   end=to
+  }
+  previous.length=items.length;
+  for(let i=end;i<items.length;i++){
+   previous[i]=items[i];locked[i]=quiet[i]=degree[i]=0
+  }
+ }
+ selectTiles(n,moving){
+  const {items,work,locked,tiles,tileOf,tileSize,stride}=this;
+  // Free fall and global changes already require every grain.
+  if(moving===n)return n
+  for(let i=0;i<n;i++)if(!locked[i])this.wakeBox(items[i].x,items[i].y);
+  let count=0,touched=moving>0;
+  for(let i=0;i<n;i++){
+   const p=items[i],k=(1+Math.floor(p.y/tileSize))*stride+1+Math.floor(p.x/tileSize);
+   tileOf[i]=k;
+   if(tiles[k]===ACTIVE)touched=true;
+   if(tiles[k]||!locked[i])work[count++]=i
+  }
+  return touched?count:0
+ }
  // Build one list of unordered nearby pairs per prediction. Reserve
  // extra space for contacts created by other constraints on this step.
  neighbours(n,pitch,gx,gy){
-  const {first,next,cols,rows,x,y,locked,seat,degree,radii}=this;
+  const {first,next,cols,rows,x,y,locked,seat,degree,radii,work}=this;
   first.fill(-1,0,cols*rows);
   let count=0,{pairs}=this;
-  const limit=pitch*pitch;
-  for(let i=0;i<n;i++){
+  const limit=pitch*pitch,full=n===this.items.length;
+  for(let a=0;a<n;a++){
+   const i=full?a:work[a];
    const px=x[i],py=y[i],cell=2+Math.floor(px/pitch)+cols*(2+Math.floor(py/pitch));
    let local=0;
    // Bound pathological heaps drawn at the same point during pause.
@@ -105,8 +187,10 @@ class PBDSand extends Grains {
   }
  }
  bounds(sim,solids,gx,gy){
-  const {items,x,y,x0,y0,radii,locked}=this,{w,h}=sim;
-  for(let i=0;i<items.length;i++){
+  const {items,x,y,x0,y0,radii,locked,work,workCount}=this,{w,h}=sim;
+  const full=workCount===items.length;
+  for(let a=0;a<workCount;a++){
+   const i=full?a:work[a];
    if(locked[i])continue;
    const r=radii[i];
    if(x[i]<r||x[i]>w-r){
@@ -139,59 +223,68 @@ class PBDSand extends Grains {
  }
  step(sim){
   const {items}=this,n=items.length;
-  if(!n){this.poses.clear();this.list=null;this.idle=false;return}
+  this.workCount=0;
+  if(!n){this.poses.clear();this.previous.length=0;this.list=null;this.idle=false;return}
   const {size:s,w,h,engine}=sim,{x:gx,y:gy}=engine.gravity;
   const gravity=Math.hypot(gx,gy)||1,ux=gx/gravity,uy=gy/gravity;
   const solids=sim.bodies.filter(b=>!b.isSensor&&!b.pocket);
-  const reset=this.list!==items||this.count>n||this.gx!==gx||this.gy!==gy||
+  const reset=this.list!==items||this.gx!==gx||this.gy!==gy||
    this.w!==w||this.h!==h||this.scale!==s;
   const asleep=this.idle&&!reset&&this.count===n;
   const area=this.sleepBounds;
   // Moving objects on the other side of the screen cannot disturb a pile
   // resting on the floor. Still check for wind, portals and brush impulses.
-  if(asleep&&area&&solids.every(b=>b.bounds.max.x<area.left||b.bounds.min.x>area.right||
+  if(asleep&&area&&!this.poses.size&&solids.every(b=>b.bounds.max.x<area.left||b.bounds.min.x>area.right||
      b.bounds.max.y<area.top||b.bounds.min.y>area.bottom)&&
      !items.some(p=>p.vx||p.vy||!p.rest||p.portalAt>sim.t))return;
   const pitch=this.pitch=s*.148;
   this.prepare(w,h,pitch);
+  this.tileSize=pitch*3;
+  this.wide=Math.ceil(w/this.tileSize);this.high=Math.ceil(h/this.tileSize);
+  this.stride=this.wide+2;
+  const tileCount=this.stride*(this.high+2);
+  if(!this.tiles||this.tiles.length<tileCount)this.tiles=new Uint8Array(tileCount);
+  else this.tiles.fill(0,0,tileCount);
   // Compare poses after load transfer. A block can move by a fraction of
   // a pixel under gravity each tick, then settle back on the same grains.
-  if(solids.length)this.support(sim,true);
-  let fixed=solids.length===this.poses.size;
-  if(fixed)for(const b of solids){
-   const pose=this.poses.get(b);
-   if(!pose||pose.mesh!==b.art.mesh||pose.width!==b.art.width||pose.height!==b.art.height||
-    Math.abs(b.angle-pose.a)>.001||Math.abs(b.position.x-pose.x)+Math.abs(b.position.y-pose.y)>.12){fixed=false;break}
+  if(solids.some(b=>!b.isStatic))this.support(sim,true);
+  this.trackSolids(solids);
+  if(!this.changedSupports.size&&asleep&&!items.some(p=>p.vx||p.vy||!p.rest||p.portalAt>sim.t))return;
+  if(!this.x||this.x.length<n){
+   const cap=Math.max(256,n*2);
+   // Preserve the last solved positions for externally displaced grains.
+   for(const [key,Type] of [['x',Float64Array],['y',Float64Array],['locked',Uint8Array],
+                           ['quiet',Uint8Array],['degree',Uint16Array]]){
+    const old=this[key];this[key]=new Type(cap);
+    if(old&&!reset)this[key].set(old)
+   }
+   this.x0=new Float64Array(cap);this.y0=new Float64Array(cap);
+   this.radii=new Float64Array(cap);this.seat=new Uint8Array(cap);
+   this.tileOf=new Uint32Array(cap);this.work=new Uint32Array(cap);this.probe={}
   }
-  if(!fixed){
-   this.poses.clear();
-   for(const b of solids)this.poses.set(b,{...b.position,a:b.angle,mesh:b.art.mesh,width:b.art.width,height:b.art.height})
+  this.syncItems(reset);
+  const {x,y,x0,y0,radii,locked,quiet,seat,degree,work,tiles,tileOf}=this;
+  if(reset)this.fast=0;
+  let peak=0,energy=0,moving=0;
+  for(let i=0;i<n;i++){
+   const p=items[i];radii[i]=p.r;
+   if(locked[i]){
+    // A portal or the drag sweep can move a support across many tiles
+    // before this step. The grains it used to carry must also be visited.
+    const displaced=p.x!==x[i]||p.y!==y[i];
+    if(displaced)this.wakeBox(x[i],y[i]);
+    if(!displaced&&!p.vx&&!p.vy&&p.rest&&!(p.portalAt>sim.t)&&
+       !(p.support&&this.changedSupports.has(p.support)))continue;
+    locked[i]=quiet[i]=0
+   }
+   p.support=0;moving++;
+   peak=Math.max(peak,p.vx*p.vx+p.vy*p.vy)
   }
-  if(fixed&&asleep&&!items.some(p=>p.vx||p.vy||!p.rest||p.portalAt>sim.t))return;
+  const size=this.workCount=this.selectTiles(n,moving),full=size===n;
+  if(asleep&&!size)return;
   if(reset||this.count!==n||asleep)this.calm=0;
   this.idle=false;this.revision++;this.list=items;this.count=n;
   this.gx=gx;this.gy=gy;this.w=w;this.h=h;this.scale=s;
-  if(!this.x||this.x.length<n){
-   for(const k of ['x','y','x0','y0','radii'])this[k]=new Float64Array(Math.max(256,n*2));
-   this.probe={};
-   // Appending grains must not wake the bed at an allocation boundary.
-   for(const key of ['locked','quiet']){
-    const old=this[key];
-    this[key]=new Uint8Array(this.x.length);
-    if(old&&!reset)this[key].set(old)
-   }
-   this.seat=new Uint8Array(this.x.length);
-   this.degree=new Uint16Array(this.x.length)
-  }
-  const {x,y,x0,y0,radii,locked,quiet,seat,degree}=this;
-  if(reset){locked.fill(0);quiet.fill(0);degree.fill(0);this.fast=0}
-  let peak=0,energy=0;
-  for(let i=0;i<n;i++){
-   const p=items[i];radii[i]=p.r;
-   peak=Math.max(peak,p.vx*p.vx+p.vy*p.vy);
-   if(locked[i]&&(p.vx||p.vy||!p.rest||p.portalAt>sim.t||p.support&&!fixed))locked[i]=quiet[i]=0;
-   if(!locked[i])p.support=0
-  }
   // Keep the smaller substep briefly after a fast impact. Rapid switching
   // at the threshold used to change the compression of the whole heap.
   this.fast=peak>(s*.068)**2?8:Math.max(0,(this.fast||0)-1);
@@ -202,8 +295,8 @@ class PBDSand extends Grains {
   const residual=Math.min(.08,s*.004/gravity);
   const restSpeed=Math.min(s*.0014,gravity*.11);
   for(let sub=0;sub<steps;sub++){
-   for(let i=0;i<n;i++){
-    const p=items[i];
+   for(let a=0;a<size;a++){
+    const i=full?a:work[a],p=items[i];
     const touching=degree[i]>0||p.support;
     x0[i]=p.x;y0[i]=p.y;seat[i]=degree[i]=0;
     if(locked[i]){x[i]=p.x;y[i]=p.y;continue}
@@ -214,15 +307,16 @@ class PBDSand extends Grains {
     p.vy=clamp(p.vy*(1-.008*dt)+acc*gy,-s*.18,s*.18);
     x[i]=p.x+dt*p.vx;y[i]=p.y+dt*p.vy
    }
-   const count=this.neighbours(n,pitch,ux,uy);
+   const count=this.neighbours(size,pitch,ux,uy);
    for(let pass=0;pass<PASSES;pass++){
     this.project(count,ux,uy,pass);
     this.bounds(sim,solids,gx,gy)
    }
    peak=0;energy=0;
-   for(let i=0;i<n;i++){
-    const p=items[i];
+   for(let a=0;a<size;a++){
+    const i=full?a:work[a],p=items[i];
     const vx=(x[i]-x0[i])*steps,vy=(y[i]-y0[i])*steps;
+    if(moving<n&&locked[i]&&tiles[tileOf[i]]===BORDER&&!vx&&!vy)continue;
     const r=p.r+s*.001;
     const packed=degree[i]>=3;
     const edge=(ux<-.9&&x[i]<=r)||(ux>.9&&x[i]>=w-r)||
