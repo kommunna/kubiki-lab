@@ -344,9 +344,14 @@ assert.equal($('countSand').textContent,15);assert.equal($('countPBD').textConte
 assert.equal($('countBodies').textContent,1);assert.equal($('countDrops').textContent,7);
 assert.equal($('fpsValue').textContent,50);
 const sample=meter.data[0];
+assert(sample.packing>0&&!$('meterPacking').hidden);
+assert.equal($('peakPacking').textContent,Math.round(100*sample.packing)+'%');
+assert.equal($('facePacking').textContent,'—');
 assert(Math.abs(sample.work-meter.keys.reduce((n,k)=>n+sample[k],0))<.001);
 $('frameGraph').onpointerdown(pointer(300,100));assert(meter.snapshot);
+const frozenPeak=$('peakPacking').textContent;
 const held=meter.snapshot.length;frame(last+40);assert.equal(meter.snapshot.length,held);assert(meter.data.length>held);
+assert.equal($('peakPacking').textContent,frozenPeak);
 $('frameGraph').onpointerdown(pointer(300,100));assert(!meter.snapshot);
 $('meterClose').onclick();frame(last+20);assert(!meter.enabled&&meter.panel.hidden&&!sim.profile&&!meter.data.length);
 tray.pop();choose(null);

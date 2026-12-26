@@ -10,6 +10,98 @@ const LEFT=1,RIGHT=2,BASE=4,PASSES=4;
 const BORDER=1,ACTIVE=2,SOURCE=3;
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(v,hi));
 
+// Read-only packing estimate. A full grain contributes pi*r², even if it
+// overlaps its neighbours. Use an equal-area square to share this between
+// adjacent cells without visiting neighbours or rasterising circles.
+class PackingGrid {
+ sample(sand,pitch,left,top,right,bottom){
+  const {items,revision}=sand,n=items.length;
+  if(right<=left||bottom<=top)return null;
+  if(sand.idle&&this.version===revision&&this.count===n&&this.pitch===pitch&&
+     this.left===left&&this.top===top&&this.right===right&&this.bottom===bottom)return this;
+  const w=right-left,h=bottom-top;
+  const cols=Math.max(1,Math.round(w/pitch)),rows=Math.max(1,Math.round(h/pitch));
+  const dx=w/cols,dy=h/rows,len=cols*rows;
+  if(this.cells?.length!==len)this.cells=new Float64Array(len);
+  else this.cells.fill(0);
+  const {cells}=this;
+  let area=0;
+  for(let i=0;i<n;i++){
+   const p=items[i];
+   // Select by centre, so the two sides of a thin wall stay separate.
+   if(p.x<left||p.x>right||p.y<top||p.y>bottom)continue;
+   const x=p.x-left,y=p.y-top,d=Math.sqrt(Math.PI)*p.r,a=d*d;
+   const col=Math.max(0,Math.floor((x-d/2)/dx)),row=Math.max(0,Math.floor((y-d/2)/dy));
+   const k=row*cols+col;
+   // Cell pitch is several grain diameters. At the outer boundary the
+   // entire contribution stays in the measured region.
+   const u=col+1<cols?Math.max(0,x+d/2-(col+1)*dx):0;
+   const v=row+1<rows?Math.max(0,y+d/2-(row+1)*dy):0;
+   cells[k]+=(d-u)*(d-v);
+   if(u)cells[k+1]+=u*(d-v);
+   if(v)cells[k+cols]+=(d-u)*v;
+   if(u&&v)cells[k+cols+1]+=u*v;
+   area+=a
+  }
+  const scale=1/(dx*dy);
+  let peak=0,index=-1;
+  for(let i=0;i<len;i++){
+   const value=cells[i]*=scale;
+   if(value>peak){peak=value;index=i}
+  }
+  this.version=sand.idle?revision:-1;this.count=n;this.pitch=pitch;
+  this.left=left;this.top=top;this.right=right;this.bottom=bottom;
+  this.dx=dx;this.dy=dy;this.cols=cols;this.rows=rows;
+  this.peak=peak;this.index=index;this.mean=area/(w*h);
+  return this
+ }
+}
+
+class SandDensity {
+ constructor(){
+  this.field=new PackingGrid();this.first=new PackingGrid();this.second=new PackingGrid()
+ }
+ sample(sand,sim){
+  const {w,h,grab}=sim,pitch=sim.size*.5;
+  this.field.sample(sand,pitch,0,0,w,h);
+  this.peak=this.field.peak;this.face=null;
+  // A 10px gap under a bar would look three times less dense in a
+  // 30px cell. Supplement the field with strips along its long faces.
+  // Only measure the straight, solid part of a beam. Line strokes have
+  // rounded caps. The mesh stores contiguous spans in horizontal rows.
+  if(grab?.parts.length!==1)return this;
+  const {b}=grab.parts[0],m=b.art.mesh;
+  if(b.isSensor||!m||m.primitive==='ellipse'||Math.abs(Math.sin(2*b.angle))>1e-5)return this;
+  let {left,right,top,bottom}=m;
+  if(right-left>=bottom-top){
+   for(const row of m.rects){
+    left=Math.max(left,row.x);right=Math.min(right,row.x+row.w)
+   }
+   if(right-left<(m.right-m.left)/2)return this
+  }else{
+   const span=m.rects.find(row=>row.w===right-left&&row.h>=(bottom-top)/2);
+   if(!span)return this;
+   top=span.y;bottom=top+span.h
+  }
+  const scale=b.art.s/sim.shapes.N,c=Math.round(Math.cos(b.angle)),s=Math.round(Math.sin(b.angle));
+  const u=((left+right)/2-m.cx)*scale,v=((top+bottom)/2-m.cy)*scale;
+  const x=b.position.x+c*u-s*v,y=b.position.y+s*u+c*v;
+  const ex=(c?right-left:bottom-top)*scale/2,ey=(c?bottom-top:right-left)*scale/2;
+  const l=Math.max(0,x-ex),r=Math.min(w,x+ex),t=Math.max(0,y-ey),d=Math.min(h,y+ey);
+  let first,second;
+  if(ex>=ey){
+   first=this.first.sample(sand,pitch,l,Math.max(0,t-pitch),r,t);
+   second=this.second.sample(sand,pitch,l,d,r,Math.min(h,d+pitch))
+  }else{
+   first=this.first.sample(sand,pitch,Math.max(0,l-pitch),t,l,d);
+   second=this.second.sample(sand,pitch,r,t,Math.min(w,r+pitch),d)
+  }
+  this.face=(first?.peak||0)>(second?.peak||0)?first:second||first;
+  if(this.face)this.peak=Math.max(this.peak,this.face.peak);
+  return this
+ }
+}
+
 // Cache support flags and contact counts only in regions of resting sand.
 // The grid itself is rebuilt: body collision queries still need every
 // grain, and no dynamic constraint is ever reused between predictions.
@@ -77,6 +169,11 @@ class SupportCache {
  }
 }
 class PBDSand extends Grains {
+ // Created only when requested. Consumers keeping history must copy scalars.
+ measureDensity(sim){
+  if(!this.density)this.density=new SandDensity();
+  return this.density.sample(this,sim)
+ }
  constructor(){
   super();
   this.revision=0;

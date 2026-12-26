@@ -75,6 +75,12 @@ class FrameMeter{
   const p=sim.profile;sim.profile=null;
   p.draw=performance.now()-paintStart;
   p.bodies=sim.bodies.length;p.drops=sim.water.drops.length;p.countPBD=sim.pbd.items.length;
+  // Store numbers, not the live grids, for scrubbing the graph. Sampling
+  // is charged to the monitor (UI), outside the simulation and draw timers.
+  if(p.countPBD){
+   const density=sim.pbd.measureDensity(sim);
+   p.packing=density.peak;p.facePacking=density.face?.mean
+  }
   let sand=0;for(const grain of sim.grains.items)if(grain.kind==='sand')sand++;
   p.countSand=sand;
   p.work=performance.now()-p.begin;
@@ -95,6 +101,13 @@ class FrameMeter{
   $('workMs').textContent=ms(p.work);
   $('countBodies').textContent=p.bodies;$('countDrops').textContent=p.drops;
   $('countSand').textContent=p.countSand;$('countPBD').textContent=p.countPBD;
+  $('meterPacking').hidden=!p.countPBD;
+  if(p.countPBD){
+   const percent=v=>v==null?'—':Math.round(100*v)+'%';
+   $('peakPacking').textContent=percent(p.packing);
+   $('facePacking').textContent=percent(p.facePacking);
+   $('peakPacking').classList.toggle('over',Math.round(100*p.packing)>100)
+  }
   this.keys.forEach((k,i)=>this.outputs[i].textContent=ms(p[k]))
  }
  plot(data,cursor){

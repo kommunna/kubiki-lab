@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=58">
+<link rel="stylesheet" href="style.css?v=66">
 <script defer src="vendor/matter.min.js"></script>
 <script defer src="flip.js?v=47"></script>
 <script defer src="water.js?v=65"></script>
 <script defer src="grains.js?v=65"></script>
-<script defer src="pbd.js?v=65"></script>
+<script defer src="pbd.js?v=66"></script>
 <script defer src="lab.js?v=58"></script>
 <script defer src="shapes.js?v=65"></script>
 <script defer src="buoyancy.js?v=55"></script>
@@ -18,7 +18,7 @@
 <script defer src="art.js?v=58"></script>
 <script defer src="catalog.js?v=58"></script>
 <script defer src="journal.js?v=34"></script>
-<script defer src="meter.js?v=58"></script>
+<script defer src="meter.js?v=66"></script>
 <script defer src="game.js?v=58"></script>
 </head>
 <body>
@@ -119,6 +119,10 @@
   <div id="meterCounts">
    <div>Песок<b id="countSand"></b></div><div>Песок 2.0<b id="countPBD"></b></div>
    <div>Объекты<b id="countBodies"></b></div><div>Капли<b id="countDrops"></b></div>
+  </div>
+  <div id="meterPacking" hidden aria-label="Плотность песка 2.0">
+   <span title="Песок 2.0. Максимум по участкам поля. Выше 100% означает, что песчинки перекрываются.">Пик плотности <b id="peakPacking"></b></span>
+   <span title="Среднее вдоль самой нагруженной длинной грани. Удерживайте один горизонтальный или вертикальный брусок.">У грани <b id="facePacking"></b></span>
   </div>
   <canvas id="frameGraph" width="540" height="156" aria-label="Интервал между кадрами и время работы в миллисекундах. Нажмите, чтобы остановить график." title="Нажмите на график, чтобы изучить кадр. Нажмите ещё раз, чтобы вернуться к текущему кадру."></canvas>
   <div id="meterLegend" aria-label="Затраты времени в миллисекундах">
