@@ -269,6 +269,7 @@ class Water {
    }
   }
   p.x+=ax*depth;p.y+=ay*depth;
+  if(patch&&(p.x<r||p.y<r||p.x>sim.w-r||p.y>sim.h-r))sim.barriers?.edge(sim,b,p,r);
   if(!grain&&p.fluid==='acid'){
    if(sim.t>=this.nextContact)this.bubble(sim,p,true);
    this.etch(sim,b,p,p.x-ax*r*1.12,p.y-ay*r*1.12)
@@ -522,6 +523,7 @@ class Water {
   for(const [id,m] of this.tints)if(sim.t-m.t>=1.8)this.tints.delete(id);
   if(!this.drops.length)return;
   const {w,h,size:s,bodies}=sim,g=sim.engine.gravity;
+  sim.barriers?.sweep(sim,this.drops);
   const step=this.spacing=s*.135,r=.46*step;
   const ax=g.x*.278,ay=g.y*.278;
   this.revision++;
@@ -558,6 +560,7 @@ class Water {
     }
    }
   }
+  const sweep=sim.barriers?.list.length;
   const maxSpeed=s*.29;
   this.impacts.clear();
   // An overfilled source needs both spacing passes until it spreads out.
@@ -577,6 +580,7 @@ class Water {
      const scale=maxSpeed/Math.hypot(p.vx,p.vy);
      p.vx*=scale;p.vy*=scale
     }
+    if(sweep){p.wallX=p.x;p.wallY=p.y}
     p.x+=p.vx*.5;p.y+=p.vy*.5;
     p.freeX=p.x;p.freeY=p.y
    }
@@ -595,6 +599,7 @@ class Water {
     // Keep pressurised water inside the viewport before testing obstacles
     // so it cannot bypass a wall through a gap narrower than its radius.
     this.contain(p,w,h,r);
+    if(sweep)sim.barriers.clip(p,p.wallX,p.wallY,r);
     const near=solids&&bins[Math.floor(p.x/s)+1+stride*(Math.floor(p.y/s)+1)];
     // Test the meniscus after separation, once per tick. The first
     // substep only handles actual impacts, including fast moving drops.

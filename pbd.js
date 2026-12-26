@@ -390,6 +390,16 @@ class PBDSand extends Grains {
     x[i]+=clamp(x0[i]-x[i],-friction,friction);y[i]=edge
    }
   }
+  if(sim.barriers?.list.length){
+   const probe=this.probe;
+   for(let a=0;a<workCount;a++){
+    const i=full?a:work[a],r=radii[i];
+    if(locked[i]||Math.abs(x[i]-x0[i])+Math.abs(y[i]-y0[i])<r*.7)continue;
+    probe.x=x[i];probe.y=y[i];
+    sim.barriers.clip(probe,x0[i],y0[i],r);
+    x[i]=probe.x;y[i]=probe.y
+   }
+  }
   // Body bounds cull most tests. For busy scenes query the local grain
   // grid instead of testing every grain against every body.
   const {pitch,cols,first,next}=this,probe=this.probe;
@@ -443,6 +453,7 @@ class PBDSand extends Grains {
    }else track.time=sim.t
   }
   if(solids.some(b=>!b.isStatic&&!this.sleepers.has(b)))this.support(sim,true);
+  sim.barriers?.sweep(sim,items);
   this.trackSolids(solids);
   if(!this.changedSupports.size&&asleep&&!items.some(p=>p.vx||p.vy||!p.rest||p.portalAt>sim.t))return this.syncRest(sim,solids);
   this.ensureCapacity(n,reset);

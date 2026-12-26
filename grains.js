@@ -671,7 +671,8 @@ class Grains{
      const edge=dir<0?b.bounds.min[u]:b.bounds.max[u];
      const out=edge+dir*p.r*(2+p.shade);
      if(out<p.r||out>width-p.r)continue;
-     p[u]=out;
+     // A concave body can enclose this grain. Never jump across its rim.
+     if(!sim.barriers?.list.includes(b))p[u]=out;
      p[side?'vy':'vx']=dir*Math.min(pitch,travel*.65);
      p[side?'vx':'vy']=-sign*Math.min(pitch,travel*.85);
      p.rest=false;p.support=0
@@ -789,6 +790,7 @@ class Grains{
   // Bucket heat sources, drops and obstacles once per tick.
   this.prepare(w,h,s*.14);
   if(!carry)this.support(sim);
+  sim.barriers?.sweep(sim,this.items);
   const bins=this.bins;bins.clear();
   function index(obj,x0,y0,x1,y1){
    for(let j=Math.floor(y0/s);j<=Math.floor(y1/s);j++){
@@ -809,12 +811,14 @@ class Grains{
    const r=f.r+pad;index(f,f.x-r,f.y-r,f.x+r,f.y+r)
   }
   const magnets=bodies.filter(b=>b.art.active!==false&&b.art.targets?.has('powder'));
+  const sweep=sim.barriers?.list.length;
   const obstacles=bins.size>0,liquids=water.drops.length>0;
   // The depth sorter can resolve a whole descending layer at once. Reserve
   // smaller steps for thin obstacles and the free-floating pair solver.
   const stacked=!!(g.x||g.y),steps=stacked&&!liquids&&!bodies.some(b=>b.art.mesh||b.speed>s*.105||b.art.height<.3||b.art.width<.3)?1:2;
   for(let k=0;k<steps;k++){
    for(const p of this.items){
+    if(sweep){p.wallX=p.x;p.wallY=p.y}
     if(magnets.length&&p.kind==='powder')for(const m of magnets){
      const x=m.position.x-p.x,y=m.position.y-p.y,d=Math.hypot(x,y);
      if(d>s*.5&&d<s*m.art.radius){
@@ -834,6 +838,7 @@ class Grains{
    if(stacked)this.pile(sim);else this.separate(s*.14);
    for(const p of this.items){
     p.support=0;
+    if(sweep)sim.barriers.clip(p,p.wallX,p.wallY,p.r);
     const near=obstacles&&bins.get(key(p.x,p.y,s));
     if(near)for(const obj of near){
      if(obj.art){

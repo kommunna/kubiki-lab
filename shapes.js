@@ -339,6 +339,154 @@ function probe(b,u,v,r){
  const n=Math.sqrt(best);
  return {nx:inside||!n?hit[3]-hit[1]:hx/n,ny:inside||!n?hit[0]-hit[2]:hy/n,depth:r+(inside?n:-n)*d}
 }
+// Look for the first solid cell entered, not the closest face at the end
+// of the step. The two can be on opposite sides of a thin or hollow shape.
+// Traverse the same mask as probe(), so cut-outs and open rims stay open.
+function traceWall(b,x0,y0,x1,y1,r,out){
+ const {min,max}=b.bounds;
+ if((x0<min.x&&x1<min.x)||(x0>max.x&&x1>max.x)||
+    (y0<min.y&&y1<min.y)||(y0>max.y&&y1>max.y))return false;
+ const m=b.art.mesh,co=Math.cos(b.angle),si=Math.sin(b.angle),k=N/b.art.s;
+ const px=x0-b.position.x,py=y0-b.position.y;
+ const x=(px*co+py*si)*k+m.cx,y=(py*co-px*si)*k+m.cy;
+ const dx=((x1-x0)*co+(y1-y0)*si)*k,dy=((y1-y0)*co-(x1-x0)*si)*k;
+ let i=Math.floor(x),j=Math.floor(y);
+ if(m.cells.has(key(i,j)))return false; // Newly drawn over a particle: use probe.
+ const sx=dx<0?-1:1,sy=dy<0?-1:1;
+ const tx=dx?1/Math.abs(dx):Infinity,ty=dy?1/Math.abs(dy):Infinity;
+ let a=dx?(i+(sx>0)-x)/dx:Infinity,c=dy?(j+(sy>0)-y)/dy:Infinity;
+ while(a<=1||c<=1){
+  const alongX=a<c,t=alongX?a:c;
+  if(alongX){i+=sx;a+=tx}else{j+=sy;c+=ty}
+  if(!m.cells.has(key(i,j)))continue;
+  const nx=alongX?-sx*co:sy*si,ny=alongX?-sx*si:-sy*co;
+  // Leave the last fraction of contact to the usual impulse, wetting
+  // and friction code. Do not bounce the particle a second time here.
+  out.x=x0+(x1-x0)*t+nx*r*.999;
+  out.y=y0+(y1-y0)*t+ny*r*.999;
+  return true
+ }
+ return false
+}
+class ParticleWalls{
+ constructor(){this.list=[];this.old=new WeakMap()}
+ begin(sim){
+  this.list.length=0;
+  if(!sim.pbd.items.length&&!sim.grains.items.length&&!sim.water.drops.length)return;
+  const g=sim.grab||sim.finalSweep;
+  for(const b of sim.bodies){
+   const o=b.art,m=o.mesh;
+   // Thin strokes and compound outlines can have a wall narrower than
+   // a single position correction. Keep the existing plow for solid blocks.
+   if(!m||b.isSensor||b.pocket||(m.rects.length===1||m.primitive==='ellipse')&&Math.min(o.width,o.height)>.45)continue;
+   const held=g?.members.has(b);
+   let pose=this.old.get(b);
+   if(!pose)this.old.set(b,pose={});
+   pose.x=b.position.x+(held?g.fromX-g.x:0);
+   pose.y=b.position.y+(held?g.fromY-g.y:0);
+   pose.angle=b.angle;pose.mesh=m;
+   this.list.push(b)
+  }
+ }
+ // A held blade must not squeeze the last layer through the viewport or
+ // a fixed shelf. Let it drain sideways, or reserve the particles' area
+ // between two faces that span the whole field.
+ limit(sim,g){
+  let dx=g.x-g.fromX,dy=g.y-g.fromY;
+  if(!dx&&!dy)return;
+  for(const {b,ex,ey} of g.parts){
+   if(!this.list.includes(b))continue;
+   const old=this.old.get(b);
+   for(const axis of ['x','y']){
+    const alongX=axis==='x',side=alongX?'y':'x',travel=alongX?dx:dy;
+    if(!travel)continue;
+    const sign=Math.sign(travel),front=old[axis]+sign*(alongX?ex:ey);
+    const half=alongX?ey:ex,center=old[side]+(alongX?dy:dx);
+    const extent=alongX?sim.h:sim.w;
+    let allowed=Math.abs(travel);
+    const stop=(edge,low,high)=>{
+     const room=(edge-front)*sign;
+     const left=Math.max(low,center-half),right=Math.min(high,center+half);
+     const sealed=left<.01&&right>extent-.01;
+     if(room<=0||left>=right||(!sealed&&room-allowed>sim.size*.13))return;
+     let gap=0,area=0;
+     for(const group of [sim.water.drops,sim.pbd.items,sim.grains.items]){
+      const water=group===sim.water.drops;
+      for(const p of group){
+       if(p[side]<left||p[side]>right||(p[axis]-front)*sign<0||(edge-p[axis])*sign<0)continue;
+       const r=water?sim.size*.135*.46:p.r;
+       gap=Math.max(gap,2*r+.02);
+       if(sealed){area+=4*r*r;continue}
+       if(room-allowed>=2*r)continue;
+       const v=alongX?'vy':'vx',direction=p[side]<(left+right)/2?-1:1;
+       p[v]+=direction*Math.max(0,Math.min(r,allowed)-direction*p[v]);
+       if(!water)p.rest=false
+      }
+     }
+     allowed=Math.min(allowed,Math.max(0,room-Math.max(gap,area/extent)))
+    };
+    stop(sign>0?(alongX?sim.w:sim.h):0,0,extent);
+    for(const other of sim.bodies){
+     if(g.members.has(other)||other.isSensor||other.pocket||!(other.isStatic||sim.lab.nails(other).length))continue;
+     // Only planar stops normal to the stroke. Don't close an open
+     // container or an angled passage with its bounding box.
+     if(Math.abs(Math.sin(2*other.angle))>.0001)continue;
+     for(let i=other.parts.length===1?0:1;i<other.parts.length;i++){
+      const {min,max}=other.parts[i].bounds;
+      stop(sign>0?min[axis]:max[axis],min[side],max[side])
+     }
+    }
+    if(allowed>=Math.abs(travel))continue;
+    if(alongX){dx=sign*allowed;g.vx=0}else{dy=sign*allowed;g.vy=0}
+   }
+  }
+  g.x=g.fromX+dx;g.y=g.fromY+dy
+ }
+ // Test motion relative to the wall, including the full displacement
+ // of a dragged object (its reported velocity can be zero or capped).
+ sweep(sim,group){
+  if(!group.length)return;
+  const liquid=group===sim.water.drops;
+  for(const b of this.list){
+   const prev=this.old.get(b);
+   if(prev.mesh!==b.art.mesh)continue;
+   const dx=b.position.x-prev.x,dy=b.position.y-prev.y,angle=b.angle-prev.angle;
+   if(Math.abs(dx)+Math.abs(dy)+Math.abs(angle)*b.art.s*(b.art.width+b.art.height)<sim.size*.012)continue;
+   if(!sim.bodies.includes(b))continue;
+   const co=Math.cos(angle),si=Math.sin(angle);
+   for(const p of group){
+    const x=p.x-prev.x,y=p.y-prev.y,r=liquid?sim.size*.135*.46:p.r;
+    const x0=b.position.x+co*x-si*y,y0=b.position.y+si*x+co*y;
+    if(!traceWall(b,x0,y0,p.x,p.y,r,p))continue;
+    this.edge(sim,b,p,r);
+    if(!liquid){p.rest=false;p.support=0}
+   }
+  }
+ }
+ // A free-falling wall can pinch a parcel against the viewport. Find
+ // the nearest clearance along that edge instead of clamping into metal.
+ edge(sim,b,p,r){
+  const w=sim.w,h=sim.h,vertical=p.x<r||p.x>w-r;
+  if(!vertical&&p.y>=r&&p.y<=h-r)return;
+  const x=Math.min(w-r,Math.max(r,p.x)),y=Math.min(h-r,Math.max(r,p.y));
+  const co=Math.cos(b.angle),si=Math.sin(b.angle);
+  const reach=vertical?b.bounds.max.y-b.bounds.min.y:b.bounds.max.x-b.bounds.min.x;
+  for(let offset=0;offset<=reach+3*r;offset+=r){
+   for(let sign=1;sign>=-1;sign-=2){
+    const u=vertical?x:x+sign*offset,v=vertical?y+sign*offset:y;
+    if(u<r||u>w-r||v<r||v>h-r)continue;
+    const dx=u-b.position.x,dy=v-b.position.y;
+    if(probe(b,co*dx+si*dy,co*dy-si*dx,r*.99))continue;
+    p.x=u;p.y=v;return
+   }
+  }
+  p.x=x;p.y=y
+ }
+ clip(p,x0,y0,r){
+  if(Math.abs(p.x-x0)+Math.abs(p.y-y0)<r*.7)return;
+  for(const b of this.list)traceWall(b,x0,y0,p.x,p.y,r,p)
+ }
+}
 function reaches(b,p,r){
  if(p.x<b.bounds.min.x-r||p.x>b.bounds.max.x+r||p.y<b.bounds.min.y-r||p.y>b.bounds.max.y+r)return false;
  const q=local(b,p),m=b.art.mesh,d=b.art.s/N;
@@ -1446,6 +1594,6 @@ function consume(sim,b,hole){
  return true
 }
 
-const Shapes={thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

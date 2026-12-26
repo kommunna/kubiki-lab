@@ -65,7 +65,7 @@ class Sandbox{
   this.balloons=[];this.links=new Map();this.bonds=false;this.space=false;this.houston=false;this.omnom=false;
   this.buoyancy=new Buoyancy();
   M.Events.on(this.engine,'beforeUpdate',()=>{this.lift();this.buoyancy.apply()});
-  this.shapes=Shapes;this.lab=new Lab(this);this.grains=new Grains();this.pbd=new PBDSand();this.water=new Water();this.crop=new WeakMap();
+  this.barriers=new Shapes.ParticleWalls();this.shapes=Shapes;this.lab=new Lab(this);this.grains=new Grains();this.pbd=new PBDSand();this.water=new Water();this.crop=new WeakMap();
   M.Events.on(this.engine,'collisionEnd',({pairs})=>{
    for(const {bodyA,bodyB} of pairs){
     if(bodyA.isSleeping)Sleeping.set(bodyA,false);
@@ -1068,6 +1068,7 @@ class Sandbox{
   }
   // Replay the pointer displacement in one tick. Short steps preserve contacts
   // even when a whole row was crossed between two animation frames.
+  if(this.barriers.list.length)this.barriers.limit(this,g);
   const dx=g.x-g.fromX,dy=g.y-g.fromY;
   if(this.water.drops.length){
    const k=Math.min(1,this.size*.32/(Math.hypot(dx,dy)||1));
@@ -1120,7 +1121,7 @@ class Sandbox{
   g.x=x;g.y=y;
   for(const system of [this.grains,this.pbd])if(system.items.length){
    const start=this.profile&&performance.now();
-   for(const {b} of g.parts)system.plow(this,b,x-g.fromX,y-g.fromY);
+   for(const {b} of g.parts)if(!this.barriers.list.includes(b))system.plow(this,b,x-g.fromX,y-g.fromY);
    if(this.profile)this.profile[system===this.pbd?'pbd':'grains']+=performance.now()-start
   }
   g.fromX=x;g.fromY=y;
@@ -1373,6 +1374,7 @@ class Sandbox{
   const s=this.size;
   this.pack();this.lab.before();this.inflate();this.pull();this.blow();this.stick();
   if(this.pbd.sleepers.size)this.pbd.beforeStep();
+  this.barriers.begin(this);
   this.integrate();this.carry();
   if(this.fusions.length){
    const merged=new Map();
