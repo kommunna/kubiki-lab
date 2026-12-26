@@ -129,14 +129,14 @@ const faint=compare(1);
 assert.ok(faint>0&&faint<strong);assert.equal(compare(.7),0);
 console.log('OK: acid colour stays at the contact, blends into the pool and fades')
 
-// Only a dispersed, pure acid pool takes the single spacing pass.
+// A dispersed pool uses one pass even when mixed. A compressed brush needs two.
 sim.clear();
 let passes=0;
 const separate=water.separate;
 water.separate=function(...args){passes++;return separate.apply(this,args)};
 for(let i=0;i<800;i++)point(100+(i%80)*9.4,400+Math.floor(i/80)*9.4,'acid');
 run(1);assert.equal(passes,1);conserved(800);
-point(800,730);passes=0;run(1);assert.equal(passes,2);conserved(801);
+point(800,730);passes=0;run(1);assert.equal(passes,1);conserved(801);
 sim.clear();passes=0;
 for(let i=0;i<800;i++)point(450,300,'acid');
 run(1);assert.equal(passes,2);conserved(800);
@@ -209,3 +209,31 @@ function poolEdges(sparse){
 }
 assert.deepEqual(poolEdges(false),poolEdges(true));
 console.log('OK: dense and sparse acid have identical boundaries')
+
+// A moving emitter must inject the same amount and momentum for each tool.
+for(const kind of ['water','acid','honey','ferro']){
+ const sim=new Sandbox(720,480,60),water=sim.water;
+ for(let i=0;i<80;i++){
+  water.stream(360,80,60,sim.engine.gravity,kind);
+  assert.equal(water.drops.at(-1).vy,60*.135);
+  sim.tick()
+ }
+ assert.equal(water.drops.length,240);
+ assert.ok(water.drops.every(p=>(p.fluid||'water')===kind));
+ assert.ok(water.drops.some(p=>p.y>470));
+ assert.ok(water.flip.count>0)
+}
+function spread(kind,warm){
+ const sim=new Sandbox(900,480,60);
+ sim.lab.pour(kind,450,365,380);
+ const ds=sim.water.drops;
+ ds.forEach((p,i)=>Object.assign(p,{x:375+i%20*8,y:290+Math.floor(i/20)*8,vx:0,vy:0,warm}));
+ for(let i=0;i<95;i++)sim.tick();
+ assert.ok(sim.water.flip.count>0);
+ const xs=ds.map(p=>p.x).sort((a,b)=>a-b);
+ return xs[360]-xs[20]
+}
+const cold=spread('honey',0),hot=spread('honey',4);
+assert.ok(hot>cold*1.25);
+assert.ok(spread('melt',4)<spread('water',0)*.85);
+console.log('OK: common streams, viscous spreading, heated honey and FLIP for all five fluids')

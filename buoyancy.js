@@ -61,14 +61,23 @@ class Buoyancy {
   if(n>this.capacity){
    this.capacity=Math.ceil(n*1.25);
    this.count=new Uint32Array(this.capacity);
-   for(const name of ['top','bottom','vx','vy'])this[name]=new Float32Array(this.capacity)
+   for(const name of ['top','bottom','vx','vy','mass','water'])this[name]=new Float32Array(this.capacity)
   }
-  const {count,top,bottom,vx,vy}=this;
+  const {count,top,bottom,vx,vy,mass,water}=this;
   count.fill(0,0,n);
+  // A single liquid needs no mixing grid, including the usual water pool.
+  const only=drops[0].fluid;
+  const uniform=this.uniform=drops.every(p=>p.fluid===only);
+  this.ratio=sim.water.density(only);this.fresh=only?0:1;
   for(const p of drops){
-   if(p.fluid||p.absorbed||p.x<0||p.y<0||p.x>sim.w||p.y>sim.h)continue;
+   if(p.absorbed||p.x<0||p.y<0||p.x>sim.w||p.y>sim.h)continue;
    const u=p.x*gy-p.y*gx,v=p.x*gx+p.y*gy;
    const i=Math.floor((u-x0)/dx)*rows+Math.floor((v-z0)/dz);
+   if(!uniform){
+    if(!count[i])mass[i]=water[i]=0;
+    mass[i]+=sim.water.density(p.fluid);
+    if(!p.fluid)water[i]++
+   }
    if(!count[i]++){
     top[i]=bottom[i]=v;vx[i]=p.vx;vy[i]=p.vy
    }else{
@@ -97,7 +106,7 @@ class Buoyancy {
  // spray and pools on other floors of the scene.
  column(col,low,high,s,keel=low){
   if(col<0||col>=this.cols)return;
-  const {rows,count,top,bottom,vx,vy,dz,z0}=this,base=col*rows;
+  const {rows,count,top,bottom,vx,vy,mass,water,dz,z0}=this,base=col*rows;
   const start=Math.max(0,Math.floor((low-z0-2*s)/dz));
   let j=Math.min(rows-1,Math.floor((high-z0+s)/dz));
   while(j>=start){
@@ -105,13 +114,15 @@ class Buoyancy {
    const end=bottom[base+j];
    // Water resting on top of a dry platform does not support it.
    if(end<keel)break;
-   let y,total=0,xSpeed=0,ySpeed=0;
+   let y,total=0,xSpeed=0,ySpeed=0,weight=0,fresh=0;
    while(j>=start&&(count[base+j]>=2||(j>start&&count[base+j]&&count[base+j-1]>=2))){
     const i=base+j--;
+    if(!this.uniform){weight+=mass[i];fresh+=water[i]}
     total+=count[i];xSpeed+=vx[i];ySpeed+=vy[i];y=top[i]
    }
    if(total>=5&&y<high+s*.65){
-    return {col,y:y-s*.42,vx:xSpeed/total,vy:ySpeed/total}
+    return {col,y:y-s*.42,density:this.uniform?this.ratio:weight/total,
+     fresh:this.uniform?this.fresh:fresh/total,vx:xSpeed/total,vy:ySpeed/total}
    }
   }
  }
@@ -135,6 +146,8 @@ class Buoyancy {
     if(!first){first=here;continue}
     const mix=first.y>here.y ? .75 : .25;
     return {col:first.col+(col-first.col)*mix,y:first.y+(here.y-first.y)*mix,
+     fresh:first.fresh+(here.fresh-first.fresh)*mix,
+     density:first.density+(here.density-first.density)*mix,
      vx:first.vx+(here.vx-first.vx)*mix,vy:first.vy+(here.vy-first.vy)*mix}
    }
    return first
@@ -160,7 +173,7 @@ class Buoyancy {
     if(!middle||inside.y<middle.y)middle=inside
    }
   }
-  // A film or even a deep pool ON a deck cannot lift it. Require water
+  // A film or even a deep pool ON a deck cannot lift it. Require liquid
   // under the hull, or a connected bath on both sides for a grounded body.
   const bath=contact&&a&&c&&this.column(l-1,low,high,s,high-s)&&this.column(r+1,low,high,s,high-s);
   if(!under&&!bath)return;
@@ -174,7 +187,8 @@ class Buoyancy {
   const level=(a.y+c.y)*.5-z+slope*(u-this.x0-(a.col+c.col+1)*this.dx*.5);
   const wet=flooded ? {area:b.area,x:b.position.x,y:b.position.y} : submerged(b,gx,gy,level,slope);
   if(!wet)return;
-  const displaced=Math.min(b.area,wet.area)*WATER;
+  // Approximate the displaced mixture using the two wetted flanks.
+  const displaced=Math.min(b.area,wet.area)*WATER*((a.density+c.density)*.5);
   const lift=gravity*displaced;
   // Flow drag acts on the centre of mass. Unequal vertical flow on
   // opposite sides also turns a floating plank as a crest passes.
@@ -187,7 +201,7 @@ class Buoyancy {
   const resistance=Math.min(.33,Math.abs(along)*.64/s);
   const normal=resistance+.004;
   const spin=span?((c.vx-a.vx)*gx+(c.vy-a.vy)*gy)/span:0;
-  this.forces.push({b,wet,liftX:-gx*lift,liftY:-gy*lift,
+  this.forces.push({b,wet,inWater:a.fresh+c.fresh>=1,liftX:-gx*lift,liftY:-gy*lift,
    x:drag*(fx*.021+gx*along*normal),y:drag*(fy*.021+gy*along*normal),
    torque:Number.isFinite(b.inertia)?b.inertia*coupling*.085*(spin*.9-b.angularVelocity)/dt2:0})
  }

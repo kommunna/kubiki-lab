@@ -15,10 +15,24 @@ const cost={ash:8,sponge:9,honey:10,jelly:10,slime:11,mud:11,soil:12,powder:12,
  ice:13,wood:14,coal:15,sand:16,cube:17,plastic:18,rubber:20,ferro:20,
  brick:22,stone:24,iron:25};
 const types=[null,'acid','ferro','honey','melt'];
+// Relative to water. Viscosity controls exchange between neighbours
+// and tangential drag at walls, never resistance to free fall.
+const media={
+ water:{density:1,   viscosity:0,   tension:1},
+ acid: {density:1.08,viscosity:0,   tension:1},
+ ferro:{density:1.25,viscosity:.08, tension:1.12},
+ honey:{density:1.38,viscosity:.92, tension:1.4},
+ melt: {density:1.85,viscosity:.98, tension:1.55}
+};
+function medium(kind){return kind?media[kind]:media.water}
 function drop(x,y,vx,vy,fluid=null){
- const p={x,y,vx,vy,fluid,freeX:0,freeY:0,absorbed:false};
- if(fluid==='acid'){p.activity=capacity;p.reactedAt=-1}
- return p
+ if(fluid==='water')fluid=null;
+ const {viscosity:visc,tension}=medium(fluid);
+ // Keep one particle layout even after mixing, heating and magnetism.
+ // Snapshots still allocate optional arrays only for active properties.
+ return {x,y,vx,vy,fluid,visc,tension,freeX:0,freeY:0,absorbed:false,
+  activity:fluid==='acid'?capacity:0,reactedAt:-1,etchTicks:0,touched:-1,
+  warm:null,heatedAt:-1,spike:0,dir:0,fromIce:false,portalAt:null}
 }
 class Water {
  constructor(){
@@ -27,6 +41,7 @@ class Water {
   this.revision=0;this.first=new Int32Array(0);this.bins=[];
   this.next=new Int32Array(256);
  }
+ density(fluid){return medium(fluid).density}
  resetReaction(){
   this.reactingUntil=this.nextMist=this.nextPop=0;
   this.tints=new Map();
@@ -48,14 +63,14 @@ class Water {
  }
  // Inject one ordered cross-section per tick. Overlapping batches used
  // to repel each other immediately and spray sideways from the source.
- stream(x,y,s,g){
+ stream(x,y,s,g,fluid=null){
   this.revision++;
   const step=this.spacing=s*.135;
   const length=Math.hypot(g.x,g.y);
   const ax=length?g.x/length:0,ay=length?g.y/length:1;
   for(let i=-1;i<=1;i++){
    const off=i*step;
-   this.drops.push(drop(x+ay*off,y-ax*off,ax*step,ay*step))
+   this.drops.push(drop(x+ay*off,y-ax*off,ax*step,ay*step,fluid))
   }
  }
  splash(x,y,s){
@@ -112,7 +127,7 @@ class Water {
   if(this.first.length<cells)this.first=new Int32Array(Math.ceil(cells*1.25));
   if(this.next.length<this.drops.length)this.next=new Int32Array(this.drops.length*2)
  }
- separate(step,sim,reactive=true){
+ separate(step,sim,reactive=true,thick=true){
   const {drops,first,next,stride,rows,range}=this;
   first.fill(-1,0,rows*stride);
   const limit=range*range,rest=step*step;
@@ -150,13 +165,15 @@ class Water {
       if(d2>rest){
        // A little surface tension and velocity sharing keep streams together.
        const k=(1-Math.sqrt(d2)/range)*.006;
-       const ix=(dx+b.vx-vx)*k,iy=(dy+b.vy-vy)*k;
+       const tension=thick?(a.tension+b.tension)*.5:1;
+       const ix=(dx*tension+b.vx-vx)*k,iy=(dy*tension+b.vy-vy)*k;
        vx+=ix;vy+=iy;b.vx-=ix;b.vy-=iy;
        continue
       }
       const q=.43*(step/Math.sqrt(d2)-1),sx=dx*q,sy=dy*q;
       x-=sx;y-=sy;b.x+=sx;b.y+=sy;
-      const kx=(b.vx-vx)*.012,ky=(b.vy-vy)*.012;
+      const coupling=thick ? .012+(a.visc+b.visc)*.132 : .012;
+      const kx=(b.vx-vx)*coupling,ky=(b.vy-vy)*coupling;
       vx+=kx;vy+=ky;b.vx-=kx;b.vy-=ky
      }
     }
@@ -226,7 +243,7 @@ class Water {
   if(!grain&&p.fluid==='acid')this.etch(sim,b,p,p.x-ax*r*1.12,p.y-ay*r*1.12);
   const velocity=this.motion.get(b)||b.velocity;
   const relative=(p.vx-velocity.x+dy*b.angularVelocity)*ax+(p.vy-velocity.y-dx*b.angularVelocity)*ay;
-  if(!grain&&!p.fluid&&!b.isStatic&&relative<0){
+  if(!grain&&!p.absorbed&&!b.isStatic&&relative<0){
    const speed=velocity.x*ax+velocity.y*ay;
    if(speed>sim.size*.025){
     let hit=this.impacts.get(b);
@@ -237,13 +254,17 @@ class Water {
    }
   }
   if(relative<0){
-   const impulse=p.fluid==='acid'?Math.min(-relative,r*1.55):-relative*1.015;
+   const impulse=-relative*1.015;
    p.vx+=impulse*ax;p.vy+=impulse*ay
   }
   if(grain){
    const slide=(p.vx-b.velocity.x)*ay-(p.vy-b.velocity.y)*ax;
    p.vx-=ay*slide*.23;p.vy+=ax*slide*.23;
    return true
+  }
+  if(p.visc){
+   const slide=((p.vx-velocity.x+dy*b.angularVelocity)*ay-(p.vy-velocity.y-dx*b.angularVelocity)*ax)*p.visc*.82;
+   p.vx-=ay*slide;p.vy+=ax*slide
   }
   if(p.fluid==='melt'&&p.warm>sim.t+1){
    if(o.kind==='wood'||o.kind==='coal')sim.shapes.warmFuel(b,{x:p.x-ax*r,y:p.y-ay*r},.16);
@@ -257,7 +278,7 @@ class Water {
   else o.coolant=1
  }
  // Redirect displaced surface particles around the two shoulders of an
- // entering body. No water is created: the spray falls back into the pool.
+ // entering body. No liquid is created: the spray falls back into the pool.
  entryWaves(sim,step){
   for(const [b,hit] of this.impacts){
    const {velocity,n}=hit,speed=Math.hypot(velocity.x,velocity.y);
@@ -285,13 +306,12 @@ class Water {
     // the grid, but must not produce an extra splash when it changes speed.
     let covered=0;
     this.nearby(px-ux*step*3,py-uy*step*3,step*1.6,p=>{
-     if(!p.fluid)covered++;
+     covered++;
      return covered>=3
     });
     if(covered>=3)continue;
     const crest=[null,null,null],height=[Infinity,Infinity,Infinity];
     this.nearby(px,py,step*4,p=>{
-     if(p.fluid)return;
      const dx=p.x-px,dy=p.y-py;
      const along=(dx*ux+dy*uy)/step,across=sign*(dx*uy-dy*ux)/step;
      if(across<-.85||along< -2||along>3.5)return;
@@ -300,25 +320,25 @@ class Water {
      if(band>=0&&band<3&&along<height[band]&&along<1){
       height[band]=along;crest[band]=p
      }
-     const outward=kick*pressure*.4;
-     const spray=kick*pressure*clamp(.65-along*.26,0,.85);
+     const outward=kick*pressure*.4*(1-p.visc);
+     const spray=kick*pressure*(1-p.visc)*clamp(.65-along*.26,0,.85);
      p.vx+=uy*sign*outward-ux*spray;
      p.vy-=ux*sign*outward+uy*spray
     });
     // Fan out a few surface drops. Use the existing particles, so an
-    // impact neither adds water nor removes any from the simulation.
+    // impact neither adds liquid nor removes any from the simulation.
     for(let i=0;i<crest.length;i++){
      const p=crest[i];if(!p)continue;
-     const outward=sign*kick*(.26+i*.25);
-     const lift=Math.min(step*1.45,kick*(1.17-.16*i));
+     const outward=sign*kick*(.26+i*.25)*(1-p.visc);
+     const lift=Math.min(step*1.45,kick*(1.17-.16*i))*(1-p.visc);
      p.vx=uy*outward-ux*lift;p.vy=-ux*outward-uy*lift
     }
    }
   }
  }
  contain(p,w,h,r){
-  if(p.x<r||p.x>w-r){p.x=clamp(p.x,r,w-r);p.vx*=-.1;p.vy*=.995}
-  if(p.y<r||p.y>h-r){p.y=clamp(p.y,r,h-r);p.vy*=-.1;p.vx*=.995}
+  if(p.x<r||p.x>w-r){p.x=clamp(p.x,r,w-r);p.vx*=-.1;p.vy*=.995-p.visc*.82}
+  if(p.y<r||p.y>h-r){p.y=clamp(p.y,r,h-r);p.vy*=-.1;p.vx*=.995-p.visc*.82}
  }
  molten(sim,p){
   const q=drop(p.x,p.y,p.vx*.6,p.vy*.6,'melt');
@@ -478,28 +498,26 @@ class Water {
   }
   const maxSpeed=s*.29;
   this.impacts.clear();
-  // Water and acid displace one another. Only these parcels participate
-  // in the shared pressure solve. Chemistry and buoyancy remain separate.
-  let volume=0,acidCount=0,soluble=false,melt=false,x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+  // Every parcel occupies the same volume, also across material
+  // boundaries. Solve one pressure field and one neighbour list for all.
+  let acidCount=0,soluble=false,melt=false,x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
   for(const p of this.drops){
    if(p.fluid==='acid')acidCount++;
-   else if(p.fluid){
-    if(p.fluid==='ferro'||p.fluid==='honey')soluble=true;
-    if(p.fluid==='melt')melt=true;
-    continue
-   }
-   volume++;
+   else if(p.fluid==='honey'){
+    soluble=true;
+    p.visc=media.honey.viscosity*(1-clamp(((p.warm||0)-sim.t)/2,0,1))
+   }else if(p.fluid==='ferro')soluble=true;
+   else if(p.fluid==='melt')melt=true;
    x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y)
   }
   // An overfilled source needs both spacing passes until it spreads out.
+  const volume=this.drops.length;
   const pool=volume>=96&&volume*step*step<2.5*(x1-x0+step)*(y1-y0+step);
-  const uniform=volume===this.drops.length&&(!acidCount||acidCount===volume);
+  const feedback=pool ? .22 : .76;
   for(let k=0;k<2;k++){
-   const spacingPass=k===1||!pool||!uniform;
+   const spacingPass=k===1||!pool;
    for(const p of this.drops){
-    const visc=p.fluid==='melt' ? .62 : p.fluid==='honey'
-     ? .62+.379*clamp(((p.warm||0)-sim.t)/2,0,1) : .999;
-    p.vx=p.vx*visc+ax*.5;p.vy=p.vy*visc+ay*.5;
+    p.vx=p.vx*.999+ax*.5;p.vy=p.vy*.999+ay*.5;
     if(p.vx*p.vx+p.vy*p.vy>maxSpeed*maxSpeed){
      const scale=maxSpeed/Math.hypot(p.vx,p.vy);
      p.vx*=scale;p.vy*=scale
@@ -507,23 +525,13 @@ class Water {
     p.x+=p.vx*.5;p.y+=p.vy*.5;
     p.freeX=p.x;p.freeY=p.y
    }
-   // In a pool the pressure solve handles bulk compression. Keep a single
-   // short-range spacing pass, and both passes for contacts between liquids.
-   if(spacingPass)this.separate(step,sim,soluble&&acidCount>0);
+   if(spacingPass)this.separate(step,sim,soluble&&acidCount>0,soluble||melt);
    let remaining=0;
    for(const p of this.drops){
     if(p.absorbed)continue;
-    // Particles squeezed between a dissolving edge and the floor
-    // must not launch into the air as the collider changes shape.
     if(spacingPass){
-     if(p.fluid==='acid'){
-      const limit=step*.18,feedback=pool ? .22 : .64;
-      p.vx+=clamp((p.x-p.freeX)*feedback,-limit,limit);
-      p.vy+=clamp((p.y-p.freeY)*feedback,-limit,limit)
-     }else{
-      const feedback=pool&&!p.fluid ? .22 : .76;
-      p.vx+=(p.x-p.freeX)*feedback;p.vy+=(p.y-p.freeY)*feedback
-     }
+     p.vx+=(p.x-p.freeX)*feedback;
+     p.vy+=(p.y-p.freeY)*feedback
     }
     // Keep pressurised water inside the viewport before testing obstacles
     // so it cannot bypass a wall through a gap narrower than its radius.

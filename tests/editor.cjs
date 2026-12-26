@@ -284,6 +284,18 @@ sandboxMode=true;sim=new Sandbox(1200,600,60,unlock);paid.clear();restoreAwards(
 assert(Object.keys(materials).every(available)&&available('gravity')&&sim.add('coal',130,250));
 assert.equal(tray.length,0);
 sim.earn('orbital');assert(!read('orbital.v1'));
+// A stationary hold adds three parcels per physics step for every liquid.
+for(const kind of Lab.liquids){
+ sim.clear();tray.push(kind);mode('pointer');choose(kind);sim.paused=false;
+ const click=pointer(410,260);
+ world.pointerdown(click);
+ assert.equal(sim.water.drops.length,8);
+ frame(last+100);window.pointerup(click);
+ assert.equal(sim.water.drops.length,26,kind);
+ assert.ok(sim.water.drops.every(p=>(p.fluid||'water')===kind));
+ tray.pop()
+}
+mode('pointer');sim.clear();
 openShop(0,'cube');buyProduct();assert(parcels.has('cube'));deliverReady();
 assert.deepEqual([...tray],['cube']);assert.equal(read('shelf'),realTray);
 assert(!read('owned.cube'));openShop(0);

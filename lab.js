@@ -4,7 +4,7 @@ const {Body,Composite,Constraint,Sleeping}=M;
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const near=(a,b,r)=>Math.abs(a.x-b.x)<r&&Math.abs(a.y-b.y)<r&&dist(a,b)<r;
-const liquids=['acid','honey','ferro'];
+const liquids=['water','acid','honey','ferro'];
 const loose=['sand','powder'];
 const ports=['portal','hole'];
 const tools=['rope','motor','bubble'];

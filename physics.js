@@ -961,7 +961,7 @@ class Sandbox{
     if(!Shapes.reaches(b,{x,y},reach))continue
    }else if((b.position.x-x)**2+(b.position.y-y)**2>(o.s*.55+reach)**2)continue;
    if(o.kind==='wood'||o.kind==='coal'){
-    if(!weak&&o.kind==='wood'&&!this.underwater&&this.buoyancy.forces.some(f=>f.b===b&&f.wet.area>=b.area*.99))this.earn('underwater');
+    if(!weak&&o.kind==='wood'&&!this.underwater&&this.buoyancy.forces.some(f=>f.b===b&&f.inWater&&f.wet.area>=b.area*.99))this.earn('underwater');
     if(!(o.wetUntil>this.t))Shapes.warmFuel(b,{x,y},power*(weak?3.78:42),weak?.36:1);
     continue
    }

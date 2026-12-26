@@ -1092,7 +1092,6 @@ function place(kind,p){
   if(kind==='nail')sim.nail(b,p);else sim.balloon(b);
   return
  }
- if(kind==='water'){sim.water.pour(p.x,p.y,sim.size,8);return}
  if(kind==='wind'){puff(p);return}
  if(kind==='fire'){sim.flame(p.x,p.y,12,.24);return}
  const placed=sim.add(kind,p.x,p.y,0,0,{...defaultOptions,settings:prefs[kind]});
@@ -1112,7 +1111,7 @@ function stroke(g,p,time){
   }
   g.last=p;g.speed=speed;g.time=time;return
  }
- const dx=p.x-g.last.x,dy=p.y-g.last.y,dist=Math.hypot(dx,dy),step=sim.size*(brush.includes(g.kind)?.38:g.kind==='water'?.33:g.kind==='fire'?.16:g.kind==='brick'?1.29:1.04);
+ const dx=p.x-g.last.x,dy=p.y-g.last.y,dist=Math.hypot(dx,dy),step=sim.size*(Lab.liquids.includes(g.kind)?.33:brush.includes(g.kind)?.38:g.kind==='fire'?.16:g.kind==='brick'?1.29:1.04);
  for(let d=step;d<=dist;d+=step){
   g.last={x:g.last.x+step*dx/dist,y:g.last.y+step*dy/dist};
   if(inField(g.last))place(g.kind,g.last)
@@ -1314,10 +1313,10 @@ function frame(now){
  while(acc+1e-10>=1/60&&remaining-- > 0){
   if(gesture?.mode==='paint'&&brush.includes(gesture.kind)&&mouse&&!sim.paused&&sim.t>=(gesture.flowAt||0)){
    const k=gesture.kind;
-   if(Lab.loose.includes(k)||Lab.liquids.includes(k)){sim.lab.pour(k,mouse.x,mouse.y,3,prefs.sand.moisture==='Мокрый');gesture.flowAt=sim.t+.05}
+   if(Lab.liquids.includes(k))sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity,k);
+   else if(Lab.loose.includes(k)){sim.lab.pour(k,mouse.x,mouse.y,3,prefs.sand.moisture==='Мокрый');gesture.flowAt=sim.t+.05}
    else if(!oneClick.includes(k))sim.lab.cast(k,mouse,prefs[k])
   }
-  if(gesture?.mode==='paint'&&gesture.kind==='water'&&mouse&&!sim.paused)sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity);
   if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
   if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
   if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing'].includes(gesture?.mode))sim.tick();

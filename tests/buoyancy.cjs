@@ -73,10 +73,21 @@ function surface(sim){
  assert.ok(Math.abs(f.wet.area-b.area)<.01&&Math.abs(f.liftX-.0011*b.area*.0009)<1e-8);
  assert.ok(Math.abs(f.liftY)<1e-8);
  sim.gravity(0,0);solver.prepare(sim);assert.equal(solver.forces.length,0);
- for(const p of sim.water.drops)p.fluid='honey';
- sim.gravity(9,90);solver.prepare(sim);assert.equal(solver.forces.length,0)
+ sim.gravity(9,90);
+ for(const [kind,density] of [['acid',1.08],['honey',1.38],['ferro',1.25],['melt',1.85]]){
+  for(const p of sim.water.drops)p.fluid=kind;
+  solver.prepare(sim);
+  assert.equal(solver.forces.length,1);
+  assert.ok(Math.abs(solver.forces[0].liftX/f.liftX-density)<1e-5);
+  assert.equal(solver.forces[0].inWater,false)
+ }
+ // Mixing two fluids must not double-count the immersed area.
+ sim.water.drops.forEach((p,i)=>p.fluid=i%2?'ferro':null);
+ solver.prepare(sim);
+ const ratio=solver.forces[0].liftX/f.liftX;
+ assert.ok(ratio>1&&ratio<1.25)
 }
-console.log('OK: flotation, sinking, wave torque, resurfacing, gravity direction and water-only forces');
+console.log('OK: flotation, sinking, wave torque, resurfacing, gravity direction and fluid densities');
 
 // A continuous row hides most of the free surface. The narrow layer
 // visible immediately below each block must still count as water.
