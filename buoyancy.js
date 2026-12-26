@@ -100,7 +100,18 @@ class Buoyancy {
    const to=Math.min(cols-1,Math.floor((right-x0)/dx-.5));
    for(let i=from;i<=to;i++)(this.cover[i]??=[]).push(box)
   }
-  for(const box of this.bounds)this.sample(box,gx,gy,len*g.scale,s)
+  // Flank columns can span a dry pocket left by dissolving material.
+  // Require a wetted surface on the last liquid step before supporting
+  // a body in an acid bath. Mixed pools also count other liquid contacts.
+  const liquid=sim.water;
+  const check=liquid.acidFrame>=0&&sim.t-liquid.acidFrame<=1/60+1e-6;
+  for(const box of this.bounds){
+   if(check&&!liquid.contacts.has(box.b)){
+    const film=liquid.exposure.get(box.b);
+    if((uniform&&only==='acid')||(film&&sim.t-film.tick<.25))continue
+   }
+   this.sample(box,gx,gy,len*g.scale,s)
+  }
  }
  // Pick a continuous stretch of water beside the body. Ignore isolated
  // spray and pools on other floors of the scene.

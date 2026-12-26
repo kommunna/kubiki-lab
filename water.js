@@ -46,6 +46,7 @@ class Water {
   this.reactingUntil=this.nextMist=this.nextPop=0;
   this.bubbles=[];this.nextBubble=this.nextContact=0;
   this.tints=new Map();
+  this.contacts=new Set();this.acidFrame=-1;
   this.exposure=new WeakMap();this.fumes=[]
  }
  clear(){this.resetReaction();this.motion.clear();this.impacts.clear();this.drops.length=0;this.bins.length=0;this.revision++}
@@ -221,28 +222,40 @@ class Water {
   }
  }
 
- collide(p,b,r,sim,grain=false){
+ collide(p,b,r,sim,grain=false,reach=r){
   const {x,y}=b.position,o=b.art;
   const dx=p.x-x,dy=p.y-y;
   const co=Math.cos(b.angle),si=Math.sin(b.angle);
   const u=co*dx+si*dy,v=co*dy-si*dx;
-  const patch=o.mesh&&sim.shapes.probe(b,u,v,r);
+  const patch=o.mesh&&sim.shapes.probe(b,u,v,reach);
   if(o.mesh&&!patch)return;
   const halfX=o.s*o.width/2,halfY=o.s*o.height/2;
   const round=o.kind==='bomb'?Math.min(halfX,halfY):Math.min(halfY*.9,o.kind==='brick'||o.kind==='glass'?o.s*.09:o.s*.196);
   let nx=u-clamp(u,round-halfX,halfX-round),ny=v-clamp(v,round-halfY,halfY-round);
   let d=patch?0:Math.hypot(nx,ny);
   const target=(o.kind==='bomb'?round*.89:round)+r;
-  if(!patch&&d>=target)return;
+  if(!patch&&d>=target+(reach-r))return;
   if(!grain&&sim.lab.touch(p,b)){p.absorbed=true;return}
   if(!grain&&!p.fluid&&o.kind==='sponge'&&o.water<o.capacity&&sim.t>=o.dryUntil){
    o.water++;p.absorbed=true;return
   }
-  if(patch){nx=patch.nx;ny=patch.ny;d=target-patch.depth}
+  if(patch){nx=patch.nx;ny=patch.ny;d=target+(reach-r)-patch.depth}
   else if(d>0){nx/=d;ny/=d}
   else if(halfX-Math.abs(u)<halfY-Math.abs(v)){nx=u<0?-1:1;d=round-halfX+Math.abs(u)}
   else{ny=v<0?-1:1;d=round-halfY+Math.abs(v)}
   let ax=co*nx-si*ny,ay=si*nx+co*ny,depth=target-d;
+  // The rendered liquid extends beyond the hard particle core. Let the
+  // near edge wet a face even when the drop is no longer pushing into it.
+  // Never apply a collision impulse or create a splash across this gap.
+  if(depth<=0&&reach>r){
+   const gap=-depth,wick=gap*.42;
+   p.x-=ax*wick;p.y-=ay*wick;
+   this.contacts.add(b);
+   const face=r*1.12+gap-wick;
+   this.etch(sim,b,p,p.x-ax*face,p.y-ay*face)
+   return
+  }
+  if(!grain&&this.acidFrame===sim.t)this.contacts.add(b);
   // If pressure pushes a drop inside a rectangle at a sealed corner,
   // resolve along the nearest face that actually has room for the drop.
   if(!grain&&patch&&o.mesh.rects.length===1&&depth>r&&
@@ -513,22 +526,6 @@ class Water {
   const ax=g.x*.278,ay=g.y*.278;
   this.revision++;
   this.prepare(w,h,step*1.18);
-  const bins=this.bins,stride=Math.ceil(w/s)+3,rows=Math.ceil(h/s)+3;
-  for(const bin of bins)if(bin)bin.length=0;
-  let solids=false;
-  for(const b of bodies){
-   if(b.isSensor)continue;
-   solids=true;
-   const {min,max}=b.bounds;
-   for(let j=Math.max(-1,Math.floor((min.y-r)/s));j<=Math.min(rows-2,Math.floor((max.y+r)/s));j++){
-    for(let i=Math.max(-1,Math.floor((min.x-r)/s));i<=Math.min(stride-2,Math.floor((max.x+r)/s));i++){
-     const id=i+1+stride*(j+1);
-     (bins[id]??=[]).push(b)
-    }
-   }
-  }
-  const maxSpeed=s*.29;
-  this.impacts.clear();
   // Every parcel occupies the same volume, also across material
   // boundaries. Solve one pressure field and one neighbour list for all.
   const firstKind=this.drops[0].fluid;
@@ -544,6 +541,25 @@ class Water {
    else if(p.fluid==='melt')melt=true;
    x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y)
   }
+  this.contacts.clear();
+  this.acidFrame=acidCount?sim.t:-1;
+  const wetRadius=step*.80,pad=acidCount?wetRadius:r;
+  const bins=this.bins,stride=Math.ceil(w/s)+3,rows=Math.ceil(h/s)+3;
+  for(const bin of bins)if(bin)bin.length=0;
+  let solids=false;
+  for(const b of bodies){
+   if(b.isSensor)continue;
+   solids=true;
+   const {min,max}=b.bounds;
+   for(let j=Math.max(-1,Math.floor((min.y-pad)/s));j<=Math.min(rows-2,Math.floor((max.y+pad)/s));j++){
+    for(let i=Math.max(-1,Math.floor((min.x-pad)/s));i<=Math.min(stride-2,Math.floor((max.x+pad)/s));i++){
+     const id=i+1+stride*(j+1);
+     (bins[id]??=[]).push(b)
+    }
+   }
+  }
+  const maxSpeed=s*.29;
+  this.impacts.clear();
   // An overfilled source needs both spacing passes until it spreads out.
   const volume=this.drops.length;
   const pool=volume>=96&&volume*step*step<2.5*(x1-x0+step)*(y1-y0+step);
@@ -580,9 +596,12 @@ class Water {
     // so it cannot bypass a wall through a gap narrower than its radius.
     this.contain(p,w,h,r);
     const near=solids&&bins[Math.floor(p.x/s)+1+stride*(Math.floor(p.y/s)+1)];
+    // Test the meniscus after separation, once per tick. The first
+    // substep only handles actual impacts, including fast moving drops.
+    const reach=k===1&&p.fluid==='acid'?wetRadius:r;
     if(near)for(const b of near){
-     if(p.x<b.bounds.min.x-r||p.x>b.bounds.max.x+r||p.y<b.bounds.min.y-r||p.y>b.bounds.max.y+r)continue;
-     this.collide(p,b,r,sim);if(p.absorbed)break
+     if(p.x<b.bounds.min.x-reach||p.x>b.bounds.max.x+reach||p.y<b.bounds.min.y-reach||p.y>b.bounds.max.y+reach)continue;
+     this.collide(p,b,r,sim,false,reach);if(p.absorbed)break
     }
     if(near?.length)this.contain(p,w,h,r);
     if(!p.absorbed)this.drops[remaining++]=p

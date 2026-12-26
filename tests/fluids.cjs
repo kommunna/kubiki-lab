@@ -237,3 +237,47 @@ const cold=spread('honey',0),hot=spread('honey',4);
 assert.ok(hot>cold*1.25);
 assert.ok(spread('melt',4)<spread('water',0)*.85);
 console.log('OK: common streams, viscous spreading, heated honey and FLIP for all five fluids')
+
+// A floating remnant must keep reacting after the initial impact.
+// Seed the bath so that small fragments and sloping edges are reproducible.
+{
+ const oldRandom=Math.random;
+ let seed=123;
+ try{
+  Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  const bath=new Sandbox(480,330,70);
+  for(let i=0;i<1000;i++){
+   const x=6+(i%50)*70*.135,y=324-Math.floor(i/50)*70*.125;
+   bath.water.pour(x,y,70,1,'acid');
+   Object.assign(bath.water.drops.at(-1),{x,y,vx:0,vy:0})
+  }
+  for(let i=0;i<60;i++)bath.tick();
+  for(const [i,kind] of ['wood','cube','wood','wood'].entries())bath.add(kind,60+i*117,80,0,i*.4);
+  for(let i=0;i<1800&&bath.bodies.length;i++)bath.tick();
+  assert.equal(bath.bodies.length,0,'floating fragments stopped dissolving');
+  assert.ok(bath.water.drops.length>0&&bath.water.drops.length<1000)
+ }finally{Math.random=oldRandom}
+}
+// A stationary drop can wet the surface without striking it. A distant
+// drop must neither react nor give support, even with other liquid nearby.
+{
+ const bath=new Sandbox(360,300,60);
+ bath.gravity(0,0);
+ const b=bath.add('wood',180,150);
+ const droplet=offset=>{
+  bath.water.pour(180,180+offset,60,1,'acid');
+  return Object.assign(bath.water.drops.at(-1),{x:180,y:180+offset,vx:0,vy:0})
+ };
+ const far=droplet(10);
+ bath.tick();
+ assert.equal(far.activity,1200);
+ assert.ok(!bath.water.contacts.has(b));
+ bath.water.clear();
+ const near=droplet(5);
+ bath.tick();
+ assert.equal(near.activity,1186);
+ assert.ok(bath.water.contacts.has(b));
+ assert.equal(near.vy,0);
+ assert.ok(near.y<185&&near.y>180)
+}
+console.log('OK: acid wets resting edges, leaves dry gaps alone and dissolves floating remnants')
