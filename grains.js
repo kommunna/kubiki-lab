@@ -45,7 +45,137 @@ class Grains{
   this.idle=false;this.items=[];this.first=new Int32Array(0);this.next=new Int32Array(0);
   this.bins=new Map();this.lastPress=new WeakMap();this.tracks=new WeakMap()
  }
- clear(){this.idle=false;this.obstacles?.clear();this.calm=0;this.list=null;this.items.length=0;this.bins.clear();this.tracks=new WeakMap()}
+ clear(){this.patch=null;this.idle=false;this.obstacles?.clear();this.calm=0;this.list=null;this.items.length=0;this.bins.clear();this.tracks=new WeakMap()}
+ // A rapid stroke or an explosion can squeeze many layers into a single
+ // row. Pool simultaneous hits (including powder chains) in one short-lived
+ // patch. No pressure grid is updated for a resting bed or a slow scoop.
+ impact(sim,x,y,rx,ry,power,blast=0){
+  const s=sim.size;
+  if(!this.patch?.power||this.patch.list!==this.items)
+   this.patch={list:this.items,left:sim.w,top:sim.h,right:0,bottom:0,hits:[],pushed:new Set(),power:0};
+  const a=this.patch;
+  a.left=Math.min(a.left,x-rx);a.right=Math.max(a.right,x+rx);
+  a.top=Math.min(a.top,y-ry);a.bottom=Math.max(a.bottom,y+ry);
+  a.life=6;a.power=Math.max(a.power,power);
+  if(blast)a.hits.push({x,y,r:Math.min(blast*.32,s*1.35)});
+  this.idle=false
+ }
+ relieve(sim){
+  const {size:s,w,h,t}=sim,a=this.patch;
+  if(a.list!==this.items){this.patch=null;return}
+  // Align cells with both edges of the tank. Leave a closed ghost border.
+  // About three grain diameters per cell, capped for large group drags.
+  const cell=Math.max(s*.3,(a.right-a.left)/64,(a.bottom-a.top)/64);
+  const sx=w/Math.max(1,Math.round(w/cell)),sy=h/Math.max(1,Math.round(h/cell));
+  const l=Math.max(0,Math.floor(a.left/sx)),r=Math.min(Math.round(w/sx),Math.ceil(a.right/sx));
+  const u=Math.max(0,Math.floor(a.top/sy)),d=Math.min(Math.round(h/sy),Math.ceil(a.bottom/sy));
+  const W=r-l+2,H=d-u+2,n=W*H;
+  if(!this.field||this.field.fill.length<n){
+   this.field={fill:new Float32Array(n*2),pressure:new Float32Array(n*2),rhs:new Float32Array(n*2),
+    east:new Uint8Array(n*2),south:new Uint8Array(n*2),near:[]}
+  }
+  const {fill,pressure,rhs,east,south,near}=this.field;
+  const x0=l*sx,y0=u*sy,x1=r*sx,y1=d*sy,unit=(s*.098)**2/(sx*sy);
+  near.length=0;
+  for(const p of this.items){
+   if(p.spent||p.x<x0||p.y<y0||p.x>=x1||p.y>=y1)continue;
+   near.push(p)
+  }
+  if(!near.length){this.patch=null;return}
+  const solids=sim.bodies.filter(b=>!b.isSensor&&!b.pocket&&b.bounds.max.x>=x0&&b.bounds.min.x<=x1&&
+   b.bounds.max.y>=y0&&b.bounds.min.y<=y1);
+  // Close faces across thin, slanted and compound obstacles, even when
+  // neither cell centre lies inside a solid.
+  east.fill(0,0,n);south.fill(0,0,n);
+  for(let k=W+1;k<n-W;k+=W){
+   east.fill(1,k,k+W-3);
+   if(k<n-2*W)south.fill(1,k,k+W-2)
+  }
+  const probe={x:0,y:0,r:s*.016};
+  for(const body of solids){
+   const {min,max}=body.bounds,one=[body];
+   const i0=Math.max(1,Math.floor((min.x-x0)/sx)),i1=Math.min(W-2,Math.ceil((max.x-x0)/sx)+1);
+   const j0=Math.max(1,Math.floor((min.y-y0)/sy)),j1=Math.min(H-2,Math.ceil((max.y-y0)/sy)+1);
+   for(let j=j0;j<=j1;j++){
+    probe.y=y0+(j-.5)*sy;
+    for(let i=i0;i<=i1;i++){
+     const k=j*W+i;probe.x=x0+(i-.5)*sx;
+     if(east[k]&&clearance(probe,sx,0,one)<1)east[k]=0;
+     if(south[k]&&clearance(probe,0,sy,one)<1)south[k]=0
+    }
+   }
+  }
+  // An extreme one-frame sweep can stack dozens of grains in a line.
+  // Reuse the same solid mask and spend at most three of the six correction
+  // passes now. Only the first pass may change momentum.
+  for(let attempt=0;attempt<3;attempt++){
+   // Loose cells absorb excess volume. Packed cells transmit it without
+   // drawing grains back once the load is gone. Allow for packing noise.
+   fill.fill(0,0,n);
+   for(const p of near){
+    const k=1+Math.floor((p.x-x0)/sx)+W*(1+Math.floor((p.y-y0)/sy));
+    fill[k]+=unit*(p.kind==='ash'?.78:1)
+   }
+   pressure.fill(0,0,n);
+   rhs.fill(0,0,n);
+   for(const p of a.pushed){
+    if(p.spent||p.x<x0||p.y<y0||p.x>=x1||p.y>=y1)continue;
+    const k=1+Math.floor((p.x-x0)/sx)+W*(1+Math.floor((p.y-y0)/sy));
+    rhs[k]+=unit
+   }
+   let peak=0;
+   for(let k=W;k<n-W;k++){
+    rhs[k]=Math.min(rhs[k],Math.max(0,fill[k]-1.14))+Math.min(-.008,fill[k]-.79);
+    peak=Math.max(peak,rhs[k])
+   }
+   if(!a.hits.length&&!peak){this.patch=null;break}
+   for(const {x,y,r} of a.hits){
+    for(let j=Math.max(1,Math.floor((y-y0-r)/sy)+1);j<=Math.min(H-2,Math.ceil((y-y0+r)/sy));j++){
+     for(let i=Math.max(1,Math.floor((x-x0-r)/sx)+1);i<=Math.min(W-2,Math.ceil((x-x0+r)/sx));i++){
+      const dist=((x0+(i-.5)*sx-x)**2+(y0+(j-.5)*sy-y)**2)/(r*r);
+      if(dist<1)rhs[j*W+i]=Math.min(4,rhs[j*W+i]+1.16*(1-dist))
+     }
+    }
+   }
+   // Projected Gauss-Seidel. Pressure is compressive only. Alternate sweep
+   // direction so mirror-image impacts favour opposite escape routes.
+   for(let pass=0;pass<20;pass++){
+    const dir=pass%2?-1:1;
+    for(let k=dir>0?W+1:n-W-2;k>W&&k<n-W-1;k+=dir){
+     const L=east[k-1],R=east[k],T=south[k-W],B=south[k],count=L+R+T+B;
+     if(!count)continue;
+     const target=(rhs[k]+L*pressure[k-1]+R*pressure[k+1]+T*pressure[k-W]+B*pressure[k+W])/count;
+     pressure[k]=Math.max(0,pressure[k]+1.58*(target-pressure[k]))
+    }
+   }
+   // Apply the volume correction separately from the kick. Never convert
+   // positional overlap into stored velocity (the rubber-band effect).
+   for(const p of near){
+    const x=(p.x-x0)/sx,y=(p.y-y0)/sy,i=Math.floor(x),j=Math.floor(y),k=i+1+(j+1)*W;
+    const P=pressure[k],fx=x-i,fy=y-j;
+    const vx=(1-fx)*east[k-1]*(pressure[k-1]-P)+fx*east[k]*(P-pressure[k+1]);
+    const vy=(1-fy)*south[k-W]*(pressure[k-W]-P)+fy*south[k]*(P-pressure[k+W]);
+    const m=Math.sqrt(vx*vx+vy*vy);
+    if(m<.022)continue;
+    const mobility=damp(p,t)?.46:1;
+    const step=mobility*Math.min(.76,.64/m);
+    const dx=vx*step*sx,dy=vy*step*sy;
+    const safe=solids.length?clearance(p,dx,dy,solids):1;
+    p.x=clamp(p.x+dx*safe,p.r,w-p.r);p.y=clamp(p.y+dy*safe,p.r,h-p.r);
+    if(a.power){
+     const mix=Math.min(1,m*2)*a.power*mobility;
+     const speed=Math.min(.164,m*.145)*s*mobility*a.power/m;
+     p.vx=p.vx*(1-mix)+vx*speed;
+     p.vy=p.vy*(1-mix)+vy*speed
+    }
+    p.rest=false;p.slip=0;p.support=0
+   }
+   a.hits.length=0;a.power=0;
+   if(!a.pushed.size||!--a.life){this.patch=null;break}
+   if(peak<=3)break
+  }
+  near.length=0
+ }
  // Sweep the leading faces through the whole pointer path, even if a quick
  // drag crosses the heap between two grain updates. Keep the same grains.
  plow(sim,b,dx,dy){
@@ -61,6 +191,7 @@ class Grains{
   const barriers=sim.bodies.filter(o=>o!==b&&!o.pocket&&!o.isSensor&&
    o.bounds.max.x>=left-3.3*s&&o.bounds.min.x<=right+3.3*s&&o.bounds.max.y>=top-3.3*s&&o.bounds.min.y<=base+3.3*s);
   let touched=false;
+  const pushed=length>s*.14?[]:null;
   for(const p of this.items){
    if(p.x<left||p.x>right||p.y<top||p.y>base)continue;
    // Intersect a ray parallel to the drag with each convex part.
@@ -80,6 +211,7 @@ class Grains{
    }
    if(!reach)continue;
    touched=true;
+   if(pushed)pushed.push(p);
    const travel=barriers.length?clearance(p,ax*reach,ay*reach,barriers):1;
    const x=p.x+ax*reach,y=p.y+ay*reach;
    // At the end of a stroke the front may meet a plate or the edge
@@ -105,7 +237,14 @@ class Grains{
    p.vx+=ax*kick-gx*rise;p.vy+=ay*kick-gy*rise;
    p.rest=false;p.support=0
   }
-  if(!touched||!across)return;
+  if(!touched)return;
+  if(pushed){
+   this.impact(sim,b.position.x,b.position.y,(max.x-min.x)*.5+s*3.2,(max.y-min.y)*.5+s*3.2,
+    // A lateral scoop should still build a berm ahead of the blade.
+    Math.min(across?.34:.88,length/(s*.55)))
+   for(const p of pushed)this.patch.pushed.add(p)
+  }
+  if(!across)return;
   // Pass pressure along short rows ahead of the blade. Slight compression
   // lets excess sand rise into a berm instead of translating the whole bed.
   const side=Math.abs(gx)>Math.abs(gy),u=side?'y':'x',v=side?'x':'y';
@@ -186,21 +325,24 @@ class Grains{
  }
  blast(sim,x,y,reach,airborne){
   const s=sim.size;
+  let hit=false;
   const ignite=(p,dx,dy,d2)=>{
    const d=Math.sqrt(d2);
    if(p.kind==='powder'&&p.wetUntil<=sim.t){
     const delay=.044+.049*d/s;
     if(p.fuse>delay){p.fuse=delay;p.houston=airborne}
    }else{
+    hit=true;
     const k=(1-d/reach)*s*.18/(d||1);
     p.vx+=dx*k;p.vy+=dy*k
    }
   };
-  if(this.chain)return this.chain(x,y,reach,ignite);
-  for(const p of this.items){
+  if(this.chain)this.chain(x,y,reach,ignite);
+  else for(const p of this.items){
    const dx=p.x-x,dy=p.y-y,d2=dx*dx+dy*dy;
    if(d2<=reach*reach&&!p.spent)ignite(p,dx,dy,d2)
   }
+  if(hit)this.impact(sim,x,y,reach+s,reach+s,1,reach)
  }
  // The viewport is finite. Each cell stores the first index of a list;
  // the rest live in reusable typed arrays rather than on the grains.
@@ -588,6 +730,7 @@ class Grains{
    this.calm=0
   }
   this.idle=false;this.revision=(this.revision||0)+1;if(changed||!quiet)this.settling=false;
+  if(this.patch)this.relieve(sim);
   // Bucket heat sources, drops and obstacles once per tick.
   this.prepare(w,h,s*.14);
   if(!carry)this.support(sim);
@@ -701,7 +844,10 @@ class Grains{
   this.chain=null;
   if(!spent&&bodies.length&&this.calm>=125&&this.calm%15===0&&atRest>this.items.length*.45)asleep=this.connected(sim);
   this.settling=quiet&&atRest>this.items.length*.985;this.idle=asleep&&!spent;this.wakeAt=until;this.count=this.items.length;
-  if(spent)this.items=this.items.filter(p=>!p.spent);
+  if(spent){
+   this.items=this.items.filter(p=>!p.spent);
+   if(this.patch)this.patch.list=this.items
+  }
  }
 }
 if(typeof module!=='undefined')module.exports=Grains;else root.Grains=Grains
