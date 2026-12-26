@@ -188,5 +188,52 @@ function valid(sim,n){
  assert.ok(sim.pbd.idle,'high gravity must not pump energy into the bed');
  assert.ok(sim.pbd.items.every(p=>p.y>210));
 }
+{
+ // A staggered contact can carry a load across a column boundary, but
+ // moving the same grain out of contact must leave a real gap.
+ const sim=new S(600,450,60),q=sim.pbd;
+ sim.gravity(9.81,0);sim.add('cube',300,50);
+ const edge=40*sim.w/Math.floor(sim.w/(sim.size*.098));
+ for(const [x,y] of [[edge-1.6,447],[edge+1.6,442],[500,447]])q.put(sim,'sand2',x,y).r=3;
+ sim.tick();assert.equal(q.surface[40],1,'missed diagonal support');
+ q.items[1].y=430;q.items[1].rest=false;
+ sim.tick();assert.equal(q.surface[40],-1,'support across empty space')
+}
+{
+ // Uneven loading at rest must not roll a supported body. A real edge
+ // or an off-centre impact should still turn it.
+ function rotation(x,speed){
+  const sim=new S(600,450,60);sim.gravity(9.81,0);
+  const b=sim.add('cube',300,50);
+  for(let i=0;i<3;i++){
+   const p=sim.pbd.put(sim,'sand2',x+i*6,447);p.r=3;p.rest=true
+  }
+  Body.setPosition(b,{x:300,y:445-(b.bounds.max.y-b.position.y)});
+  Body.setVelocity(b,{x:0,y:speed});
+  sim.tick();return b.angularVelocity
+ }
+ assert.equal(rotation(292,1),0);
+ assert.ok(rotation(282,1)>0&&rotation(306,1)<0);
+ assert.ok(Math.abs(rotation(292,7))>1e-5)
+}
+{
+ // A freely rotating iron block used to drift 46 px through this bed.
+ seed=107;
+ const sim=new S(365,760,60),q=sim.pbd;sim.gravity(9.81,0);
+ for(let i=0;i<4350;i++)q.put(sim,'sand2',sim.w/2+(i%51-25)*60*.112,12+Math.floor(i/51)*60*.113);
+ for(let i=0;i<500&&!q.idle;i++)sim.tick();
+ assert.ok(q.idle);
+ const b=sim.add('iron',180,70);
+ let low=Infinity,high=-Infinity;
+ for(let f=0;f<900;f++){
+  sim.tick();
+  if(f<100)continue;
+  low=Math.min(low,b.position.y);high=Math.max(high,b.position.y)
+ }
+ assert.ok(b.inverseInertia>0&&low>265&&high<300,'unexpected landing depth');
+ assert.ok(high-low<2,'lost support after landing: '+(high-low));
+ assert.ok(q.idle,'resting load kept the bed moving');
+ q.clear();run(sim,100);assert.ok(b.position.y>700,'invisible support after clearing sand')
+}
 Math.random=random;
 console.log('OK: PBD, pause, undo, eraser, gravity, sleep, thin shelf, load, sweep, blast, pressure and local wake')

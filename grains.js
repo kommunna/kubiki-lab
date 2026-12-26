@@ -557,18 +557,32 @@ class Grains{
    after=next[i];
    const p=items[i],c=clamp(Math.floor(p[u]/pitch),0,cols-1),z=base-sign*p[v];
    if(z+p.r<=bed[c])continue;
-   if(!p.support&&z-p.r>bed[c]+pitch*.48){
-    // Staggered grains can bridge the space between neighbouring columns.
-    if(!c||c===cols-1||z-p.r>Math.min(bed[c-1],bed[c+1])+pitch*.36)continue
-   }
-   // Reuse the consumed sort link for the layer below each solid.
-   // Sand on top of a block must neither lift it nor hide the bed below.
    const prev=surface[c];
-   // Measure compaction depth from the supporting plate, not from
-   // the bottom of the screen when a pile rests on a raised platform.
-   baseHeight[i]=p.support?z-p.r:prev<0?0:baseHeight[prev];
-   foundation[i]=p.support||(prev<0?0:foundation[prev]);
-   next[i]=p.support||prev<0?prev:next[prev];
+   let supportIndex=prev;
+   if(!p.support&&z-p.r>bed[c]+pitch*.48){
+    if(projectContacts){
+     // A gap in one column need not break the whole load path. Transfer
+     // through a lower grain in contact, using the PBD contact tolerance.
+     supportIndex=-1;
+     let best=0;
+     for(let k=c-1;k<=c+1;k+=2){
+      if(k<0||k>=cols)continue;
+      const j=surface[k];
+      if(j<0)continue;
+      const q=items[j],dx=p[u]-q[u],down=sign*(q[v]-p[v]),span=p.r+q.r;
+      if(down>span*.15&&down>best&&dx*dx+down*down<(span+this.pitch*.038)**2){
+       supportIndex=j;best=down
+      }
+     }
+     if(supportIndex<0)continue
+    }else if(!c||c===cols-1||z-p.r>Math.min(bed[c-1],bed[c+1])+pitch*.36)continue
+   }
+   // Inherit the actual supporting plate and layer depth, even when
+   // the contact came from the side. The query chain stays in column c
+   // so grains resting on the body cannot hide the layer beneath it.
+   baseHeight[i]=p.support?z-p.r:supportIndex<0?0:baseHeight[supportIndex];
+   foundation[i]=p.support||(supportIndex<0?0:foundation[supportIndex]);
+   next[i]=p.support||prev<0||foundation[i]!==foundation[prev]?prev:next[prev];
    bed[c]=z+p.r;surface[c]=i
   }
   for(const b of bodies){
@@ -594,6 +608,7 @@ class Grains{
     }
    }
    const speed=sign*b.velocity[v],sweep=Math.max(0,speed)+pitch*3;
+   let restMin=Infinity,restMax=-Infinity;
    let load=0,moment=0,hits=0,peak=0,layer=0,yieldSum=0;
    for(let c=lo;c<=hi;c++){
     let i=surface[c],overlap=bed[c]-bottom[c];
@@ -606,9 +621,15 @@ class Grains{
     const grain=items[i];
     layer+=base-sign*grain[v]+grain.r-baseHeight[i];
     yieldSum+=damp(grain,sim.t) ? .22 : softness[grain.kind]??1;
+    if(projectContacts&&grain.rest&&speed<=pitch*.6){
+     restMin=Math.min(restMin,grain[u]);restMax=Math.max(restMax,grain[u])
+    }
     hits++;peak=Math.max(peak,overlap);load+=overlap;moment+=overlap*((c+.5)*pitch-b.position[u])
    }
    if(!hits||speed<-.1*pitch)continue;
+   // Resting grains straddling the centre can share the weight directly
+   // below it. For impacts or one-sided support use the pressure centroid.
+   if(restMin<b.position[u]&&b.position[u]<restMax)moment=0;
    const coverage=Math.min(1,hits/Math.min(4,Math.max(1,(hi-lo+1)*.4)));
    let lift=(peak*.6+.4*load/hits)*coverage;
    // A landing has a finite compaction budget. Estimate pressure per
