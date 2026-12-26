@@ -7,11 +7,11 @@ insertBefore(b,ref){if(this.children.includes(b))this.removeChild(b);this.childr
 replaceChildren(...nodes){this.children=nodes},addEventListener(k,f){this[k]=f},querySelector(){return create()},setAttribute(k,v){this[k]=v},getBoundingClientRect(){return {left:0,top:0,width:1365,height:805}}}}
 const els=Object.fromEntries([...html.matchAll(/ id="(.*?)"/g)].map(g=>[g[1],create()]));
 const store=new Map();
-const env={structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},assert,console,Sandbox:require(process.cwd()+'/physics.js'),Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{location:{reload(){this.calls=(this.calls||0)+1}},innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
-vm.runInNewContext(["vendor/matter.min.js","lab.js","shapes.js","art.js","catalog.js","journal.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
+const env={getComputedStyle:()=>({getPropertyValue:()=>"#fff"}),structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},assert,console,Sandbox:require(process.cwd()+'/physics.js'),Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{location:{reload(){this.calls=(this.calls||0)+1}},innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
+vm.runInNewContext(["vendor/matter.min.js","lab.js","shapes.js","art.js","catalog.js","journal.js","meter.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
 frame(last+20);
 assert.ok(!available("brick")&&materials.brick);
-assert.equal(Object.keys(materials).filter(available).length,6);
+assert.equal(Object.keys(materials).filter(available).length,7);
 assert.equal(funds(),20);
 assert.equal(labTask.income,0);
 assert.ok(!gravityBook);
@@ -333,6 +333,24 @@ sandboxMode=true;sim=new Sandbox(1200,600,60,unlock);paid.clear();restoreAwards(
 assert(Object.keys(materials).every(available)&&available('gravity')&&sim.add('coal',130,250));
 assert.equal(tray.length,0);
 sim.earn('orbital');assert(!read('orbital.v1'));
+// A second independent brush and a frame-by-frame breakdown.
+sim.clear();tray.push('sand2');mode('pointer');choose('sand2');sim.paused=false;
+world.pointerdown(pointer(400,200));frame(last+100);window.pointerup(pointer(400,200));
+assert(sim.pbd.items.length>15);assert.equal(sim.grains.items.length,0);
+sim.add('sand',650,100);sim.add('powder',860,120);sim.add('wood',240,110);sim.lab.pour('water',730,130,7);
+assert(!meter.enabled);$('debugTool').onclick();assert(meter.enabled&&!meter.panel.hidden);
+frame(last+20);frame(last+20);
+assert.equal($('countSand').textContent,15);assert.equal($('countPBD').textContent,sim.pbd.items.length);
+assert.equal($('countBodies').textContent,1);assert.equal($('countDrops').textContent,7);
+assert.equal($('fpsValue').textContent,50);
+const sample=meter.data[0];
+assert(Math.abs(sample.work-meter.keys.reduce((n,k)=>n+sample[k],0))<.001);
+$('frameGraph').onpointerdown(pointer(300,100));assert(meter.snapshot);
+const held=meter.snapshot.length;frame(last+40);assert.equal(meter.snapshot.length,held);assert(meter.data.length>held);
+$('frameGraph').onpointerdown(pointer(300,100));assert(!meter.snapshot);
+$('meterClose').onclick();frame(last+20);assert(!meter.enabled&&meter.panel.hidden&&!sim.profile&&!meter.data.length);
+tray.pop();choose(null);
+console.log('OK: sand brush, profiling with counters, freeze and disable');
 // A stationary hold adds three parcels per physics step for every liquid.
 for(const kind of Lab.liquids){
  sim.clear();tray.push(kind);mode('pointer');choose(kind);sim.paused=false;

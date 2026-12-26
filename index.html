@@ -5,19 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=54">
+<link rel="stylesheet" href="style.css?v=58">
 <script defer src="vendor/matter.min.js"></script>
 <script defer src="flip.js?v=47"></script>
 <script defer src="water.js?v=55"></script>
-<script defer src="grains.js?v=57"></script>
-<script defer src="lab.js?v=47"></script>
-<script defer src="shapes.js?v=45"></script>
+<script defer src="grains.js?v=58"></script>
+<script defer src="pbd.js?v=58"></script>
+<script defer src="lab.js?v=58"></script>
+<script defer src="shapes.js?v=58"></script>
 <script defer src="buoyancy.js?v=55"></script>
-<script defer src="physics.js?v=56"></script>
-<script defer src="art.js?v=49"></script>
-<script defer src="catalog.js?v=56"></script>
+<script defer src="physics.js?v=58"></script>
+<script defer src="art.js?v=58"></script>
+<script defer src="catalog.js?v=58"></script>
 <script defer src="journal.js?v=34"></script>
-<script defer src="game.js?v=56"></script>
+<script defer src="meter.js?v=58"></script>
+<script defer src="game.js?v=58"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -97,6 +99,9 @@
    </div>
   </div>
   <button id="pause" title="Пауза (пробел)" aria-label="Пауза" aria-pressed="false"><svg><use href="#stop"/></svg></button>
+  <button id="debugTool" aria-label="График производительности" title="График производительности" aria-pressed="false" aria-controls="performancePanel">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3.5" width="20" height="16.5" rx="4"/><path d="M5 13h3l2.5-5.5 3 9 2.5-5H19"/></svg>
+  </button>
   <div id="tipOptions" hidden>
    <span id="ink"></span>
    <input id="diameter" type="range" min="14" max="120" step="1" value="44" title="Толщина" aria-label="Толщина инструмента">
@@ -104,6 +109,25 @@
    <button id="fillShape" aria-pressed="true" title="Заполнять замкнутые контуры">Заливка</button>
   </div>
  </div>
+ <aside id="performancePanel" aria-label="Производительность" hidden>
+  <div id="meterGrip" title="Перетащите панель">
+   <svg viewBox="0 0 12 20" aria-hidden="true"><path d="M3 4h.1M9 4h.1M3 10h.1M9 10h.1M3 16h.1M9 16h.1" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+   <strong id="fpsValue">—</strong> FPS
+   <span id="meterState">Кадр</span><strong id="frameMs">—</strong> мс
+   <button id="meterClose" aria-label="Закрыть график"><svg viewBox="0 0 20 20"><path d="m6 6 8 8m0-8-8 8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg></button>
+  </div>
+  <div id="meterCounts">
+   <div>Песок<b id="countSand"></b></div><div>Песок 2.0<b id="countPBD"></b></div>
+   <div>Объекты<b id="countBodies"></b></div><div>Капли<b id="countDrops"></b></div>
+  </div>
+  <canvas id="frameGraph" width="540" height="156" aria-label="Интервал между кадрами и время работы в миллисекундах. Нажмите, чтобы остановить график." title="Нажмите на график, чтобы изучить кадр. Нажмите ещё раз, чтобы вернуться к текущему кадру."></canvas>
+  <div id="meterLegend" aria-label="Затраты времени в миллисекундах">
+   <div title="Обычный песок, порох и зола">Сыпучие<b id="msGrains"></b></div><div>Песок 2.0<b id="msPBD"></b></div>
+   <div>Жидкости<b id="msWater"></b></div><div title="Твёрдые тела, эффекты и остальные расчёты симуляции">Физика<b id="msPhysics"></b></div>
+   <div title="Время вызовов рисования на основном потоке">Отрисовка<b id="msDraw"></b></div><div>Интерфейс<b id="msUI"></b></div>
+  </div>
+  <div id="meterFoot"><span>Время работы на кадр</span><strong id="workMs"></strong> мс</div>
+ </aside>
  <nav id="ribbons" aria-label="Книги достижений">
   <button id="award" aria-label="Достижения" aria-controls="progress" aria-haspopup="dialog">
    <svg viewBox="0 0 32 32" aria-hidden="true">

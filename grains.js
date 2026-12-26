@@ -178,7 +178,7 @@ class Grains{
  }
  // Sweep the leading faces through the whole pointer path, even if a quick
  // drag crosses the heap between two grain updates. Keep the same grains.
- plow(sim,b,dx,dy){
+ plow(sim,b,dx,dy,sweepOnly=false){
   const length=Math.hypot(dx,dy),s=sim.size;
   if(!length||b.isSensor||!this.items.length)return;
   const {x:gx,y:gy}=sim.engine.gravity,g=Math.hypot(gx,gy);
@@ -191,7 +191,7 @@ class Grains{
   const barriers=sim.bodies.filter(o=>o!==b&&!o.pocket&&!o.isSensor&&
    o.bounds.max.x>=left-3.3*s&&o.bounds.min.x<=right+3.3*s&&o.bounds.max.y>=top-3.3*s&&o.bounds.min.y<=base+3.3*s);
   let touched=false;
-  const pushed=length>s*.14?[]:null;
+  const pushed=!sweepOnly&&length>s*.14?[]:null;
   for(const p of this.items){
    if(p.x<left||p.x>right||p.y<top||p.y>base)continue;
    // Intersect a ray parallel to the drag with each convex part.
@@ -232,12 +232,21 @@ class Grains{
     continue
    }
    p.x=x;p.y=y;
+   if(sweepOnly){
+    // Leave room between grains swept up at different times in one drag.
+    const tangent=ay*(x-b.position.x)-ax*(y-b.position.y);
+    const dir=Math.sign(tangent)||((p.shade&1)?1:-1);
+    const slide=dir*Math.min(reach*.36,s*.4);
+    const room=clearance(p,ay*slide,-ax*slide,barriers);
+    p.x=clamp(x+ay*slide*room,p.r,sim.w-p.r);p.y=clamp(y-ax*slide*room,p.r,sim.h-p.r);
+    p.vx+=ay*dir*push*.45;p.vy-=ax*dir*push*.45
+   }
    const kick=Math.max(0,(damp(p,sim.t)?.62:1)*push-(p.vx*ax+p.vy*ay));
    const rise=g&&across?kick*.045/g:0;
    p.vx+=ax*kick-gx*rise;p.vy+=ay*kick-gy*rise;
    p.rest=false;p.support=0
   }
-  if(!touched)return;
+  if(!touched||sweepOnly)return;
   if(pushed){
    this.impact(sim,b.position.x,b.position.y,(max.x-min.x)*.5+s*3.2,(max.y-min.y)*.5+s*3.2,
     // A lateral scoop should still build a berm ahead of the blade.
@@ -518,7 +527,7 @@ class Grains{
  }
  // Resolve the load before solid contacts displace the grains. Only connected
  // layers transmit pressure. Rebuild every tick so a removed shelf releases it.
- support(sim){
+ support(sim,projectContacts=false){
   const {w,h,size:s,bodies,engine}=sim,{x:gx,y:gy}=engine.gravity;
   if(!(gx||gy)||!bodies.length||this.items.length<3)return;
   const side=Math.abs(gx)>Math.abs(gy),sign=(side?gx:gy)<0?-1:1;
@@ -627,7 +636,7 @@ class Grains{
     lift-=travel;
     // Eject only grains displaced by the descending face. Lower layers
     // remain load-bearing even after a heavy impact.
-    for(let c=lo;c<=hi;c++){
+    if(!projectContacts)for(let c=lo;c<=hi;c++){
      const p=items[contacts[c]];
      if(!p||base-sign*p[v]-bottom[c]<lift-p.r*.35)continue;
      const dir=p[u]<across?-1:1;

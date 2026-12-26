@@ -5,7 +5,7 @@ const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const near=(a,b,r)=>Math.abs(a.x-b.x)<r&&Math.abs(a.y-b.y)<r&&dist(a,b)<r;
 const liquids=['water','acid','honey','ferro'];
-const loose=['sand','powder'];
+const loose=['sand','sand2','powder'];
 const ports=['portal','hole'];
 const tools=['rope','motor','bubble'];
 const effects=['vortex','attract','repel'];
@@ -200,6 +200,7 @@ class Lab{
  }
  pour(kind,x,y,n=8,wet=false){
   const sim=this.sim;
+  if(kind==='sand2')return sim.pbd.pour(sim,x,y,n);
   if(loose.includes(kind))return sim.grains.pour(sim,x,y,n,kind,wet);
   sim.water.pour(x,y,sim.size,n,kind==='water'?null:kind)
  }
@@ -220,7 +221,7 @@ class Lab{
    if(b)push(b,dx,dy);else{pos.vx+=dx;pos.vy+=dy}
   }
   for(const b of sim.bodies)field(b.position,b);
-  for(const a of [sim.water.drops,sim.grains.items])for(const q of a)field(q)
+  for(const a of [sim.water.drops,sim.grains.items,sim.pbd.items])for(const q of a)field(q)
  }
 
  before(){
@@ -244,7 +245,7 @@ class Lab{
    }
    if(!ports.includes(k))continue;
    if(k==='portal'&&!o.partner)continue;
-   for(const group of [sim.bodies.slice(),sim.water.drops,sim.grains.items]){
+   for(const group of [sim.bodies.slice(),sim.water.drops,sim.grains.items,sim.pbd.items]){
     for(const obj of group){
      const q=obj.position||obj;
      if(obj===b||obj.pocket||obj.isSensor||obj.portalAt>sim.t)continue;
@@ -300,7 +301,8 @@ class Lab{
    }
    if(k==='hole'){
     sim.water.drops=sim.water.drops.filter(d=>!d.absorbed);
-    sim.grains.items=sim.grains.items.filter(d=>!d.spent)
+    sim.grains.items=sim.grains.items.filter(d=>!d.spent);
+    if(sim.pbd.items.some(d=>d.spent))sim.pbd.items=sim.pbd.items.filter(d=>!d.spent)
    }
   }
   if(sim.water.drops.some(d=>d.fluid)){

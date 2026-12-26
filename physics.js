@@ -1,5 +1,6 @@
 'use strict';
 (function(root,M,Water,Grains){
+const PBDSand=typeof require==='function'?require('./pbd.js'):root.PBDSand;
 const Shapes=typeof require==='function'?require('./shapes.js'):root.Shapes;
 const Buoyancy=typeof require==='function'?require('./buoyancy.js'):root.Buoyancy;
 const Lab=typeof require==='function'?require('./lab.js'):root.Lab;
@@ -64,7 +65,7 @@ class Sandbox{
   this.balloons=[];this.links=new Map();this.bonds=false;this.space=false;this.houston=false;this.omnom=false;
   this.buoyancy=new Buoyancy();
   M.Events.on(this.engine,'beforeUpdate',()=>{this.lift();this.buoyancy.apply()});
-  this.shapes=Shapes;this.lab=new Lab(this);this.grains=new Grains();this.water=new Water();this.crop=new WeakMap();
+  this.shapes=Shapes;this.lab=new Lab(this);this.grains=new Grains();this.pbd=new PBDSand();this.water=new Water();this.crop=new WeakMap();
   M.Events.on(this.engine,'collisionEnd',({pairs})=>{
    for(const {bodyA,bodyB} of pairs){
     if(bodyA.isSleeping)Sleeping.set(bodyA,false);
@@ -75,7 +76,7 @@ class Sandbox{
   this.resize(w,h,size);
  }
  add(kind,x,y,color=0,rotation=0,options={}){
-  if(Lab.loose.includes(kind))return this.grains.pour(this,x,y,15,kind);
+  if(Lab.loose.includes(kind))return this.lab.pour(kind,x,y,15);
   if(Lab.liquids.includes(kind))return this.lab.pour(kind,x,y);
   if(this.bodies.length>=300||kind==='coal'&&!this.space)return null;
   let s=this.size;
@@ -347,7 +348,7 @@ class Sandbox{
      if(b.speed>s*.38)Body.setSpeed(b,s*.38)
     }
    }
-   for(const p of this.grains.items){
+   for(const list of [this.grains.items,this.pbd.items])for(const p of list){
     const k=strength(p.x,p.y)*s*(p.kind==='ash'?.034:.015);
     p.vx+=dx*k;p.vy+=dy*k
    }
@@ -702,7 +703,7 @@ class Sandbox{
   const {t,w,h,bodies,balloons,particles,rings,gusts,links,count}=this;
   const {queue,joints}=this.lab;
   const snapshot=structuredClone({t,w,h,bodies,balloons,particles,rings,gusts,links,count,
-   queue,joints,items:this.grains.items,
+   queue,joints,items:this.grains.items,pbd:this.pbd.items,
    gravity:this.engine.gravity,clock:this.engine.timing.timestamp});
   snapshot.drops=this.water.snapshot();return snapshot
  }
@@ -714,7 +715,7 @@ class Sandbox{
   this.crop=new WeakMap();this.engine.timing.timestamp=state.clock;
   Object.assign(this.engine.gravity,state.gravity);
   this.lab.queue=state.queue;this.lab.joints=state.joints;
-  this.water.restore(state.drops);this.grains.items=state.items;
+  this.water.restore(state.drops);this.grains.items=state.items;this.pbd.items=state.pbd||[];
   Composite.add(this.engine.world,[...bodies,...state.joints,...balloons.flatMap(f=>[f.orb,f.rope])])
  }
  // A jelly pocket stores real bodies, including live fuses and their settings.
@@ -763,7 +764,7 @@ class Sandbox{
  }
  clear(){
   for(const f of [...this.balloons])this.pop(f);
-  this.blastTimes=[];this.fusions.length=0;this.lab.clear();this.links.clear();this.grains.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
+  this.blastTimes=[];this.fusions.length=0;this.lab.clear();this.links.clear();this.grains.clear();this.pbd.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
   this.bodies.length=this.particles.length=this.rings.length=this.gusts.length=0;this.launches.clear();this.count=0;
  }
  setWalls(w,h){
@@ -774,8 +775,8 @@ class Sandbox{
  }
  resize(w,h,size){
   this.setWalls(w,h);
-  this.grains.revision=(this.grains.revision||0)+1;
-  for(const p of this.grains.items){
+  this.grains.revision=(this.grains.revision||0)+1;this.pbd.revision++;this.pbd.idle=false;
+  for(const list of [this.grains.items,this.pbd.items])for(const p of list){
    p.x*=w/this.w;p.y*=h/this.h;p.r*=size/this.size
   }
   if(this.size)this.water.resize(w/this.w,h/this.h);
@@ -844,8 +845,8 @@ class Sandbox{
    if(cull&&(x+r<=0||x-r>=w||y+r<=0||y-r>=h))this.pop(f);
    else this.contain(b)
   }
-  this.grains.revision=(this.grains.revision||0)+1;
-  for(const arr of [this.particles,this.rings,this.gusts,this.water.drops,this.grains.items]){
+  this.grains.revision=(this.grains.revision||0)+1;this.pbd.revision++;this.pbd.idle=false;
+  for(const arr of [this.particles,this.rings,this.gusts,this.water.drops,this.grains.items,this.pbd.items]){
    let n=0;
    for(const p of arr){
     p.x+=dx;p.y+=dy;
@@ -1114,7 +1115,11 @@ class Sandbox{
    part.b.inverseMass=part.im;part.b.inverseInertia=part.ii
   }
   g.x=x;g.y=y;
-  if(this.grains.items.length)for(const {b} of g.parts)this.grains.plow(this,b,x-g.fromX,y-g.fromY);
+  for(const system of [this.grains,this.pbd])if(system.items.length){
+   const start=this.profile&&performance.now();
+   for(const {b} of g.parts)system.plow(this,b,x-g.fromX,y-g.fromY);
+   if(this.profile)this.profile[system===this.pbd?'pbd':'grains']+=performance.now()-start
+  }
   g.fromX=x;g.fromY=y;
   if(g===this.finalSweep){
    this.finalSweep=null;this.throwGroup(g,g.throwScale)
@@ -1321,7 +1326,7 @@ class Sandbox{
   const s=this.size;
   this.rings.push({x,y,t:0});this.water.splash(x,y,small?s*.56:s);
   const reach=s*(small?2.45:4.8);
-  this.grains.blast(this,x,y,reach,airborne);
+  this.grains.blast(this,x,y,reach,airborne);this.pbd.blast(this,x,y,reach);
   for(const a of [...this.bodies]){
    const dx=a.position.x-x,dy=a.position.y-y,d=Math.hypot(dx,dy),o=a.art;
    if(o.kind==='iron'||o.kind==='wood'){
@@ -1389,7 +1394,16 @@ class Sandbox{
   this.launches.clear();
   // Transfer energy before a water contact turns a flame into steam.
   for(const p of this.particles)if(p.type==='flame')this.heatAt(p.x,p.y,p.r*.86,.011,p.life<p.weakAt);
-  this.water.step(this);this.grains.step(this);if(this.grains.items.length||this.bodies.some(b=>b.art.units))this.lab.settle();this.transferHeat();
+  const timing=this.profile;
+  let start=timing&&performance.now();
+  this.water.step(this);
+  if(timing){const now=performance.now();timing.water+=now-start;start=now}
+  this.grains.step(this);
+  if(timing){const now=performance.now();timing.grains+=now-start;start=now}
+  this.pbd.step(this);
+  if(timing)timing.pbd+=performance.now()-start;
+  if(this.grains.items.length||this.bodies.some(b=>b.art.units))this.lab.settle();
+  this.transferHeat();
   this.rings=this.rings.filter(p=>(p.t+=dt)<.39);
   for(let p of this.particles){
    p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;

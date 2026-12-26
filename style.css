@@ -929,3 +929,46 @@ button:active{transform:scale(.94)}
  #shelfBar:has(#openAll:not([hidden])){margin-top:22px}
  #shop #shelfBar{position:sticky;bottom:0;z-index:3}
 }
+
+/* Movable performance monitor. Colours follow the stacked frame chart. */
+#performancePanel{
+ --sand:#d79727;--pbd:#e76d50;--water:#458fc8;--physics:#60a373;--draw:#9477cb;--ui:#94877a;
+ position:absolute;z-index:2;right:18px;top:104px;width:min(290px,calc(100vw - 16px));padding:10px 12px 9px;
+ color:#635144;background:#fffdf9f7;border:1px solid #fff;border-radius:20px;
+ box-shadow:0 10px 25px #50351b16,0 2px 6px #50351b12;font-size:12px;line-height:1.2;font-variant-numeric:tabular-nums
+}
+#meterGrip,#meterFoot{display:flex;align-items:baseline;gap:4px}
+#meterGrip{cursor:grab;align-items:center;font-size:11px;white-space:nowrap;touch-action:none}
+#meterGrip:active{cursor:grabbing}
+#meterGrip>svg{width:12px;margin-right:3px;color:#c5b7a5}
+#meterGrip strong{color:#44372e;font-size:17px;font-weight:950}
+#meterGrip #fpsValue{font-size:21px;color:#48875b}
+#meterState{margin-left:auto}
+#meterClose{display:grid;place-items:center;background:#f4eee6;width:22px;height:22px;margin-left:4px}
+#meterClose svg{width:17px}
+#meterClose:hover{background:#eee0d5;color:var(--red)}
+#meterCounts{display:grid;grid-template-columns:repeat(4,1fr);margin:8px 0 7px;padding:7px 1px;border-radius:11px;background:#f6f0e9;text-align:center;color:#887664;font-size:10px}
+#meterCounts div+div{border-left:1px solid #e8dfd3}
+#meterCounts b{display:block;color:#493b32;font-size:14px;font-weight:950;margin-top:2px}
+#frameGraph{display:block;width:100%;height:78px;border-radius:9px;cursor:crosshair;touch-action:none;background:#f8f6f2}
+#meterLegend{display:grid;grid-template-columns:1fr 1fr;gap:5px 13px;margin:9px 0;font-size:11px}
+#meterLegend div{display:flex;align-items:center;gap:5px;white-space:nowrap}
+#meterLegend div:before{content:'';width:8px;height:8px;border-radius:3px;background:var(--swatch)}
+#meterLegend div:nth-child(1){--swatch:var(--sand)}
+#meterLegend div:nth-child(2){--swatch:var(--pbd)}
+#meterLegend div:nth-child(3){--swatch:var(--water)}
+#meterLegend div:nth-child(4){--swatch:var(--physics)}
+#meterLegend div:nth-child(5){--swatch:var(--draw)}
+#meterLegend div:nth-child(6){--swatch:var(--ui)}
+#meterLegend b{margin-left:auto;font-weight:900}
+#meterFoot{border-top:1px solid #ede5db;padding-top:6px;font-size:11px}
+#meterFoot strong{margin-left:auto;font-size:13px;font-weight:950}
+#performancePanel[data-frozen=true] #meterState{color:#b13c36}
+@media(max-width:720px){#performancePanel{top:116px;right:10px;width:263px;padding:8px 10px}#meterLegend{font-size:10px;column-gap:9px}}
+@media(max-height:550px){
+ #performancePanel{top:8px;right:auto;left:8px;width:252px;padding:6px 9px 4px;max-height:calc(100dvh - 16px);overflow:auto;touch-action:pan-y}
+ #frameGraph{height:55px}
+ #meterLegend{font-size:10px;gap:3px 8px;margin:5px 0}
+ #meterCounts{margin:4px 0;padding:4px 0}
+ #meterFoot{padding-top:2px}
+}

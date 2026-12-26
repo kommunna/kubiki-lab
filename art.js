@@ -21,6 +21,12 @@ function paint(c,kind,x,y,size,variant=0,t=0){
   stroke('M31 58Q26 69 36 76',7,'#fff8d6a1');
   if(kind==='acid'){circle(54,58,8,'#508637');circle(66,72,5,'#508637')}
   if(kind==='honey')stroke('M29 49L71 49M24 64H76',8,'#bd6c23')
+ }else if(kind==='sand2'){
+  // Coral dune, with a second ridge and a falling stream.
+  path('M4 82Q25 72 38 47Q47 31 56 48Q69 66 96 81Q101 90 89 91H11Q-2 91 4 82',grad('#ffb07a','#dd624e'));
+  path('M47 42Q45 57 63 72Q76 83 92 84Q103 90 88 91H13Q38 86 55 77Q35 63 47 42','#c94b464f');
+  stroke('M22 78Q32 69 37 61',5,'#ffdbab');
+  for(const [u,v,r] of [[48,26,6],[64,12,5],[31,34,4],[76,54,5],[19,58,4]])circle(u,v,r,'#ed8460')
  }else if(['snow','sand'].includes(kind)){
   const base=kind==='sand'?'#dca459':'#a2caf0';
   for(let i=0;i<4;i++)for(let j=i;j<4;j++){
@@ -439,9 +445,11 @@ function material(c,b,t){
 }
 const ashColors=['#776e6a','#948a82','#aba399','#bfb8ae'];
 const powderColors=['#352e43','#50455d','#655a73','#453d56'];
+const coral=['#ec8665','#f59d73','#e87d61','#ffad7d'];
 const sandColors=['#e6b365','#efc282','#dfac62','#ffc85d'];
 function grainColor(p,t){
  if(p.heat>.12)return ['#dc914b','#f08132','#ff6b25','#ff9632','#ffbc42','#ffdc78'][Math.min(5,Math.floor(p.heat*6))];
+ if(p.kind==='sand2')return coral[p.shade];
  if(p.kind==='sand')return p.wetUntil>t?'#b18a51':sandColors[p.shade];
  if(p.kind==='snow')return p.shade===1?'#b5dbef':'#ffffff';
  if(p.kind==='ash')return ashColors[p.shade];
@@ -450,7 +458,7 @@ function grainColor(p,t){
 // For large clouds, stamp small shaded disks into one transparent layer.
 // Cache coverage by half-pixel radius, not by particle. No Canvas path
 // allocation or draw call is needed for an individual grain.
-let grainLayer;
+const grainLayers=new WeakMap();
 function stamp(layer,r,color,glint){
  const key=r*4+(glint?1:0);
  let bucket=layer.cache.get(color);
@@ -472,7 +480,8 @@ function stamp(layer,r,color,glint){
  disk={values:Uint32Array.from(values),offsets:Int32Array.from(offsets),span};
  bucket[key]=disk;return disk
 }
-function grainCloud(c,sim,items){
+function grainCloud(c,sim,items,system){
+ let grainLayer=grainLayers.get(system);
  const scale=Math.min(Math.abs(c.getTransform()?.a),1600/sim.w,1100/sim.h,175/sim.size);
  const w=Math.ceil(sim.w*scale),h=Math.ceil(sim.h*scale);
  if(!w||!h||typeof OffscreenCanvas==='undefined'&&typeof document==='undefined')return false;
@@ -482,13 +491,13 @@ function grainCloud(c,sim,items){
   const ctx=canvas.getContext('2d');
   if(!ctx?.createImageData)return false;
   const image=ctx.createImageData(w,h);
-  grainLayer={canvas,w,h,ctx,image,pixels:new Uint32Array(image.data.buffer),cache:new Map()}
+  grainLayer={canvas,w,h,ctx,image,pixels:new Uint32Array(image.data.buffer),cache:new Map()};grainLayers.set(system,grainLayer)
  }
  const layer=grainLayer,{pixels}=layer;
  // Reuse the last composited image for a sleeping bed and repeated
  // refreshes of the same simulation tick. The drawn region is cropped.
  const last=layer.last;
- if(last&&last.items===items&&last.count===items.length&&last.revision===sim.grains.revision&&last.scale===scale){
+ if(last&&last.items===items&&last.count===items.length&&last.revision===system.revision&&last.scale===scale){
   c.drawImage(layer.canvas,...last.region);return true
  }
  layer.last=null;
@@ -511,15 +520,15 @@ function grainCloud(c,sim,items){
  if(width>0&&height>0){
   layer.ctx.putImageData(layer.image,0,0,left,top,width,height);
   const region=[left,top,width,height,left/scale,top/scale,width/scale,height/scale];
-  layer.last={items,count:items.length,scale,revision:sim.grains.revision,region};
+  layer.last={items,count:items.length,scale,revision:system.revision,region};
   c.drawImage(layer.canvas,...region);
   for(let y=top;y<bottom;y++)pixels.fill(0,y*w+left,y*w+right)
  }
  return true
 }
-function grains(c,sim){
- const list=sim.grains.items;
- if(list.length>420&&c.getTransform&&grainCloud(c,sim,list))return;
+function grains(c,sim,system){
+ const list=system.items;
+ if(list.length>420&&c.getTransform&&grainCloud(c,sim,list,system))return;
  for(const p of list){
   c.fillStyle=grainColor(p,sim.t);
   c.beginPath();c.arc(p.x,p.y,p.r,0,2*Math.PI);c.fill();
@@ -863,7 +872,8 @@ function draw(c,sim,preview){
    c.textAlign='center';c.textBaseline='middle';c.font='900 '+s*.33+'px Nunito, sans-serif';c.fillStyle='#fffcf3';c.fillText(Math.ceil(o.fuse),x,y+1);
   }
  }
- grains(c,sim);
+ grains(c,sim,sim.grains);
+ if(sim.pbd?.items.length)grains(c,sim,sim.pbd);
  attachments(c,sim);
  for(const b of bodies)if(b.label==='hole'){
   c.save();c.translate(b.position.x,b.position.y);c.rotate(b.angle);

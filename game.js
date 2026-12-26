@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const world=$('world'),ctx=world.getContext('2d');
-const solids={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',sponge:'Губка',slime:'Слизь',powder:'Порох',coal:'Уголь',sand:'Песок',acid:'Кислота',honey:'Мёд',stone:'Камень',plastic:'Пластилин',ferro:'Феррожидкость',jelly:'Желе'};
+const solids={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',sponge:'Губка',slime:'Слизь',powder:'Порох',coal:'Уголь',sand:'Песок',sand2:'Песок 2.0',acid:'Кислота',honey:'Мёд',stone:'Камень',plastic:'Пластилин',ferro:'Феррожидкость',jelly:'Желе'};
 const devices={magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',rope:'Верёвка',motor:'Мотор',hole:'Чёрная дыра',portal:'Портал',bubble:'Пузырь'};
 const forces={fire:'Огонь',wind:'Ветер',water:'Вода',vortex:'Вихрь',attract:'Притяжение',repel:'Толчок',};
 const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',bomb:'Бомба',fire:'Огонь',water:'Вода',wind:'Ветер',...solids,...devices,...forces,};
@@ -11,6 +11,7 @@ const notes={
  bubble:'Нажмите на предмет. Пузырь поднимет его и лопнет от сильного удара.',
  portal:'Установите два портала. Предметы и частицы сохраняют скорость при переходе.',
  hole:'Закручивает предметы и частицы со всего поля. При касании постепенно поглощает материал.',
+ sand2:'Коралловый песок. Насыпьте горку и проведите по ней кубиком. Обычный песок и воду пропускает насквозь.',
  sand:'Выберите мокрый песок или полейте сухой водой. Насыпайте слоями и формируйте стенки кубиком.',
  honey:'Замедляет предметы. При нагреве становится текучим.',
  acid:'Расходуется при растворении. На железо уходит быстрее, чем на дерево. Стекло не разъедает.',
@@ -303,7 +304,7 @@ function restoreAwards(){
  if(sandboxMode){
   sim.space=true;readPurchases();loadTray();return
  }
- sim.materialsNeeded=()=>Object.keys(solids).filter(k=>k!=='coal'||sim.space);
+ sim.materialsNeeded=()=>Object.keys(solids).filter(k=>k!=='sand2'&&(k!=='coal'||sim.space));
  readHints();
  sim.rubberTotal=Math.max(sim.rubberTotal,Number(read('rubberTotal'))||0);
  sim.onRubber=n=>remember('rubberTotal',n);
@@ -862,7 +863,7 @@ $('emptyTray').onclick=()=>{
 };
 $('emptyField').onclick=()=>{
  clearMenu(false);$('clear').focus();
- if(!sim.bodies.length&&!sim.grains.items.length&&!sim.water.drops.length&&!sim.particles.length&&!sim.rings.length&&!sim.gusts.length)return;
+ if(!sim.bodies.length&&!sim.grains.items.length&&!sim.pbd.items.length&&!sim.water.drops.length&&!sim.particles.length&&!sim.rings.length&&!sim.gusts.length)return;
  end();checkpoint();selection.clear();sim.clear();dialog();choose(null);refreshOptions(true)
 };
 
@@ -1340,13 +1341,15 @@ window.addEventListener('resize',resize);
 const reducedMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)');
 resize();shelf();syncTools();updateAward();gravity();formatForce();
 BookInk.step(0,sim.engine.gravity,true);
+const meter=new FrameMeter();
 let last=performance.now(),acc=0;
 // A background tab should not simulate minutes of missed input on return.
-document.addEventListener?.('visibilitychange',()=>{last=performance.now();acc=0});
+document.addEventListener?.('visibilitychange',()=>{last=performance.now();acc=0;meter.reset()});
 
 function frame(now){
  const elapsed=Math.max(0,now-last);last=now;
- if(shop.open||book.open||offer.open||adBusy){requestAnimationFrame(frame);return}
+ if(shop.open||book.open||offer.open||adBusy){meter.suspend();requestAnimationFrame(frame);return}
+ const clock=meter.enabled?meter.start(now,sim):null;
  if(!sandboxMode&&!sim.paused)BookInk.step(elapsed/1000,sim.engine.gravity,reducedMotion?.matches);
  // Keep the entire elapsed time, including slow frames. Split long queues
  // over successive renders without discarding any fixed physics steps.
@@ -1361,13 +1364,18 @@ function frame(now){
   }
   if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
   if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
-  if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing'].includes(gesture?.mode))sim.tick();
+  if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing'].includes(gesture?.mode)){
+   const begin=clock&&performance.now();
+   sim.tick();
+   if(clock)clock.physics+=performance.now()-begin
+  }
   acc-=1/60;
  }
  if(sim.paused&&!sim.orderly&&sim.bodies.length>=12&&sim.dirtyField){sim.dirtyField=false;sim.checkField()}
  if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}
 
  refreshOptions();
+ const paintStart=clock&&performance.now();
  let hover=gesture?.mode==='shelf'?(gesture.over&&!parcels.has(gesture.kind)?gesture.kind:null):gesture||editor!=='pointer'?null:tool;
  ctx.setTransform(dpr*zoom,0,0,dpr*zoom,0,0);
  Art.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null);
@@ -1378,6 +1386,7 @@ function frame(now){
   ctx.strokeStyle='#ad7742';ctx.lineWidth=4/zoom;ctx.stroke()
  }
  drawSelection();drawTip();
+ if(clock)meter.end(sim,paintStart);
  requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)

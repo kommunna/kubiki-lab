@@ -4,7 +4,7 @@
 const prices=[
  {cube:0,wood:0,rubber:0,glass:0,fire:0,water:0,
   ice:5,brick:5,stone:5,powder:5,sponge:5,honey:5,plastic:5,
-  iron:10,sand:10,acid:10,bomb:10},
+  iron:10,sand:10,sand2:0,acid:10,bomb:10},
  {nail:0,wind:0,balloon:5,rope:5,bubble:5,spring:10,magnet:10,motor:10,
   slime:10,jelly:10,ferro:10,attract:10,repel:10,vortex:10,gravity:15,portal:20,hole:25}
 ];

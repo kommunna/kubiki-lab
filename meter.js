@@ -1,0 +1,132 @@
+'use strict';
+// Each rAF interval belongs to the work submitted on the PREVIOUS frame.
+// The line is elapsed wall time. The stack measures main-thread work only.
+class FrameMeter{
+ constructor(){
+  this.enabled=false;
+  this.panel=$('performancePanel');this.canvas=$('frameGraph');
+  this.data=[];this.limit=150;this.keys=['grains','pbd','water','physics','draw','ui'];
+  this.outputs=['msGrains','msPBD','msWater','msPhysics','msDraw','msUI'].map($);
+  $('debugTool').onclick=()=>this.toggle(!this.enabled);
+  $('meterClose').onclick=()=>this.toggle(false);
+  const grip=$('meterGrip');
+  let drag=null;
+  grip.onpointerdown=e=>{
+   if(e.target.closest?.('button'))return;
+   const box=this.panel.getBoundingClientRect();
+   drag={x:e.clientX-box.left,y:e.clientY-box.top};grip.setPointerCapture(e.pointerId)
+  };
+  grip.onpointermove=e=>{if(drag)this.move(e.clientX-drag.x,e.clientY-drag.y)};
+  grip.onlostpointercapture=()=>{drag=null};
+  window.addEventListener('resize',()=>{
+   if(!this.enabled||!this.panel.style.left)return;
+   const box=this.panel.getBoundingClientRect();this.move(box.left,box.top)
+  });
+  this.canvas.onpointerdown=e=>{
+   if(this.snapshot){
+    this.snapshot=null;this.lastPlot=this.lastText=-Infinity;
+    this.panel.dataset.frozen='false';return
+   }
+   if(!this.data.length)return;
+   this.snapshot=this.data.slice();
+   this.panel.dataset.frozen='true';this.canvas.setPointerCapture(e.pointerId);
+   this.inspect(e)
+  };
+  this.canvas.onpointermove=e=>{if(this.snapshot)this.inspect(e)}
+ }
+ move(x,y){
+  const box=this.panel.getBoundingClientRect();
+  this.panel.style.left=Math.max(4,Math.min(x,window.innerWidth-box.width-4))+'px';
+  this.panel.style.top=Math.max(4,Math.min(y,window.innerHeight-box.height-4))+'px'
+ }
+ toggle(enabled){
+  this.enabled=enabled;this.panel.hidden=!enabled;
+  $('debugTool').setAttribute('aria-pressed',String(enabled));
+  this.reset();
+  if(!enabled)return;
+  const styles=getComputedStyle(this.panel);
+  this.colors=['sand','pbd','water','physics','draw','ui'].map(k=>styles.getPropertyValue('--'+k).trim());
+  const box=this.panel.getBoundingClientRect();
+  if(this.panel.style.left||box.bottom>window.innerHeight)this.move(box.left,box.top);
+  this.plot([],null)
+ }
+ suspend(){this.pending=null}
+ reset(){
+  this.pending=this.snapshot=null;this.data.length=0;this.lastPlot=this.lastText=-Infinity;
+  this.panel.dataset.frozen='false'
+ }
+ start(now,sim){
+  const begin=performance.now(),p=this.pending;
+  if(p&&now>p.time){
+   p.interval=now-p.time;
+   if(this.data.length===this.limit)this.data.shift();
+   this.data.push(p);
+   let total=0,n=0;
+   for(let i=this.data.length-1;i>=0&&total<500;i--){total+=this.data[i].interval;n++}
+   p.fps=Math.round(1000*n/total);
+   if(!this.snapshot){
+    if(now-this.lastPlot>=32){this.plot(this.data,null);this.lastPlot=now}
+    if(now-this.lastText>=150){this.readout(p);this.lastText=now}
+   }
+  }
+  return sim.profile={time:now,begin,water:0,grains:0,pbd:0,physics:0}
+ }
+ end(sim,paintStart){
+  const p=sim.profile;sim.profile=null;
+  p.draw=performance.now()-paintStart;
+  p.bodies=sim.bodies.length;p.drops=sim.water.drops.length;p.countPBD=sim.pbd.items.length;
+  let sand=0;for(const grain of sim.grains.items)if(grain.kind==='sand')sand++;
+  p.countSand=sand;
+  p.work=performance.now()-p.begin;
+  p.ui=Math.max(0,p.work-p.draw-p.physics);
+  p.physics=Math.max(0,p.physics-p.water-p.grains-p.pbd);
+  this.pending=p
+ }
+ inspect(e){
+  const box=this.canvas.getBoundingClientRect(),data=this.snapshot;
+  const i=Math.round((e.clientX-box.left)/box.width*(this.limit-1))-(this.limit-data.length);
+  const cursor=Math.max(0,Math.min(data.length-1,i));
+  this.plot(data,cursor);this.readout(data[cursor])
+ }
+ readout(p){
+  const ms=v=>v.toFixed(1).replace('.',',');
+  $('fpsValue').textContent=p.fps;$('frameMs').textContent=ms(p.interval);
+  $('meterState').textContent=this.snapshot?'Срез':'Кадр';
+  $('workMs').textContent=ms(p.work);
+  $('countBodies').textContent=p.bodies;$('countDrops').textContent=p.drops;
+  $('countSand').textContent=p.countSand;$('countPBD').textContent=p.countPBD;
+  this.keys.forEach((k,i)=>this.outputs[i].textContent=ms(p[k]))
+ }
+ plot(data,cursor){
+  const c=this.canvas.getContext('2d'),n=data.length;
+  const w=this.canvas.width/2,h=this.canvas.height/2;
+  c.setTransform(2,0,0,2,0,0);c.clearRect(0,0,w,h);
+  const budget=1000/60;
+  let top=budget*1.45;
+  for(const p of data)top=Math.max(top,p.work*1.08,p.interval*1.08);
+  const x=i=>w*(i+this.limit-n)/(this.limit-1),y=ms=>h-(h-4)*ms/top;
+  // Paint accumulated height back to front so every band is the
+  // exclusive cost of one category, including multiple ticks per frame.
+  const sums=new Float64Array(n);
+  for(let i=0;i<n;i++)sums[i]=data[i].work;
+  for(let j=this.keys.length-1;j>=0;j--){
+   c.beginPath();c.moveTo(x(0),h);
+   for(let i=0;i<n;i++){
+    c.lineTo(x(i),y(sums[i]));sums[i]-=data[i][this.keys[j]]
+   }
+   c.lineTo(w,h);c.fillStyle=this.colors[j];c.fill()
+  }
+  c.beginPath();c.moveTo(0,y(budget));c.lineTo(w,y(budget));
+  c.strokeStyle='#8c756a99';c.lineWidth=1;c.setLineDash([3,3]);c.stroke();c.setLineDash([]);
+  c.beginPath();
+  for(let i=0;i<n;i++)c.lineTo(x(i),y(data[i].interval));
+  c.lineWidth=1.5;c.lineJoin='round';c.strokeStyle='#453a35';c.stroke();
+  c.font='800 10px Nunito, sans-serif';c.fillStyle='#fffdf9eb';c.fillRect(0,y(budget)-12,45,13);
+  c.fillStyle='#786357';c.fillText('16,7 мс',5,y(budget)-2);
+  if(cursor!==null){
+   const u=x(cursor);
+   c.beginPath();c.moveTo(u,0);c.lineTo(u,h);c.strokeStyle='#b23132';c.stroke();
+   c.beginPath();c.arc(u,y(data[cursor].interval),3,0,2*Math.PI);c.fillStyle='#b23132';c.fill()
+  }
+ }
+}

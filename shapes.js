@@ -215,7 +215,7 @@ function erase(sim,a,z,r){
   const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len));
   return sq(p.x-a.x-dx*t)+sq(p.y-a.y-dy*t)<=sq(r+extra)
  }
- for(const arr of [sim.water.drops,sim.grains.items,sim.particles]){
+ for(const arr of [sim.water.drops,sim.grains.items,sim.pbd.items,sim.particles]){
   let count=0;for(const p of arr)if(!touches(p))arr[count++]=p;arr.length=count
  }
  for(const f of [...sim.balloons])if(touches(f.orb.position,f.orb.circleRadius))sim.pop(f);
