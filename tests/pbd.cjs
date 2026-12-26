@@ -217,21 +217,47 @@ function valid(sim,n){
  assert.ok(Math.abs(rotation(292,7))>1e-5)
 }
 {
- // A freely rotating iron block used to drift 46 px through this bed.
- seed=107;
+ // A small residual spin should die out in either direction. A hard
+ // spin or a sideways throw should still get the normal impact response.
+ function afterLanding(omega,vx=0){
+  seed=21;
+  const sim=new S(600,450,60);sim.gravity(9.81,0);
+  const b=sim.add('cube',300,50);
+  for(let i=-12;i<=12;i++){
+   const p=sim.pbd.put(sim,'sand2',300+i*6,447);
+   p.r=3;p.y=447;p.rest=true
+  }
+  Body.setPosition(b,{x:300,y:444-(b.bounds.max.y-b.position.y)});
+  run(sim,60);
+  Body.setVelocity(b,{x:vx,y:0});Body.setAngularVelocity(b,omega);
+  sim.tick();return b.angularVelocity
+ }
+ for(const sign of [-1,1]){
+  assert.ok(Math.abs(afterLanding(sign*.0006))<1e-8);
+  assert.ok(sign*afterLanding(sign*.09)>.05);
+  assert.ok(sign*afterLanding(sign*.0006,6)>.0003)
+ }
+}
+for(const layout of [107,21]){
+ // The first bed used to lose 46 px of height. In the second the block
+ // kept turning another 15 degrees after the initial impact.
+ seed=layout;
  const sim=new S(365,760,60),q=sim.pbd;sim.gravity(9.81,0);
  for(let i=0;i<4350;i++)q.put(sim,'sand2',sim.w/2+(i%51-25)*60*.112,12+Math.floor(i/51)*60*.113);
  for(let i=0;i<500&&!q.idle;i++)sim.tick();
  assert.ok(q.idle);
  const b=sim.add('iron',180,70);
- let low=Infinity,high=-Infinity;
+ let low=Infinity,high=-Infinity,rotation=0;
  for(let f=0;f<900;f++){
+  const before=b.angle;
   sim.tick();
   if(f<100)continue;
+  if(f>100)rotation+=Math.abs(b.angle-before);
   low=Math.min(low,b.position.y);high=Math.max(high,b.position.y)
  }
  assert.ok(b.inverseInertia>0&&low>265&&high<300,'unexpected landing depth');
  assert.ok(high-low<2,'lost support after landing: '+(high-low));
+ assert.ok(rotation<Math.PI/180,'continued rocking on the bed: '+rotation);
  assert.ok(q.idle,'resting load kept the bed moving');
  q.clear();run(sim,100);assert.ok(b.position.y>700,'invisible support after clearing sand')
 }

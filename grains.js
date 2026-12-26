@@ -609,6 +609,7 @@ class Grains{
    }
    const speed=sign*b.velocity[v],sweep=Math.max(0,speed)+pitch*3;
    let restMin=Infinity,restMax=-Infinity;
+   let contactMin=Infinity,contactMax=-Infinity;
    let load=0,moment=0,hits=0,peak=0,layer=0,yieldSum=0;
    for(let c=lo;c<=hi;c++){
     let i=surface[c],overlap=bed[c]-bottom[c];
@@ -621,8 +622,12 @@ class Grains{
     const grain=items[i];
     layer+=base-sign*grain[v]+grain.r-baseHeight[i];
     yieldSum+=damp(grain,sim.t) ? .22 : softness[grain.kind]??1;
-    if(projectContacts&&grain.rest&&speed<=pitch*.6){
-     restMin=Math.min(restMin,grain[u]);restMax=Math.max(restMax,grain[u])
+    if(projectContacts){
+     const x=grain[u];
+     contactMin=Math.min(contactMin,x);contactMax=Math.max(contactMax,x);
+     if(grain.rest&&speed<=pitch*.6){
+      restMin=Math.min(restMin,x);restMax=Math.max(restMax,x)
+     }
     }
     hits++;peak=Math.max(peak,overlap);load+=overlap;moment+=overlap*((c+.5)*pitch-b.position[u])
    }
@@ -650,6 +655,7 @@ class Grains{
     track={axis:v,sign,start,x:across,target:start-sink};
     this.tracks.set(b,track)
    }
+   const seated=track.time!==undefined&&center<=track.target;
    track.time=sim.t;
    const remaining=center+lift-track.target;
    if(remaining>0){
@@ -674,10 +680,24 @@ class Grains{
    const impulse=Math.max(0,speed-arm*b.angularVelocity);
    const spin=arm*b.mass*b.inverseInertia;
    const stop=coverage*impulse/(1+arm*spin);
+   let turn=b.angularVelocity+spin*stop;
+   // Sand 2.0: once seated, a block can still rock as individual grains
+   // settle. Resist slow rolling only while both sides carry the load.
+   if(projectContacts&&seated&&contactMin<across&&across<contactMax){
+    const radius=Math.max(across-contactMin,contactMax-across);
+    const slow=pitch*.25;
+    if(impulse<slow&&Math.abs(b.velocity[u])<slow&&Math.abs(b.angularVelocity)*radius<slow){
+     // Bound the resisting torque by the contact span and normal impulse.
+     // A change of pressure centre alone cannot start a new rotation.
+     const lever=Math.max((contactMax-contactMin)*.5,Math.abs(arm));
+     const limit=lever*stop*b.mass*b.inverseInertia;
+     turn-=clamp(turn,-limit,limit)
+    }
+   }
    b.sleepCounter=0;
    Body.setPosition(b,{[u]:b.position[u],[v]:b.position[v]-sign*lift});
    Body.setVelocity(b,{[u]:b.velocity[u]*(1-.21*coverage),[v]:b.velocity[v]-sign*stop});
-   Body.setAngularVelocity(b,clamp((b.angularVelocity+spin*stop)*.75,-.16,.16));
+   Body.setAngularVelocity(b,clamp(turn*.75,-.16,.16));
    if(impulse>pitch*.6){
     for(let c=Math.max(0,lo-1);c<=Math.min(cols-1,hi+1);c++){
      const p=items[c<lo||c>hi?surface[c]:contacts[c]];
