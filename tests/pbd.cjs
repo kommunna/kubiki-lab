@@ -57,5 +57,52 @@ function valid(sim,n){
  assert.ok(ps.filter(p=>p.vy< -2).length>10,'blast');
  run(sim,140);valid(sim,900)
 }
+{
+ // A tall, unsupported column slumps, then must stop breathing under its
+ // own weight. Measure actual positions as well as the solver's idle flag.
+ seed=21;
+ const sim=new S(900,600,60);
+ sim.gravity(9.81,0);
+ const sand=sim.pbd,ps=sand.items,cols=55;
+ for(let i=0;i<3200;i++){
+  sand.put(sim,'sand2',450+(i%cols-27)*60*.112,12+Math.floor(i/cols)*60*.113)
+ }
+ run(sim,420);valid(sim,3200);
+ assert.ok(sand.idle,'deep pile never settled');
+ const before=ps.map(p=>[p.x,p.y]),revision=sand.revision;
+ run(sim,120);
+ assert.deepEqual(ps.map(p=>[p.x,p.y]),before);
+ assert.equal(sand.revision,revision,'sleeping bed must reuse the rendered layer');
+
+ // Fast grains on the right switch the time step. There must be no
+ // pressure wave through the base on the opposite side.
+ const base=ps.filter(p=>p.x<410&&p.y>520).map(p=>[p,p.x,p.y]);
+ assert.ok(base.length>300);
+ let drift=0;
+ for(let f=0;f<100;f++){
+  if(f%3===0)sim.lab.pour('sand2',765,72,3);
+  sim.tick();
+  for(const [p,x,y] of base)drift=Math.max(drift,Math.hypot(p.x-x,p.y-y))
+ }
+ assert.ok(drift<.3,'distant ripple: '+drift);
+ run(sim,300);valid(sim,3302);assert.ok(sand.idle);
+ for(let f=0;f<12;f++){sim.lab.pour('sand2',450,490,3);run(sim,3)}
+ run(sim,300);valid(sim,3338);
+ assert.ok(sand.idle,'grains painted inside the bed must find space');
+ for(const p of ps.slice(-36))for(const q of ps){
+  if(q!==p)assert.ok(Math.hypot(p.x-q.x,p.y-q.y)>.75*(p.r+q.r),'trapped inside a sleeping grain')
+ }
+ sim.gravity(9.81,90);run(sim,25);
+ assert.ok(!sand.idle&&ps.some(p=>p.vx<-1),'gravity must wake resting layers');
+}
+{
+ seed=21;
+ const sim=new S(800,550,52);
+ sim.gravity(0,0);
+ for(let i=0;i<1600;i++)sim.pbd.put(sim,'sand2',400+(i%40-19.5)*52*.112,12+Math.floor(i/40)*52*.113);
+ run(sim,100);sim.gravity(274,0);run(sim,400);valid(sim,1600);
+ assert.ok(sim.pbd.idle,'high gravity must not pump energy into the bed');
+ assert.ok(sim.pbd.items.every(p=>p.y>210));
+}
 Math.random=random;
-console.log('OK: independent PBD, pause, undo, eraser, gravity, sleep, thin shelf, load, sweep and blast')
+console.log('OK: PBD, pause, undo, eraser, gravity, sleep, thin shelf, load, sweep, blast, pressure and local wake')
