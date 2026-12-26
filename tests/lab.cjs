@@ -56,12 +56,15 @@ for(const k of ['glass','wood','iron']){
 {
  const pool=new Sandbox(360,300,60),glass=pool.add('glass',180,270);
  pool.nail(glass,glass.position);pool.lab.pour('acid',180,120,230);
- let vapor=false,pop=false;
+ let vapor=false,pop=false,contact=false,ambient=false;
  for(let i=0;i<210;i++){
   pool.tick();vapor||=pool.water.fumes.length>0;
+  assert(pool.water.bubbles.length<=16);
+  contact||=pool.water.bubbles.some(b=>b.contact);
+  ambient||=pool.water.bubbles.some(b=>!b.contact);
   pop||=pool.water.fumes.some(f=>f.hot)
  }
- assert.ok(vapor&&pop&&!glass.art.mesh&&pool.bodies.includes(glass));
+ assert.ok(contact&&ambient&&vapor&&pop&&!glass.art.mesh&&pool.bodies.includes(glass));
  assert.equal(pool.water.drops.length,230);
  pool.remove(glass);
  const block=pool.add('cube',180,250,2);pool.nail(block,block.position);

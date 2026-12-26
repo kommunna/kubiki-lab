@@ -476,7 +476,7 @@ $('next').onclick=()=>{page++;shelf()};
 // one body on release, so gravity cannot stretch an unfinished drawing.
 let editor='pointer',ink='cube',fillShape=true;
 let activeShape='ellipse';
-const shapeNames={ellipse:['Шар','B','ballIcon'],ring:['Круг','O','ringIcon'],line:['Линия','L','lineIcon']};
+const shapeNames={ellipse:['Шар','B','ballIcon'],ring:['Круг','O','ringIcon'],rectangle:['Прямоугольник','R','rectIcon'],line:['Линия','L','lineIcon']};
 const shapeMode=k=>Object.hasOwn(shapeNames,k);
 const drawing=k=>k==='pencil'||shapeMode(k);
 const tools=['pointer','pencil','eraser'];
@@ -526,7 +526,7 @@ function boxAt(g,p,shift){
  }
  const min=g.mode==='ring'?sim.size*.5:sim.size/6;
  let w=Math.max(min,Math.abs(dx)),h=Math.max(min,Math.abs(dy));
- if(!shift)w=h=Math.min(Math.max(w,h),dx<0?start.x:sim.w-start.x,dy<0?start.y:sim.h-start.y);
+ if(g.mode==='rectangle'?shift:!shift)w=h=Math.min(Math.max(w,h),dx<0?start.x:sim.w-start.x,dy<0?start.y:sim.h-start.y);
  return {x:dx<0?start.x-w:start.x,y:dy<0?start.y-h:start.y,w,h}
 }
 function measurement(p,w,h){
@@ -686,7 +686,8 @@ function drawTip(){
    }
    const {x,y,w,h}=g.box;
    ctx.fillStyle=Art.ink(g.kind);ctx.globalAlpha=.78;ctx.beginPath();
-   ctx.ellipse(x+w/2,y+h/2,w/2,h/2,0,0,Math.PI*2);
+   if(g.mode==='rectangle')ctx.rect(x,y,w,h);
+   else ctx.ellipse(x+w/2,y+h/2,w/2,h/2,0,0,Math.PI*2);
    if(g.mode==='ring'){
     const ratio=Math.min(.7,1-4*sim.size/(Shapes.N*Math.min(w,h)));
     if(ratio>0){ctx.moveTo(x+w/2*(1+ratio),y+h/2);ctx.ellipse(x+w/2,y+h/2,w/2*ratio,h/2*ratio,0,0,Math.PI*2)}
@@ -724,7 +725,7 @@ function choose(next,keep=false){
  tool=next;mouse=null;dialog();if(tool)selection.clear();
  const action=notes[tool]?tool:['powder','slime','nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
  if(shapeMode(editor)&&!shown.has('shapes')){
-  shown.add('shapes');toast('Потяните по полю. Shift вытягивает круг в овал или фиксирует угол линии.',3200)
+  shown.add('shapes');toast('Потяните по полю. Shift задаёт квадрат, овал или фиксирует угол линии.',3200)
  }else if(editor==='pencil'&&!shown.has('pencil')){
   shown.add('pencil');toast('Рисуйте на поле. Начните на фигуре из того же материала, чтобы продолжить её.',3300)
  }else if(!drawing(editor)&&tool&&!shown.has(action)){
@@ -1202,7 +1203,7 @@ window.addEventListener('pointermove',e=>{
  if(!gesture){if(mouse&&!tool&&editor==='pointer')world.style.cursor=e.altKey&&sim.pick(p)?'copy':handleAt(p)?.cursor||(sim.balloonAt(p)?'pointer':sim.pick(p)?'grab':'default');return}
  switch(gesture.mode){
   case 'line':gesture.box=lineAt(gesture,p,e.shiftKey);gesture.last=p;break;
-  case 'ring':case 'ellipse':gesture.box=boxAt(gesture,p,e.shiftKey);gesture.last=p;break;
+  case 'rectangle':case 'ring':case 'ellipse':gesture.box=boxAt(gesture,p,e.shiftKey);gesture.last=p;break;
   case 'rotate':trackDrag(gesture,p);turnSelection(gesture,p,e.shiftKey);break;
   case 'resize':trackDrag(gesture,p);gesture.last=p;Shapes.resize(sim,gesture.session,p,e.shiftKey);sim.carry();break;
   case 'swing':trackDrag(gesture,p);swing(gesture,p);sim.carry();break;
@@ -1279,6 +1280,7 @@ window.addEventListener('keydown',e=>{
  if(e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
  if(e.code==='KeyB')mode('ellipse');
  if(e.code==='KeyO')mode('ring');
+ if(e.code==='KeyR')mode('rectangle');
  if(e.code==='KeyL')mode('line');
  if(e.code==='KeyP')mode('pencil');
  if(e.code==='KeyV')mode('pointer');

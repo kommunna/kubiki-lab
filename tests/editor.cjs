@@ -64,7 +64,14 @@ assert.equal(tray.length,0);
 for(let index=0;index<=1;index++){
  previewBook(index);
  for(const i of $('samples').children){
-  i.onclick();assert($('description').textContent?.length>10,i.dataset.kind);
+  i.onclick();
+  if(!index){
+   const sale=prices[0][i.dataset.kind]>0;
+   assert.equal(i.dataset.state,sale?'sale':'owned');
+   assert.equal($('priceTag').hidden,!sale);
+   if(sale)assert.equal($('priceTag').textContent,prices[0][i.dataset.kind])
+  }else assert.equal(i.dataset.state,'locked');
+  assert($('description').textContent?.length>10,i.dataset.kind);
   assert.equal($('productTitle').textContent,productName(i.dataset.kind))
  }
 }
@@ -148,6 +155,11 @@ dragTest(380,330,500,350);assert(Shapes.bounds(disc).w>280);
 sim.clear();$('shapeToggle').onclick();$('ring').onclick();choose('wood');
 dragTest(100,100,300,300);assert(sim.pick({x:115,y:200}));
 assert(!sim.pick({x:200,y:200}));assert.equal(sim.bodies[0].art.mesh.primitive,'ring');
+sim.clear();$('rectangle').onclick();choose('wood');dragTest(120,130,360,210);
+assert.equal(sim.bodies[0].art.mesh.primitive,'rectangle');
+assert(sim.pick({x:125,y:135})&&!sim.pick({x:200,y:230}));
+const square=boxAt({points:[{x:120,y:130}],mode:'rectangle'},{x:360,y:210},true);
+assert.equal(square.w,square.h);
 sim.clear();$('line').onclick();choose('wood');dragTest(100,100,400,400);
 assert(sim.pick({x:250,y:250}));assert(!sim.pick({x:250,y:290}));
 assert.equal(sim.bodies.length,1);assert.equal(activeShape,'line');

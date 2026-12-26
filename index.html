@@ -5,19 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=37">
+<link rel="stylesheet" href="style.css?v=49">
 <script defer src="vendor/matter.min.js"></script>
 <script defer src="flip.js?v=47"></script>
-<script defer src="water.js?v=48"></script>
+<script defer src="water.js?v=49"></script>
 <script defer src="grains.js?v=44"></script>
 <script defer src="lab.js?v=47"></script>
 <script defer src="shapes.js?v=45"></script>
 <script defer src="buoyancy.js?v=47"></script>
 <script defer src="physics.js?v=47"></script>
-<script defer src="art.js?v=45"></script>
-<script defer src="catalog.js?v=35"></script>
+<script defer src="art.js?v=49"></script>
+<script defer src="catalog.js?v=49"></script>
 <script defer src="journal.js?v=34"></script>
-<script defer src="game.js?v=47"></script>
+<script defer src="game.js?v=49"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -30,6 +30,7 @@
 </linearGradient>
 <symbol id="ballIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="currentColor"/><path d="M7 10q.8-3 4-3.8" stroke="var(--gleam,#fffdf9)" stroke-width="1.7"/></symbol>
 <symbol id="ringIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6" stroke-width="2.6"/></symbol>
+<symbol id="rectIcon" viewBox="0 0 24 24"><rect x="2.7" y="5" width="18.6" height="14" rx="1.7" stroke-width="2.3"/></symbol>
 <symbol id="lineIcon" viewBox="0 0 24 24"><path d="M4 20 20 4" stroke-width="2.6"/></symbol>
 <symbol id="stop" viewBox="0 0 32 32"><rect x="5" y="2" width="8.5" height="28" rx="2.5"/><rect x="18.5" y="2" width="8.5" height="28" rx="2.5"/></symbol>
 <symbol id="run" viewBox="0 0 32 32"><path d="M6 4Q6 0 10 2L29 14Q32 16 29 18L10 30Q6 32 6 28Z"/></symbol>
@@ -73,6 +74,7 @@
    <div id="shapeList" role="menu" aria-label="Фигуры" hidden>
     <button id="ellipse" role="menuitemradio" aria-checked="true"><svg viewBox="0 0 24 24"><use href="#ballIcon"/></svg>Шар<kbd>B</kbd></button>
     <button id="ring" role="menuitemradio" aria-checked="false"><svg viewBox="0 0 24 24"><use href="#ringIcon"/></svg>Круг<kbd>O</kbd></button>
+    <button id="rectangle" role="menuitemradio" aria-checked="false"><svg viewBox="0 0 24 24"><use href="#rectIcon"/></svg>Прямоугольник<kbd>R</kbd></button>
     <button id="line" role="menuitemradio" aria-checked="false"><svg viewBox="0 0 24 24"><use href="#lineIcon"/></svg>Линия<kbd>L</kbd></button>
    </div>
   </div>
@@ -133,7 +135,26 @@
   <button id="prev" hidden aria-label="Предыдущие предметы">‹</button>
   <div id="shelf" role="toolbar" aria-label="Полка предметов"></div>
   <button id="next" hidden aria-label="Следующие предметы">›</button>
-  <button id="clear" title="Очистить поле · Ctrl+Z отменяет очистку. Перетащите сюда предмет, чтобы убрать с полки." aria-label="Очистить поле"><img alt="" draggable="false" src="vendor/trash.svg"></button>
+  <button id="clear" title="Очистить поле · Ctrl+Z отменяет очистку. Перетащите сюда предмет, чтобы убрать с полки." aria-label="Очистить поле">
+   <svg viewBox="0 0 48 52" aria-hidden="true">
+    <defs>
+     <linearGradient id="binMetal">
+      <stop stop-color="#abb4bc"/><stop offset=".18" stop-color="#e6ebef"/><stop offset=".5" stop-color="#d9e0e5"/><stop offset=".85" stop-color="#bdc7d0"/><stop offset="1" stop-color="#99a4ae"/>
+     </linearGradient>
+    </defs>
+    <path d="M7 14h34l-2.8 30q-.4 4-5 4H15q-4.8 0-5.2-4Z" fill="url(#binMetal)" stroke="#87939e" stroke-width="1.3"/>
+    <path d="M8 16h32" stroke="#828e99" stroke-width="3"/>
+    <g fill="none" stroke-width="3.3" stroke-linecap="round">
+     <path d="M16 24l1 16m8-16v16m9-16-1 16" stroke="#eef3f6"/>
+     <path d="M15 23l1 16m8-16v16m9-16-1 16" stroke="#96a1ab"/>
+    </g>
+    <g class="binLid">
+     <path d="M17 10V7q0-3 3-3h8q3 0 3 3v3" fill="none" stroke="#8b96a1" stroke-width="4"/>
+     <rect x="4" y="9" width="40" height="7" rx="3.5" fill="url(#binMetal)" stroke="#84909c" stroke-width="1.3"/>
+     <path d="M8 11h29" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>
+    </g>
+   </svg>
+  </button>
  </div></div>
  <section id="properties" aria-label="Свойства объекта" hidden>
   <div id="labOptions" hidden></div>
@@ -217,16 +238,15 @@
      </g>
     </svg>
     <div id="portrait" hidden></div>
-    <div id="profile" hidden><h3 id="productTitle"></h3><p id="description"></p></div>
+    <div id="profile" hidden><h3 id="productTitle"></h3><p id="description"></p>
+     <button id="buyProduct" hidden><span id="actionText"></span><span id="priceTag" hidden></span></button>
+     <div id="chosenNote" role="status"></div>
+    </div>
     <b>КУБИКИ</b>
    </section>
    <section class="storeLeaf">
     <div class="catalogInfo"><p id="shopNote"></p><button id="readVolume">Достижения</button></div>
     <div id="samples" aria-label="Предметы"></div>
-    <div class="checkout">
-     <div aria-live="polite"><strong id="chosenName"></strong> <span id="chosenNote"></span></div>
-     <button id="buyProduct"></button>
-    </div>
    </section>
   </div>
   <footer>

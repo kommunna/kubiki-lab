@@ -235,17 +235,19 @@ function selectProduct(k,scroll=false){
   el.setAttribute('aria-pressed',el.dataset.kind===k);
   if(scroll&&el.dataset.kind===k)el.scrollIntoView?.({block:'nearest'})
  }
- $('chosenName').textContent=productName(k);
- const b=$('buyProduct');b.hidden=false;
+ const b=$('buyProduct'),price=$('priceTag');
  const pending=parcels.has(k),gift=k==='coal'&&!ownedItem(k);
- b.disabled=locked||gift||(!own&&!pending&&missing>0);
- $('chosenNote').textContent=pending?'Коробка уже на полке.':gift?'Награда за «В космосе нет кислорода».':
-  locked?'Откройте второй каталог.':k==='gravity'?'Регулятор в левом верхнем углу.':
-  tray.includes(k)?'Можно вернуть бесплатно.':own?'Бесплатно · доставка 3 с':'Покупка навсегда · доставка 3 с';
- b.textContent=locked?'Закрыто':gift?'За достижение':pending?'Показать коробку':own?
-   k==='gravity'?'К регулятору':tray.includes(k)?'Убрать с полки':'+ На полку':
-   missing>0?'Не хватает '+missing+' мон.':'Купить за '+cost+' мон.';
- b.setAttribute('aria-label',productName(k)+' · '+b.textContent)
+ const sale=!locked&&!gift&&!own&&!pending;
+ const action=locked?'Закрыто':gift?'За достижение':pending?'Показать коробку':sale?'Купить':
+   k==='gravity'?'К регулятору':tray.includes(k)?'Убрать с полки':'Добавить на полку';
+ b.hidden=false;b.disabled=locked||gift||(sale&&missing>0);
+ $('actionText').textContent=action;
+ price.hidden=!sale;price.textContent=sale?cost:'';
+ b.setAttribute('aria-label',productName(k)+' · '+action+(sale?' за '+cost+' монет':''));
+ $('chosenNote').textContent=locked?'Откройте второй каталог.':gift?'Награда за «В космосе нет кислорода».':
+  sale&&missing>0?'Не хватает '+missing+' мон.':sale?'Покупка навсегда · доставка 3 с':
+  pending?'Коробка уже на полке.':k==='gravity'?'Регулятор в левом верхнем углу.':
+  tray.includes(k)?'Можно вернуть бесплатно.':'Бесплатно · доставка 3 с';
 }
 function previewBook(index,focus){
  catalogPage=index;shop.dataset.page=index;
@@ -267,14 +269,17 @@ function previewBook(index,focus){
  const list=index===1?[...collections[1],'coal']:collections[0];
  for(const k of list){
   const item=document.createElement('button'),name=document.createElement('strong'),tag=document.createElement('small');
-  const owned=available(k),cost=prices[index][k];
-  item.dataset.kind=k;item.dataset.owned=ownedItem(k);
-  item.dataset.shelved=tray.includes(k);
+  const owned=ownedItem(k),cost=prices[index][k];
+  const state=owned?parcels.has(k)?'parcel':tray.includes(k)?'shelf':'owned':
+   locked||!cost?'locked':'sale';
+  item.dataset.kind=k;item.dataset.state=state;
   item.onpointerdown=e=>startShelfDrag(e,k,item,true);
-  item.title=ownedItem(k)?'Перетащите на полку':locked?'Каталог закрыт':cost?'Перетащите на полку, чтобы купить за '+cost+' мон.':'За достижение';
+  item.title=locked?'Каталог закрыт':state==='locked'?'За достижение':state==='parcel'?'В коробке':
+   state==='sale'?'Купить за '+cost+' монет':state==='shelf'?'На полке':k==='gravity'?'Доступно':'Открыто · перетащите на полку';
   name.textContent=productName(k);
-  tag.textContent=parcels.has(k)?'В коробке':owned?(k==='gravity'?'✓ Доступно':tray.includes(k)?'✓ На полке':'+ На полку'):
-   k==='coal'?'★ Награда':cost?cost+' мон.':'Бесплатно';
+  tag.textContent=state==='sale'?cost:state==='locked'?'':state==='parcel'?'Коробка':'✓';
+  item.setAttribute('aria-label',name.textContent+' · '+item.title);
+  tag.setAttribute('aria-hidden','true');
   item.append(productIcon(k),name,tag);
   item.onclick=e=>{if(!e?.detail)selectProduct(k)};
   samples.append(item)
@@ -283,8 +288,7 @@ function previewBook(index,focus){
  if(list.includes(focus))selectProduct(focus);
  else{
   picked=null;portrait(null);$('buyProduct').hidden=true;
-  $('chosenName').textContent='Выберите предмет';
-  $('chosenNote').textContent='Нажмите на карточку или перетащите её на полку.'
+  $('chosenNote').textContent='';
  }
  samples.scrollTop=previous
 }

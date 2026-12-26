@@ -44,11 +44,12 @@ class Water {
  density(fluid){return medium(fluid).density}
  resetReaction(){
   this.reactingUntil=this.nextMist=this.nextPop=0;
+  this.bubbles=[];this.nextBubble=this.nextContact=0;
   this.tints=new Map();
   this.exposure=new WeakMap();this.fumes=[]
  }
  clear(){this.resetReaction();this.motion.clear();this.impacts.clear();this.drops.length=0;this.bins.length=0;this.revision++}
- resize(dx,dy){this.revision++;this.fumes.length=0;this.tints.clear();for(const p of this.drops){p.x*=dx;p.y*=dy}}
+ resize(dx,dy){this.revision++;this.fumes.length=this.bubbles.length=0;this.tints.clear();for(const p of this.drops){p.x*=dx;p.y*=dy}}
  pour(x,y,s,count=6,fluid=null,fromIce=false){
   this.revision++;
   const step=this.spacing=s*.135;
@@ -255,7 +256,10 @@ class Water {
    }
   }
   p.x+=ax*depth;p.y+=ay*depth;
-  if(!grain&&p.fluid==='acid')this.etch(sim,b,p,p.x-ax*r*1.12,p.y-ay*r*1.12);
+  if(!grain&&p.fluid==='acid'){
+   if(sim.t>=this.nextContact)this.bubble(sim,p,true);
+   this.etch(sim,b,p,p.x-ax*r*1.12,p.y-ay*r*1.12)
+  }
   const velocity=this.motion.get(b)||b.velocity;
   const relative=(p.vx-velocity.x+dy*b.angularVelocity)*ax+(p.vy-velocity.y-dx*b.angularVelocity)*ay;
   if(!grain&&!p.absorbed&&!b.isStatic&&relative<0){
@@ -439,6 +443,17 @@ class Water {
    m.x+=(p.x-m.x)*.22;m.y+=(p.y-m.y)*.22;m.t=t
   }else this.tints.set(id,{x:p.x,y:p.y,k,color,start:t,t})
  }
+ // Decorative rings only. Keep the two emission rates independent of the
+ // number of particles and colliders, without consuming gameplay randomness.
+ bubble(sim,p,contact){
+  const t=sim.t,g=sim.engine.gravity,len=Math.hypot(g.x,g.y);
+  const seed=Math.abs(Math.sin(t*74.7+p.x*.18+p.y*.42));
+  if(contact)this.nextContact=t+.19+seed*.12;
+  else this.nextBubble=t+.085+seed*.07;
+  if(this.bubbles.length<16)this.bubbles.push({
+   x:p.x,y:p.y,ax:len?-g.x/len:0,ay:len?-g.y/len:-1,t,seed,contact
+  })
+ }
  vapor(sim,p,hot){
   const g=sim.engine.gravity,len=Math.hypot(g.x,g.y);
   const x=len?-g.x/len:0,y=len?-g.y/len:-1;
@@ -488,6 +503,7 @@ class Water {
  }
 
  step(sim){
+  while(this.bubbles.length&&sim.t-this.bubbles[0].t>=1.05)this.bubbles.shift();
   if(sim.t<this.reactingUntil)this.fumes.length=0;
   else if(this.fumes.length)this.fumes=this.fumes.filter(f=>sim.t-f.t<1.12);
   for(const [id,m] of this.tints)if(sim.t-m.t>=1.8)this.tints.delete(id);
@@ -572,6 +588,15 @@ class Water {
     if(!p.absorbed)this.drops[remaining++]=p
    }
    this.drops.length=remaining
+  }
+  if(acidCount>=6&&sim.t>=this.nextBubble){
+   const n=this.drops.length,start=Math.floor((sim.t*7.31%1)*n);
+   for(let i=0;i<Math.min(n,24);i++){
+    const p=this.drops[(start+i)%n];
+    if(p.fluid==='acid'&&p.vx*p.vx+p.vy*p.vy<step*step*.16){
+     this.bubble(sim,p,false);break
+    }
+   }
   }
   if(pool)this.flip.solve(sim,this.drops,step,this.motion);
   let indexed=false;

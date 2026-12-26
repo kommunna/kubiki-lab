@@ -339,9 +339,26 @@ function surface(drops,step,detail,tint,acid,time){
  if(dense)v.fill(0,0,n);
  else for(const i of cells)v[i]=0;
  starts.length=cells.length=0;
- return {path,top:y0*cell,bottom:y1,step,tint,wash}
+ return {path,top:y0*cell,bottom:y1,step,tint,wash,bubbles:acid?.bubbles}
 }
-function waterLayer(c,layer){
+function acidRings(c,bubbles,time,step){
+ c.save();c.lineCap='round';
+ for(const b of bubbles){
+  const u=(time-b.t)/1.05;
+  if(u<0||u>=1)continue;
+  const drift=step*(b.contact?1.7:3.1)*u*(.5+.5*u);
+  const sway=step*.24*Math.sin(u*6+b.seed*4)*u;
+  const x=b.x+b.ax*drift-b.ay*sway,y=b.y+b.ay*drift+b.ax*sway;
+  const r=step*(.2+.22*b.seed)*(.6+.65*u);
+  c.globalAlpha=Math.min(1,u*7,(1-u)*4);
+  c.lineWidth=step*.095;c.strokeStyle='#f6ffc5cd';c.fillStyle='#edffaf33';
+  c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill();c.stroke();
+  c.strokeStyle='#ffffff';c.lineWidth=step*.13;
+  c.beginPath();c.arc(x,y,r*.72,3.55,4.4);c.stroke()
+ }
+ c.restore()
+}
+function waterLayer(c,layer,time){
  const {path,top,bottom,step,tint}=layer;
  c.save();
  const blue=c.createLinearGradient(0,top,0,bottom);
@@ -353,6 +370,8 @@ function waterLayer(c,layer){
   c.imageSmoothingEnabled=true;
   c.drawImage(bitmap,0,0,w,h,x,y,w*cell,h*cell)
  }
+ // Share the acid contour clip so rings disappear at a moving boundary.
+ if(layer.bubbles?.length)acidRings(c,layer.bubbles,time,step);
  c.lineWidth=step*.48;c.strokeStyle=tint?.[2]||'#c2f6ffc9';c.stroke(path);
  c.translate(0,-step*.24);c.lineWidth=step*.18;c.strokeStyle=tint?.[2]||'#73d7f58a';c.stroke(path);
  c.restore()
@@ -639,6 +658,14 @@ function fumes(c,water,time){
  c.save();c.lineCap='round';c.lineWidth=r*.32;c.strokeStyle='#a5c750';
  for(const f of water.fumes){
   const u=(time-f.t)/1.12,rise=r*(.25+u*2.2);
+  if(f.hot&&u<.36){
+   // A small dome swells on the free surface, then pops in place.
+   const a=Math.atan2(f.ay,f.ax);
+   c.globalAlpha=Math.min(1,u*15,(.36-u)*10);
+   c.lineWidth=r*.12;c.strokeStyle='#92be49';c.beginPath();
+   c.arc(f.x,f.y,r*(.42+u*1.65),a-1.6,a+1.6);c.stroke();
+   c.strokeStyle='#a5c750';c.lineWidth=r*.32
+  }
   const sway=Math.sin(f.seed*6.28+u*4)*r*.44;
   const x=f.x+rise*f.ax,y=f.y+rise*f.ay;
   c.globalAlpha=Math.max(0,Math.sin(Math.PI*u))*.16;
@@ -688,7 +715,7 @@ function fluids(c,water,time=0){
   }
   contours.set(water,cache)
  }
- for(const layer of cache.layers)waterLayer(c,layer);
+ for(const layer of cache.layers)waterLayer(c,layer,time);
  fumes(c,water,time);
  for(const d of cache.ferro)if(d.spike){
   c.save();c.translate(d.x,d.y);c.rotate(d.dir);c.scale(water.spacing,water.spacing);
