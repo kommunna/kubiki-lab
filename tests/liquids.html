@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Сравнение жидкостей</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4efe9;color:#46382c;font:16px system-ui}
+main{width:min(100%,960px);margin:auto}header{margin:12px 0;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+b{color:#bc3a34;font-size:21px}a{color:inherit}button{background:#bd3937;color:white;font:inherit;border:0;border-radius:12px;padding:10px 16px;cursor:pointer;margin-left:auto}
+button:disabled{opacity:.55}canvas{display:block;width:100%;background:#faf6f0;border-block:1px solid #e8dfd3}
+output{font-weight:700}p{color:#735f4a;font-size:14px}
+table{width:100%;font-size:14px;font-variant-numeric:tabular-nums;border-collapse:collapse}
+td,th{padding:7px 4px;text-align:right;border-top:1px solid #e8dfd3}
+td:first-child,th:first-child{text-align:left}section{overflow:auto}
+@media(max-width:640px){header{margin:6px;gap:6px}table{font-size:12px}}
+</style>
+<main><header><b>Жидкости</b><output>Подготовка</output><button disabled>Повторить</button><a href="../">К игре</a></header>
+<canvas width="960" height="480"></canvas>
+<p>2 400 капель и три стеклянных блока. Первые 24 шага каждой сцены отводятся на прогрев, следующие 96 на замер. Оставьте вкладку открытой.</p>
+<section><table><thead><tr><th>Сцена</th><th>FPS</th><th>Физика<br>мс/шаг</th><th>95% шагов<br>до, мс</th><th>Отрисовка JS<br>мс/кадр</th><th>Капли</th></tr></thead><tbody></tbody></table></section>
+<p id="note"></p></main>
+<script src="../vendor/matter.min.js"></script>
+<script src="../flip.js?v=46"></script>
+<script src="../water.js?v=46"></script>
+<script src="../grains.js?v=44"></script>
+<script src="../lab.js?v=35"></script>
+<script src="../shapes.js?v=45"></script>
+<script src="../buoyancy.js?v=26"></script>
+<script src="../physics.js?v=38"></script>
+<script src="../art.js?v=45"></script>
+<script>
+'use strict';
+const kinds=['water','acid','honey','ferro','melt','mix'];
+const names=['Вода','Кислота','Мёд','Феррожидкость','Расплав','Смесь'];
+function scene(kind){
+ const sim=new Sandbox(960,480,60);
+ for(let i=0;i<3;i++)sim.add('glass',190+290*i,105+i*24);
+ for(let i=0;i<2400;i++){
+  const col=i%120,k=kind==='mix'?kinds[Math.floor(col/24)]:kind;
+  sim.lab.pour(k,4+col*8,476-Math.floor(i/120)*8,1);
+  const p=sim.water.drops.at(-1);
+  p.vx=p.vy=0;
+  if(k==='melt')p.warm=2.6
+ }
+ return sim
+}
+const ctx=document.querySelector('canvas').getContext('2d'),out=document.querySelector('output');
+const table=document.querySelector('tbody'),note=document.querySelector('#note'),btn=document.querySelector('button');
+const next=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+async function idle(){
+ const start=await next();let t=start,n=0;
+ do{t=await next();n++}while(t-start<1100);
+ return 1000*n/(t-start)
+}
+async function run(){
+ const random=Math.random;
+ btn.disabled=true;table.replaceChildren();note.textContent='';
+ out.textContent='Проверяю частоту кадров…';
+ try{
+  const before=await idle();
+  for(let i=0;i<kinds.length;i++){
+   let seed=21;
+   Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+   const sim=scene(kinds[i]),times=[];
+   out.textContent=names[i]+' · '+(i+1)+' / '+kinds.length;
+   for(let j=0;j<24;j++)sim.tick();
+   Art.draw(ctx,sim);
+   const start=await next();
+   let prev=start,frames=0,paint=0,acc=0;
+   while(times.length<96){
+    const t=await next();
+    if(document.hidden){out.textContent='Повторите тест в активной вкладке';return}
+    acc+=(t-prev)*.06;prev=t;frames++;
+    for(let n=0;n<6&&times.length<96&&acc>=.999999;n++,acc--){
+     const a=performance.now();sim.tick();times.push(performance.now()-a)
+    }
+    const a=performance.now();Art.draw(ctx,sim);paint+=performance.now()-a
+   }
+   const row=table.insertRow();
+   const avg=times.reduce((a,b)=>a+b,0)/times.length;
+   for(const v of [names[i],(1000*frames/(prev-start)).toFixed(1),avg.toFixed(2),times.sort((a,b)=>a-b)[91].toFixed(2),(paint/frames).toFixed(2),sim.water.drops.length])row.insertCell().textContent=v
+  }
+  out.textContent='Контрольный замер…';
+  const after=await idle();
+  note.textContent='Частота кадров без расчётов до теста '+before.toFixed(1)+' FPS, после теста '+after.toFixed(1)+' FPS.'+(Math.min(before,after)<20?' Браузер редко обновляет кадры даже в покое. Сравнивайте время расчёта физики.':'');
+  out.textContent='Готово'
+ } finally {Math.random=random;btn.disabled=false}
+}
+btn.onclick=run;run()
+</script></html>
