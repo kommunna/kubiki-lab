@@ -12,6 +12,9 @@ h1{font-size:clamp(18px,3vw,26px);margin:0}
 canvas{display:block;width:100%;background:#fffaf4;border-radius:12px}
 label{display:flex;justify-content:space-between;font-size:13px;font-weight:650;margin-top:8px}
 input{display:block;width:100%;margin:6px 0;accent-color:#b64034;cursor:ew-resize}
+#stills{margin-top:12px;border:0;padding:0}
+#stills button{border:0;border-radius:8px;font:inherit;font-weight:600;background:#e8ddce;color:inherit;padding:7px 12px;cursor:pointer;margin:2px}
+#stills button[aria-pressed=true]{color:white;background:#ad3b32}
 nav{display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 th,td{text-align:right;border-bottom:1px solid #d5c9b9;padding:6px 3px}
@@ -20,13 +23,14 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
 @media(max-width:500px){table{font-size:12px}}
 </style>
 <main>
-<header><h1>Песок 2.0 · Два способа отрисовки</h1><a href="../?v=76">В игру</a></header>
+<header><h1>Песок 2.0 · Два способа отрисовки</h1><a href="../?v=77">В игру</a></header>
 <p>Передвигайте ползунок, чтобы сравнить один и тот же кадр. В таблице показано медианное время отрисовки в миллисекундах без расчёта физики и сверки пикселей.</p>
 <div class="preview">
 <canvas id="view" width="1280" height="720" aria-label="Текущий опыт с песком"></canvas>
 <label for="split"><span id="before">Этап 3 · Частицы</span><span id="after">Этап 4 · Поверхность</span></label>
 <input id="split" type="range" min="0" max="100" value="50" aria-label="Граница сравнения">
 </div>
+<div id="stills" role="group" aria-label="Стоп-кадры" hidden></div>
 <footer><output id="state">Подготовка</output><span id="checks"></span></footer>
 <table>
 <thead><tr><th>На старте</th><th>Сцена</th><th id="a">Этап 3</th><th id="b">Этап 4</th></tr></thead>
@@ -34,7 +38,7 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
 </table>
 <p id="backend"></p>
 <small>Размер поля 1280 × 720. Оба слоя получают одни и те же координаты. <span id="method">В контрольных кадрах сравниваем все пиксели двух версий, включая прозрачность.</span> В покое оба используют готовый слой. Короткие вызовы могут округляться до нуля. Скорость зависит от браузера и устройства.</small>
-<nav><a href="" id="repeat">Повторить опыты</a><a href="redraw.html?stage=3&v=76" id="third">Этапы 2 и 3</a><a href="redraw.html?stage=4&v=76" id="fourth">Этапы 3 и 4</a><a href="redraw.html?v=76" id="latest">Версии 75 и 76</a></nav>
+<nav><a href="" id="repeat">Повторить опыты</a><a href="redraw.html?stage=3&v=77" id="third">Этапы 2 и 3</a><a href="redraw.html?stage=4&v=77" id="fourth">Этапы 3 и 4</a><a href="redraw.html?stage=4.1&v=77" id="fourOne">Этапы 4 и 4.1</a><a href="redraw.html?v=77" id="latest">Этапы 4.1 и 5</a></nav>
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js?v=47"></script>
@@ -45,7 +49,7 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
 <script src="../shapes.js?v=65"></script>
 <script src="../buoyancy.js?v=55"></script>
 <script src="../physics.js?v=72"></script>
-<script src="../art.js?v=76"></script>
+<script src="../art.js?v=77"></script>
 <script>
 'use strict';
 (async()=>{
@@ -56,37 +60,75 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
   canvas.width=w;canvas.height=h;
   return canvas.getContext('2d',{willReadFrequently:read})
  }
- const stage=new URLSearchParams(location.search).get('stage');
- const oldTest=stage==='3',surfaceTest=stage==='4',latest=!oldTest&&!surfaceTest;
- el(oldTest?'third':surfaceTest?'fourth':'latest').hidden=true;
+ const params=new URLSearchParams(location.search);
+ const stage=params.get('stage')||(params.get('v')==='76'?'4.1':'5');
+ const oldTest=stage==='3',surfaceTest=stage==='4',simdTest=stage==='4.1';
+ const motionTest=!oldTest&&!surfaceTest&&!simdTest;
+ el(oldTest?'third':surfaceTest?'fourth':simdTest?'fourOne':'latest').hidden=true;
  if(oldTest){
   el('before').textContent='Этап 2 · Весь слой';el('after').textContent='Этап 3 · По участкам';
   el('a').textContent='Этап 2';el('b').textContent='Этап 3';
  }else if(surfaceTest){
   el('method').textContent='В контрольных кадрах сверяем обновление по участкам с полной перерисовкой зернистой поверхности.'
- }else{
+ }else if(simdTest){
   el('before').textContent='Этап 4 · Версия 75';el('after').textContent='После оптимизации · Версия 76';
   el('a').textContent='Версия 75';el('b').textContent='Версия 76'
+ }else{
+  el('before').textContent='Этап 4.1 · Версия 76';el('after').textContent='Этап 5 · Версия 77';
+  el('a').textContent='Этап 4.1';el('b').textContent='Этап 5';
+  el('method').textContent='В движении сверяем рисунок этапа 5 с его полной перерисовкой. В покое дополнительно проверяем совпадение с этапом 4.1.'
  }
  el('repeat').href=location.href;
- const before=buffer(),after=buffer(),reader=buffer(true),reference=surfaceTest?buffer():before;
+ const before=buffer(),after=buffer(),reader=buffer(true);
+ const rebuild=surfaceTest||motionTest,reference=rebuild?buffer():before;
+ let still;
+ const shots=[];
+ function capture(label,x,y,width){
+  const pair=[before,after].map(ctx=>{
+   const shot=buffer();
+   shot.drawImage(ctx.canvas,x,y,width,width*h/w,0,0,w,h);
+   return shot
+  });
+  shots.push({label,pair})
+ }
  function preview(){
+  const [left,right]=still?.pair||[before,after];
   const split=Math.round(w*el('split').value/100);
   view.clearRect(0,0,w,h);
-  if(split)view.drawImage(before.canvas,0,0,split,h,0,0,split,h);
-  if(split<w)view.drawImage(after.canvas,split,0,w-split,h,split,0,w-split,h);
+  if(split)view.drawImage(left.canvas,0,0,split,h,0,0,split,h);
+  if(split<w)view.drawImage(right.canvas,split,0,w-split,h,split,0,w-split,h);
   if(split&&split<w){view.fillStyle='#65382188';view.fillRect(split-1,0,2,h)}
+ }
+ function showShots(){
+  const holder=el('stills');
+  for(const shot of shots){
+   const button=document.createElement('button');
+   button.textContent=shot.label;
+   button.onclick=()=>{
+    still=shot;
+    for(const b of holder.children)b.setAttribute('aria-pressed',String(b===button));
+    preview()
+   };
+   holder.append(button)
+  }
+  holder.hidden=false;
+  holder.firstChild.click()
  }
  el('split').oninput=preview;
  function pixels(ctx){
   reader.clearRect(0,0,w,h);reader.drawImage(ctx.canvas,0,0);
   return new Uint32Array(reader.getImageData(0,0,w,h).data.buffer)
  }
- let checks=0,last=0;
- function compare(){
+ let checks=0,restChecks=0,last=0;
+ function compare(rest){
   const a=pixels(reference),b=pixels(after);
   for(let i=0;i<a.length;i++)if(a[i]!==b[i])throw Error('Различие в пикселе ('+i%w+', '+Math.floor(i/w)+')');
-  el('checks').textContent='Кадров без расхождений — '+(++checks)
+  if(motionTest&&rest){
+   const old=pixels(before);
+   for(let i=0;i<old.length;i++)if(old[i]!==b[i])throw Error('Различие с этапом 4.1 в покое');
+   restChecks++
+  }
+  el('checks').textContent='Кадров без расхождений — '+(++checks)+(motionTest?' · В покое — '+restChecks:'')
  }
  function median(samples){
   samples.sort((a,b)=>a-b);
@@ -113,31 +155,44 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
     current.pbd=particles
    }else if(surfaceTest){
     baseline.pbd=particles;
-    current.pbd={items:q.items,referenceSurface:true};
-    fresh.pbd={items:[],revision:0,referenceSurface:true}
-   }else baseline.pbd={items:q.items,referenceSurface:true};
+    current.pbd={items:q.items,referenceSurface:true,plainSurface:true}
+   }else{
+    baseline.pbd={items:q.items,referenceSurface:simdTest,plainSurface:true};
+    if(simdTest)current.pbd={items:q.items,plainSurface:true}
+   }
+   if(rebuild)fresh.pbd={items:[],revision:0,plainSurface:surfaceTest,referenceSurface:true};
    async function run(name,count,advance){
     const a=[],b=[];
     for(let i=0;i<count;i++){
      if(advance)advance(i);
      if(oldTest)baseline.grains.revision=q.revision;
      else baseline.pbd.revision=q.revision;
-     if(!latest)current.pbd.revision=q.revision;
+     if(!motionTest)current.pbd.revision=q.revision;
      if(i%2){b.push(measure(after,current));a.push(measure(before,baseline))}
      else{a.push(measure(before,baseline));b.push(measure(after,current))}
      if(i%24===0||i===count-1){
-      if(latest&&i===0){
+      if(motionTest&&i===0){
+       el('backend').textContent=Art.sandAccelerated(current.pbd)&&Art.sandAccelerated(baseline.pbd)
+        ?'Обе версии используют WebAssembly SIMD.'
+        :'Ускорение доступно не для обоих слоёв.'
+      }
+      if(simdTest&&i===0){
        el('backend').textContent=Art.sandAccelerated(current.pbd)
         ?'Версия 76 использует WebAssembly SIMD. Изображения должны совпадать.'
         :'Ускорение недоступно. Обе версии используют JavaScript.'
       }
-      if(surfaceTest){
-       // Replace all identities to force reconstruction outside the timed part.
-       fresh.pbd.items=q.items.map(({x,y,r,shade})=>({kind:'sand2',x,y,r,shade}));
+      if(rebuild){
+       // Rebuild every stamp outside the timings using the scalar renderer.
+       fresh.pbd.items=q.items.map(({x,y,r,shade,vx,vy,rest,support})=>({kind:'sand2',x,y,r,shade,vx,vy,rest,support}));
        fresh.pbd.revision++;
        Art.draw(reference,fresh)
       }
-      compare()
+      compare(name==='Покой')
+     }
+     if(motionTest&&n===3200){
+      if(name==='Досыпание'&&i===90)capture('Струя ×5',642,292,256);
+      if(name==='Взрыв'&&i===7)capture('Взрыв ×4',454,464,320);
+      if(name==='Взрыв'&&i===29)capture('Осыпание ×2',294,286,640)
      }
      if(performance.now()-last>32||i===count-1){
       status.textContent=n+' · '+name+' · '+(i+1)+' / '+count;
@@ -165,6 +220,10 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
    await settle(430);
    q.blast(sim,614,630,194);
    await run('Взрыв',80,()=>sim.tick())
+  }
+  if(motionTest){
+   shots.push({label:'Всё поле',pair:[before,after]});
+   showShots();
   }
   status.textContent='Готово · 8 опытов'
  }finally{Math.random=random}

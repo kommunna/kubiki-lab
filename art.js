@@ -505,16 +505,114 @@ function sandStamp(layer,r,variant){
  if(layer.kernel)packStamp(layer,disk);
  layer.cache.set(key,disk);return disk
 }
+// One coarse density sample per two grain diameters. Weights vary smoothly
+// under translation. A compact sheet in free fall keeps its solid interior.
+function flightGrid(layer,items,sim){
+ const pitch=1/(sim.size*.224);
+ const cols=Math.ceil(sim.w*pitch)+2,rows=Math.ceil(sim.h*pitch)+2;
+ let grid=layer.flight;
+ if(!grid||grid.cols!==cols||grid.rows!==rows)
+  layer.flight=grid={cells:new Float32Array(cols*rows),cols,rows};
+ else grid.cells.fill(0);
+ // Express speeds in pixels/tick at the default 60-unit block size.
+ grid.pitch=pitch;grid.speed2=(60/sim.size)**2;
+ const cells=grid.cells;
+ for(let i=0;i<items.length;i++){
+  const p=items[i],x=p.x*pitch,y=p.y*pitch,c=x|0,d=y|0;
+  const u=x-c,v=y-d,k=c+d*cols;
+  cells[k]+=(1-u)*(1-v);cells[k+1]+=u*(1-v);
+  cells[k+cols]+=(1-u)*v;cells[k+cols+1]+=u*v
+ }
+ return grid
+}
+function flightLevel(grid,p){
+ const v2=(p.vx*p.vx+p.vy*p.vy)*grid.speed2;
+ if(!(v2>.16))return 0;
+ const {pitch,cells:a,cols:w}=grid;
+ const x=p.x*pitch,y=p.y*pitch,c=x|0,d=y|0,u=x-c,v=y-d,k=c+d*w;
+ const density=(a[k]*(1-u)+a[k+1]*u)*(1-v)+(a[k+w]*(1-u)+a[k+w+1]*u)*v;
+ // About four samples per cell in a filled bed. Start closing the gaps
+ // before contact, including when a stream lands on sleeping sand.
+ if(density>=3.55)return 0;
+ // An exposed edge only loosens slightly. In open space let the grains
+ // separate, with a few finer flecks along the axis of fast travel.
+ const speed=v2<.95?1:v2<2.9?2:v2<6.25?3:v2<16?4:v2<44?5:6;
+ const level=Math.min(speed,Math.ceil((3.55-density)*2.65));
+ if(p.support)return Math.min(level,2);
+ if(level<5)return level;
+ const ax=Math.abs(p.vx),ay=Math.abs(p.vy);
+ const axis=ay>2.414*ax?0:ax>2.414*ay?1:p.vx*p.vy>0?2:3;
+ return level+(axis<<3)
+}
+// Each moving sample carries its own repeatable pattern. The texture
+// is baked once for a given radius, pattern and spread. No physics particles,
+// per-frame random state or separate draw calls for the individual flecks.
+function flightStamp(layer,r,variant,spread){
+ const level=spread&7,axis=spread>>3;
+ // Keep 16 stable patterns per size and spread, including all four tints.
+ variant&=15;
+ const key=spread*65536+r*64+variant,hit=layer.cache.get(key);
+ if(hit)return hit;
+ let seed=Math.imul(variant+9,0x45d9f3b);
+ const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ const f=level/6,angle=rand()*6.28318530718;
+ const span=Math.ceil(r*(level>=5?5.7:3.3)+1),w=2*span+1;
+ if(!(layer.scratch?.length>=w*w))layer.scratch=new Int32Array(w*w);
+ const field=layer.scratch;
+ field.fill(0,0,w*w);
+ function spot(cx,cy,reach,pigment,strength){
+  const inv=1/(reach*reach);
+  for(let y=Math.ceil(cy-reach);y<=cy+reach;y++){
+   for(let x=Math.ceil(cx-reach);x<=cx+reach;x++){
+    const t=1-((x-cx)*(x-cx)+(y-cy)*(y-cy))*inv;
+    if(t<=0)continue;
+    const weight=Math.round((107*t*t+42*t)*strength);
+    const tone=Math.round((pigment-(y-cy)/reach*19)*weight/148);
+    field[(span+y)*w+span+x]+=(tone<<16)+weight
+   }
+  }
+ }
+ // As the group spreads, shrink its centre and expose seven smaller grains.
+ const tint=((variant&3)-1.5)*6;
+ spot(0,0,r*(1.65-1.12*f)+.45,tint,1);
+ for(let i=0;i<7;i++){
+  const theta=angle+i*2.39996+(rand()-.5)*.64;
+  const distance=r*(.72+f*(.43+i*.174+rand()*.38));
+  const reach=r*(.31+rand()*.30)+.41;
+  const color=tint+(rand()-.5)*64;
+  spot(Math.cos(theta)*distance,Math.sin(theta)*distance,reach,color,Math.min(1,f*2.1))
+ }
+ if(level>=5){
+  const u=axis===0?0:axis===1?1:.7071,v=axis===0?1:axis===1?0:axis===2?.7071:-.7071;
+  for(let i=0;i<5;i++){
+   const a=(i%2?-1:1)*r*(.94+.55*i+rand()*1.04)*(level===5?.63:1);
+   const b=r*(rand()-.5)*3.1;
+   spot(a*u-b*v,a*v+b*u,r*(.19+rand()*.17)+.46,tint+rand()*45-16,level===5?.8:1)
+  }
+ }
+ const offsets=[],values=[];
+ let edge=0;
+ for(let k=0;k<w*w;k++){
+  if(!field[k])continue;
+  const x=k%w-span,y=(k/w|0)-span;
+  edge=Math.max(edge,Math.abs(x),Math.abs(y));
+  offsets.push(y*layer.w+x);values.push(field[k])
+ }
+ const disk={span:edge+1,offsets:Int32Array.from(offsets),values:Int32Array.from(values)};
+ // Wide, sparse groups are cheaper as offsets than as padded SIMD rows.
+ if(layer.kernel&&level<5)packStamp(layer,disk);
+ layer.cache.set(key,disk);return disk
+}
 function addSand(pixels,w,x,y,{span,offsets,values}){
  const pos=x+y*w;
  if(x>=span&&x+span<w&&y>=span&&(y+span)*w<pixels.length){
-  // The footprint is symmetric about a single centre sample (odd length).
+  // A spray can have an even number of non-zero samples.
   const last=values.length-1;
   for(let i=0;i<last;i+=2){
    pixels[pos+offsets[i]]+=values[i];
    pixels[pos+offsets[i+1]]+=values[i+1]
   }
-  pixels[pos+offsets[last]]+=values[last]
+  if(!(last&1))pixels[pos+offsets[last]]+=values[last]
  }else for(let i=0;i<values.length;i++){
   const j=pos+offsets[i];
   if(j>=0&&j<pixels.length&&Math.abs(j%w-x)<=span)pixels[j]+=values[i]
@@ -646,6 +744,7 @@ function sandRegions(layer,items,sim,scale){
  const rows=layer.rows??=new Uint32Array(Math.ceil(h/tileSize));
  const grains=layer.grains??=[];
  const count=grains.length,shadow=layer.depth?16:0;
+ const flight=layer.depth&&!sim.pbd.plainSurface&&flightGrid(layer,items,sim);
  rows.fill(0);
  let left=w,right=0,top=h,bottom=0,read=0;
  // Edits compact the array without changing the order of survivors.
@@ -658,23 +757,27 @@ function sandRegions(layer,items,sim,scale){
   const p=items[i],x=Math.floor(p.x*scale),y=Math.floor(p.y*scale);
   while(read<count&&grains[read].p!==p)removed();
   const old=read<count?grains[read++]:null,color=layer.depth?p.shade:grainColor(p,sim.t);
+  const spread=flight&&p.rest!==true?flightLevel(flight,p):0;
   let disk;
-  if(old&&old.r===p.r&&old.color===color&&layer.last.scale===scale)disk=old.disk;
+  if(old&&old.r===p.r&&old.color===color&&old.spread===spread&&layer.last.scale===scale)disk=old.disk;
   else{
    const r=Math.max(1,Math.round(p.r*scale*2)*.5);
    // Derive the pattern from stable particle attributes, not its list index.
-   disk=layer.depth?sandStamp(layer,r,p.shade+(Math.floor(p.r*123)%8)*4):stamp(layer,r,color,p.r>2.2)
+   if(layer.depth){
+    const variant=p.shade+(Math.floor(p.r*123)%8)*4;
+    disk=spread?flightStamp(layer,r,variant,spread):sandStamp(layer,r,variant)
+   }else disk=stamp(layer,r,color,p.r>2.2)
   }
   const span=disk.span;
   left=Math.min(left,x-span);right=Math.max(right,x+span+1);
   top=Math.min(top,y-span);bottom=Math.max(bottom,y+span+1);
   if(old){
    grains[i]=old;
-   old.r=p.r;old.color=color;
+   old.r=p.r;old.color=color;old.spread=spread;
    if(old.x===x&&old.y===y&&old.disk===disk)continue;
    markSand(rows,old.x,old.y,old.disk.span,shadow,layer.seal);
    old.x=x;old.y=y;old.disk=disk
-  }else grains[i]={p,x,y,disk,r:p.r,color};
+  }else grains[i]={p,x,y,disk,r:p.r,color,spread};
   markSand(rows,x,y,span,shadow,layer.seal)
  }
  while(read<count)removed();
@@ -723,8 +826,11 @@ function repaintSand(layer,rows,grains,left,top,right,bottom){
    const {x,y,disk}=grains[i],s=disk.span;
    if(!full){
     const mask=sandMask(x,s);
-    // The largest Sand 2.0 disk has a diameter below one tile.
-    if(!((rows[(y-s-layer.seal)>>tileShift]|rows[(y+s)>>tileShift])&mask))continue
+    // Zoomed sprays can span more than two tile rows.
+    const top=(y-s-layer.seal)>>tileShift,bottom=(y+s)>>tileShift;
+    let bits=rows[top]|rows[bottom];
+    for(let row=top+1;row<bottom;row++)bits|=rows[row];
+    if(!(bits&mask))continue
    }
    // Never let a padded strip wrap around the edge of the canvas.
    const a=disk.packed;

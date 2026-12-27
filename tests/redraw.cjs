@@ -158,4 +158,63 @@ for(const [image,wasm,accelerated] of [[undefined,WebAssembly,true],[DirectImage
  other.draw(ctx,{...sim,pbd});
  assert.deepEqual(frame.pixels,target)
 }
-console.log(frames,'pixel comparisons passed. Continuous bed, stable texture and open channel.');
+// Fixed coordinates isolate changes caused by speed, direction and landing.
+// The first and last images must be identical, including transparent pixels.
+sim.w=512;sim.h=335;
+const flying={kind:'sand2',x:192,y:128,r:3.47,shade:2,vx:0,vy:0,rest:false};
+const moving=sim.pbd={items:[flying],revision:0};
+function shoot(vx,vy){
+ flying.vx=vx;flying.vy=vy;moving.revision++;
+ const state={...flying};
+ draw();
+ assert.deepEqual(flying,state);
+ assert.equal(moving.items.length,1);
+ return frame.pixels.slice()
+}
+function radius(pixels){
+ let result=0;
+ for(let k=0;k<pixels.length;k++){
+  if(pixels[k]>>>24)result=Math.max(result,Math.hypot(k%sim.w-flying.x,(k/sim.w|0)-flying.y))
+ }
+ return result
+}
+const landed=shoot(0,0),slow=shoot(0,2.4),fast=shoot(0,10);
+assert.ok(radius(landed)<radius(slow)&&radius(slow)<radius(fast));
+assert.equal(draw().uploads,0);
+sim.t+=12;
+assert.deepEqual(shoot(0,10),fast);
+assert.ok(!Buffer.from(shoot(10,0).buffer).equals(Buffer.from(fast.buffer)));
+assert.deepEqual(shoot(0,0),landed);
+flying.rest=true;
+assert.deepEqual(shoot(9,3),landed);
+flying.rest=false;
+const plain={items:[flying],revision:1,plainSurface:true};
+art.draw(ctx,{...sim,pbd:plain});
+assert.deepEqual(frame.pixels,landed);
+// A compact sheet in flight should keep a continuous interior. Moving the
+// neighbours away changes the appearance of an otherwise unchanged sample.
+for(let y=74;y<184;y+=6)for(let x=138;x<252;x+=6){
+ if(x!==192||y!==128)moving.items.push({...flying,x,y})
+}
+moving.revision++;draw();
+const sheet=frame.pixels.slice();
+for(let y=96;y<160;y++)for(let x=160;x<224;x++)assert.equal(sheet[y*sim.w+x]>>>24,255);
+moving.items.splice(1);
+assert.deepEqual(shoot(0,10),fast);
+// At high zoom a single spray can cross three tile rows. Exercise sparse
+// uploads, deletion, a change of heading and clipping against the canvas.
+let seed=118;
+const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+for(let i=0;i<110;i++)moving.items.push({...flying,x:rand()*sim.w,y:rand()*sim.h,r:2.8+rand()*.7,shade:i&3});
+moving.items.push({...flying,x:0,y:0},{...flying,x:sim.w,y:sim.h});
+for(const scale of [.65,1,2.91]){
+ zoom=scale;
+ for(let j=0;j<20;j++){
+  const p=moving.items[j];
+  p.x=j%2===0?j*14:sim.w-j;p.y=j%2===0?j*9:sim.h-j;
+  p.vx=j%2===0?-8:7;p.vy=j%3===0?0:9;
+  moving.revision++;draw()
+ }
+ moving.items.splice(2,3);moving.revision++;draw()
+}
+console.log(frames,'pixel comparisons passed. Continuous bed, stable texture, flight and landing.');
