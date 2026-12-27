@@ -610,6 +610,10 @@ class Grains{
    }
    const speed=sign*b.velocity[v],sweep=Math.max(0,speed)+pitch*3;
    let restMin=Infinity,restMax=-Infinity;
+   // Keep the two slow outer contacts even across sub-grain gaps from
+   // rounding the footprint to columns. Only positive overlaps exert force.
+   let left=-1,right=-1;
+   const across=b.position[u];
    let contactMin=Infinity,contactMax=-Infinity;
    let load=0,moment=0,hits=0,peak=0,layer=0,yieldSum=0;
    for(let c=lo;c<=hi;c++){
@@ -619,6 +623,13 @@ class Grains{
      if(i>=0)overlap=base-sign*items[i][v]+items[i].r-bottom[c]
     }
     contacts[c]=i;
+    if(projectContacts&&i>=0&&overlap>=-pitch*.24&&overlap<=pitch*2){
+     const p=items[i];
+     if(p.vx*p.vx+p.vy*p.vy<(pitch*.11)**2){
+      if(p[u]<across&&(left<0||p[u]<items[left][u]))left=i;
+      if(p[u]>across&&(right<0||p[u]>items[right][u]))right=i
+     }
+    }
     if(i<0||overlap<=0)continue;
     const grain=items[i];
     layer+=base-sign*grain[v]+grain.r-baseHeight[i];
@@ -641,7 +652,7 @@ class Grains{
    // A landing has a finite compaction budget. Estimate pressure per
    // footprint width and add impact energy, without accumulating gravity
    // as a new impact on every resting frame.
-   const center=base-sign*b.position[v],across=b.position[u];
+   const center=base-sign*b.position[v];
    let track=this.tracks.get(b);
    if(!track||track.axis!==v||track.sign!==sign||sim.t-track.time>.18||
       Math.abs(track.x-across)>s*.55||center>track.start+s*.18){
@@ -696,9 +707,27 @@ class Grains{
      turn-=clamp(turn,-limit,limit)
     }
    }
+   // A negative correction spends the impact's compaction budget. Once
+   // a rigid contact has stopped descent, do not pull the load back through
+   // that contact every tick. Gravity can resume the descent on support loss.
+   if(projectContacts&&lift<0&&Math.abs(speed)<pitch*.04){
+    track.stableSteps=0;track.balanced=false;
+    continue
+   }
+   // Matter solves the stack before the bed. Its positional correction can
+   // exceed a grain even when the final, supported height barely changes.
+   const settled=projectContacts&&(seated||lift>0&&speed<pitch*.04)&&left>=0&&right>=0&&
+    Math.abs(b.velocity[u])<pitch*.06&&Math.abs(speed)<pitch*.24&&
+    Math.abs(b.angularVelocity)<.012&&Math.abs(center+lift-track.lastHeight)<pitch*.24;
+   if(projectContacts)track.lastHeight=center+lift;
+   if(settled){
+    turn=0;
+    track.left=left;track.right=right;
+    track.stableSteps=(track.stableSteps||0)+1
+   }else if(projectContacts)track.stableSteps=0;
    b.sleepCounter=0;
    Body.setPosition(b,{[u]:b.position[u],[v]:b.position[v]-sign*lift});
-   Body.setVelocity(b,{[u]:b.velocity[u]*(1-.21*coverage),[v]:b.velocity[v]-sign*stop});
+   Body.setVelocity(b,{[u]:settled?0:b.velocity[u]*(1-.21*coverage),[v]:settled?0:b.velocity[v]-sign*stop});
    Body.setAngularVelocity(b,clamp(turn*.75,-.16,.16));
    // Only the sand solver knows whether the grains below are still active.
    // Report a supported landing, never an impact or a one-sided contact.

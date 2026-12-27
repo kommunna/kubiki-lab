@@ -68,8 +68,12 @@ class Sandbox{
   this.barriers=new Shapes.ParticleWalls();this.shapes=Shapes;this.lab=new Lab(this);this.grains=new Grains();this.pbd=new PBDSand();this.water=new Water();this.crop=new WeakMap();
   M.Events.on(this.engine,'collisionEnd',({pairs})=>{
    for(const {bodyA,bodyB} of pairs){
-    if(bodyA.isSleeping)Sleeping.set(bodyA,false);
-    if(bodyB.isSleeping)Sleeping.set(bodyB,false)
+    // Matter retires compound contacts when both parents are asleep.
+    // Waking the stack here would restart it every sleep interval.
+    if(bodyA.parent.isSleeping&&bodyB.parent.isSleeping&&
+       this.pbd.inStack(bodyA.parent,bodyB.parent))continue;
+    if(bodyA.isSleeping&&!this.pbd.sleepers.has(bodyA))Sleeping.set(bodyA,false);
+    if(bodyB.isSleeping&&!this.pbd.sleepers.has(bodyB))Sleeping.set(bodyB,false)
    }
   });
   M.Events.on(this.engine,'collisionStart',({pairs})=>{for(const pair of pairs)this.contact(pair)});

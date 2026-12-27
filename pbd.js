@@ -290,7 +290,10 @@ class PressFlow {
    amount+=fill[i-1]+fill[i]+fill[i+1];
    space+=free[i-1]+free[i]+free[i+1]
   }
-  return amount-space>=(space<=3?1:4)
+  // In a narrow slit between resting cubes the lattice can be one slot
+  // short even without compression. Re-routing that last grain over and
+  // over fights gravity. Keep single-slot precision next to a held tool.
+  return amount-space>=(space<=3&&this.near[k]===2?1:4)
  }
  move(sand,sim,solids,press){
   const {items}=sand;
@@ -474,7 +477,7 @@ class PBDSand extends Grains {
   super();
   this.revision=0;
   this.poses=new Map();
-  this.sleepers=new Set();
+  this.sleepers=new Set();this.braced=new Set();
   this.changedSupports=new Set();
   this.previous=[];
   this.workCount=0;
@@ -513,9 +516,37 @@ class PBDSand extends Grains {
   this.gx=sim.engine.gravity.x;this.gy=sim.engine.gravity.y;
   this.idle=true;this.sleepBounds=null;this.fast=this.calm=0
  }
+ // Matter drops contact pairs once both bodies sleep. When a footing
+ // disappears, wake the stack above it, including compound shapes.
+ // Another load with its own sand supports remains independent.
+ inStack(a,b){
+  if(!this.sleepers.size)return false;
+  if(this.sleepers.has(a)||this.sleepers.has(b))return true;
+  return this.traceStack(new Set([a,b]),false)
+ }
+ wakeStack(base){this.traceStack(new Set([base]),true)}
+ traceStack(queue,wake){
+  const gap=this.scale*.067;
+  for(const current of queue){
+   const {min,max}=current.bounds;
+   for(const b of this.poses.keys()){
+    if(b.isStatic||!b.isSleeping||queue.has(b))continue;
+    const r=b.bounds;
+    if(r.max.x<min.x-gap||r.min.x>max.x+gap||r.max.y<min.y-gap||r.min.y>max.y+gap)continue;
+    if(this.sleepers.has(b)){
+     if(!wake)return true;
+     continue
+    }
+    if(wake)Sleeping.set(b,false);
+    queue.add(b)
+   }
+  }
+  return false
+ }
  wakeAll(){
+  for(const b of this.sleepers)this.wakeStack(b);
   for(const b of this.sleepers)Sleeping.set(b,false);
-  this.sleepers.clear()
+  this.sleepers.clear();this.braced.clear()
  }
  // Matter can discard an explicit velocity on a sleeping body before
  // integration. Respect external impulses, even on the first frame back.
@@ -535,23 +566,73 @@ class PBDSand extends Grains {
   }
   return false
  }
- // Use the same footprint and active tiles as the grains. A distant
- // stream should neither wake a resting load nor keep it from sleeping.
+ // Propagate the bed reaction up rigid contacts. Otherwise an upper
+ // block keeps its downward velocity after the sand stops the base and
+ // Matter treats the same small load as a fresh impact every frame.
+ // Only cancel slow closing motion along gravity. Keep shear and spin.
+ carryLoads(sim,solids){
+  const braced=this.braced; braced.clear();
+  const g=sim.engine.gravity,n=Math.hypot(g.x,g.y);
+  if(!n)return;
+  const gx=g.x/n,gy=g.y/n;
+  const pairs=sim.engine.pairs.list;
+  if(!pairs.length)return;
+  for(const b of solids){
+   const t=this.tracks.get(b);
+   if(t?.stableSteps>0&&t.time===sim.t)braced.add(b)
+  }
+  if(!braced.size)return;
+  for(let pass=0;pass<6;pass++){
+   const prev=braced.size;
+   for(const pair of pairs){
+    if(!pair.isActive||pair.isSensor)continue;
+    const {parentA:a,parentB:b,normal}=pair.collision;
+    const up=normal.x*gx+normal.y*gy;
+    if(Math.abs(up)<.65)continue;
+    const base=up>0?a:b,top=up>0?b:a;
+    if(!braced.has(base)||braced.has(top)||top.isStatic||sim.grab?.members.has(top))continue;
+    const {x,y}=top.velocity,d=x*gx+y*gy;
+    if(d<-.08||top.speed>sim.size*.024||Math.abs(top.angularVelocity)>.016)continue;
+    if(!top.isSleeping&&d>0)Body.setVelocity(top,{x:x-d*gx,y:y-d*gy});
+    braced.add(top)
+   }
+   if(prev===braced.size)break
+  }
+ }
+ // Keep index and identity together. An eraser can compact the particle
+ // array, so repair an index only on an edit, never search on each step.
+ stillSeated(anchor,limit){
+  const {p,x,y}=anchor;
+  if(Math.abs(p.x-x)+Math.abs(p.y-y)>=limit)return false;
+  if(this.items[anchor.index]!==p)anchor.index=this.items.indexOf(p);
+  return anchor.index>=0
+ }
+ footing(index){
+  const p=this.items[index];
+  return {index,p,x:p.x,y:p.y}
+ }
  syncRest(sim,solids){
+  this.carryLoads(sim,solids);
   for(const b of solids){
    const track=this.tracks.get(b);
    if(!track)continue;
-   if(track.time!==sim.t){track.quiet=0;continue}
-   const active=this.changedSupports.has(b.id+1)||
-    (!this.idle&&(this.workCount===this.items.length||this.activeUnder(b)));
-   if(active||!track.balanced){
-    track.quiet=0;
-    if(this.sleepers.delete(b))Sleeping.set(b,false);
+   if(track.time!==sim.t){track.quiet=track.stableSteps=0;continue}
+   const moved=this.changedSupports.has(b.id+1);
+   const active=moved||(!this.idle&&(this.workCount===this.items.length||this.activeUnder(b)));
+   if(this.sleepers.has(b)){
+    if(!active)continue;
+    // A neighbouring tile may stay busy indefinitely. Check whether
+    // this particular block actually lost either of its two supports.
+    if(!moved&&track.feet&&this.stillSeated(track.feet[0],sim.size*.035)&&
+       this.stillSeated(track.feet[1],sim.size*.035))continue;
+    this.sleepers.delete(b);Sleeping.set(b,false);this.wakeStack(b);
+    track.quiet=track.stableSteps=0;track.feet=null;
     continue
    }
-   if(this.sleepers.has(b))continue;
-   track.quiet=(track.quiet||0)+1;
-   if(track.quiet<4)continue;
+   track.quiet=!active&&track.balanced?(track.quiet||0)+1:0;
+   const seated=track.stableSteps>=4;
+   if(!seated&&track.quiet<4)continue;
+   track.feet=seated?[this.footing(track.left),this.footing(track.right)]:null;
    Body.setVelocity(b,{x:0,y:0});Body.setAngularVelocity(b,0);
    Sleeping.set(b,true);this.sleepers.add(b)
   }
@@ -855,10 +936,11 @@ class PBDSand extends Grains {
   for(const b of this.sleepers){
    const track=this.tracks.get(b);
    if(!b.isSleeping){
-    track.quiet=0;this.sleepers.delete(b)
+    track.quiet=track.stableSteps=0;track.feet=null;
+    this.sleepers.delete(b);this.wakeStack(b)
    }else track.time=sim.t
   }
-  if(solids.some(b=>!b.isStatic&&!this.sleepers.has(b)))this.support(sim,true);
+  if(solids.some(b=>!b.isStatic&&!b.isSleeping))this.support(sim,true);
   sim.barriers?.sweep(sim,items);
   this.trackSolids(solids);
   // Swept poses are known here, including several moves per physics tick.

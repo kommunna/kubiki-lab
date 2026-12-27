@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Кубики · Вытеснение песка 2.0</title>
+<title>Кубики · Опыты с песком 2.0</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f4efe9;color:#46382c;font:15px system-ui}
@@ -14,24 +14,27 @@ canvas{display:block;width:100%;margin-bottom:12px;background:#fcf9f4;border-rad
 footer{justify-content:space-between;font-size:14px}small{display:block;margin-top:8px;color:#725e50}
 </style>
 <main>
-<header><h1>Песок 2.0 · 5 400 частиц</h1>
+<header><h1 id="title">Песок 2.0 · 5 400 частиц</h1>
 <label><input id="show" type="checkbox" checked> Карта плотности</label>
-<select id="steps" aria-label="Длительность нажатия"><option value="30">30 шагов</option><option value="1">Один шаг</option></select>
+<select id="steps" aria-label="Сценарий опыта">
+<option value="30">Брусок · 30 шагов</option><option value="1">Брусок · один шаг</option>
+<option value="stack">На песке · 36 кубиков</option><option value="buried">В песке · 24 кубика</option>
+</select>
 <button id="go">Повторить</button></header>
 <section><span id="stage">Подготовка</span><span id="gap"></span><span id="under"></span><span id="peak"></span></section>
 <canvas id="scene" width="900" height="600" aria-label="Железный брусок вытесняет коралловый песок"></canvas>
-<footer><output id="result"></output><a href="../?v=71">В игру</a></footer>
+<footer><output id="result"></output><a href="../?v=72">В игру</a></footer>
 <small>Один шаг физики на кадр. Стрелки показывают вытеснение. Бирюзовый цвет означает плотность до 85%, жёлтый — до 100%, малиновый — выше 100%.</small>
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js?v=47"></script>
 <script src="../water.js?v=65"></script>
-<script src="../grains.js?v=68"></script>
-<script src="../pbd.js?v=71"></script>
+<script src="../grains.js?v=72"></script>
+<script src="../pbd.js?v=72"></script>
 <script src="../lab.js?v=58"></script>
 <script src="../shapes.js?v=65"></script>
 <script src="../buoyancy.js?v=55"></script>
-<script src="../physics.js?v=71"></script>
+<script src="../physics.js?v=72"></script>
 <script src="../art.js?v=58"></script>
 <script src="../meter.js?v=71"></script>
 <script>
@@ -45,7 +48,43 @@ footer{justify-content:space-between;font-size:14px}small{display:block;margin-t
   Art.draw(c,sim,null);
   if(show.checked&&density)map.drawMap(c,sim,1,density)
  }
- show.onchange=paint;
+ show.onchange=()=>{
+  if(show.checked)density=sim.pbd.measureDensity(sim);
+  paint()
+ };
+ function loadTest(buried){
+  const sand=sim.pbd,blocks=buried?24:36;
+  let warm=0,frame=0,quiet=0;
+  el('title').textContent=buried?'Песок 2.0 · 5 000 частиц':'Песок 2.0 · 3 600 частиц';
+  el('scene').setAttribute('aria-label',buried?'Кубики в толще песка':'Три ряда кубиков на песке');
+  function tick(){
+   if(!frame){
+    for(let i=0;i<6&&warm<340;i++,warm++)sim.tick();
+    if(warm<340){paint();requestAnimationFrame(tick);return}
+    for(let i=0;i<blocks;i++){
+     const y=buried?440+70*Math.floor(i/12):70+84*Math.floor(i/12);
+     sim.add('cube',65+70*(i%12),y,i%4,(Math.random()-.5)*.51)
+    }
+    if(buried)pour(1400,50)
+   }
+   const revision=sand.revision;
+   sim.tick();frame++;
+   if(sand.idle&&!sand.workCount&&sand.revision===revision)quiet++;
+   else quiet=0;
+   density=show.checked?sand.measureDensity(sim):null;
+   paint();
+   el('stage').textContent=(quiet?'Покой':'Движение')+' · '+frame+' / 700';
+   el('gap').textContent='Кубики в покое · '+sim.bodies.filter(b=>b.isSleeping).length+' / '+blocks;
+   el('under').textContent='Песчинок в расчёте · '+sand.workCount;
+   el('result').textContent='Шагов подряд без пересчёта песка · '+quiet;
+   if(frame<700)requestAnimationFrame(tick);
+   else button.disabled=steps.disabled=false
+  }
+  requestAnimationFrame(tick)
+ }
+ function pour(n,y){
+  for(let i=0;i<n;i++)sim.pbd.put(sim,'sand2',30+i%126*6.7,y+Math.floor(i/126)*6.75)
+ }
  function run(){
   button.disabled=steps.disabled=true;
   const duration=Number(steps.value);
@@ -54,9 +93,16 @@ footer{justify-content:space-between;font-size:14px}small{display:block;margin-t
   sim=new Sandbox(900,600,60);
   sim.gravity(9.81,0);
   const sand=sim.pbd;
-  for(let i=0;i<5400;i++)sand.put(sim,'sand2',30+i%126*6.7,100+Math.floor(i/126)*6.75);
+
   density=null;el('stage').textContent='Оседание';
   for(const id of ['result','peak','under','gap'])el(id).textContent='';
+  if(steps.value==='stack'||steps.value==='buried'){
+   pour(3600,100);
+   return loadTest(steps.value==='buried')
+  }
+  el('title').textContent='Песок 2.0 · 5 400 частиц';
+  el('scene').setAttribute('aria-label','Железный брусок вытесняет коралловый песок');
+  pour(5400,100);
   let warm=0,bar,y0,frame=0,max=0,cost=0,first,under;
   function tick(now){
    if(!bar){
@@ -87,7 +133,9 @@ footer{justify-content:space-between;font-size:14px}small{display:block;margin-t
   }
   requestAnimationFrame(tick)
  }
- button.onclick=run;run()
+ const scene=new URLSearchParams(location.search).get('scene');
+ if(scene==='stack'||scene==='buried'){steps.value=scene;show.checked=false}
+ steps.onchange=button.onclick=run;run()
 })()
 </script>
 </html>
