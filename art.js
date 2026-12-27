@@ -480,6 +480,136 @@ function stamp(layer,r,color,glint){
  disk={values:Uint32Array.from(values),offsets:Int32Array.from(offsets),span};
  bucket[key]=disk;return disk
 }
+// Keep the last *drawn* state. There may be several physics steps between
+// frames, and editing a paused scene may remove grains without a step.
+// The layer is at most 1600 px wide, so one 32-bit mask covers a tile row.
+const tileShift=6,tileSize=1<<tileShift;
+function sandMask(x,r){
+ return (2<<((x+r)>>tileShift))-(1<<Math.max(0,(x-r)>>tileShift))
+}
+function markSand(rows,x,y,r){
+ const mask=sandMask(x,r);
+ for(let row=Math.max(0,(y-r)>>tileShift);row<=((y+r)>>tileShift)&&row<rows.length;row++)rows[row]|=mask
+}
+function sandRegions(layer,items,sim,scale){
+ const {w,h}=layer;
+ const rows=layer.rows??=new Uint32Array(Math.ceil(h/tileSize));
+ const grains=layer.grains??=[];
+ const count=grains.length;
+ rows.fill(0);
+ let left=w,right=0,top=h,bottom=0,read=0;
+ // Edits compact the array without changing the order of survivors.
+ // On replacement or reordering, invalidate the unmatched suffix.
+ function removed(){
+  const old=grains[read++];
+  markSand(rows,old.x,old.y,old.disk.span)
+ }
+ for(let i=0;i<items.length;i++){
+  const p=items[i],x=Math.floor(p.x*scale),y=Math.floor(p.y*scale);
+  while(read<count&&grains[read].p!==p)removed();
+  const old=read<count?grains[read++]:null,color=grainColor(p,sim.t);
+  const disk=old&&old.r===p.r&&old.color===color&&layer.last.scale===scale?
+   old.disk:stamp(layer,Math.max(1,Math.round(p.r*scale*2)*.5),color,p.r>2.2);
+  const span=disk.span;
+  left=Math.min(left,x-span);right=Math.max(right,x+span+1);
+  top=Math.min(top,y-span);bottom=Math.max(bottom,y+span+1);
+  if(old){
+   grains[i]=old;
+   old.r=p.r;old.color=color;
+   if(old.x===x&&old.y===y&&old.disk===disk)continue;
+   markSand(rows,old.x,old.y,old.disk.span);
+   old.x=x;old.y=y;old.disk=disk
+  }else grains[i]={p,x,y,disk,r:p.r,color};
+  markSand(rows,x,y,span)
+ }
+ while(read<count)removed();
+ grains.length=items.length;
+ left=Math.max(left,0);right=Math.min(right,w);top=Math.max(top,0);bottom=Math.min(bottom,h);
+ repaintSand(layer,rows,grains,left,top,right,bottom);
+ const width=right-left,height=bottom-top;
+ return [left,top,width,height,left/scale,top/scale,width/scale,height/scale]
+}
+function repaintSand(layer,rows,grains,left,top,right,bottom){
+ const {w}=layer,prev=layer.last?.region;
+ const x0=prev?Math.min(left,prev[0]):left,y0=prev?Math.min(top,prev[1]):top;
+ const x1=prev?Math.max(right,prev[0]+prev[2]):right,y1=prev?Math.max(bottom,prev[1]+prev[3]):bottom;
+ const regions=[];
+ // Join matching horizontal runs into rectangles. Clip edge tiles to the
+ // union of old and new bounds, including any pixels that must disappear.
+ let area=0;
+ for(let j=0;j<rows.length;j++){
+  let bits=rows[j]&((1<<Math.ceil(w/tileSize))-1);
+  while(bits){
+   const a=31-Math.clz32(bits&-bits);
+   let b=a+1;
+   while(bits&(1<<b))b++;
+   bits&=~((1<<b)-(1<<a));
+   const l=Math.max(a*tileSize,x0),t=Math.max(j*tileSize,y0);
+   const r=Math.min(b*tileSize,x1),d=Math.min((j+1)*tileSize,y1);
+   if(l>=r||t>=d)continue;
+   area+=(r-l)*(d-t);
+   const last=regions.find(q=>q.l===l&&q.r===r&&q.d===t);
+   if(last)last.d=d;else regions.push({l,t,r,d})
+  }
+ }
+ if(area){
+  // When the whole heap moves, a single upload is cheaper than many strips.
+  const full=area>=(x1-x0)*(y1-y0)*.62;
+  if(full)regions.splice(0,regions.length,{l:x0,t:y0,r:x1,d:y1});
+  for(const {l,t,r,d} of regions){
+   for(let y=t;y<d;y++)layer.pixels.fill(0,y*w+l,y*w+r)
+  }
+  // Draw stationary neighbours too, in the original order (ties in alpha
+  // are resolved by the last grain). Only cleared regions are uploaded.
+  for(let i=0;i<grains.length;i++){
+   const {x,y,disk}=grains[i],s=disk.span;
+   if(!full){
+    const mask=sandMask(x,s);
+    // The largest Sand 2.0 disk has a diameter below one tile.
+    if(!((rows[(y-s)>>tileShift]|rows[(y+s)>>tileShift])&mask))continue
+   }
+   drawDisk(layer.pixels,w,x,y,disk)
+  }
+  if(full)layer.ctx.putImageData(layer.image,0,0,x0,y0,x1-x0,y1-y0);
+  else for(const {l,t,r,d} of regions)uploadSand(layer,l,t,r-l,d-t)
+ }
+}
+// Some Canvas implementations convert the entire source ImageData even for
+// a small dirty rect. Reuse compact buffers, bounded to half a layer in total.
+function uploadSand(layer,x,y,w,h){
+ const patches=layer.patches??=new Map(),key=w*2048+h;
+ let patch=patches.get(key);
+ if(!patch){
+  const budget=layer.w*layer.h/2;
+  if(w*h>budget){layer.ctx.putImageData(layer.image,0,0,x,y,w,h);return}
+  if(!layer.used||layer.used+w*h>budget||patches.size>=32){
+   patches.clear();layer.used=0
+  }
+  const image=layer.ctx.createImageData(w,h);
+  patch={image,pixels:new Uint32Array(image.data.buffer)};
+  patches.set(key,patch);layer.used+=w*h
+ }
+ let src=y*layer.w+x;
+ for(let row=0;row<h;row++,src+=layer.w){
+  patch.pixels.set(layer.pixels.subarray(src,src+w),row*w)
+ }
+ layer.ctx.putImageData(patch.image,x,y)
+}
+function drawDisk(pixels,w,x,y,{span,offsets,values}){
+ const pos=x+y*w;
+ if(x>=span&&x+span<w&&y>=span&&(y+span)*w<pixels.length){
+  for(let i=0;i<values.length;i++){
+   const j=pos+offsets[i],value=values[i];
+   if(value>=0xff000000||(value>>>24)>=(pixels[j]>>>24))pixels[j]=value
+  }
+  return
+ }
+ for(let i=0;i<values.length;i++){
+  const j=pos+offsets[i],value=values[i];
+  if(j<0||j>=pixels.length||Math.abs(j%w-x)>span)continue;
+  if((value>>>24)>=(pixels[j]>>>24))pixels[j]=value
+ }
+}
 function grainCloud(c,sim,items,system){
  let grainLayer=grainLayers.get(system);
  const scale=Math.min(Math.abs(c.getTransform()?.a),1600/sim.w,1100/sim.h,175/sim.size);
@@ -496,9 +626,15 @@ function grainCloud(c,sim,items,system){
  const layer=grainLayer,{pixels}=layer;
  // Reuse the last composited image for a sleeping bed and repeated
  // refreshes of the same simulation tick. The drawn region is cropped.
- const last=layer.last;
- if(last&&last.items===items&&last.count===items.length&&last.revision===system.revision&&last.scale===scale){
+ const last=layer.last,local=system===sim.pbd;
+ if(last&&last.items===items&&last.count===items.length&&last.revision===system.revision&&
+   last.scale===scale&&(!local||last.tail===items[items.length-1])){
   c.drawImage(layer.canvas,...last.region);return true
+ }
+ if(local){
+  const region=sandRegions(layer,items,sim,scale);
+  layer.last={items,count:items.length,tail:items[items.length-1],scale,revision:system.revision,region};
+  c.drawImage(layer.canvas,...region);return true
  }
  layer.last=null;
  let left=w,right=0,top=h,bottom=0;
@@ -529,6 +665,7 @@ function grainCloud(c,sim,items,system){
 function grains(c,sim,system){
  const list=system.items;
  if(list.length>420&&c.getTransform&&grainCloud(c,sim,list,system))return;
+ if(system===sim.pbd)grainLayers.delete(system);
  for(const p of list){
   c.fillStyle=grainColor(p,sim.t);
   c.beginPath();c.arc(p.x,p.y,p.r,0,2*Math.PI);c.fill();
@@ -873,7 +1010,7 @@ function draw(c,sim,preview){
   }
  }
  grains(c,sim,sim.grains);
- if(sim.pbd?.items.length)grains(c,sim,sim.pbd);
+ if(sim.pbd)grains(c,sim,sim.pbd);
  attachments(c,sim);
  for(const b of bodies)if(b.label==='hole'){
   c.save();c.translate(b.position.x,b.position.y);c.rotate(b.angle);
