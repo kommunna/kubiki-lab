@@ -126,33 +126,42 @@ function grain(s,x,y,r=3){
  for(let x=45;x<435;x+=6.5)for(let y=296;y<477;y+=6.5)grain(s,x,y);
  s.hold(b,b.position,[b],0);s.move({x:240,y:274},16);close(b.position.y,274);
 }
-// Press a settled bed next to a fixed plate. Grains under the tool can
-// escape to the right, but the pressure must not disturb the far side.
-function sideExit(){
+// With a plate, pressure must not disturb the far side. With two free
+// exits, mirror the bar and check that the wider channel wins both ways.
+function sideExit(left=90,plate=true){
  let seed=13;
  Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
  const s=new Sandbox(600,460,60),q=s.pbd;
  s.gravity(9.81,0);
- const wall=s.shapes.create(s,'iron','rectangle',{x:78,y:125,w:10,h:335});
- Body.setStatic(wall,true);
+ const right=left+420;
+ if(plate){
+  const wall=s.shapes.create(s,'iron','rectangle',{x:78,y:125,w:10,h:335});
+  Body.setStatic(wall,true)
+ }
  for(let y=174;y<380;y+=6.85)for(let x=6;x<598;x+=6.7){
-  if(x<74||x>94)q.put(s,'sand2',x,y)
+  if(!plate||x<74||x>94)q.put(s,'sand2',x,y)
  }
  for(let f=0;f<450&&!q.idle;f++)s.tick();
  assert.ok(q.idle);
  const count=q.items.length,start=Math.min(...q.items.map(p=>p.y-p.r))-30;
  const isolated=q.items.filter(p=>p.x<76).map(p=>[p,p.x,p.y]);
- const tracked=q.items.filter(p=>p.x>90&&p.x<510);
+ const tracked=q.items.filter(p=>p.x>left&&p.x<right);
  assert.ok(isolated.length&&tracked.length);
- const bar=s.shapes.create(s,'iron','rectangle',{x:90,y:start-5,w:420,h:10});
+ const bar=s.shapes.create(s,'iron','rectangle',{x:left,y:start-5,w:420,h:10});
  s.hold(bar,bar.position,[bar],0);
  for(let f=1;f<=30;f++){
-  s.move({x:300,y:start+(445-start)*f/30},16.667*f);
+  s.move({x:left+210,y:start+(445-start)*f/30},16.667*f);
   s.tick()
  }
- assert.ok(tracked.some(p=>p.x>510),'sand did not reach the free edge');
- assert.ok(tracked.every(p=>p.x>=90),'sand crossed the plate');
- for(const [p,x,y] of isolated){close(p.x,x);close(p.y,y)}
+ const L=tracked.filter(p=>p.x<left).length,R=tracked.filter(p=>p.x>right).length;
+ if(plate){
+  assert.ok(R>0,'sand did not reach the free edge');
+  assert.equal(L,0,'sand crossed the plate');
+  for(const [p,x,y] of isolated){close(p.x,x);close(p.y,y)}
+ }else{
+  const [wide,narrow]=left<600-right?[R,L]:[L,R];
+  assert.ok(narrow>0&&wide>2*narrow,'expected flow to favour the wider channel')
+ }
  assert.equal(q.items.length,count)
 }
 {
@@ -163,7 +172,7 @@ console.log('OK: compression, sand packing, side outlet, thin gaps, straight str
 
 // Optional stress scene. Same pointer targets and seeds as the original
 // compression repro. The tool may stop early, but must enter the pile.
-function press(seed){
+function press(seed,continuous=false){
  const s=new Sandbox(900,600,60),q=s.pbd,rows=[];
  let state=seed;
  Math.random=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
@@ -177,15 +186,16 @@ function press(seed){
  const tagged=q.items.filter(p=>p.x>=90&&p.x<=810&&p.y>bar.position.y+5);
  for(let tick=0;tick<=360;tick++){
   if(tick>0){
-   if(tick<=30)s.move({x:450,y:595-(start+(10-start)*tick/30)},16.667*tick);
+   if(tick<=30||continuous)s.move({x:450,y:595-(start+(10-start)*Math.min(tick,30)/30)},16.667*tick);
    s.tick()
   }
   const d=q.measureDensity(s);
   assert.ok(d.peak<1.25,'excessive packing in the bed');
   if(tick===30)assert.ok(bar.position.y>y+25,'stopped before touching the sand');
-  if(tick===360)assert.ok(q.idle,'persistent movement under the stationary press');
+  if(tick===360&&!continuous)assert.ok(q.idle,'persistent movement under the stationary press');
   if(![0,5,10,20,30,120,360].includes(tick))continue;
   const gap=595-bar.position.y;
+  if(continuous&&tick===360)assert.ok(gap<150,'tall banks stopped displacement while space remained');
   let left=0,right=0;
   for(const p of tagged){
    if(p.x<90)left++;
@@ -207,5 +217,9 @@ function press(seed){
 }
 if(process.argv.includes('--press')){
  const random=Math.random;
- try{console.table([52,134,455].flatMap(press))}finally{Math.random=random}
+ try{
+  console.table([52,134,455].flatMap(seed=>press(seed)));
+  sideExit(30,false);sideExit(150,false);
+  console.table(press(52,true))
+ }finally{Math.random=random}
 }

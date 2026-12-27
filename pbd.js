@@ -164,7 +164,7 @@ class PressFlow {
   if(this.p?.length>=count)return;
   const n=count*2;
   this.p=new Float32Array(n);this.fill=new Float32Array(n);
-  this.right=new Uint8Array(n);this.down=new Uint8Array(n);
+  this.right=new Float32Array(n);this.down=new Float32Array(n);
   this.open=new Uint8Array(n);this.queue=new Int32Array(n)
  }
  move(sand,sim,part,solids){
@@ -172,14 +172,16 @@ class PressFlow {
   part.sandLoad=null;
   const {w,h,size}=sim,tool=part.b;
   const across=Math.max(4,Math.min(56,Math.round((hi-lo)/(.5*size))));
-  const pitch=(hi-lo)/across,margin=6,depth=4;
-  const W=2+across+2*margin,H=2+margin+depth,n=W*H;
+  // Shear a shallow layer below the blade, but follow tall banks on
+  // either side far enough to find a free surface during a long push.
+  const pitch=(hi-lo)/across,margin=6,rise=10,depth=3;
+  const W=2+across+2*margin,H=2+rise+depth,n=W*H;
   this.prepare(n);
   const {p,fill,right,down,open,queue}=this;
   p.fill(0,0,n);fill.fill(0,0,n);right.fill(0,0,n);down.fill(0,0,n);open.fill(0,0,n);
   const x=tool.position.x,y=tool.position.y;
-  const left=tx*x+ty*y+lo-margin*pitch,top=nx*x+ny*y+face-margin*pitch;
-  const begin=1+margin,end=begin+across,base=begin*W;
+  const left=tx*x+ty*y+lo-margin*pitch,top=nx*x+ny*y+face-rise*pitch;
+  const begin=1+margin,end=begin+across,base=(1+rise)*W;
   const loose=.38,packed=.61,unit=Math.PI/(pitch*pitch);
   const items=sand.items;
   for(let i=0;i<items.length;i++){
@@ -205,7 +207,7 @@ class PressFlow {
   let tail=0;
   // 0 = solid, 1 = occupied, 2 = reachable from an outlet.
   for(let j=1;j<H-1;j++)for(let i=1;i<W-1;i++){
-   if(j<begin&&i>=begin&&i<end)continue;
+   if(j<=rise&&i>=begin&&i<end)continue;
    const u=left+(i-.5)*pitch,v=top+(j-.5)*pitch;
    const px=tx*u+nx*v,py=ty*u+ny*v,k=j*W+i;
    if(px<0||px>w||py<0||py>h)continue;
@@ -223,20 +225,36 @@ class PressFlow {
   }
   // Apply a bounded inward flux to contacted cells. Solve pressure only
   // in sand connected to free space, never in a sealed pocket.
-  const source=Math.min(blocked,size*.025);
+  const source=Math.min(blocked,size*.034),backPressure=.006;
   let live=false;
   for(let i=begin;i<end;i++)if(open[base+i]===2&&fill[base+i]>packed){live=true;break}
   if(!live)return;
-  // Bounded successive over-relaxation on at most 68 x 10 cells.
+  // Every shared face has one conductance for both adjacent cells.
+  // Dense neighbours resist transfer. Under the blade it is easier
+  // to shear sideways than to push into another layer of the bed.
+  const resistance=(a,b)=>1+1.5*Math.max(0,(a+b)*.5-.72);
+  let count=0;
+  for(let k=W+1;k<n-W-1;k++){
+   if(open[k]!==2)continue;
+   if(fill[k]>=loose)queue[count++]=k;
+   if(right[k]){
+    const alongBlade=k>=base&&k%W>=begin-1&&k%W<end;
+    right[k]=(alongBlade?1.75:1)/resistance(fill[k],fill[k+1])
+   }
+   if(down[k])down[k]=1/resistance(fill[k],fill[k+W])
+  }
+  // Relax only the occupied cells reachable from a free edge.
+  // At the tool, input = source - backPressure * pressure. Include the
+  // same term in the solve so a narrow outlet throttles its own input.
   for(let pass=0;pass<64;pass++){
-   for(let k=W+1;k<n-W-1;k++){
-    if(open[k]!==2||fill[k]<loose)continue;
-    const L=right[k-1],R=right[k],T=down[k-W],B=down[k];
+   for(let a=0;a<count;a++){
+    const k=queue[a],L=right[k-1],R=right[k],T=down[k-W],B=down[k];
     const flux=k>=base+begin&&k<base+end&&fill[k]>packed?source:0;
-    const avg=(flux+L*p[k-1]+R*p[k+1]+T*p[k-W]+B*p[k+W])/(L+R+T+B);
+    const avg=(flux+L*p[k-1]+R*p[k+1]+T*p[k-W]+B*p[k+W])/(L+R+T+B+(flux?backPressure:0));
     p[k]=Math.max(0,p[k]+1.79*(avg-p[k]))
    }
   }
+  const limit=size*.13;
   // Move grain centres, not velocities. The ordinary contact passes
   // resolve small residuals without storing compression as bounce.
   for(let i=0;i<items.length;i++){
@@ -246,11 +264,12 @@ class PressFlow {
    if(open[k]!==2)continue;
    const fx=u-l,fy=v-j;
    const du=(1-fx)*right[k-1]*(p[k-1]-p[k])+fx*right[k]*(p[k]-p[k+1]);
-   const input=k>=base+begin&&k<base+end&&fill[k]>packed?source:down[k-W]*(p[k-W]-p[k]);
+   const input=k>=base+begin&&k<base+end&&fill[k]>packed
+    ? Math.max(0,source-p[k]*backPressure) : down[k-W]*(p[k-W]-p[k]);
    const dv=(1-fy)*input+fy*down[k]*(p[k]-p[k+W]);
    const speed2=du*du+dv*dv;
    if(speed2<(size*.001)**2)continue;
-   const m=Math.min(1,size*.09/Math.sqrt(speed2));
+   const m=Math.min(1,limit/Math.sqrt(speed2));
    const dx=(tx*du+nx*dv)*m,dy=(ty*du+ny*dv)*m;
    const safe=Grains.clearance(q,dx,dy,nearby);
    if(!safe)continue;
