@@ -244,6 +244,7 @@ class Grains{
    const kick=Math.max(0,(damp(p,sim.t)?.62:1)*push-(p.vx*ax+p.vy*ay));
    const rise=g&&across?kick*.045/g:0;
    p.vx+=ax*kick-gx*rise;p.vy+=ay*kick-gy*rise;
+   if(sweepOnly)this.launch(sim,p,dx,dy);
    p.rest=false;p.support=0
   }
   if(!touched||sweepOnly)return;

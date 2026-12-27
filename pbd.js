@@ -405,14 +405,14 @@ class SandDensity {
 // The grid itself is rebuilt: body collision queries still need every
 // grain, and no dynamic constraint is ever reused between predictions.
 class SupportCache {
- constructor(capacity,cells){
+ constructor(capacity,cells,indices,flags){
   this.length=0;
   this.ids=new Uint32Array(capacity);
-  this.cell=new Int32Array(capacity);
+  this.cell=indices||new Int32Array(capacity);
   this.x=new Float64Array(capacity);
   this.y=new Float64Array(capacity);
   this.contacts=new Uint32Array(capacity);
-  this.dirty=new Uint8Array(cells)
+  this.dirty=flags||new Uint8Array(cells)
  }
  mark(cell,cols){
   const flags=this.dirty;
@@ -567,6 +567,30 @@ class SandSlopes {
   }
   return released>0
  }
+}
+
+// Compiled from tools/contacts.wat. The optional module operates directly
+// on the typed arrays. Keep the scalar path for CSP and small scenes.
+let contactModule;
+function contactBuffers(cap,cells){
+ if(!cells||cap<1024||contactModule===null)return null;
+ try{
+  if(!contactModule){
+   const code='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';
+   contactModule=new WebAssembly.Module(Uint8Array.from(atob(code),c=>c.charCodeAt(0)))
+  }
+  // 5 doubles, 3 byte flags, a contact count, work and next indices,
+  // 6 candidate pairs and a cached cell id per grain, plus grid heads.
+  const bytes=cap*(5*8+3+2+2*4+6*8+4)+cells*5;
+  const memory=new WebAssembly.Memory({initial:Math.ceil(bytes/65536)});
+  const kernel=new WebAssembly.Instance(contactModule,{sand:{memory}}).exports;
+  let offset=0;
+  return {kernel,view(Type,len=cap){
+   const a=new Type(memory.buffer,offset,len);
+   offset+=a.byteLength;
+   return a
+  }}
+ }catch{contactModule=null;return null}
 }
 
 class PBDSand extends Grains {
@@ -738,8 +762,10 @@ class PBDSand extends Grains {
   const grade=(left.z-right.z)/(right.x-left.x);
   const last=this.tracks.get(b);
   const riding=last?.slope!=null&&sim.t-last.time<.12&&last.axis===v&&last.sign===sign;
-  const friction=round ? .079 : clamp(b.friction*.54,.12,.58);
-  if(Math.abs(grade)<friction&&!(riding&&Math.abs(b.velocity[u])>pitch*.018))return false;
+  // Change the threshold for starting a roll, not the drag on a moving body.
+  const resistance=round ? .079 : clamp(b.friction*.54,.12,.58);
+  const onset=resistance*.85,friction=riding?resistance:onset;
+  if(Math.abs(grade)<onset&&!(riding&&Math.abs(b.velocity[u])>pitch*.018))return false;
   // Once the downhill shoulder is already at the bottom of the ball,
   // sand heaped up on the uphill side alone must not propel it.
   if(!riding&&round&&center+lift-depth-Math.min(left.z,right.z)<pitch*.42)return false;
@@ -899,6 +925,20 @@ class PBDSand extends Grains {
    p.vx+=dx*kick;p.vy+=dy*kick;p.rest=false;this.idle=false
   }
  }
+ // Sweeps move the centre outside the tool before prediction. Transfer
+ // the missing take-off velocity along an upward stroke, without adding
+ // the same kick repeatedly or turning positional pressure into speed.
+ launch(sim,p,dx,dy){
+  const g=sim.engine.gravity,s=sim.size;
+  const up=-(dx*g.x+dy*g.y);
+  if(up<=0)return;
+  const len=Math.hypot(dx,dy),lift=up/Math.hypot(g.x,g.y);
+  if(lift<s*.045||lift<len*.32)return;
+  // The maximum matches the integrator's travel limit.
+  const target=Math.min(len*.96,s*.13+len*.15,s*.18);
+  const gain=(target-(p.vx*dx+p.vy*dy)/len)/len;
+  if(gain>0){p.vx+=dx*gain;p.vy+=dy*gain;p.launched=true}
+ }
  plow(sim,b,dx,dy){
   super.plow(sim,b,dx,dy,true)
  }
@@ -943,17 +983,29 @@ class PBDSand extends Grains {
   }
  }
  ensureCapacity(n,reset){
-  if(!this.x||this.x.length<n){
-   const cap=Math.max(256,n*2);
+  if(!this.x||this.x.length<n||this.kernel&&this.first.buffer!==this.x.buffer){
+   // Eight-grain alignment keeps the packed arrays naturally aligned.
+   const cap=Math.max(this.x?.length||256,Math.ceil(n/4)*8);
+   this.fastCell=this.fastDirty=null;
+   const fast=this.useKernel===false?null:contactBuffers(cap,this.cols*this.rows);
+   this.kernel=fast?.kernel;
    // Preserve the last solved positions for externally displaced grains.
    for(const [key,Type] of [['x',Float64Array],['y',Float64Array],['locked',Uint8Array],
                            ['quiet',Uint8Array],['degree',Uint16Array]]){
-    const old=this[key];this[key]=new Type(cap);
+    const old=this[key];this[key]=fast?fast.view(Type):new Type(cap);
     if(old&&!reset)this[key].set(old)
    }
-   this.x0=new Float64Array(cap);this.y0=new Float64Array(cap);
-   this.radii=new Float64Array(cap);this.seat=new Uint8Array(cap);
-   this.tileOf=new Uint32Array(cap);this.work=new Uint32Array(cap);this.probe={}
+   for(const name of ['x0','y0','radii'])this[name]=fast?fast.view(Float64Array):new Float64Array(cap);
+   this.seat=fast?fast.view(Uint8Array):new Uint8Array(cap);
+   this.tileOf=new Uint32Array(cap);this.work=fast?fast.view(Uint32Array):new Uint32Array(cap);
+   if(fast){
+    this.pairs=fast.view(Uint32Array,cap*12);
+    this.next=fast.view(Int32Array);
+    this.first=fast.view(Int32Array,this.cols*this.rows);
+    this.fastCell=fast.view(Int32Array);
+    this.fastDirty=fast.view(Uint8Array,this.cols*this.rows)
+   }
+   this.probe={}
   }
  }
  // The eraser compacts items in place. Slide the old per-grain state
@@ -1003,10 +1055,25 @@ class PBDSand extends Grains {
   let cache=this.cache;
   if(this.cacheSupports){
    if(!cache||cache.ids.length<x.length||cache.dirty.length<cols*rows){
-    this.cache=cache=new SupportCache(x.length,cols*rows)
+    this.cache=cache=new SupportCache(x.length,cols*rows,this.fastCell,this.fastDirty?.length>=cols*rows?this.fastDirty:null)
    }
    cache.begin(this,n,pitch,full)
   }else if(cache){cache.length=0;cache=null}
+  // Resizing the world or growing an unusually long pair list can
+  // replace a view. Only pass offsets from this instance's memory.
+  if(!queued&&this.kernel&&n>=256&&first.buffer===x.buffer&&next.buffer===x.buffer&&pairs.buffer===x.buffer&&
+     (!cache||cache.dirty===this.fastDirty&&cache.cell===this.fastCell)){
+   const length=this.kernel.scan(x.byteOffset,y.byteOffset,radii.byteOffset,locked.byteOffset,
+    seat.byteOffset,degree.byteOffset,first.byteOffset,next.byteOffset,pairs.byteOffset,
+    pairs.byteOffset+pairs.byteLength,full?0:work.byteOffset,n,cache?cache.cell.byteOffset:0,cache?cache.dirty.byteOffset:0,cols,cols*rows,pitch,gx,gy);
+   if(length>=0){
+    if(cache)cache.finish(this,n,full);
+    return length
+   }
+   // Dense overlaps use the scalar pressure limits. Reset the heads
+   // before replaying the full insertion order from the first grain.
+   first.fill(-1,0,cols*rows)
+  }
   for(let a=0;a<n;a++){
    const i=full?a:work[a];
    const px=x[i],py=y[i],cell=cache?-cache.cell[i]:2+Math.floor(px/pitch)+cols*(2+Math.floor(py/pitch));
@@ -1077,6 +1144,13 @@ class PBDSand extends Grains {
  project(count,gx,gy,pass){
   const reverse=pass&1;
   const {x,y,x0,y0,radii,pairs,locked,degree,quiet}=this;
+  if(this.kernel&&count>=256&&x.buffer===pairs.buffer){
+   const low=pairs.byteOffset,high=low+count*4;
+   this.kernel.project(x.byteOffset,y.byteOffset,x0.byteOffset,y0.byteOffset,radii.byteOffset,
+    locked.byteOffset,quiet.byteOffset,degree.byteOffset,reverse?high-8:low,
+    reverse?low-8:high,reverse?-8:8,pass===PASSES-1,gx,gy);
+   return
+  }
   for(let a=reverse?count-2:0;a>=0&&a<count;a+=reverse?-2:2){
    const i=pairs[a],j=pairs[a+1],span=radii[i]+radii[j];
    let nx=x[i]-x[j],ny=y[i]-y[j];
@@ -1150,11 +1224,73 @@ class PBDSand extends Grains {
       const k=(disk+r)/Math.sqrt(d2||1);
       probe.x=b.position.x+(d2?dx*k:disk+r);probe.y=b.position.y+dy*k
      }else if(!sim.water.collide(probe,b,r,sim,true))continue;
-     if((probe.x-x[i])*gx+(probe.y-y[i])*gy<0)items[i].support=b.id+1;
+     if((probe.x-x[i])*gx+(probe.y-y[i])*gy<0){
+      const p=items[i];
+      if(!p.support&&!b.isSleeping&&!b.isStatic&&!sim.grab?.members.has(b)&&!sim.barriers?.list.includes(b))
+       this.launch(sim,p,b.velocity.x,b.velocity.y);
+      p.support=b.id+1
+     }
      x[i]=clamp(probe.x,r,w-r);y[i]=clamp(probe.y,r,h-r)
     }
    }
   }
+ }
+ predict(size,full,s,dt,gx,gy,contactGravity,residual){
+  const {items,x,y,x0,y0,degree,locked,quiet,work}=this;
+  for(let a=0;a<size;a++){
+   const i=full?a:work[a],p=items[i];
+   const touching=degree[i]>0||p.support;
+   x0[i]=p.x;y0[i]=p.y;
+   if(locked[i]){x[i]=p.x;y[i]=p.y;continue}
+   // A persistent contact already balances most of the load. Predict
+   // only its residual so it does not have to spring back every step.
+   const acc=(quiet[i]>=2 ? residual : touching ? contactGravity : .278)*dt;
+   // Once in the clear a tossed grain should retain its sideways
+   // momentum. Keep the original resistance in contact with the bed.
+   const retain=1-(p.launched&&!touching ? .002 : .008)*dt;
+   p.vx=clamp(p.vx*retain+acc*gx,-s*.18,s*.18);
+   p.vy=clamp(p.vy*retain+acc*gy,-s*.18,s*.18);
+   x[i]=p.x+dt*p.vx;y[i]=p.y+dt*p.vy
+  }
+ }
+ commitStep(sim,moving,size,full,ux,uy,steps,restSpeed){
+  const {items,x,y,x0,y0,work,locked,quiet,seat,degree,tiles,tileOf}=this;
+  const {w,h,size:s}=sim,n=items.length;
+  let peak=0,energy=0;
+  for(let a=0;a<size;a++){
+   const i=full?a:work[a],p=items[i];
+   const vx=(x[i]-x0[i])*steps,vy=(y[i]-y0[i])*steps;
+   if(moving<n&&locked[i]&&tiles[tileOf[i]]===BORDER&&!vx&&!vy)continue;
+   const r=p.r+s*.001;
+   const packed=degree[i]>=3;
+   const edge=(ux<-.9&&x[i]<=r)||(ux>.9&&x[i]>=w-r)||
+    (uy<-.9&&y[i]<=r)||(uy>.9&&y[i]>=h-r);
+   const braced=packed||(seat[i]&(LEFT|RIGHT))===(LEFT|RIGHT);
+   const supported=edge||p.support!==0||((seat[i]&BASE)!==0&&(locked[i]!==0||braced));
+   if(locked[i]&&supported&&!vx&&!vy)continue;
+   if(locked[i])locked[i]=quiet[i]=0;
+   const speed2=p.vx*p.vx+p.vy*p.vy;
+   const projected=vx*vx+vy*vy;
+   const speedLimit=Math.max((s*.009)**2,speed2);
+   const scale=projected>speedLimit?Math.sqrt(speedLimit/projected):1;
+   // Dissipate only the extra upward speed created by separating
+   // compressed neighbours. Preserve existing blast and brush impulses.
+   const incoming=Math.min(0,p.vx*ux+p.vy*uy);
+   const rise=packed ? .5*Math.min(0,(vx*ux+vy*uy)*scale-incoming) : 0;
+   p.vx=vx*scale-rise*ux;p.vy=vy*scale-rise*uy;
+   p.x=x[i];p.y=y[i];
+   const v2=p.vx*p.vx+p.vy*p.vy;
+   peak=Math.max(peak,v2);energy+=v2;
+   const resisted=projected<speed2*.95;
+   p.rest=v2<restSpeed*restSpeed&&(supported||resisted||degree[i]>0);
+   if(p.launched&&(supported||p.rest||(packed&&resisted)))p.launched=false;
+   if(p.rest)p.vx=p.vy=0;
+   if(projected<(s*.0045)**2&&(supported||packed&&resisted)){
+    if(quiet[i]<7)quiet[i]++;
+    if(quiet[i]===7&&supported){locked[i]=1;p.rest=true;p.vx=p.vy=0}
+   }else quiet[i]=0
+  }
+  this.lowEnergy=peak<(s*.021)**2&&energy<n*(s*.0022)**2
  }
  step(sim){
   const {items}=this,n=items.length;
@@ -1208,9 +1344,9 @@ class PBDSand extends Grains {
   if(!this.changedSupports.size&&asleep&&!items.some(p=>p.vx||p.vy||!p.rest||p.portalAt>sim.t))return this.syncRest(sim,solids);
   this.ensureCapacity(n,reset);
   this.syncItems(reset);
-  const {x,y,x0,y0,radii,locked,quiet,seat,degree,work,tiles,tileOf}=this;
+  const {x,y,radii,locked,quiet}=this;
   if(reset)this.fast=0;
-  let peak=0,energy=0,moving=0;
+  let peak=0,moving=0;
   for(let i=0;i<n;i++){
    const p=items[i];radii[i]=p.r;
    if(locked[i]){
@@ -1242,63 +1378,20 @@ class PBDSand extends Grains {
   const residual=Math.min(.08,s*.004/gravity);
   const restSpeed=Math.min(s*.0014,gravity*.11);
   for(let sub=0;sub<steps;sub++){
-   for(let a=0;a<size;a++){
-    const i=full?a:work[a],p=items[i];
-    const touching=degree[i]>0||p.support;
-    x0[i]=p.x;y0[i]=p.y;
-    if(locked[i]){x[i]=p.x;y[i]=p.y;continue}
-    // A persistent contact already balances most of the load. Predict
-    // only its residual so it does not have to spring back every step.
-    const acc=(quiet[i]>=2 ? residual : touching ? contactGravity : .278)*dt;
-    p.vx=clamp(p.vx*(1-.008*dt)+acc*gx,-s*.18,s*.18);
-    p.vy=clamp(p.vy*(1-.008*dt)+acc*gy,-s*.18,s*.18);
-    x[i]=p.x+dt*p.vx;y[i]=p.y+dt*p.vy
-   }
+   this.predict(size,full,s,dt,gx,gy,contactGravity,residual);
    const count=this.neighbours(size,pitch,ux,uy);
    for(let pass=0;pass<PASSES;pass++){
     this.project(count,ux,uy,pass);
     this.bounds(sim,solids,gx,gy)
    }
-   peak=0;energy=0;
-   for(let a=0;a<size;a++){
-    const i=full?a:work[a],p=items[i];
-    const vx=(x[i]-x0[i])*steps,vy=(y[i]-y0[i])*steps;
-    if(moving<n&&locked[i]&&tiles[tileOf[i]]===BORDER&&!vx&&!vy)continue;
-    const r=p.r+s*.001;
-    const packed=degree[i]>=3;
-    const edge=(ux<-.9&&x[i]<=r)||(ux>.9&&x[i]>=w-r)||
-     (uy<-.9&&y[i]<=r)||(uy>.9&&y[i]>=h-r);
-    const braced=packed||(seat[i]&(LEFT|RIGHT))===(LEFT|RIGHT);
-    const supported=edge||p.support!==0||((seat[i]&BASE)!==0&&(locked[i]!==0||braced));
-    if(locked[i]&&supported&&!vx&&!vy)continue;
-    if(locked[i])locked[i]=quiet[i]=0;
-    const speed2=p.vx*p.vx+p.vy*p.vy;
-    const projected=vx*vx+vy*vy;
-    const speedLimit=Math.max((s*.009)**2,speed2);
-    const scale=projected>speedLimit?Math.sqrt(speedLimit/projected):1;
-    // Dissipate only the extra upward speed created by separating
-    // compressed neighbours. Preserve existing blast and brush impulses.
-    const incoming=Math.min(0,p.vx*ux+p.vy*uy);
-    const rise=packed ? .5*Math.min(0,(vx*ux+vy*uy)*scale-incoming) : 0;
-    p.vx=vx*scale-rise*ux;p.vy=vy*scale-rise*uy;
-    p.x=x[i];p.y=y[i];
-    const v2=p.vx*p.vx+p.vy*p.vy;
-    peak=Math.max(peak,v2);energy+=v2;
-    const resisted=projected<speed2*.95;
-    p.rest=v2<restSpeed*restSpeed&&(supported||resisted||degree[i]>0);
-    if(p.rest)p.vx=p.vy=0;
-    if(projected<(s*.0045)**2&&(supported||packed&&resisted)){
-     if(quiet[i]<7)quiet[i]++;
-     if(quiet[i]===7&&supported){locked[i]=1;p.rest=true;p.vx=p.vy=0}
-    }else quiet[i]=0
-   }
+   this.commitStep(sim,moving,size,full,ux,uy,steps,restSpeed)
   }
   let slipped=false;
   if(this.naturalSlopes&&n>=12&&(gx||gy)&&!this.queueing&&!press){
    const slopes=this.slopes??=new SandSlopes(sim,ux,uy);
    if(++slopes.step%4===0)slipped=slopes.release(this,solids,ux,uy,gravity,sim.grab?.members)
   }
-  this.calm=!slipped&&peak<(s*.021)**2&&energy<n*(s*.0022)**2?(this.calm||0)+1:0;
+  this.calm=!slipped&&this.lowEnergy?(this.calm||0)+1:0;
   if(this.calm>=16&&this.calm%4===0&&this.connected(sim)){
    let left=w,right=0,top=h,bottom=0,onBody=false;
    for(const p of items){

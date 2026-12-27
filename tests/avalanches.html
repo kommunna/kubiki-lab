@@ -24,10 +24,15 @@ thead th[colspan],td:nth-child(3),td:nth-child(5){border-left:1px solid #d5c9b9}
 td:nth-child(even):not(:nth-child(2)){font-weight:700;color:#9e3f31}
 output{font-weight:600}small{display:block;margin:14px 0}
 @media(max-width:550px){table{font-size:12px}th,td{padding:4px 2px}.compare{gap:5px}figcaption,body{font-size:13px}}
+#tools{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+#tools[hidden]{display:none}
+#tools button{background:#e8ddce;color:#46382c}
+#tools button[aria-pressed=true]{color:white;background:#ad3b32}
 </style>
 <main>
-<header><h1>Песок 2.0 · Осыпание склонов</h1><a href="../?v=78">В игру</a></header>
-<nav><a id="switch" href="avalanches.html?demo=1&v=78">Медленная струя</a><a href="redraw.html?v=78">Этапы 4.1 и 5</a><a id="restart" href="">Повторить</a></nav>
+<header><h1>Песок 2.0 · Осыпание склонов</h1><a href="../?v=79">В игру</a></header>
+<nav><a id="switch" href="avalanches.html?demo=1&v=79">Медленная струя</a><a href="avalanches.html?toss&v=79">Подброс</a><a href="avalanches.html?perf&v=79">Ускорение</a><a id="restart" href="">Повторить</a></nav>
+<div id="tools" hidden><button type="button">Кубик</button><button type="button">Пластина</button><button type="button">Медленно</button><button type="button">Быстро</button><button type="button">Резко</button></div>
 <div class="compare">
 <figure><figcaption>Этап 5 · До</figcaption><canvas width="1280" height="720"></canvas><div id="shape5"></div></figure>
 <figure><figcaption>Этап 6 · После</figcaption><canvas width="1280" height="720"></canvas><div id="shape6"></div></figure>
@@ -43,18 +48,20 @@ output{font-weight:600}small{display:block;margin:14px 0}
 <small>Медиана времени расчёта «Песка 2.0» и вызова отрисовки Canvas за кадр. Порядок версий чередуется. Ожидание оседания и вывод превью в замер не входят. Короткие вызовы округляются до нуля. Видеокарта может закончить работу позже.</small>
 <div id="rest"></div>
 </div>
+<small><a href="avalanches.html?v=79">Этапы 5 и 6</a> · <a href="redraw.html?v=79">Этапы 4.1 и 5</a></small>
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js?v=47"></script>
 <script src="../water.js?v=65"></script>
-<script src="../grains.js?v=73"></script>
-<script src="../pbd.js?v=78"></script>
+<script src="../grains.js?v=79"></script>
+<script src="../pbd.js?v=79"></script>
 <script src="../lab.js?v=58"></script>
-<script src="../shapes.js?v=65"></script>
+<script src="../shapes.js?v=79"></script>
 <script src="../buoyancy.js?v=55"></script>
 <script src="../physics.js?v=72"></script>
 <script src="../art.js?v=77"></script>
 <script src="avalanche.js?v=78"></script>
+<script src="toss.js?v=79"></script>
 <script>
 'use strict';
 (async()=>{
@@ -63,9 +70,69 @@ output{font-weight:600}small{display:block;margin:14px 0}
  const views=[...document.querySelectorAll('canvas')].map(c=>c.getContext('2d'));
  const decimal=(x,d=1)=>x.toFixed(d).replace('.',',');
  el('restart').href=location.href;
- if(new URLSearchParams(location.search).has('demo')){
+ const params=new URLSearchParams(location.search),perf=params.has('perf');
+ function title(text,labels){
+  document.querySelector('h1').textContent='Песок 2.0 · '+text;
+  document.title='Кубики · '+text;
+  document.querySelectorAll('figcaption').forEach((caption,i)=>caption.textContent=labels[i]);
+  document.querySelectorAll('thead tr:last-child th').forEach((th,i)=>th.textContent=labels[i%2])
+ }
+ if(params.has('toss')){
+  title('Подброс',['До','После']);
   el('bench').hidden=true;
-  el('switch').href='avalanches.html?v=78';el('switch').textContent='Восемь замеров';
+  el('tools').hidden=false;
+  el('intro').textContent='В обоих окнах предмет поднимается на одинаковое расстояние за семь шагов. Высоту подброса считаем от момента остановки предмета. Слева прежняя передача скорости, справа новая.';
+  const buttons=[...el('tools').querySelectorAll('button')],pause=el('pause');
+  let plate=false,speed=16,paused=false,pair,frame,tick,then;
+  for(const view of views){view.canvas.width=660;view.canvas.height=540;view.translate(-120,-60)}
+  function restart(){
+   pair=[false,true].map(on=>new SandToss(Sandbox,plate,speed,on));
+   cancelAnimationFrame(tick);then=0;tick=requestAnimationFrame(show);
+   frame=0;paused=false;pause.hidden=false;pause.textContent='Пауза';
+   buttons.forEach((b,j)=>b.setAttribute('aria-pressed',j<2?j===Number(plate):speed===[3,8,16][j-2]));
+   for(const id of ['shape5','shape6'])el(id).textContent='';
+   status.textContent='Скорость взмаха · '+speed+' пикселей за шаг'
+  }
+  buttons.forEach((b,j)=>b.onclick=()=>{
+   if(j<2)plate=j===1;
+   else speed=[3,8,16][j-2];
+   restart()
+  });
+  el('restart').onclick=e=>{e.preventDefault();restart()};
+  pause.onclick=()=>{
+   paused=!paused;pause.textContent=paused?'Продолжить':'Пауза';
+   if(paused)cancelAnimationFrame(tick);
+   else{then=0;tick=requestAnimationFrame(show)}
+  };
+  function show(time){
+   if(!then)then=time-17;
+   const steps=Math.min(5,Math.floor((time-then)/17));
+   if(steps>0){
+    then=Math.max(time-16,then+17*steps);
+    for(let i=0;i<steps;i++){
+     if(frame++<16)continue;
+     for(const t of pair)if(t.frame<=7||!t.q.idle)t.step()
+    }
+    pair.forEach((t,j)=>{
+     Art.draw(views[j],t.sim);
+     if(t.frame>7)el('shape'+(5+j)).textContent='Медианная высота · '+Math.round(t.height())+' пикс.'
+    });
+    if(frame>24&&pair.every(t=>t.q.idle)){
+     pause.hidden=true;status.textContent='Обе насыпи в покое';return
+    }
+   }
+   tick=requestAnimationFrame(show)
+  }
+  restart();
+  return
+ }
+ if(perf){
+  title('Расчёт контактов',['JavaScript','WebAssembly']);
+  el('intro').textContent='Обе стороны используют одну физическую модель версии 79. Сравниваем обычный и ускоренный расчёт контактов. После каждого опыта сверяем координаты и скорости всех зёрен.'
+ }
+ if(params.has('demo')){
+  el('bench').hidden=true;
+  el('switch').href='avalanches.html?v=79';el('switch').textContent='Восемь замеров';
   el('intro').textContent='В каждую кучу падают по три зерна каждые четыре шага. Сравните, как движется край склона. Угол всей насыпи оцениваем по высоте и ширине без одиночных зёрен у пола.';
   const pair=[5,6].map(stage=>new SandTrial(Sandbox,stage));
   let paused=false,frame=0;
@@ -96,7 +163,8 @@ output{font-weight:600}small{display:block;margin:14px 0}
  let last=0;
  for(const n of [3200,10000]){
   const pair=[5,6].map(stage=>{
-   const t=new SandTrial(Sandbox,stage,n);
+   const t=new SandTrial(Sandbox,perf?6:stage,n);
+   if(perf&&stage===5)t.q.useKernel=false;
    t.sim.profile={pbd:0,water:0,grains:0};
    const c=document.createElement('canvas');c.width=1280;c.height=720;
    t.ctx=c.getContext('2d');
@@ -119,6 +187,14 @@ output{font-weight:600}small{display:block;margin:14px 0}
      pair.forEach((t,j)=>{views[j].clearRect(0,0,1280,720);views[j].drawImage(t.ctx.canvas,0,0)});
      await waitFrame();last=performance.now()
     }
+   }
+   if(perf){
+    const a=pair[0].q,b=pair[1].q;
+    if(!b.kernel)throw Error('WebAssembly недоступен. Игра продолжит работать на JavaScript.');
+    if(a.items.length!==b.items.length||a.items.some((p,i)=>{
+     const q=b.items[i];
+     return p.x!==q.x||p.y!==q.y||p.vx!==q.vx||p.vy!==q.vy
+    }))throw Error('Разные траектории · '+name)
    }
    const row=el('results').insertRow();
    for(const v of [n,name,...physics.map(median),...draw.map(median)])row.insertCell().textContent=v
@@ -146,7 +222,7 @@ output{font-weight:600}small{display:block;margin:14px 0}
   await run('Взрыв',80);
   if(pair.some(t=>t.q.items.length!==n+123))throw Error('Изменилось число зёрен')
  }
- status.textContent='Готово · 8 опытов'
+ status.textContent='Готово · 8 опытов'+(perf?' · Расхождений в контрольных кадрах нет':'')
 })().catch(err=>{document.getElementById('state').textContent='Ошибка · '+err.message;console.error(err)});
 </script>
 </html>

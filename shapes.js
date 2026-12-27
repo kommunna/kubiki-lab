@@ -457,7 +457,9 @@ class ParticleWalls{
    for(const p of group){
     const x=p.x-prev.x,y=p.y-prev.y,r=liquid?sim.size*.135*.46:p.r;
     const x0=b.position.x+co*x-si*y,y0=b.position.y+si*x+co*y;
+    const vx=x0-p.x,vy=y0-p.y;
     if(!traceWall(b,x0,y0,p.x,p.y,r,p))continue;
+    if(group===sim.pbd.items)sim.pbd.launch(sim,p,vx,vy);
     this.edge(sim,b,p,r);
     if(!liquid){p.rest=false;p.support=0}
    }
