@@ -169,8 +169,9 @@
    (local.set $a (i32.add (local.get $a) (i32.const 1)))
    (br_if $grain (i32.lt_u (local.get $a) (local.get $n))))
   (i32.shr_u (i32.sub (local.get $out) (local.get $pairs)) (i32.const 2)))
- ;; Same scan contract and scalar fallback, for a large impulse only.
- ;; The pair buffer must be followed by 416 bytes of private scratch.
+ ;; In a burst, retain dense pockets in this scan unless the support cache
+ ;; needs a complete replay. -1 requests replay, -2-length signals overload.
+ ;; The pair buffer must be followed by 768 bytes of private scratch.
  (func (export "burst")
   (param $x i32) (param $y i32) (param $r i32) (param $locked i32)
   (param $seat i32) (param $degree i32) (param $first i32) (param $next i32)
@@ -181,15 +182,14 @@
   (local $xi f64) (local $yi f64) (local $ri f64) (local $li i32)
   (local $cell i32) (local $row i32) (local $col i32)
   (local $left i32) (local $mid i32) (local $right i32) (local $tail i32) (local $hit i32)
-  (local $ptr i32) (local $tmp i32)
+  (local $ptr i32) (local $tmp i32) (local $dense i32)
   (local $out i32) (local $deg i32) (local $bits i32) (local $slot i32)
   (local $limit f64) (local $dx f64) (local $dy f64) (local $d2 f64)
   (local $span f64) (local $near f64) (local $margin f64)
   (local $down f64) (local $cross f64) (local $base f64) (local $lj i32)
   (local.set $limit (f64.mul (local.get $pitch) (local.get $pitch)))
   (local.set $out (local.get $pairs))
-  ;; The caller reserves 13 records (32 bytes each) beyond the pair
-  ;; buffer. The last slot catches the first over-limit neighbour.
+  ;; The caller reserves 24 records, the same local cap as the JS scan.
   (local.set $tmp (local.get $cap))
   (loop $grain
    (local.set $i (local.get $a))
@@ -219,7 +219,7 @@
    ;; the matching head preserves the left-to-right insertion order.
    (local.set $ptr (local.get $tmp))
    (local.set $row (i32.sub (local.get $cell) (local.get $cols)))
-   (loop $rows
+   (block $gathered (loop $rows
     (local.set $col (i32.add (local.get $first) (i32.shl (i32.sub (local.get $row) (i32.const 1)) (i32.const 2))))
     (local.set $left (i32.load (local.get $col)))
     (local.set $mid (i32.load offset=4 (local.get $col)))
@@ -245,10 +245,16 @@
        (f64.store offset=16 (local.get $ptr) (local.get $dy))
        (f64.store offset=24 (local.get $ptr) (local.get $d2))
        (local.set $ptr (i32.add (local.get $ptr) (i32.shl (f64.le (local.get $d2) (local.get $limit)) (i32.const 5))))
-       (if (i32.gt_u (local.get $ptr) (i32.add (local.get $tmp) (i32.const 384))) (then (return (i32.const -1))))
+       ;; Keep the normal scan short. Only a crowded grain needs
+       ;; the cache check and the original 24-neighbour cap.
+       (if (i32.gt_u (local.get $ptr) (i32.add (local.get $tmp) (i32.const 384)))
+        (then
+         (if (local.get $dirty) (then (return (i32.const -1))))
+         (local.set $dense (i32.const 1))
+         (br_if $gathered (i32.eq (local.get $ptr) (i32.add (local.get $tmp) (i32.const 768))))))
        (br $chain)))
     (local.set $row (i32.add (local.get $row) (local.get $cols)))
-    (br_if $rows (i32.le_u (local.get $row) (i32.add (local.get $cell) (local.get $cols)))))
+    (br_if $rows (i32.le_u (local.get $row) (i32.add (local.get $cell) (local.get $cols))))))
    ;; Apply support bits and degrees in the original order. A miss
    ;; contributes zero, but is still a candidate for later passes.
    (local.set $tail (local.get $tmp))
@@ -295,5 +301,46 @@
    (i32.store (local.get $slot) (local.get $i))
    (local.set $a (i32.add (local.get $a) (i32.const 1)))
    (br_if $grain (i32.lt_u (local.get $a) (local.get $n))))
-  (i32.shr_u (i32.sub (local.get $out) (local.get $pairs)) (i32.const 2)))
+  (local.set $out (i32.shr_u (i32.sub (local.get $out) (local.get $pairs)) (i32.const 2)))
+  (select (i32.sub (i32.const -2) (local.get $out)) (local.get $out) (local.get $dense)))
+ ;; Clip moving sand in place between projection passes. The second
+ ;; clamp must see the tangential correction made by the first one.
+ (func (export "walls")
+  (param $x i32) (param $y i32) (param $x0 i32) (param $y0 i32)
+  (param $r i32) (param $locked i32) (param $work i32) (param $n i32)
+  (param $w f64) (param $h f64)
+  (local $a i32) (local $i i32) (local $off i32)
+  (local $px f64) (local $py f64) (local $rad f64)
+  (local $edge f64) (local $friction f64)
+  (loop $grain
+   (local.set $i (local.get $a))
+   (if (local.get $work)
+    (then (local.set $i (i32.load (i32.add (local.get $work) (i32.shl (local.get $a) (i32.const 2)))))))
+   (block $skip
+    (br_if $skip (i32.load8_u (i32.add (local.get $locked) (local.get $i))))
+    (local.set $off (i32.shl (local.get $i) (i32.const 3)))
+    (local.set $px (f64.load (i32.add (local.get $x) (local.get $off))))
+    (local.set $py (f64.load (i32.add (local.get $y) (local.get $off))))
+    (local.set $rad (f64.load (i32.add (local.get $r) (local.get $off))))
+    (if (i32.or (f64.lt (local.get $px) (local.get $rad))
+                (f64.gt (local.get $px) (f64.sub (local.get $w) (local.get $rad))))
+     (then
+      (local.set $edge (f64.max (local.get $rad) (f64.min (local.get $px) (f64.sub (local.get $w) (local.get $rad)))))
+      (local.set $friction (f64.mul (f64.abs (f64.sub (local.get $edge) (local.get $px))) (f64.const 0.62)))
+      (local.set $py (f64.add (local.get $py) (f64.max (f64.neg (local.get $friction))
+       (f64.min (f64.sub (f64.load (i32.add (local.get $y0) (local.get $off))) (local.get $py)) (local.get $friction)))))
+      (local.set $px (local.get $edge))
+      (f64.store (i32.add (local.get $x) (local.get $off)) (local.get $px))
+      (f64.store (i32.add (local.get $y) (local.get $off)) (local.get $py))))
+    (if (i32.or (f64.lt (local.get $py) (local.get $rad))
+                (f64.gt (local.get $py) (f64.sub (local.get $h) (local.get $rad))))
+     (then
+      (local.set $edge (f64.max (local.get $rad) (f64.min (local.get $py) (f64.sub (local.get $h) (local.get $rad)))))
+      (local.set $friction (f64.mul (f64.abs (f64.sub (local.get $edge) (local.get $py))) (f64.const 0.62)))
+      (local.set $px (f64.add (local.get $px) (f64.max (f64.neg (local.get $friction))
+       (f64.min (f64.sub (f64.load (i32.add (local.get $x0) (local.get $off))) (local.get $px)) (local.get $friction)))))
+      (f64.store (i32.add (local.get $x) (local.get $off)) (local.get $px))
+      (f64.store (i32.add (local.get $y) (local.get $off)) (local.get $edge)))))
+   (local.set $a (i32.add (local.get $a) (i32.const 1)))
+   (br_if $grain (i32.lt_u (local.get $a) (local.get $n)))))
 )

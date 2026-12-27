@@ -62,6 +62,42 @@ class PackingGrid {
 // One temporary site per grain diameter. Sites are reservations, not the
 // integrator: PBD still owns positions, velocities, friction and contacts.
 const UNREACHABLE=0x3fffffff;
+// Short pressure paths start at a grain or at the centre of its site.
+// Broad phase only: the final test is still Grains.clearance, including
+// the original vertex order and the full swept segment at thin edges.
+class PressureIndex {
+ constructor(){this.bins=[];this.used=[]}
+ build(solids,sim,span){
+  const {bins,used}=this;
+  for(const a of used)a.length=0;
+  used.length=0;
+  const step=this.step=span*3,w=this.width=Math.ceil(sim.w/step)+1,h=this.height=Math.ceil(sim.h/step)+1;
+  this.margin=span*2.5;
+  for(const b of solids){
+   const parts=b.parts,split=parts.length>5&&b.art.mesh?.rects.length===parts.length-1;
+   for(let i=split?1:0;i<(split?parts.length:1);i++){
+    const part=parts[i],{min,max}=split?part.bounds:b.bounds,m=this.margin;
+    const left=Math.max(0,Math.floor((min.x-m)/step)),right=Math.min(w-1,Math.floor((max.x+m)/step));
+    const top=Math.max(0,Math.floor((min.y-m)/step)),bottom=Math.min(h-1,Math.floor((max.y+m)/step));
+    // Keep parent bounds. Splitting a rectangular compound only affects
+    // which faces are visited, not the cut-off at the parent perimeter.
+    const candidate=split?{bounds:b.bounds,parts:[part]}:b;
+    for(let j=top;j<=bottom;j++)for(let k=j*w+left;k<=j*w+right;k++){
+     const a=bins[k]??=[];
+     if(!a.length)used.push(a);
+     a.push(candidate)
+    }
+   }
+  }
+  return this
+ }
+ query(p,travel,all){
+  // Offset supporting planes meet outside a rotated corner at sqrt(2)*r.
+  if(travel+p.r*1.415>=this.margin)return all;
+  const i=Math.floor(p.x/this.step),j=Math.floor(p.y/this.step);
+  return i<0||j<0||i>=this.width||j>=this.height?all:this.bins[j*this.width+i]
+ }
+}
 class PressFlow {
  prepare(sim,n){
   const pitch=sim.size*.104;
@@ -104,9 +140,13 @@ class PressFlow {
   for(let j=1;j<H-1;j++)free.fill(1,j*W+1,(j+1)*W-1);
   // Mark the swept-disc clearance, not a body's bounding rectangle.
   // Continuous segment tests also cover thin or rotated walls.
-  const r=sim.size*.049;
+  const r=sim.size*.049,span=Math.max(sx,sy);
+  const large=solids.some(b=>b.parts.length>12);
+  this.index=solids.length>=8||large?(this.allIndex??=new PressureIndex()).build(solids,sim,span):null;
   for(const b of solids){
    const {min,max}=b.bounds,probe={x:0,y:0,r},one=[b];
+   const index=b.parts.length<=12?null:solids.length===1?this.index:
+    (this.partIndex??=new PressureIndex()).build(one,sim,span);
    const proximity=sim.grab?.members.has(b)?2:1;
    const i0=Math.max(1,Math.floor(min.x/sx)-1),i1=Math.min(W-2,Math.ceil(max.x/sx)+2);
    const j0=Math.max(1,Math.floor(min.y/sy)-1),j1=Math.min(H-2,Math.ceil(max.y/sy)+2);
@@ -118,12 +158,14 @@ class PressFlow {
     probe.x=(i-.5)*sx;probe.y=(j-.5)*sy;
     const x=probe.x-b.position.x,y=probe.y-b.position.y;
     const u=c*x+s*y,v=c*y-s*x;
-    if(b.art.mesh?sim.shapes.probe(b,u,v,r):
+    if(b.art.mesh?sim.shapes.probe(b,u,v,r,"occupancy"):
        this.inside(b.art,u,v,r)){
      free[k]=0;continue
     }
-    if(Grains.clearance(probe,sx,0,one)<1)links[k]|=1;
-    if(Grains.clearance(probe,0,sy,one)<1)links[k]|=4
+    const hits=index?index.query(probe,span,one):one;
+    if(!hits?.length)continue;
+    if(Grains.clearance(probe,sx,0,hits)<1)links[k]|=1;
+    if(Grains.clearance(probe,0,sy,hits)<1)links[k]|=4
    }
   }
   for(let j=1;j<H-1;j++)for(let k=j*W+1;k<(j+1)*W-1;k++){
@@ -208,7 +250,11 @@ class PressFlow {
     if(!free[t])continue;
     const x=(t%W-.5)*sx-p.x,y=(Math.floor(t/W)-.5)*sy-p.y;
     const cost=x*x+y*y+(owner[t]?4*sx*sy:0);
-    if(cost>=best||near[k]&&Grains.clearance(probe,x,y,solids)<1)continue;
+    if(cost>=best)continue;
+    if(near[k]){
+     const hits=this.index?this.index.query(probe,Math.max(Math.abs(x),Math.abs(y)),solids):solids;
+     if(hits?.length&&Grains.clearance(probe,x,y,hits)<1)continue
+    }
     best=cost;dest=t
    }
    if(dest&&!owner[dest]){owner[dest]=a+1;at[a]=dest}
@@ -607,14 +653,14 @@ class SandSlopes {
 // Compiled from tools/contacts.wat. The optional module operates directly
 // on the typed arrays. Keep the scalar path for CSP and small scenes.
 // One candidate index and three doubles, including alignment padding.
-// Twelve neighbours plus the overflow slot, shared across all grains.
-const BURST_BYTES=13*32;
+// One shared scratch area for up to 24 neighbours in traversal order.
+const BURST_BYTES=24*32;
 let contactModule;
 function contactBuffers(cap,cells){
  if(!cells||cap<1024||contactModule===null)return null;
  try{
   if(!contactModule){
-   const code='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';
+   const code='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';
    contactModule=new WebAssembly.Module(Uint8Array.from(atob(code),c=>c.charCodeAt(0)))
   }
   // 5 doubles, 3 byte flags, a contact count, work and next indices,
@@ -774,6 +820,43 @@ class SandCore {
  }
 }
 
+// PBD uses the contact position and the support direction only. Its
+// commitStep derives velocity from displacement. Reuse the local frame
+// over a whole block instead of computing a discarded drop impulse.
+class SandContact {
+ frame(b){
+  const o=b.art;
+  this.c=Math.cos(b.angle);this.s=Math.sin(b.angle);
+  this.hx=o.s*o.width/2;this.hy=o.s*o.height/2;
+  this.round=o.kind==='bomb'?Math.min(this.hx,this.hy):
+   Math.min(this.hy*.9,o.s*(o.kind==='brick'||o.kind==='glass'?.09:.196));
+  this.base=o.kind==='bomb'?this.round*.89:this.round
+ }
+ resolve(sim,b,p,r){
+  const {c,s,hx,hy,round}=this;
+  const dx=p.x-b.position.x,dy=p.y-b.position.y;
+  const u=c*dx+s*dy,v=c*dy-s*dx,target=this.base+r;
+  let nx,ny,d;
+  if(b.art.mesh){
+   const hit=sim.shapes.probe(b,u,v,r,true);
+   if(!hit)return false;
+   nx=hit.nx;ny=hit.ny;d=target-hit.depth
+  }else{
+   nx=u-clamp(u,round-hx,hx-round);ny=v-clamp(v,round-hy,hy-round);
+   if(nx*nx+ny*ny>target*target*1.0000001)return false;
+   d=Math.hypot(nx,ny);
+   if(d>=target)return false;
+   if(d>0){nx/=d;ny/=d}
+   else if(hx-Math.abs(u)<hy-Math.abs(v)){nx=u<0?-1:1;d=round-hx+Math.abs(u)}
+   else{ny=v<0?-1:1;d=round-hy+Math.abs(v)}
+  }
+  p.x+=(c*nx-s*ny)*(target-d);
+  p.y+=(s*nx+c*ny)*(target-d);
+  if(b.art.mesh&&(p.x<r||p.y<r||p.x>sim.w-r||p.y>sim.h-r))sim.barriers?.edge(sim,b,p,r);
+  return true
+ }
+}
+
 class PBDSand extends Grains {
  // Created only when requested. Consumers keeping history must copy scalars.
  measureDensity(sim){
@@ -789,12 +872,14 @@ class PBDSand extends Grains {
   this.previous=[];
   this.workCount=0;
   this.cache=null;this.cacheSupports=false;
+  this.contact=new SandContact();this.movingGroups=true;this.packets=null;this.grouped=0;
   this.batchImpulses=true;this.burst=false;
   this.adaptive=true;this.core=null;this.packTicks=0;
   this.naturalSlopes=true;this.slopes=null;
   this.pairs=new Uint32Array(0)
  }
  clear(){
+  this.packets=null;this.grouped=0;
   this.burst=false;
   this.core=null;this.packTicks=0;this.slopes=null;
   this.wakeAll();this.flow=null;this.overload=false;this.queueing=false;
@@ -1295,6 +1380,9 @@ class PBDSand extends Grains {
    const length=scan(x.byteOffset,y.byteOffset,radii.byteOffset,locked.byteOffset,
     seat.byteOffset,degree.byteOffset,first.byteOffset,next.byteOffset,pairs.byteOffset,
     pairs.byteOffset+pairs.byteLength,full?0:work.byteOffset,n,cache?cache.cell.byteOffset:0,cache?cache.dirty.byteOffset:0,cols,cols*rows,pitch,gx,gy);
+   // An overloaded pocket still uses the first 24 neighbours in order.
+   // Preserve the request for pressure relief on the following tick.
+   if(length< -1){this.overload=true;return -length-2}
    if(length>=0){
     if(cache)cache.finish(this,n,full);
     return length
@@ -1409,7 +1497,10 @@ class PBDSand extends Grains {
  bounds(sim,solids,gx,gy){
   const {items,x,y,x0,y0,radii,locked,work,workCount}=this,{w,h}=sim;
   const full=workCount===items.length;
-  for(let a=0;a<workCount;a++){
+  if(this.burst&&this.kernel&&workCount>=256){
+   this.kernel.walls(x.byteOffset,y.byteOffset,x0.byteOffset,y0.byteOffset,radii.byteOffset,
+    locked.byteOffset,full?0:work.byteOffset,workCount,w,h)
+  }else for(let a=0;a<workCount;a++){
    const i=full?a:work[a];
    if(locked[i])continue;
    const r=radii[i];
@@ -1423,10 +1514,14 @@ class PBDSand extends Grains {
    }
   }
   if(sim.barriers?.list.length){
-   const probe=this.probe;
+   const probe=this.probe,patch=this.packets;
    for(let a=0;a<workCount;a++){
     const i=full?a:work[a],r=radii[i];
-    if(locked[i]||Math.abs(x[i]-x0[i])+Math.abs(y[i]-y0[i])<r*.7)continue;
+    if(locked[i])continue;
+    const travel=Math.abs(x[i]-x0[i])+Math.abs(y[i]-y0[i]);
+    if(travel<r*.7)continue;
+    if(patch&&travel<patch.pitch&&x0[i]>=0&&x0[i]<=w&&y0[i]>=0&&y0[i]<=h&&
+       !patch.near[Math.floor(x0[i]/patch.pitch)+Math.floor(y0[i]/patch.pitch)*patch.cols])continue;
     probe.x=x[i];probe.y=y[i];
     sim.barriers.clip(probe,x0[i],y0[i],r);
     x[i]=probe.x;y[i]=probe.y
@@ -1440,19 +1535,20 @@ class PBDSand extends Grains {
    // The editable mask has staircase edges even on a perfect circle.
    // Use its smooth outer surface until the player cuts or deforms it.
    const disk=diskRadius(b);
+   if(!disk)this.contact.frame(b);
    const left=clamp(Math.floor((min.x-pad)/pitch)+2,0,cols-1),right=clamp(Math.floor((max.x+pad)/pitch)+2,0,cols-1);
    const top=Math.max(0,Math.floor((min.y-pad)/pitch)+2),bottom=Math.min(this.rows-1,Math.floor((max.y+pad)/pitch)+2);
    for(let j=top;j<=bottom;j++)for(let k=j*cols+left;k<=j*cols+right;k++){
     for(let i=first[k];i>=0;i=next[i]){
      const r=radii[i];
      if(x[i]<min.x-r||x[i]>max.x+r||y[i]<min.y-r||y[i]>max.y+r)continue;
-     probe.x=x[i];probe.y=y[i];probe.vx=items[i].vx;probe.vy=items[i].vy;
+     probe.x=x[i];probe.y=y[i];
      if(disk){
       const dx=x[i]-b.position.x,dy=y[i]-b.position.y,d2=dx*dx+dy*dy;
       if(d2>=(disk+r)**2)continue;
       const k=(disk+r)/Math.sqrt(d2||1);
       probe.x=b.position.x+(d2?dx*k:disk+r);probe.y=b.position.y+dy*k
-     }else if(!sim.water.collide(probe,b,r,sim,true))continue;
+     }else if(!this.contact.resolve(sim,b,probe,r))continue;
      if((probe.x-x[i])*gx+(probe.y-y[i])*gy<0){
       const p=items[i];
       if(!p.support&&!b.isSleeping&&!b.isStatic&&!sim.grab?.members.has(b)&&!sim.barriers?.list.includes(b))
@@ -1523,7 +1619,7 @@ class PBDSand extends Grains {
  }
  step(sim){
   const {items}=this,n=items.length;
-  this.workCount=0;
+  this.workCount=0;this.packets=null;this.grouped=0;
   if(!n){
    this.burst=false;
    this.core=null;this.packTicks=0;this.slopes=null;this.flow=null;this.overload=false;this.queueing=false;

@@ -3,12 +3,13 @@
 // Run one warm-up and three measured rounds, alternating which scene goes
 // first at every step. Report the median of the three per-round medians.
 const S=require('../physics.js'),Trial=require('../tests/avalanche.js'),assert=require('node:assert/strict');
+const file=process.argv[2],base=file?require(require('node:path').resolve(file)):S;
 const results={};
-console.log('round / grains / scene / ungrouped ms / grouped ms');
+console.log('round / grains / scene / '+(file?'v81 ms / v82 ms':'ungrouped ms / grouped ms'));
 for(let rep=0;rep<4;rep++)for(const n of [3200,10000]){
  const pair=[false,true].map(on=>{
-  const t=new Trial(S,7,n);
-  t.q.adaptive=on;t.sim.profile={pbd:0,water:0,grains:0};
+  const t=new Trial(on?S:base,7,n);
+  t.q.adaptive=!!file||on;t.sim.profile={pbd:0,water:0,grains:0};
   return t
  });
  const step=(f,fn,ms)=>{

@@ -1,6 +1,6 @@
 'use strict';
 // Exercise the old and batched paths on identical substeps, including
-// the last scratch record and the dense fallback. No timing assertions.
+// the last scratch record and overloaded contacts. No timing assertions.
 const assert=require('node:assert/strict');
 const S=require('../physics.js'),Trial=require('./avalanche.js');
 const t=new Trial(S,7,3200),{sim,q}=t;
@@ -19,7 +19,7 @@ function scan(batch){
   seat:q.seat.slice(0,n),next:q.next.slice(0,n),first:q.first.slice()}
 }
 const x=q.x.slice(),y=q.y.slice();
-for(const cluster of [1,13,14,40]){
+for(const cluster of [1,13,14,24,25,26,40]){
  q.x.set(x);q.y.set(y);
  q.x.fill(25,0,cluster);q.y.fill(400,0,cluster);
  const old=scan(false);

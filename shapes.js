@@ -313,13 +313,40 @@ function contains(b,u,v){
  if(m.primitive==='ellipse')return sq(2*u*scale/(m.right-m.left))+sq(2*v*scale/(m.bottom-m.top))<=1;
  return m.cells.has(key(Math.floor(u*scale+m.cx),Math.floor(v*scale+m.cy)))
 }
-function probe(b,u,v,r){
+// Cache an exact shortlist in the local coordinates of the edited mask.
+// A unit edge farther from this whole cell than another edge's farthest
+// point can never win. Keep ties in contour order, including at a corner.
+// Deep penetrations still use the full outline in probe().
+function sandEdges(m,x,y){
+ const i=Math.floor(x),j=Math.floor(y),width=m.right-m.left+5;
+ const k=(j-m.top+2)*width+i-m.left+2;
+ if(!m.sandEdges)Object.defineProperty(m,'sandEdges',{value:[]});
+ const cached=m.sandEdges[k];
+ if(cached!==undefined)return cached;
+ const candidates=localEdges(m,x,y);
+ if(!candidates)return m.sandEdges[k]=null;
+ const keep=[];
+ let max=Infinity;
+ for(const e of candidates){
+  const u=Math.max(i+1-Math.max(e[0],e[2]),Math.min(e[0],e[2])-i);
+  const v=Math.max(j+1-Math.max(e[1],e[3]),Math.min(e[1],e[3])-j);
+  max=Math.min(max,u*u+v*v)
+ }
+ for(const e of candidates){
+  const u=Math.max(0,i-Math.max(e[0],e[2]),Math.min(e[0],e[2])-i-1);
+  const v=Math.max(0,j-Math.max(e[1],e[3]),Math.min(e[1],e[3])-j-1);
+  if(u*u+v*v<=max)keep.push(e)
+ }
+ return m.sandEdges[k]=keep.length?keep:null
+}
+function probe(b,u,v,r,sand=false){
  const m=b.art.mesh,d=b.art.s/N,x=u/d+m.cx,y=v/d+m.cy;
  if(x<m.left-r/d||y<m.top-r/d||x>m.right+r/d||y>m.bottom+r/d)return;
  if(m.rects.length===1)return rectangleHit(u,v,(m.right-m.left)*d/2,(m.bottom-m.top)*d/2,r);
  const inside=m.cells.has(key(Math.floor(x),Math.floor(y)));
+ if(inside&&sand==="occupancy")return true;
  const edges=boundary(m);
- const nearby=r<=2*d&&edges.length>48?localEdges(m,x,y):edges;
+ const nearby=r<=2*d&&edges.length>48?(sand?sandEdges(m,x,y):localEdges(m,x,y)):edges;
  if(!nearby&&!inside)return;
  let candidates=nearby||edges,best=inside?Infinity:sq(r/d),hit,hx,hy;
  // Most drops touch just the outermost cells. Only a deep penetration
@@ -367,6 +394,79 @@ function traceWall(b,x0,y0,x1,y1,r,out){
   return true
  }
  return false
+}
+// One temporary parcel per occupied patch. In the frame of a moving
+// wall every member undergoes the SAME rigid change of coordinates.
+// Transform the enclosing square once. Split before contact, where the
+// individual radii, velocities and the order of the walls matter.
+class MotionPatches {
+ prepare(sim,group,walls){
+  const pitch=this.pitch=sim.size*.46;
+  const cols=this.cols=Math.ceil(sim.w/pitch)+1,n=cols*(Math.ceil(sim.h/pitch)+1);
+  if(!this.head||this.head.length<n){
+   this.head=new Int32Array(n);this.keys=new Int32Array(n);
+   this.near=new Uint8Array(n)
+  }
+  if(!this.next||this.next.length<group.length)this.next=new Int32Array(group.length*2);
+  this.near.fill(0,0,n);
+  const {near}=this;
+  // Also share an exclusion margin for the four subsequent projections.
+  // A grain travelling further than that margin gets a full sweep.
+  for(const b of walls.list){
+   const {min,max}=b.bounds;
+   const l=Math.max(0,Math.floor(min.x/pitch)-1),r=Math.min(cols-1,Math.floor(max.x/pitch)+1);
+   const t=Math.max(0,Math.floor(min.y/pitch)-1),u=Math.min(n/cols-1,Math.floor(max.y/pitch)+1);
+   for(let j=t;j<=u;j++)near.fill(1,j*cols+l,j*cols+r+1)
+  }
+  this.head.fill(-1,0,n);
+  const {head,next,keys}=this;
+  let length=0;
+  for(let i=0;i<group.length;i++){
+   const p=group[i];
+   if(!(p.x>=0&&p.x<=sim.w&&p.y>=0&&p.y<=sim.h))return false;
+   const k=Math.floor(p.x/pitch)+Math.floor(p.y/pitch)*cols;
+   if(head[k]<0)keys[length++]=k;
+   else sim.pbd.grouped+=next[head[k]]<0?2:1;
+   next[i]=head[k];head[k]=i
+  }
+  this.length=length;
+  return true
+ }
+ sweep(sim,group,walls){
+  const {head,next,keys,cols,pitch,length}=this,half=pitch*.5;
+  // After any hit, retain the original parcel membership but never
+  // reject that parcel by its old footprint against subsequent walls.
+  const split=this.split?.length>=length?this.split:(this.split=new Uint8Array(head.length));
+  split.fill(0,0,length);
+  for(const b of walls.list){
+   const prev=walls.old.get(b);
+   if(prev.mesh!==b.art.mesh||!sim.bodies.includes(b))continue;
+   const dx=b.position.x-prev.x,dy=b.position.y-prev.y,angle=b.angle-prev.angle;
+   if(Math.abs(dx)+Math.abs(dy)+Math.abs(angle)*b.art.s*(b.art.width+b.art.height)<sim.size*.012)continue;
+   const co=Math.cos(angle),si=Math.sin(angle),{min,max}=b.bounds;
+   const pad=(Math.abs(co)+Math.abs(si))*half+1e-6;
+   for(let a=0;a<length;a++){
+    const k=keys[a];
+    if(!split[a]){
+     const cx=(k%cols+.5)*pitch,cy=(Math.floor(k/cols)+.5)*pitch;
+     const x=cx-prev.x,y=cy-prev.y;
+     const tx=b.position.x+co*x-si*y,ty=b.position.y+si*x+co*y;
+     if(cx+half<min.x&&tx+pad<min.x||cx-half>max.x&&tx-pad>max.x||
+        cy+half<min.y&&ty+pad<min.y||cy-half>max.y&&ty-pad>max.y)continue
+    }
+    for(let i=head[k];i>=0;i=next[i]){
+     const p=group[i],x=p.x-prev.x,y=p.y-prev.y;
+     const x0=b.position.x+co*x-si*y,y0=b.position.y+si*x+co*y;
+     const vx=x0-p.x,vy=y0-p.y;
+     if(!traceWall(b,x0,y0,p.x,p.y,p.r,p))continue;
+     split[a]=1;
+     sim.pbd.launch(sim,p,vx,vy);
+     walls.edge(sim,b,p,p.r);
+     p.rest=false;p.support=0
+    }
+   }
+  }
+ }
 }
 class ParticleWalls{
  constructor(){this.list=[];this.old=new WeakMap()}
@@ -446,6 +546,15 @@ class ParticleWalls{
  // of a dragged object (its reported velocity can be zero or capped).
  sweep(sim,group){
   if(!group.length)return;
+  if(group===sim.pbd.items&&sim.pbd.movingGroups&&group.length>=1024&&
+     (this.list.length>1||this.list.length===1&&this.list[0].art.mesh.rects.length>1)){
+   const packets=this.packets??=new MotionPatches();
+   if(packets.prepare(sim,group,this)){
+    sim.pbd.packets=packets;
+    return packets.sweep(sim,group,this)
+   }
+   sim.pbd.grouped=0
+  }
   const liquid=group===sim.water.drops;
   for(const b of this.list){
    const prev=this.old.get(b);

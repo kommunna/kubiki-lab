@@ -6,6 +6,8 @@ const assert=require('node:assert/strict'),path=require('node:path');
 const S=require('../physics.js'),Trial=require('../tests/avalanche.js');
 const file=process.argv.slice(2).find(arg=>!arg.startsWith('--'));
 const base=file?require(path.resolve(file)):S;
+const current=process.argv.includes('--v81');
+if(current)assert.ok(file,'--v81 requires the path to v81/physics.js');
 const once=process.argv.includes('--once'),results=new Map();
 const median=a=>a.slice().sort((x,y)=>x-y)[a.length>>1];
 function compare([a,b],name,f){
@@ -22,12 +24,12 @@ function compare([a,b],name,f){
    assert.fail(name+' step '+f+' grain '+i)
  }
 }
-console.log('round / grains / scene / v80 / v81 (ms per physics step)');
+console.log('round / grains / scene / '+(current?'v81 / v82':'v80 / v81')+' (ms per physics step)');
 for(let rep=0;rep<(once?1:4);rep++)for(const n of [3200,10000]){
  function setup(plate){
   return [base,S].map((Simulator,j)=>{
    const t=new Trial(Simulator,7,n);
-   t.q.batchImpulses=!!j;
+   t.q.batchImpulses=current||!!j;
    t.sim.profile={pbd:0,water:0,grains:0};
    if(plate)t.mountPlate();
    return t
@@ -62,13 +64,13 @@ for(let rep=0;rep<(once?1:4);rep++)for(const n of [3200,10000]){
  run('trickle',123,({sim,q},f)=>{if(f%3===0)q.pour(sim,770,68,3)});
  settle(430);
  for(const t of pair)t.withSeed(()=>t.q.blast(t.sim,614,630,194));
- assert.ok(!pair[0].q.burst&&pair[1].q.burst);
+ assert.ok(pair[0].q.burst===current&&pair[1].q.burst);
  run('blast',80);
  assert.equal(pair[1].q.items.length,n+123);
  pair=setup(true);
  settle(800);
  run('lift',80,(t,f)=>t.liftPlate(f));
- assert.ok(!pair[0].q.burst&&pair[1].q.burst);
+ assert.ok(pair[0].q.burst===current&&pair[1].q.burst);
  assert.equal(pair[1].q.items.length,n)
 }
 for(const [key,sets] of results){
