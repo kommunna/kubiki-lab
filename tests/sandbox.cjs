@@ -323,7 +323,7 @@ for(const x of [300,390,480,570])workshop.add('powder',x,300);
 assert.equal(workshop.bodies.length,0);assert.equal(workshop.grains.items.length,60);
 workshop.flame(300,300);run(workshop,120);assert.equal(workshop.grains.items.length,0);
 workshop.clear();
-const wet=workshop.grains.pour(workshop,400,300,1);
+const wet=workshop.grains.pour(workshop,400,300,1,'powder');
 workshop.water.pour(400,300,60,8);run(workshop,2);workshop.water.clear();
 workshop.flame(400,300);run(workshop,80);assert.equal(wet.fuse,Infinity);assert.ok(workshop.grains.items.includes(wet));
 workshop.clear();workshop.gravity(9,0);

@@ -1,5 +1,5 @@
 'use strict';
-// node --expose-gc tools/bench-frame.cjs ../v83 [--once] [scenes...]
+// node --expose-gc tools/bench-frame.cjs ../v83 [--once] [--wet] [scenes...]
 // Requires @napi-rs/canvas. Time one input, one fixed tick and one draw.
 // The separate browser page measures the actual rAF schedule.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
@@ -16,10 +16,13 @@ const builds=[path.resolve(base),path.resolve(__dirname,'..')].map(dir=>{
   fs.readFileSync(read('art'),'utf8')+';return Art')(Canvas,Path2D,ImageData,require(read('shapes')),require(read('vendor/matter.min')));
  return {S:require(read('physics')),art,FrameBudget:require(read('meter'))}
 });
-function start(kind,{S,art,FrameBudget}){
+const wet=flags.includes('--wet');
+if(wet)builds.push({...builds[1],moisture:.6});
+function start(kind,{S,art,FrameBudget,moisture}){
  const scene=new Scene(S,Trial,kind);
  let k=0;
  while(scene.warm())assert.ok(++k<800);
+ if(moisture)for(const p of scene.sim.pbd.items)scene.sim.pbd.setMoisture(p,moisture,scene.sim.t);
  scene.mount();
  return {scene,art,ctx:new Canvas(1280,720).getContext('2d'),samples:[],budget:typeof FrameBudget==='function'?new FrameBudget():null}
 }
@@ -45,13 +48,12 @@ function report(t){
 }
 const fmt=a=>a.map(v=>v.toFixed(3)).join(' ');
 async function run(){
-console.log('physics draw sum p95 coarse% relaxed% meanPeak maxTravel | base then current, ms per step');
+console.log('physics draw sum p95 coarse% relaxed% meanPeak maxTravel | base then current, ms per step',wet?'then current 60%':'');
 for(let rep=0;rep<(once?1:4);rep++)for(const kind of rep%2?scenes.slice().reverse():scenes){
  await new Promise(setImmediate);global.gc?.();
  const pair=builds.map(v=>start(kind,v));
  for(let f=0;f<(kind==='lane'?90:180);f++){
-  const first=(f+rep)%2;
-  step(pair[first],f);step(pair[1-first],f);
+  for(let j=0;j<pair.length;j++)step(pair[(f+rep+j)%pair.length],f);
   // Release native backing stores between batches, outside all timers.
   if(!(f%30))await new Promise(setImmediate)
  }

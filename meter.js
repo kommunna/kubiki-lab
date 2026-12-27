@@ -137,7 +137,7 @@ class FrameMeter{
    if(this.map)this.drawMap(c,sim,zoom,density);
    p.packing=density.peak;p.facePacking=density.face?.mean
   }
-  let sand=0;for(const grain of sim.grains.items)if(grain.kind==='sand')sand++;
+  let sand=0;for(const grain of sim.grains.items)if(grain.moisture>0)sand++;
   p.countSand=sand;
   p.work=performance.now()-p.begin;
   p.ui=Math.max(0,p.work-p.draw-p.physics);

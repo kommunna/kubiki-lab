@@ -215,7 +215,7 @@ function erase(sim,a,z,r){
   const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len));
   return sq(p.x-a.x-dx*t)+sq(p.y-a.y-dy*t)<=sq(r+extra)
  }
- for(const arr of [sim.water.drops,sim.grains.items,sim.pbd.items,sim.particles]){
+ for(const arr of [sim.water.drops,sim.pbd.items,sim.particles]){
   let count=0;for(const p of arr)if(!touches(p))arr[count++]=p;arr.length=count
  }
  for(const f of [...sim.balloons])if(touches(f.orb.position,f.orb.circleRadius))sim.pop(f);
@@ -472,7 +472,7 @@ class ParticleWalls{
  constructor(){this.list=[];this.old=new WeakMap()}
  begin(sim){
   this.list.length=0;
-  if(!sim.pbd.items.length&&!sim.grains.items.length&&!sim.water.drops.length)return;
+  if(!sim.pbd.items.length&&!sim.water.drops.length)return;
   const g=sim.grab||sim.finalSweep;
   for(const b of sim.bodies){
    const o=b.art,m=o.mesh;
@@ -510,7 +510,7 @@ class ParticleWalls{
      const sealed=left<.01&&right>extent-.01;
      if(room<=0||left>=right||(!sealed&&room-allowed>sim.size*.13))return;
      let gap=0,area=0;
-     for(const group of [sim.water.drops,sim.pbd.items,sim.grains.items]){
+     for(const group of [sim.water.drops,sim.pbd.items]){
       const water=group===sim.water.drops;
       for(const p of group){
        if(p[side]<left||p[side]>right||(p[axis]-front)*sign<0||(edge-p[axis])*sign<0)continue;

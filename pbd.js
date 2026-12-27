@@ -1,6 +1,5 @@
 'use strict';
-// Dry sand experiment. Shares emission, swept solid geometry and load
-// transfer with Grains, but grain motion never uses the column pile solver.
+// Unified particle solver. Dry sand keeps its accelerated contact kernel.
 (function(root,Grains){
 const {Body,Sleeping}=typeof require==='function'?require('./vendor/matter.min.js'):root.Matter;
 // The two downhill sides are relative to the current gravity vector.
@@ -548,7 +547,7 @@ class PressFlow {
    // Retry an unfinished route against a fresh field. Only a complete
    // chain can change ownership, so we never lose a grain on timeout.
    if(budget<0)i--;
-   if(this.count>=Math.max(128,items.length*.08)){this.pending=true;break}
+   if(this.count>=Math.max(128,items.length*(sand.longStroke ? .11 : .08))){this.pending=true;break}
   }
   if(!this.count)return;
   // In an instantaneous sweep several dozen grains can share a site.
@@ -775,7 +774,9 @@ class SandSlopes {
     // Least-squares slope of five consecutive samples. The sign of
     // direction indicates downhill, magnitude 2 is a pending start.
     const g=(2*(d-mid)+c-a)/(10*pitch);
-    if(g>grade&&g>=(direction[k]===j?STOP_GRADE:START_GRADE)){grade=g;dir=j}
+    const grain=items[top[k]];
+    const hold=grain.bond?1+grain.bond*1.35:grain.kind==='powder'?.82:grain.kind==='ash'?.91:grain.kind==='snow'?1.4:1;
+    if(g>grade&&g>=(direction[k]===j?STOP_GRADE:START_GRADE)*hold){grade=g;dir=j}
    }
    if(!dir){direction[k]=0;level[k]=Math.max(level[k],mid);continue}
    // At the toe of a confined bank the bed already reaches a wall.
@@ -1055,6 +1056,7 @@ class PBDSand extends Grains {
   this.batchImpulses=true;this.burst=false;
   this.adaptive=true;this.core=null;this.packTicks=0;
   this.naturalSlopes=true;this.slopes=null;
+  this.wet=this.mixed=this.cooling=false;this.nextWick=0;
   this.pairs=new Uint32Array(0)
  }
  clear(){
@@ -1062,6 +1064,7 @@ class PBDSand extends Grains {
   this.burst=false;
   this.core=null;this.packTicks=0;this.slopes=null;
   this.wakeAll();this.flow=null;this.overload=false;this.queueing=false;
+  this.wet=this.mixed=this.cooling=false;this.nextWick=0;
   super.clear();this.poses.clear();this.cache=null;this.previous.length=this.workCount=0;this.revision++
  }
  // Capture the load tracks in the same graph as the bodies. A bed at
@@ -1235,7 +1238,7 @@ class PBDSand extends Grains {
  }
  // Resolve a flat face in the local contact frame of the load-bearing
  // grains. No terrain map, target speed or prescribed body angle.
- faceContact(sim,b,u,v,sign,center,pitch,lo,hi,lift,anchor,left,right){
+ faceContact(sim,b,u,v,sign,center,pitch,lo,hi,lift,anchor,left,right,wet=0){
   const {mesh,width,height,kind}=b.art;
   if(!b.inverseInertia||(mesh&&mesh.rects.length!==1)||
      Math.max(width,height)>3.5*Math.min(width,height)||hi-lo<4)return false;
@@ -1279,14 +1282,17 @@ class PBDSand extends Grains {
   const surface=faceFriction[kind]??Math.min(.6,b.friction);
   const sink=pressure*pitch*.8+Math.min(pitch,lift)*.1;
   const plough=.18*(sink/pitch)**2/pressure;
-  const mu=surface+plough;
+  // A lightly cemented surface ploughs less. At high saturation
+  // the grains yield and viscous resistance dominates instead.
+  const dragWet=Math.max(0,wet-.19);
+  const mu=surface+plough*(1-.55*Math.min(1,wet*10))+dragWet*.89;
   const closing=down*cos-along*sin;
   if(closing<=0)return recent;
   const tangent=along*cos+down*sin;
   const moving=recent&&Math.abs(along)>pitch*.009;
   // Static friction gives way to sliding friction and velocity-dependent
   // resistance. Neither term can reverse the slip.
-  const limit=closing*mu*(moving ? .72 : 1)+tangent*tangent*(.35+.46*pressure)/sim.size;
+  const limit=closing*mu*(moving ? .72 : 1)+tangent*tangent*(.35+.46*pressure+dragWet*2)/sim.size;
   if(!recent&&Math.abs(tangent)<=limit)return false;
   if(sim.engine.pairs.list.some(pair=>pair.isActive&&!pair.isSensor&&
      (pair.collision.parentA===b||pair.collision.parentB===b)))return false;
@@ -1340,7 +1346,7 @@ class PBDSand extends Grains {
  // Resolve a circular rim against the grains under its actual footprint.
  // Weight radial normals across the compliant surface layer. The normal
  // impulse passes through the centre. Only friction can change spin.
- rimContact(sim,b,u,v,sign,pitch,lo,hi,radius,lift,anchor,left,right){
+ rimContact(sim,b,u,v,sign,pitch,lo,hi,radius,lift,anchor,left,right,wet=0){
   if(!b.inverseInertia)return false;
   const across=b.position[u],sense=(u==='x'?1:-1)*sign;
   const skin=Math.min(pitch*2.7,radius*.56);
@@ -1372,7 +1378,7 @@ class PBDSand extends Grains {
   const limit=normal*b.friction;
   const rolling=Math.abs(along)+Math.abs(spin)>pitch*.004;
   const resistance=rolling ? .02 : normal>pitch*.25 ? .06 : Math.min(.105,pitch/radius*.64);
-  const loss=normal*resistance;
+  const loss=normal*(resistance+.52*Math.max(0,wet-.09));
   const drive=speed-clamp(speed+spin/ratio,-loss,loss);
   const drag=clamp((drive-spin)/(1+ratio),-limit,limit);
   const tangent=drive-drag;
@@ -1405,7 +1411,8 @@ class PBDSand extends Grains {
    track.left=left<0?anchor:left;track.right=right<0?anchor:right;
    track.stableSteps++
   }else track.stableSteps=0;
-  const yieldDepth=Math.min(pitch*.8,Math.max(0,normal-pitch*.08)*Math.min(.65,b.density*290));
+  const yieldDepth=Math.min(pitch*.8,Math.max(0,normal-pitch*.08)*Math.min(.65,b.density*290)*
+   (1+wet*wet*1.3));
   const rise=Math.max(0,lift-yieldDepth);
   b.sleepCounter=0;
   Body.setPosition(b,{[u]:across,[v]:b.position[v]-sign*rise});
@@ -1463,13 +1470,13 @@ class PBDSand extends Grains {
  // array, so repair an index only on an edit, never search on each step.
  stillSeated(anchor,limit){
   const {p,x,y}=anchor;
-  if(Math.abs(p.x-x)+Math.abs(p.y-y)>=limit)return false;
+  if(Math.abs(p.x-x)+Math.abs(p.y-y)>=limit||Math.abs((p.moisture||0)-(anchor.wet||0))>.21)return false;
   if(this.items[anchor.index]!==p)anchor.index=this.items.indexOf(p);
   return anchor.index>=0
  }
  footing(index){
   const p=this.items[index];
-  return {index,p,x:p.x,y:p.y}
+  return {index,p,x:p.x,y:p.y,wet:p.moisture||0}
  }
  syncRest(sim,solids){
   this.carryLoads(sim,solids);
@@ -1497,20 +1504,272 @@ class PBDSand extends Grains {
    Sleeping.set(b,true);this.sleepers.add(b)
   }
  }
- pour(sim,x,y,n=15){
-  const start=this.items.length,first=super.pour(sim,x,y,n,'sand2');
+ // Water content is a fraction of the game's local pore capacity, not
+ // water mass percent. A small charge makes bridges, flooding weakens them.
+ setMoisture(p,value,t,refresh=true){
+  if(p.kind!=='sand')return;
+  const w=clamp(value,0,1),old=p.moisture||0;
+  if(refresh&&w>old)p.wetUntil=t+120;
+  if(!w)p.wetUntil=0;
+  if(!w)p.seated=0;
+  else if(!old&&p.rest)p.seated=10;
+  p.moisture=w;
+  p.loadFactor=w?1+.24*w:0;
+  p.bond=Math.min(1,8*w)*Math.min(1,(1-w)*2.5);
+  p.wetTime=t;
+  if(w)this.wet=true;
+  if((old>0)!==(w>0)||Math.floor(old*12)!==Math.floor(w*12)){
+   this.revision++;
+   // Only the affected bed can lose strength or acquire a new load.
+   if(!w||Math.abs(old-w)>.05||Math.floor(old*4)!==Math.floor(w*4))p.rest=false
+  }
+ }
+ put(sim,kind,x,y,vx=0,vy=0,moisture=0){
+  if(kind==='sand2')kind='sand';
+  const p=super.put(sim,kind,x,y,vx,vy);
+  if(kind!=='sand'){
+   this.mixed=true;
+   p.loadFactor=kind==='ash'?.26:kind==='snow'?.44:.76
+  }else if(moisture)this.setMoisture(p,moisture,sim.t);
+  return p
+ }
+ restoreMaterials(sim){
+  this.wet=this.mixed=this.cooling=false;this.nextWick=sim.t+.25;
+  for(const p of this.items){
+   if(p.kind==='sand2')p.kind='sand';
+   if(p.kind!=='sand')this.mixed=true;
+   if(p.kind==='sand'&&p.wetUntil>sim.t)this.setMoisture(p,p.moisture??1,p.wetTime??sim.t,false);
+   if(p.heat)this.cooling=true
+  }
+ }
+ // This grid also works on sleeping beds. The contact grid deliberately
+ // omits their interiors, so it cannot carry water through the whole bed.
+ wick(sim){
+  const {items}=this,n=items.length,t=sim.t;
+  this.wet=false;this.nextWick=t+.25;
+  let min=1,max=0;
+  for(let i=0;i<n;i++){
+   const p=items[i];
+   if(p.kind!=='sand')continue;
+   if(p.moisture){
+    const time=p.wetUntil-p.wetTime;
+    const w=time>0?p.moisture*Math.max(0,p.wetUntil-t)/time:0;
+    this.setMoisture(p,w<.001?0:w,t,false)
+   }
+   min=Math.min(min,p.moisture||0);max=Math.max(max,p.moisture||0)
+  }
+  // Uniform beds dry without a second spatial index.
+  if(max-min<.025)return;
+  const h=sim.size*.14,cols=Math.ceil(sim.w/h)+2,cells=cols*(Math.ceil(sim.h/h)+2);
+  if(!this.wickHead||this.wickHead.length<cells)this.wickHead=new Int32Array(cells);
+  if(!this.wickNext||this.wickNext.length<n)this.wickNext=new Int32Array(n*2);
+  const head=this.wickHead,next=this.wickNext;
+  head.fill(-1,0,cells);
+  for(let i=0;i<n;i++){
+   const p=items[i];
+   if(p.kind!=='sand')continue;
+   const k=1+Math.floor(p.x/h)+cols*(1+Math.floor(p.y/h));
+   let budget=48;
+   for(let r=k-cols;r<=k+cols;r+=cols)for(let a=r-1;a<=r+1;a++){
+    for(let j=head[a];j>=0&&budget>0;j=next[j],budget--){
+     const q=items[j],diff=(p.moisture||0)-(q.moisture||0);
+     if(Math.abs(diff)<.025)continue;
+     const dx=q.x-p.x,dy=q.y-p.y;
+     if(dx*dx+dy*dy>(p.r+q.r+h*.055)**2)continue;
+     const from=diff>0?p:q,to=diff>0?q:p;
+     const flow=Math.abs(diff)*.085;
+     // Keep the original evaporation deadline when water changes grains.
+     to.wetUntil=Math.max(to.wetUntil,from.wetUntil);
+     this.setMoisture(from,from.moisture-flow,t,false);
+     this.setMoisture(to,(to.moisture||0)+flow,t,false)
+    }
+   }
+   next[i]=head[k];head[k]=i
+  }
+ }
+ // No moisture, reaction or magnet scan for ordinary dry sand.
+ environment(sim){
+  this.transform=false;
+  const {items}=this,{t,water,size:s,bodies}=sim;
+  if(!items.length){this.mixed=this.wet=this.cooling=false;return}
+  if(this.wet&&t>=this.nextWick)this.wick(sim);
+  const drops=water.drops;
+  if(!this.mixed&&!drops.length&&!this.cooling&&!sim.particles.length&&
+     !bodies.some(b=>b.label==='iron'&&b.art.heat>.75))return;
+  const magnets=this.mixed?bodies.filter(b=>b.art.active!==false&&b.art.targets?.has('powder')):[];
+  let collect;
+  for(const f of sim.particles)if(f.type==='flame'||f.lastHeat===t){
+   collect??=this.neighbourhood(sim);
+   collect(f.x,f.y,f.r+s*.06,(p,dx,dy,d2)=>{if(d2<(f.r+p.r)**2)p.hot=true})
+  }
+  const irons=bodies.filter(b=>b.label==='iron'&&b.art.heat>.75);
+  let spent=false,absorbed=false,changed=false;
+  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+  for(const d of drops)if(!d.fluid||d.fluid==='acid'){
+   left=Math.min(left,d.x);right=Math.max(right,d.x);top=Math.min(top,d.y);bottom=Math.max(bottom,d.y)
+  }
+  let grain;
+  const touch=d=>{
+   const p=grain,dx=p.x-d.x,dy=p.y-d.y,d2=dx*dx+dy*dy;
+   if(d.fluid==='acid'){
+    if(d2<(p.r+s*.08)**2&&p.etchedAt!==t){
+     p.dose=t-p.etchedAt<.12?p.dose+1:1;p.etchedAt=t;
+     water.spend(d,p.kind,t);if(d.absorbed)absorbed=true;
+     if(p.dose>=(p.kind==='ash'?6:p.kind==='sand'?22:12)){
+      p.spent=spent=true;water.stain(sim,d,p.kind,p.shade)
+     }
+     return true
+    }
+   }else if(!d.fluid&&d2<(s*.068+p.r)**2){
+    if(p.kind==='sand'){
+     const capacity=1-(p.moisture||0),available=d.remaining??1;
+     const take=Math.min(capacity,available);
+     if(take>0){
+      this.setMoisture(p,(p.moisture||0)+take,t);
+      d.remaining=available-take;
+      if(d.remaining<1e-6)d.absorbed=absorbed=true
+     }
+     if(!d.absorbed&&d2>1e-6){
+      const dist=Math.sqrt(d2),nx=dx/dist,ny=dy/dist;
+      const push=Math.max(0,(d.vx-p.vx)*nx+(d.vy-p.vy)*ny);
+      d.vx-=nx*push;d.vy-=ny*push;
+      const adjust=Math.min(s*.035,p.r+s*.068-dist);
+      d.x=clamp(d.x-nx*adjust,0,sim.w);d.y=clamp(d.y-ny*adjust,0,sim.h)
+     }
+    }else if(p.kind==='powder'){
+     p.wetUntil=t+3;p.fuse=Infinity;p.houston=false;changed=true
+    }
+   }
+  };
+  this.cooling=this.mixed=false;
+  for(const p of items){
+   if(p.spent){spent=true;continue}
+   if(p.kind!=='sand')this.mixed=true;
+   if(p.kind==='powder')for(const m of magnets){
+    const x=m.position.x-p.x,y=m.position.y-p.y,d=Math.hypot(x,y);
+    if(d>s*.5&&d<s*m.art.radius){
+     const pull=s*.022*(1-d/(s*m.art.radius))/d;
+     p.vx+=x*pull;p.vy+=y*pull
+    }
+   }
+   const r=p.r+s*.08;
+   if(p.x>=left-r&&p.x<=right+r&&p.y>=top-r&&p.y<=bottom+r){
+    grain=p;water.nearby(p.x,p.y,r,touch)
+   }
+   if(p.spent)continue;
+   for(const b of irons){
+    if(p.x<b.bounds.min.x-r||p.x>b.bounds.max.x+r||p.y<b.bounds.min.y-r||p.y>b.bounds.max.y+r)continue;
+    const probe={x:p.x,y:p.y};
+    this.contact.frame(b);
+    if(this.contact.resolve(sim,b,probe,p.r+s*.01))p.hot=true
+   }
+   if(p.hot||p.heat){
+    if(p.hot&&p.moisture)this.setMoisture(p,Math.max(0,p.moisture-.035),t,false);
+    const wet=p.wetUntil>t;
+    p.heat=clamp(p.heat+(p.hot ? (wet ? .008 : .016) : wet ? -.012 : -.0035),0,1);
+    p.hot=false;changed=true;
+    if(p.heat)this.cooling=true;
+    if(p.kind==='sand'&&p.heat>=1)this.transform=true
+   }
+   if(p.kind==='snow')this.transform=true;
+   if(p.kind!=='powder')continue;
+   if(p.heat>=.10&&p.wetUntil<=t)p.fuse=Math.min(p.fuse,.115);
+   if((p.fuse-=1/60)>0)continue;
+   spent=true;
+   let fromBomb=false;
+   this.chain??=collect??this.neighbourhood(sim);
+   this.chain(p.x,p.y,s*.74,q=>{
+    if(q.kind!=='powder'||q.wetUntil>t)return;
+    q.spent=true;fromBomb=fromBomb||q.houston
+   });
+   if(fromBomb)sim.awardHouston();
+   sim.blast(p.x,p.y,true,false)
+  }
+  this.chain=null;
+  if(changed||spent)this.revision++;
+  if(spent)this.items=items.filter(p=>!p.spent);
+  if(absorbed){water.drops=drops.filter(d=>!d.absorbed);water.revision++}
+ }
+ // Read the material once per active grain, including the fixed border.
+ // Both substeps reuse these values. Dry-only tiles need no additional pass.
+ phaseData(size,full){
+  const {items,work}=this;
+  if(!this.phase||this.phase.length<this.x.length){
+   this.phase=new Uint8Array(this.x.length);
+   this.wetSeat=new Uint8Array(this.x.length);
+   this.saturation=new Float64Array(this.x.length);
+   this.strength=new Float64Array(this.x.length);
+   this.inertia=new Float64Array(this.x.length)
+  }
+  const {phase,saturation,strength,inertia}=this;
+  let mask=0;
+  for(let a=0;a<size;a++){
+   const i=full?a:work[a],p=items[i];
+   // Dry sand and wet sand share the same contact law at zero saturation.
+   const kind=p.kind==='sand'?p.moisture?2:1:p.kind==='snow'?4:p.kind==='powder'?8:16;
+   phase[i]=kind;mask|=kind;this.wetSeat[i]=p.seated||0;
+   saturation[i]=p.moisture||0;strength[i]=kind===4?.42:p.bond||0;inertia[i]=p.loadFactor||1
+  }
+  return mask!==1&&mask!==8&&mask!==16
+ }
+ // A single short-range correction on the existing neighbour list.
+ // Keep the accelerated non-penetration passes for every material.
+ bindPairs(count){
+  const {x,y,x0,y0,locked,radii,pairs,phase,saturation,strength,inertia,wetSeat}=this;
+  for(let a=0;a<count;a+=2){
+   const i=pairs[a],j=pairs[a+1],kind=phase[i]&phase[j];
+   if(kind===1||kind>=8)continue;
+   let dx=x[i]-x[j],dy=y[i]-y[j];
+   const span=radii[i]+radii[j],d2=dx*dx+dy*dy;
+   if(d2>span*span*1.35||d2<1e-10)continue;
+   const d=Math.sqrt(d2),gap=d-span;
+   dx/=d;dy/=d;
+   const bond=kind?Math.min(strength[i],strength[j]):0;
+   // A bridge forms at contact and breaks under separation. It never
+   // attracts separate streams crossing in mid-air at high speed.
+   if(gap>0&&(!bond||gap>span*.16*bond||
+      (x0[i]-x0[j])**2+(y0[i]-y0[j])**2>span*span*1.24))continue;
+   // A clump in free fall must not damp its own centre-of-mass velocity.
+   // Transmit a short-lived ground contact only through touching wet grains.
+   if(kind===2&&wetSeat[i]!==wetSeat[j])wetSeat[i]=wetSeat[j]=Math.max(wetSeat[i],wetSeat[j]);
+   const mi=inertia[i],mj=inertia[j];
+   const share=locked[i]?0:locked[j]?1:mj/(mi+mj);
+   const shift=gap>0?-gap*bond*.92:Math.min(-gap,span*.22)*.45;
+   const slip=dy*(x0[i]-x0[j])-dx*(y0[i]-y0[j]);
+   const limit=span*(.07*bond+.005*(saturation[i]+saturation[j]));
+   const shear=clamp(slip,-limit,limit);
+   const cx=dx*shift+dy*shear,cy=dy*shift-dx*shear;
+   x[i]+=cx*share;y[i]+=cy*share;
+   x[j]-=cx*(1-share);y[j]-=cy*(1-share)
+  }
+ }
+ pour(sim,x,y,n=15,kind='sand',moisture=0){
+  const start=this.items.length,first=super.pour(sim,x,y,n,kind);
+  if(kind!=='sand'&&kind!=='sand2')return first;
   const g=sim.engine.gravity,k=sim.size*(n>=10?.108:.038)/Math.max(1,Math.hypot(g.x,g.y));
   for(let i=start;i<this.items.length;i++){
-   const p=this.items[i];p.vx+=g.x*k;p.vy+=g.y*k
+   const p=this.items[i];
+   if(moisture){
+    this.setMoisture(p,moisture===true?.5:moisture,sim.t);
+    p.vx*=1-.96*p.bond
+   }
+   const speed=p.moisture?k*(1-.9*p.bond-.07*p.moisture):k;
+   p.vx+=g.x*speed;p.vy+=g.y*speed
   }
   return first
  }
- blast(sim,x,y,reach){
+ blast(sim,x,y,reach,airborne){
   this.overload=true;
   for(const p of this.items){
    const dx=p.x-x,dy=p.y-y,d2=dx*dx+dy*dy;
    if(d2>=reach*reach)continue;
-   const d=Math.sqrt(d2),kick=sim.size*.21*(1-d/reach)/(d||1);
+   const d=Math.sqrt(d2);
+   if(p.kind==='powder'&&p.wetUntil<=sim.t){
+    const delay=.044+.049*d/sim.size;
+    if(p.fuse>delay){p.fuse=delay;p.houston=airborne}
+    continue
+   }
+   const kick=sim.size*.21*(1-d/reach)/(d||1)/(p.loadFactor||1);
    p.vx+=dx*kick;p.vy+=dy*kick;p.rest=false;this.idle=false;
    this.burst=this.batchImpulses&&this.items.length>=256
   }
@@ -1531,9 +1790,6 @@ class PBDSand extends Grains {
    p.vx+=dx*gain;p.vy+=dy*gain;p.launched=true;
    this.burst=this.batchImpulses&&this.items.length>=256
   }
- }
- plow(sim,b,dx,dy){
-  super.plow(sim,b,dx,dy,true)
  }
  // Tile width follows the grain diameter. Two pitches cover travel during
  // a tick plus the contact radius. One extra tile supplies the fixed rim.
@@ -1909,7 +2165,9 @@ class PBDSand extends Grains {
    const acc=(quiet[i]>=2 ? residual : touching ? contactGravity : .278)*dt;
    // Once in the clear a tossed grain should retain its sideways
    // momentum. Keep the original resistance in contact with the bed.
-   const retain=1-(p.launched&&!touching ? .002 : .008)*dt;
+   const loss=p.loadFactor?(p.kind==='ash'?.062:p.kind==='snow'?.1:
+    p.kind==='powder'?.012:.008+(touching&&this.wetSeat[i]?.24*(p.bond||0)+.07*p.moisture:.008*(p.bond||0))):0;
+   const retain=1-(loss||(p.launched&&!touching ? .002 : .008))*dt;
    p.vx=clamp(p.vx*retain+acc*gx,-s*.18,s*.18);
    p.vy=clamp(p.vy*retain+acc*gy,-s*.18,s*.18);
    x[i]=p.x+dt*p.vx;y[i]=p.y+dt*p.vy
@@ -1940,11 +2198,16 @@ class PBDSand extends Grains {
    const incoming=Math.min(0,p.vx*ux+p.vy*uy);
    const rise=packed ? .5*Math.min(0,(vx*ux+vy*uy)*scale-incoming) : 0;
    p.vx=vx*scale-rise*ux;p.vy=vy*scale-rise*uy;
+   if(p.moisture)p.seated=this.wetSeat[i]=supported?10:Math.max(0,this.wetSeat[i]-1);
+   if(p.bond&&p.seated&&degree[i]&&projected<speed2*.96){
+    const damping=1-.48*p.bond;
+    p.vx*=damping;p.vy*=damping
+   }
    p.x=x[i];p.y=y[i];
    const v2=p.vx*p.vx+p.vy*p.vy;
    peak=Math.max(peak,v2);energy+=v2;
    const resisted=projected<speed2*.95;
-   p.rest=v2<restSpeed*restSpeed&&(supported||resisted||degree[i]>0);
+   p.rest=v2<restSpeed*restSpeed&&(supported||!this.reorient&&(resisted||degree[i]>0));
    if(p.launched&&(supported||p.rest||(packed&&resisted)))p.launched=false;
    if(p.rest)p.vx=p.vy=0;
    if(projected<(s*.0045)**2&&(supported||packed&&resisted)){
@@ -1968,6 +2231,13 @@ class PBDSand extends Grains {
   const solids=sim.bodies.filter(b=>!b.isSensor&&!b.pocket);
   const reset=this.list!==items||this.gx!==gx||this.gy!==gy||
    this.w!==w||this.h!==h||this.scale!==s;
+  if(reset){
+   // Temporarily release directional support after a turn of gravity.
+   // Return to load-bearing contacts once a free layer can cross the tank.
+   const turned=this.list===items&&(gx||gy)&&(this.gx||this.gy)&&
+    this.gx*ux+this.gy*uy<.8*Math.hypot(this.gx,this.gy);
+   this.reorient=turned?Math.ceil(Math.sqrt(12*Math.max(w,h)/gravity)):0
+  }else if(this.reorient)this.reorient--;
   if(reset||!this.adaptive){this.core=null;this.packTicks=0}
   const asleep=this.idle&&!reset&&this.count===n;
   const area=this.sleepBounds;
@@ -2016,6 +2286,7 @@ class PBDSand extends Grains {
    if(!this.flow)this.flow=new PressFlow();
    this.flow.move(this,sim,solids,press);
   }
+  this.longStroke=false;
   this.queueing=this.flow?.time===sim.t&&this.flow.backlog>0;
   if(!this.changedSupports.size&&asleep&&!items.some(p=>p.vx||p.vy||!p.rest||p.portalAt>sim.t))return this.syncRest(sim,solids);
   this.ensureCapacity(n,reset);
@@ -2059,11 +2330,14 @@ class PBDSand extends Grains {
   // directions of friction, but do fewer relaxation iterations during
   // mass stirring. Slow settling and isolated contacts retain all four.
   const passes=this.relaxed&&press&&size>=2048&&steps===2&&this.burst?2:PASSES;
+  const bind=(this.wet||this.mixed)&&this.phaseData(size,full);
   for(let sub=0;sub<steps;sub++){
    this.predict(size,full,s,dt,gx,gy,contactGravity,residual);
    const count=this.neighbours(size,pitch,ux,uy);
+   if(bind)this.bindPairs(count);
    for(let pass=0;pass<passes;pass++){
-    this.project(count,ux,uy,pass,passes);
+    // On gravity changes the old load direction must not pin a falling layer.
+    this.project(count,this.reorient?0:ux,this.reorient?0:uy,pass,passes);
     this.bounds(sim,solids,gx,gy)
    }
    this.commitStep(sim,moving,size,full,ux,uy,steps,restSpeed)
@@ -2083,7 +2357,7 @@ class PBDSand extends Grains {
    }
    this.sleepBounds=onBody?null:{left,right,top,bottom};
    this.burst=false;
-   this.idle=true;locked.fill(1,0,n);
+   this.reorient=false;this.idle=true;locked.fill(1,0,n);
    this.packCore(solids)
   }else if(this.adaptive&&n>=1024&&!press&&!this.queueing&&moving*6<n&&++this.packTicks>=96){
    // Long-running pours need not wait for global sleep to merge a

@@ -1,8 +1,8 @@
 'use strict';
 // The two engines get the same bank, settling time and release from rest.
 class SlideScene{
- constructor(S,Body,{mode='bank',material='cube',angle=25,tilt=0,drop=3,seed=52,mirror=false,bar=false}={}){
-  Object.assign(this,{Body,mode,material,angle,tilt,drop,seed,mirror,bar});
+ constructor(S,Body,{mode='bank',material='cube',angle=25,tilt=0,drop=3,seed=52,mirror=false,bar=false,ball=false,moisture=0}={}){
+  Object.assign(this,{Body,mode,material,angle,tilt,drop,seed,mirror,bar,ball,moisture});
   this.frame=this.spin=this.warmup=this.maxDepth=this.last=0;
   this.sim=new S(780,520,60);
   this.sim.gravity(9.81,0);
@@ -32,12 +32,15 @@ class SlideScene{
   }
   this.withSeed(()=>{
    const start=mode==='lip'?248:230,x=mirror?s.w-start:start;
-   const b=this.b=this.bar?s.shapes.create(s,material,'rectangle',{x:x-54,y:50,w:108,h:44}):s.add(material,x,80,3);
+   const b=this.b=this.ball?s.shapes.create(s,material,'ellipse',{x:x-30,y:50,w:60,h:60}):
+    this.bar?s.shapes.create(s,material,'rectangle',{x:x-54,y:50,w:108,h:44}):s.add(material,x,80,3);
    Body.setAngle(b,(mirror?-1:1)*this.tilt*Math.PI/180);
    const upper=s.pbd.items.filter(p=>Math.abs(p.x-x)<(b.bounds.max.x-b.bounds.min.x)/2);
    const top=Math.min(...upper.map(p=>p.y-p.r));
    Body.setPosition(b,{x,y:Math.max(5+b.position.y-b.bounds.min.y,top-this.drop-b.bounds.max.y+b.position.y)});
    this.x0=b.position.x;this.a0=b.angle;
+   // Compare on exactly the same settled geometry at the instant of release.
+   if(this.moisture)for(const p of s.pbd.items)s.pbd.setMoisture(p,this.moisture,s.t);
    this.start=s.pbd.items.map(p=>[p.x,p.y]);
    this.bed=new Float64Array(Math.ceil(s.w/12)).fill(Infinity);
    for(const p of s.pbd.items){

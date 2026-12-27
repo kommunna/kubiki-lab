@@ -8,18 +8,18 @@
 <link rel="stylesheet" href="style.css?v=80">
 <script defer src="vendor/matter.min.js"></script>
 <script defer src="flip.js?v=47"></script>
-<script defer src="water.js?v=65"></script>
-<script defer src="grains.js?v=87"></script>
-<script defer src="pbd.js?v=87"></script>
-<script defer src="lab.js?v=58"></script>
-<script defer src="shapes.js?v=82"></script>
+<script defer src="water.js?v=88"></script>
+<script defer src="grains.js?v=88"></script>
+<script defer src="pbd.js?v=88"></script>
+<script defer src="lab.js?v=88"></script>
+<script defer src="shapes.js?v=88"></script>
 <script defer src="buoyancy.js?v=55"></script>
-<script defer src="physics.js?v=83"></script>
-<script defer src="art.js?v=83"></script>
-<script defer src="catalog.js?v=58"></script>
+<script defer src="physics.js?v=88"></script>
+<script defer src="art.js?v=88"></script>
+<script defer src="catalog.js?v=88"></script>
 <script defer src="journal.js?v=34"></script>
-<script defer src="meter.js?v=83"></script>
-<script defer src="game.js?v=83"></script>
+<script defer src="meter.js?v=88"></script>
+<script defer src="game.js?v=88"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -117,25 +117,25 @@
    <button id="meterClose" aria-label="Закрыть график"><svg viewBox="0 0 20 20"><path d="m6 6 8 8m0-8-8 8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg></button>
   </div>
   <div id="meterCounts">
-   <div>Песок<b id="countSand"></b></div><div>Песок 2.0<b id="countPBD"></b></div>
+   <div>Влажных<b id="countSand"></b></div><div>Всего зёрен<b id="countPBD"></b></div>
    <div>Объекты<b id="countBodies"></b></div><div>Капли<b id="countDrops"></b></div>
   </div>
-  <div id="meterPacking" hidden aria-label="Плотность песка 2.0">
-   <span title="Песок 2.0. Максимум по участкам поля. Выше 100% означает, что песчинки перекрываются.">Пик плотности <b id="peakPacking"></b></span>
+  <div id="meterPacking" hidden aria-label="Плотность сыпучих материалов">
+   <span title="Сыпучие. Максимум по участкам поля. Выше 100% означает, что песчинки перекрываются.">Пик плотности <b id="peakPacking"></b></span>
    <span title="Среднее вдоль самой нагруженной длинной грани. Удерживайте один горизонтальный или вертикальный брусок.">У грани <b id="facePacking"></b></span>
   </div>
   <div id="meterCore" hidden title="Внутри плотной насыпи неподвижные зёрна объединяются. При движении участки снова разделяются.">
    <span>Зёрен в группах <b id="groupedGrains"></b></span>
    <span>Групп <b id="sandGroups"></b></span>
   </div>
-  <button id="packingMap" aria-pressed="false" aria-controls="world mapKey" title="Плотность и направление вытеснения песка 2.0">
+  <button id="packingMap" aria-pressed="false" aria-controls="world mapKey" title="Плотность и направление вытеснения сыпучих материалов">
    <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><rect width="7" height="7" rx="2"/><rect x="9" width="7" height="7" rx="2" opacity=".45"/><rect y="9" width="7" height="7" rx="2" opacity=".65"/><path d="M9 15l6-6m0 5V9h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-   Карта плотности <span>Песок 2.0</span><i aria-hidden="true"></i>
+   Карта плотности <span>Сыпучие</span><i aria-hidden="true"></i>
   </button>
   <div id="mapKey" hidden><span>до 85%</span><span>85–100%</span><span>свыше 100%</span><b>→ Направление вытеснения</b></div>
   <canvas id="frameGraph" width="540" height="156" aria-label="Интервал между кадрами и время работы в миллисекундах. Нажмите, чтобы остановить график." title="Нажмите на график, чтобы изучить кадр. Нажмите ещё раз, чтобы вернуться к текущему кадру."></canvas>
   <div id="meterLegend" aria-label="Затраты времени в миллисекундах">
-   <div title="Обычный песок, порох и зола">Сыпучие<b id="msGrains"></b></div><div>Песок 2.0<b id="msPBD"></b></div>
+   <div title="Намокание, нагрев и реакции сыпучих материалов">Реакции<b id="msGrains"></b></div><div>Сыпучие<b id="msPBD"></b></div>
    <div>Жидкости<b id="msWater"></b></div><div title="Твёрдые тела, эффекты и остальные расчёты симуляции">Физика<b id="msPhysics"></b></div>
    <div title="Время вызовов рисования на основном потоке">Отрисовка<b id="msDraw"></b></div><div>Интерфейс<b id="msUI"></b></div>
   </div>

@@ -90,14 +90,22 @@ for(const k of ['ash','snow','powder']){
  assert.ok(pile.filter(p=>p.x>535&&p.x<680).length>210,k+' cannot be pushed')
 }
 {
- const sim=new S(900,600,60);
- const shelf=sim.shapes.create(sim,'iron','rectangle',{x:300,y:475,w:300,h:40});
- Body.setStatic(shelf,true);
- for(let i=0;i<10;i++){sim.lab.pour('sand',450,240,15,true);run(sim,10)}
- run(sim,500);
- const p=sim.grains.items;
- const top=()=>Math.min(...p.map(a=>a.y));
- assert.ok(top()<350&&p.every(a=>Math.abs(a.x-450)<30),'wet wall slumped');
+ // Match the random sequence and pour geometry. A wet, freely poured heap
+ // should keep a steeper and narrower face than the same dry heap.
+ function heap(wet){
+  seed=21;
+  const sim=new S(900,600,60);
+  const shelf=sim.shapes.create(sim,'iron','rectangle',{x:300,y:475,w:300,h:40});
+  Body.setStatic(shelf,true);
+  for(let i=0;i<10;i++){sim.lab.pour('sand',450,240,15,wet);run(sim,10)}
+  run(sim,500);
+  const p=sim.grains.items;
+  assert.equal(p.length,150);
+  return {sim,shelf,p,top:()=>Math.min(...p.map(a=>a.y)),span:Math.max(...p.map(a=>Math.abs(a.x-450)))}
+ }
+ const dry=heap(false),{sim,shelf,p,top,span}=heap(true);
+ assert.ok(top()<350&&span<50,'wet heap lost its shape');
+ assert.ok(top()<dry.top()-25&&span<dry.span*.65,'wet wall slumped');
  const start=top();sim.remove(shelf);run(sim,200);
  assert.ok(top()>start+70,'unsupported wall must fall');
  sim.t+=121;run(sim,250);

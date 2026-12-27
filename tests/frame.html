@@ -12,7 +12,7 @@ h1{font-size:clamp(20px,3vw,27px);margin:0;letter-spacing:-.03em}
 a{color:#943525;font-weight:650}
 form{margin:14px 0 10px}
 button,select{font:inherit;font-weight:600;color:inherit;background:#fffaf6;border:1px solid #d5c9b9;padding:9px 14px;border-radius:10px;cursor:pointer}
-select{flex:1;min-width:0}button{background:#a83629;color:white;border:1px solid #a83629}
+select{flex:1;min-width:0}#moisture{flex:0 1 190px}button{background:#a83629;color:white;border:1px solid #a83629}
 button:hover{background:#8c2f25}
 canvas{display:block;width:100%;height:auto;background:#fffaf4;border-radius:14px}
 progress{display:block;width:100%;height:8px;accent-color:#b73c2e;margin:10px 0}
@@ -21,7 +21,7 @@ dl div{padding:10px 14px;background:#fffaf4;border-radius:12px}
 dd{margin:0;font-size:clamp(18px,3vw,23px);font-weight:720;font-variant-numeric:tabular-nums}
 dt,small,p{font-size:14px;color:#685750}
 p{margin:8px 0}output{font-weight:600}small{display:block}
-@media(max-width:620px){dl{grid-template-columns:repeat(2,1fr)}form{gap:5px}button,select{font-size:14px;padding:8px}}
+@media(max-width:620px){dl{grid-template-columns:repeat(2,1fr)}form{gap:5px}#scene{flex-basis:100%}button,select{font-size:14px;padding:8px}}
 </style>
 <main>
 <header><h1>Кубики · Проверка плавности</h1><a href="../">Открыть игру</a></header>
@@ -33,6 +33,13 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
 <option value="paddle">Лопатка</option>
 <option value="blocks">Падение 36 кубиков</option>
 <option value="lane">Взмахи над 56 блоками без песка</option>
+</select>
+<select id="moisture" aria-label="Начальная влажность">
+<option value="0">Сухой песок</option>
+<option value="10">Влажность 10%</option>
+<option value="30">Влажность 30%</option>
+<option value="60">Влажность 60%</option>
+<option value="100">Влажность 100%</option>
 </select>
 <button>Повторить</button>
 </form>
@@ -50,15 +57,15 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js?v=47"></script>
-<script src="../water.js?v=65"></script>
-<script src="../grains.js?v=87"></script>
-<script src="../pbd.js?v=87"></script>
-<script src="../lab.js?v=58"></script>
-<script src="../shapes.js?v=82"></script>
+<script src="../water.js?v=88"></script>
+<script src="../grains.js?v=88"></script>
+<script src="../pbd.js?v=88"></script>
+<script src="../lab.js?v=88"></script>
+<script src="../shapes.js?v=88"></script>
 <script src="../buoyancy.js?v=55"></script>
-<script src="../physics.js?v=83"></script>
-<script src="../art.js?v=83"></script>
-<script src="../meter.js?v=83"></script>
+<script src="../physics.js?v=88"></script>
+<script src="../art.js?v=88"></script>
+<script src="../meter.js?v=88"></script>
 <script src="avalanche.js?v=81"></script>
 <script src="frame-scene.js?v=83"></script>
 <script>
@@ -70,6 +77,8 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
  function start(){
   cancelAnimationFrame(id);active=true;
   const kind=menu.value,lane=kind==='lane',end=lane?90:180;
+  el('moisture').disabled=lane;
+  const moisture=Number(el('moisture').value)/100;
   const scene=new FrameScene(Sandbox,SandTrial,kind),s=scene.sim,q=s.pbd,budget=new FrameBudget();
   let tick=0,last,elapsed=0,physics=0,paint=0,warm=0,pending=null,reduced=0,steps=0;
   const times=[];
@@ -82,6 +91,7 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
    const begin=performance.now();
    do{
     if(!scene.warm()){
+     if(moisture)for(const p of q.items)q.setMoisture(p,moisture,s.t);
      scene.mount();Art.draw(ctx,s);
      el('status').textContent='Разогрев…';
      id=requestAnimationFrame(frame);return
@@ -125,7 +135,7 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
   }
   id=requestAnimationFrame(ready)
  }
- menu.onchange=start;
+ menu.onchange=el('moisture').onchange=start;
  el('controls').onsubmit=e=>{e.preventDefault();start()};
  document.addEventListener('visibilitychange',()=>{
   if(!active)return;

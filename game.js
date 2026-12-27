@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const world=$('world'),ctx=world.getContext('2d');
-const solids={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',sponge:'Губка',slime:'Слизь',powder:'Порох',coal:'Уголь',sand:'Песок',sand2:'Песок 2.0',acid:'Кислота',honey:'Мёд',stone:'Камень',plastic:'Пластилин',ferro:'Феррожидкость',jelly:'Желе'};
+const solids={cube:'Кубик',wood:'Дерево',ice:'Лёд',iron:'Железо',rubber:'Резина',glass:'Стекло',brick:'Кирпич',sponge:'Губка',slime:'Слизь',powder:'Порох',coal:'Уголь',sand:'Песок',acid:'Кислота',honey:'Мёд',stone:'Камень',plastic:'Пластилин',ferro:'Феррожидкость',jelly:'Желе'};
 const devices={magnet:'Магнит',spring:'Пружина',bomb:'Бомба',nail:'Гвоздь',balloon:'Шарик',rope:'Верёвка',motor:'Мотор',hole:'Чёрная дыра',portal:'Портал',bubble:'Пузырь'};
 const forces={fire:'Огонь',wind:'Ветер',water:'Вода',vortex:'Вихрь',attract:'Притяжение',repel:'Толчок',};
 const materials={cube:'Кубик',wood:'Дерево',ice:'Лёд',bomb:'Бомба',fire:'Огонь',water:'Вода',wind:'Ветер',...solids,...devices,...forces,};
@@ -11,8 +11,7 @@ const notes={
  bubble:'Нажмите на предмет. Пузырь поднимет его и лопнет от сильного удара.',
  portal:'Установите два портала. Предметы и частицы сохраняют скорость при переходе.',
  hole:'Закручивает предметы и частицы со всего поля. При касании постепенно поглощает материал.',
- sand2:'Коралловый песок. Насыпьте горку и проведите по ней кубиком. Обычный песок и воду пропускает насквозь.',
- sand:'Выберите мокрый песок или полейте сухой водой. Насыпайте слоями и формируйте стенки кубиком.',
+ sand:'Задайте влажность новой порции или полейте насыпь водой. Влажный песок держит форму, насыщенный сильнее продавливается. Огонь ускоряет сушку.',
  honey:'Замедляет предметы. При нагреве становится текучим.',
  acid:'Расходуется при растворении. На железо уходит быстрее, чем на дерево. Стекло не разъедает.',
  ferro:'Следует за магнитами и образует острые гребни.',stone:'Сильные удары раскалывают камень. Разбейте осколки, чтобы получить песок.',
@@ -22,7 +21,7 @@ const notes={
  attract:'Притягивает предметы к курсору.',repel:'Расталкивает предметы вокруг курсора.',
 };
 const controls={
- sand:{moisture:['Песок',['Сухой','Мокрый']] },
+ sand:{moisture:['Влажность',[0,5,10,20,30,40,50,60,70,80,90,100],0]},
  rope:{length:['Длина',[50,75,100,125,150,200],100],tension:['Прочность',[10,25,50,75,100],75],stretch:['Растяжение',[0,10,25,50,100],25]},
  motor:{spin:['Скорость',[-6,-3,-1,1,3,6],3]},
 };
@@ -40,7 +39,7 @@ function labOptions(kind){
   const current=editing.length?read(editing[0]):prefs[kind][key];
   for(const v of values){
    const el=document.createElement('option');el.value=v;
-   const unit=({stretch:'%',tension:'%',length:'%'})[key]||'';
+   const unit=({moisture:'%',stretch:'%',tension:'%',length:'%'})[key]||'';
    el.textContent=materials[v]||String(v).replace('.',',')+unit;select.append(el)
   }
   select.value=editing.every(b=>read(b)===current)?current:'';
@@ -62,7 +61,7 @@ const oneClick=['nail','balloon',...Lab.tools];
 const brush=[...Lab.liquids,...Lab.loose,...Lab.effects];
 function labPlace(k,p){
  const lab=sim.lab;
- if(Lab.liquids.includes(k)||Lab.loose.includes(k)){lab.pour(k,p.x,p.y,Lab.loose.includes(k)?15:8,prefs.sand.moisture==='Мокрый');return true}
+ if(Lab.liquids.includes(k)||Lab.loose.includes(k)){lab.pour(k,p.x,p.y,Lab.loose.includes(k)?15:8,prefs.sand.moisture/100);return true}
  if(Lab.effects.includes(k)){lab.cast(k,p,prefs[k]);return true}
  if(Lab.tools.includes(k)){
   const b=sim.pick(p);
@@ -304,7 +303,7 @@ function restoreAwards(){
  if(sandboxMode){
   sim.space=true;readPurchases();loadTray();return
  }
- sim.materialsNeeded=()=>Object.keys(solids).filter(k=>k!=='sand2'&&(k!=='coal'||sim.space));
+ sim.materialsNeeded=()=>Object.keys(solids).filter(k=>(k!=='coal'||sim.space));
  readHints();
  sim.rubberTotal=Math.max(sim.rubberTotal,Number(read('rubberTotal'))||0);
  sim.onRubber=n=>remember('rubberTotal',n);
@@ -863,7 +862,7 @@ $('emptyTray').onclick=()=>{
 };
 $('emptyField').onclick=()=>{
  clearMenu(false);$('clear').focus();
- if(!sim.bodies.length&&!sim.grains.items.length&&!sim.pbd.items.length&&!sim.water.drops.length&&!sim.particles.length&&!sim.rings.length&&!sim.gusts.length)return;
+ if(!sim.bodies.length&&!sim.pbd.items.length&&!sim.water.drops.length&&!sim.particles.length&&!sim.rings.length&&!sim.gusts.length)return;
  end();checkpoint();selection.clear();sim.clear();dialog();choose(null);refreshOptions(true)
 };
 
@@ -1360,7 +1359,7 @@ function frame(now){
   if(gesture?.mode==='paint'&&brush.includes(gesture.kind)&&mouse&&!sim.paused&&sim.t>=(gesture.flowAt||0)){
    const k=gesture.kind;
    if(Lab.liquids.includes(k))sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity,k);
-   else if(Lab.loose.includes(k)){sim.lab.pour(k,mouse.x,mouse.y,3,prefs.sand.moisture==='Мокрый');gesture.flowAt=sim.t+.05}
+   else if(Lab.loose.includes(k)){sim.lab.pour(k,mouse.x,mouse.y,3,prefs.sand.moisture/100);gesture.flowAt=sim.t+.05}
    else if(!oneClick.includes(k))sim.lab.cast(k,mouse,prefs[k])
   }
   if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);

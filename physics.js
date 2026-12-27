@@ -65,7 +65,7 @@ class Sandbox{
   this.balloons=[];this.links=new Map();this.bonds=false;this.space=false;this.houston=false;this.omnom=false;
   this.buoyancy=new Buoyancy();
   M.Events.on(this.engine,'beforeUpdate',()=>{this.lift();this.buoyancy.apply()});
-  this.barriers=new Shapes.ParticleWalls();this.shapes=Shapes;this.lab=new Lab(this);this.grains=new Grains();this.pbd=new PBDSand();this.water=new Water();this.crop=new WeakMap();
+  this.barriers=new Shapes.ParticleWalls();this.shapes=Shapes;this.lab=new Lab(this);this.grains=this.pbd=new PBDSand();this.water=new Water();this.crop=new WeakMap();
   M.Events.on(this.engine,'collisionEnd',({pairs})=>{
    for(const {bodyA,bodyB} of pairs){
     // Matter retires compound contacts when both parents are asleep.
@@ -80,7 +80,7 @@ class Sandbox{
   this.resize(w,h,size);
  }
  add(kind,x,y,color=0,rotation=0,options={}){
-  if(Lab.loose.includes(kind))return this.lab.pour(kind,x,y,15);
+  if(Lab.loose.includes(kind))return this.lab.pour(kind,x,y,15,options.moisture??0);
   if(Lab.liquids.includes(kind))return this.lab.pour(kind,x,y);
   if(this.bodies.length>=300||kind==='coal'&&!this.space)return null;
   let s=this.size;
@@ -352,8 +352,8 @@ class Sandbox{
      if(b.speed>s*.38)Body.setSpeed(b,s*.38)
     }
    }
-   for(const list of [this.grains.items,this.pbd.items])for(const p of list){
-    const k=strength(p.x,p.y)*s*(p.kind==='ash'?.034:.015);
+   for(const p of this.pbd.items){
+    const k=strength(p.x,p.y)*s*(p.kind==='ash'?.034:.015)/(p.loadFactor||1);
     p.vx+=dx*k;p.vy+=dy*k
    }
    for(const p of this.water.drops){
@@ -719,7 +719,9 @@ class Sandbox{
   this.crop=new WeakMap();this.engine.timing.timestamp=state.clock;
   Object.assign(this.engine.gravity,state.gravity);
   this.lab.queue=state.queue;this.lab.joints=state.joints;
-  this.water.restore(state.drops);this.grains.items=state.items;this.pbd.items=state.pbd||[];
+  this.water.restore(state.drops);this.pbd.items=state.pbd||state.items||[];
+  if(state.pbd&&state.items&&state.items!==state.pbd)this.pbd.items.push(...state.items);
+  this.pbd.restoreMaterials(this);
   this.pbd.restoreRest(this,state.sandRest);
   Composite.add(this.engine.world,[...bodies,...state.joints,...balloons.flatMap(f=>[f.orb,f.rope])])
  }
@@ -769,7 +771,7 @@ class Sandbox{
  }
  clear(){
   for(const f of [...this.balloons])this.pop(f);
-  this.blastTimes=[];this.fusions.length=0;this.lab.clear();this.links.clear();this.grains.clear();this.pbd.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
+  this.blastTimes=[];this.fusions.length=0;this.lab.clear();this.links.clear();this.pbd.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
   this.bodies.length=this.particles.length=this.rings.length=this.gusts.length=0;this.launches.clear();this.count=0;
  }
  setWalls(w,h){
@@ -780,8 +782,8 @@ class Sandbox{
  }
  resize(w,h,size){
   this.setWalls(w,h);
-  this.grains.revision=(this.grains.revision||0)+1;this.pbd.revision++;this.pbd.idle=false;
-  for(const list of [this.grains.items,this.pbd.items])for(const p of list){
+  this.pbd.revision++;this.pbd.idle=false;
+  for(const p of this.pbd.items){
    p.x*=w/this.w;p.y*=h/this.h;p.r*=size/this.size
   }
   if(this.size)this.water.resize(w/this.w,h/this.h);
@@ -850,8 +852,8 @@ class Sandbox{
    if(cull&&(x+r<=0||x-r>=w||y+r<=0||y-r>=h))this.pop(f);
    else this.contain(b)
   }
-  this.grains.revision=(this.grains.revision||0)+1;this.pbd.revision++;this.pbd.idle=false;
-  for(const arr of [this.particles,this.rings,this.gusts,this.water.drops,this.grains.items,this.pbd.items]){
+  this.pbd.revision++;this.pbd.idle=false;
+  for(const arr of [this.particles,this.rings,this.gusts,this.water.drops,this.pbd.items]){
    let n=0;
    for(const p of arr){
     p.x+=dx;p.y+=dy;
@@ -1145,10 +1147,11 @@ class Sandbox{
    part.b.inverseMass=part.im;part.b.inverseInertia=part.ii
   }
   g.x=x;g.y=y;
-  for(const system of [this.grains,this.pbd])if(system.items.length){
+  const system=this.pbd;
+  if(system.items.length){
    const start=this.profile&&performance.now();
    for(const {b} of g.parts)if(!this.barriers.list.includes(b))system.plow(this,b,x-g.fromX,y-g.fromY);
-   if(this.profile)this.profile[system===this.pbd?'pbd':'grains']+=performance.now()-start
+   if(this.profile)this.profile.pbd+=performance.now()-start
   }
   g.fromX=x;g.fromY=y;
   if(g===this.finalSweep){
@@ -1356,7 +1359,7 @@ class Sandbox{
   const s=this.size;
   this.rings.push({x,y,t:0});this.water.splash(x,y,small?s*.56:s);
   const reach=s*(small?2.45:4.8);
-  this.grains.blast(this,x,y,reach,airborne);this.pbd.blast(this,x,y,reach);
+  this.pbd.blast(this,x,y,reach,airborne);
   for(const a of [...this.bodies]){
    const dx=a.position.x-x,dy=a.position.y-y,d=Math.hypot(dx,dy),o=a.art;
    if(o.kind==='iron'||o.kind==='wood'){
@@ -1430,11 +1433,11 @@ class Sandbox{
   let start=timing&&performance.now();
   this.water.step(this);
   if(timing){const now=performance.now();timing.water+=now-start;start=now}
-  this.grains.step(this);
+  this.pbd.environment(this);
   if(timing){const now=performance.now();timing.grains+=now-start;start=now}
   this.pbd.step(this);
   if(timing)timing.pbd+=performance.now()-start;
-  if(this.grains.items.length||this.bodies.some(b=>b.art.units))this.lab.settle();
+  if(this.pbd.transform||this.bodies.some(b=>b.art.units))this.lab.settle();
   this.transferHeat();
   this.rings=this.rings.filter(p=>(p.t+=dt)<.39);
   for(let p of this.particles){

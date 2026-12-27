@@ -20,7 +20,7 @@ assert.equal(funds(),30); // starter + an achievement from an older save
 assert.ok(sim.bodies.every(b=>available(b.label)));
 assert.ok($('gravity').hidden);
 assert.equal(force,9.81);
-assert.equal(prices.map(p=>Object.values(p).reduce((a,b)=>a+b)).join(','),'75,165');
+assert.equal(prices.map(p=>Object.values(p).reduce((a,b)=>a+b)).join(','),'65,165');
 assert.equal(new Set(collections.flat()).size,Object.keys(materials).length);
 assert(Object.keys(materials).every(k=>collections.flat().includes(k)||k==='coal'));
 assert(volumes.slice(0,2).every(v=>v.ids.every(id=>riddles[id])));
@@ -126,7 +126,7 @@ function deliverReady(){
  for(const k of batch)assert(available(k));
  assert(!parcels.size&&!opening.size)
 }
-purchase('brick');purchase('sand');purchase('iron');deliverReady();
+purchase('brick');purchase('acid');purchase('iron');deliverReady();
 assert.equal(funds(),3);
 openShop(0,'ice');buyProduct();assert(!available('ice')&&shop.open);
 $('startTask').onclick();
@@ -334,13 +334,13 @@ assert(Object.keys(materials).every(available)&&available('gravity')&&sim.add('c
 assert.equal(tray.length,0);
 sim.earn('orbital');assert(!read('orbital.v1'));
 // A second independent brush and a frame-by-frame breakdown.
-sim.clear();tray.push('sand2');mode('pointer');choose('sand2');sim.paused=false;
+sim.clear();tray.push('sand');mode('pointer');choose('sand');prefs.sand.moisture=60;sim.paused=false;
 world.pointerdown(pointer(400,200));frame(last+100);window.pointerup(pointer(400,200));
-assert(sim.pbd.items.length>15);assert.equal(sim.grains.items.length,0);
+assert(sim.pbd.items.length>15);assert.equal(sim.grains,sim.pbd);const wetCount=sim.pbd.items.length;assert(sim.pbd.items.every(p=>p.moisture>.5));
 sim.add('sand',650,100);sim.add('powder',860,120);sim.add('wood',240,110);sim.lab.pour('water',730,130,7);
 assert(!meter.enabled);$('debugTool').onclick();assert(meter.enabled&&!meter.panel.hidden);
 frame(last+20);frame(last+20);
-assert.equal($('countSand').textContent,15);assert.equal($('countPBD').textContent,sim.pbd.items.length);
+assert.equal($('countSand').textContent,wetCount);assert.equal($('countPBD').textContent,sim.pbd.items.length);
 assert.equal($('countBodies').textContent,1);assert.equal($('countDrops').textContent,7);
 assert.equal($('fpsValue').textContent,50);
 $('packingMap').onclick();assert(meter.map&&!$('mapKey').hidden);

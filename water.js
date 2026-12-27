@@ -88,10 +88,11 @@ class Water {
  // and velocities, plus optional channels only for drops that need them.
  snapshot(){
   const length=this.drops.length,xyv=new Float64Array(4*length),type=new Uint8Array(length);
-  let warm,portal,spikes,ice,reaction,activity;
+  let warm,portal,spikes,ice,reaction,activity,remaining;
   for(let i=0;i<length;i++){
    const p=this.drops[i],j=i*4;
    xyv[j]=p.x;xyv[j+1]=p.y;xyv[j+2]=p.vx;xyv[j+3]=p.vy;
+   if(p.remaining!=null)(remaining??=[]).push([i,p.remaining]);
    if(p.fluid==='acid'&&p.activity<capacity)(activity??=[]).push([i,p.activity]);
    if(p.etchTicks)(reaction??=[]).push([i,p.etchTicks,p.touched]);
    if(p.fromIce)(ice??=new Uint8Array(length))[i]=1;
@@ -103,9 +104,9 @@ class Water {
     spikes[i*2]=p.spike;spikes[i*2+1]=p.dir
    }
   }
-  return {length,xyv,type,warm,portal,spikes,ice,activity,tints:Array.from(this.tints,([id,m])=>[id,{...m}]),reaction,spacing:this.spacing}
+  return {length,xyv,type,warm,portal,spikes,ice,activity,remaining,tints:Array.from(this.tints,([id,m])=>[id,{...m}]),reaction,spacing:this.spacing}
  }
- restore({length,xyv,type,warm,portal,spikes,ice,activity,tints,reaction,spacing}){
+ restore({length,xyv,type,warm,portal,spikes,ice,activity,remaining,tints,reaction,spacing}){
   this.resetReaction();this.spacing=spacing;this.revision++;
   this.drops=new Array(length);
   for(let i=0;i<length;i++){
@@ -116,6 +117,7 @@ class Water {
    if(spikes?.[2*i]){p.spike=spikes[2*i];p.dir=spikes[2*i+1]}
    this.drops[i]=p
   }
+  if(remaining)for(const [i,left] of remaining)this.drops[i].remaining=left;
   if(activity)for(const [i,amount] of activity)this.drops[i].activity=amount;
   if(tints)for(const [id,m] of tints)this.tints.set(id,{...m});
   if(reaction)for(const [i,n,t] of reaction)Object.assign(this.drops[i],{etchTicks:n,touched:t});

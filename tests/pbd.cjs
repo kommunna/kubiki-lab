@@ -56,10 +56,10 @@ function valid(sim,n){
  const sim=new S(900,600,60);
  sim.paused=true;sim.add('sand2',200,70);sim.add('sand',200,70);
  const state=sim.snapshot();run(sim,8);
- assert.deepEqual(sim.pbd.items,state.pbd);assert.equal(sim.grains.items.length,15);
+ assert.deepEqual(sim.pbd.items,state.pbd);assert.equal(sim.grains.items.length,30);assert.equal(sim.grains,sim.pbd);
  sim.clear();assert.equal(sim.pbd.items.length,0);
  sim.restore(state);sim.paused=false;
- assert.equal(sim.pbd.items.length,15);sim.shapes.erase(sim,{x:200,y:40},{x:200,y:120},44);
+ assert.equal(sim.pbd.items.length,30);sim.shapes.erase(sim,{x:200,y:40},{x:200,y:120},44);
  assert.equal(sim.pbd.items.length,0);assert.equal(sim.grains.items.length,0);
  sim.gravity(0,0);sim.add('sand2',300,260);run(sim,30);
  assert(sim.pbd.items.every(p=>Math.abs(p.y-260)<18));

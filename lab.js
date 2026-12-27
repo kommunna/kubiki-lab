@@ -200,7 +200,7 @@ class Lab{
  }
  pour(kind,x,y,n=8,wet=false){
   const sim=this.sim;
-  if(kind==='sand2')return sim.pbd.pour(sim,x,y,n);
+  if(kind==='sand2')kind='sand';
   if(loose.includes(kind))return sim.grains.pour(sim,x,y,n,kind,wet);
   sim.water.pour(x,y,sim.size,n,kind==='water'?null:kind)
  }
@@ -221,7 +221,7 @@ class Lab{
    if(b)push(b,dx,dy);else{pos.vx+=dx;pos.vy+=dy}
   }
   for(const b of sim.bodies)field(b.position,b);
-  for(const a of [sim.water.drops,sim.grains.items,sim.pbd.items])for(const q of a)field(q)
+  for(const a of [sim.water.drops,sim.pbd.items])for(const q of a)field(q)
  }
 
  before(){
@@ -245,7 +245,7 @@ class Lab{
    }
    if(!ports.includes(k))continue;
    if(k==='portal'&&!o.partner)continue;
-   for(const group of [sim.bodies.slice(),sim.water.drops,sim.grains.items,sim.pbd.items]){
+   for(const group of [sim.bodies.slice(),sim.water.drops,sim.pbd.items]){
     for(const obj of group){
      const q=obj.position||obj;
      if(obj===b||obj.pocket||obj.isSensor||obj.portalAt>sim.t)continue;
@@ -301,7 +301,6 @@ class Lab{
    }
    if(k==='hole'){
     sim.water.drops=sim.water.drops.filter(d=>!d.absorbed);
-    sim.grains.items=sim.grains.items.filter(d=>!d.spent);
     if(sim.pbd.items.some(d=>d.spent))sim.pbd.items=sim.pbd.items.filter(d=>!d.spent)
    }
   }

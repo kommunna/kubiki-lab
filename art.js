@@ -21,17 +21,17 @@ function paint(c,kind,x,y,size,variant=0,t=0){
   stroke('M31 58Q26 69 36 76',7,'#fff8d6a1');
   if(kind==='acid'){circle(54,58,8,'#508637');circle(66,72,5,'#508637')}
   if(kind==='honey')stroke('M29 49L71 49M24 64H76',8,'#bd6c23')
- }else if(kind==='sand2'){
+ }else if(kind==='sand'||kind==='sand2'){
   // Coral dune, with a second ridge and a falling stream.
   path('M4 82Q25 72 38 47Q47 31 56 48Q69 66 96 81Q101 90 89 91H11Q-2 91 4 82',grad('#ffb07a','#dd624e'));
   path('M47 42Q45 57 63 72Q76 83 92 84Q103 90 88 91H13Q38 86 55 77Q35 63 47 42','#c94b464f');
   stroke('M22 78Q32 69 37 61',5,'#ffdbab');
   for(const [u,v,r] of [[48,26,6],[64,12,5],[31,34,4],[76,54,5],[19,58,4]])circle(u,v,r,'#ed8460')
- }else if(['snow','sand'].includes(kind)){
-  const base=kind==='sand'?'#dca459':'#a2caf0';
+ }else if(kind==='snow'){
+  const base='#a2caf0';
   for(let i=0;i<4;i++)for(let j=i;j<4;j++){
    const u=15+j*23-i*11,v=83-i*22;
-   circle(u,v,14,base);circle(u-2,v-3,12,kind==='sand'?'#f7ca78':'#f7ffff');
+   circle(u,v,14,base);circle(u-2,v-3,12,'#f7ffff');
    circle(u-4,v-6,4,'#ffffff8e')
   }
  }else if(kind==='stone'){
@@ -450,7 +450,7 @@ const sandColors=['#e6b365','#efc282','#dfac62','#ffc85d'];
 function grainColor(p,t){
  if(p.heat>.12)return ['#dc914b','#f08132','#ff6b25','#ff9632','#ffbc42','#ffdc78'][Math.min(5,Math.floor(p.heat*6))];
  if(p.kind==='sand2')return coral[p.shade];
- if(p.kind==='sand')return p.wetUntil>t?'#b18a51':sandColors[p.shade];
+ if(p.kind==='sand')return p.moisture?'#ac513f':coral[p.shade];
  if(p.kind==='snow')return p.shade===1?'#b5dbef':'#ffffff';
  if(p.kind==='ash')return ashColors[p.shade];
  return p.wetUntil>t?'#477996':p.fuse<Infinity?'#ff8b38':powderColors[p.shade]
@@ -480,11 +480,11 @@ function stamp(layer,r,color,glint){
  disk={values:Uint32Array.from(values),offsets:Int32Array.from(offsets),span};
  bucket[key]=disk;return disk
 }
-// A Sand 2.0 sample contributes coverage and a small signed pigment offset.
+// A sand sample contributes coverage and a small signed pigment offset.
 // Neighbouring footprints add, so the interior has no outlines or highlights
 // around individual solver particles. The integer stamps travel with the sand.
-function sandStamp(layer,r,variant){
- const key=r*64+variant;
+function sandStamp(layer,r,variant,damp){
+ const key=damp*4096+r*64+variant;
  const hit=layer.cache.get(key);
  if(hit)return hit;
  const reach=1.65*r+.45,span=Math.ceil(reach),offsets=[],values=[];
@@ -497,7 +497,7 @@ function sandStamp(layer,r,variant){
   if(!weight)continue;
   // Bake flecks once. No game random numbers or time-dependent texture.
   const a=random(),noise=(random()+random()-1)*24+(a<.06?-34:a>.94?47:0);
-  const tone=Math.round((noise+((variant&3)-1.5)*5-y/r*5)*weight/148);
+  const tone=Math.round((noise+((variant&3)-1.5)*5-y/r*5-damp*4.5)*weight/148);
   offsets.push(y*layer.w+x);
   values.push((tone<<16)+weight)
  }
@@ -547,11 +547,11 @@ function flightLevel(grid,p){
 // Each moving sample carries its own repeatable pattern. The texture
 // is baked once for a given radius, pattern and spread. No physics particles,
 // per-frame random state or separate draw calls for the individual flecks.
-function flightStamp(layer,r,variant,spread){
+function flightStamp(layer,r,variant,spread,damp){
  const level=spread&7,axis=spread>>3;
  // Keep 16 stable patterns per size and spread, including all four tints.
  variant&=15;
- const key=spread*65536+r*64+variant,hit=layer.cache.get(key);
+ const key=spread*65536+damp*4096+r*64+variant,hit=layer.cache.get(key);
  if(hit)return hit;
  let seed=Math.imul(variant+9,0x45d9f3b);
  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
@@ -573,7 +573,7 @@ function flightStamp(layer,r,variant,spread){
   }
  }
  // As the group spreads, shrink its centre and expose seven smaller grains.
- const tint=((variant&3)-1.5)*6;
+ const tint=((variant&3)-1.5)*6-damp*4.5;
  spot(0,0,r*(1.65-1.12*f)+.45,tint,1);
  for(let i=0;i<7;i++){
   const theta=angle+i*2.39996+(rand()-.5)*.64;
@@ -756,7 +756,8 @@ function sandRegions(layer,items,sim,scale){
  for(let i=0;i<items.length;i++){
   const p=items[i],x=Math.floor(p.x*scale),y=Math.floor(p.y*scale);
   while(read<count&&grains[read].p!==p)removed();
-  const old=read<count?grains[read++]:null,color=layer.depth?p.shade:grainColor(p,sim.t);
+  const damp=p.moisture?Math.min(12,1+Math.floor(p.moisture*12)):0;
+  const old=read<count?grains[read++]:null,color=layer.depth?p.shade+4*damp:grainColor(p,sim.t);
   const spread=flight&&p.rest!==true?flightLevel(flight,p):0;
   let disk;
   if(old&&old.r===p.r&&old.color===color&&old.spread===spread&&layer.last.scale===scale)disk=old.disk;
@@ -765,7 +766,7 @@ function sandRegions(layer,items,sim,scale){
    // Derive the pattern from stable particle attributes, not its list index.
    if(layer.depth){
     const variant=p.shade+(Math.floor(p.r*123)%8)*4;
-    disk=spread?flightStamp(layer,r,variant,spread):sandStamp(layer,r,variant)
+    disk=spread?flightStamp(layer,r,variant,spread,damp):sandStamp(layer,r,variant,damp)
    }else disk=stamp(layer,r,color,p.r>2.2)
   }
   const span=disk.span;
@@ -945,8 +946,9 @@ function grainCloud(c,sim,items,system){
  }
  return true
 }
-function grains(c,sim,system){
- const list=system.items;
+const mixedLayers=new WeakMap();
+function grains(c,sim,system,list=system.items){
+ if(!list.length)return;
  const surface=system===sim.pbd&&!system.showParticles;
  if(list.length>(surface?0:420)&&c.getTransform&&grainCloud(c,sim,list,system))return;
  if(system===sim.pbd)grainLayers.delete(system);
@@ -1293,8 +1295,21 @@ function draw(c,sim,preview){
    c.textAlign='center';c.textBaseline='middle';c.font='900 '+s*.33+'px Nunito, sans-serif';c.fillStyle='#fffcf3';c.fillText(Math.ceil(o.fuse),x,y+1);
   }
  }
- grains(c,sim,sim.grains);
- if(sim.pbd)grains(c,sim,sim.pbd);
+ // One physical bed. Keep the continuous sand texture and the discrete
+ // specks of the other materials in separate, reusable drawing layers.
+ const q=sim.pbd;
+ if(q?.mixed){
+  let group=mixedLayers.get(q);
+  if(!group){group={sand:[],other:{items:[]}};mixedLayers.set(q,group)}
+  if(group.source!==q.items||group.count!==q.items.length||group.revision!==q.revision){
+   group.source=q.items;group.count=q.items.length;group.revision=q.revision;
+   group.sand.length=group.other.items.length=0;
+   group.other.revision=q.revision;
+   for(const p of q.items)(p.kind==='sand'?group.sand:group.other.items).push(p)
+  }
+  grains(c,sim,q,group.sand);grains(c,sim,group.other)
+ }else if(q)grains(c,sim,q);
+ if(sim.grains&&sim.grains!==q)grains(c,sim,sim.grains);
  attachments(c,sim);
  for(const b of bodies)if(b.label==='hole'){
   c.save();c.translate(b.position.x,b.position.y);c.rotate(b.angle);
