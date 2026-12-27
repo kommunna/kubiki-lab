@@ -5,6 +5,9 @@
 const {Body,Sleeping}=typeof require==='function'?require('./vendor/matter.min.js'):root.Matter;
 // The two downhill sides are relative to the current gravity vector.
 const LEFT=1,RIGHT=2,BASE=4,PASSES=4;
+// Effective sand density for 2D contact patches, in the same mass/area
+// units as the bodies. A tuning parameter, not extra particle mass.
+const BED_DENSITY=.0016;
 // Inactive tiles carry no work. The border supplies fixed contacts to
 // active tiles but must never lose support at the edge of the work set.
 const BORDER=1,ACTIVE=2,SOURCE=3;
@@ -1114,9 +1117,29 @@ class PBDSand extends Grains {
   }
   return false
  }
+ releaseSupport(b){
+  if(this.tracks.get(b)?.floor)(this.tipping??=new Map()).set(b,0);
+  Sleeping.set(b,false)
+ }
+ // After removing the sand under a bar the other end may still touch
+ // the floor. Matter tests the centre speed and angular speed separately.
+ // Check end speed too, so a long bar cannot sleep halfway through a fall.
+ followTips(sim){
+  for(const [b,quiet] of this.tipping){
+   if(b.isSleeping||b.isStatic||sim.grab?.members.has(b)||!sim.bodies.includes(b)){
+    this.tipping.delete(b);continue
+   }
+   const endSpeed=Math.abs(b.angularVelocity)*Math.max(b.art.width,b.art.height)*b.art.s*.5;
+   if(endSpeed>sim.size*.001){
+    b.sleepCounter=0;
+    this.tipping.set(b,0)
+   }else if(quiet>=8)this.tipping.delete(b);
+   else this.tipping.set(b,quiet+1)
+  }
+ }
  wakeAll(){
   for(const b of this.sleepers)this.wakeStack(b);
-  for(const b of this.sleepers)Sleeping.set(b,false);
+  for(const b of this.sleepers)this.releaseSupport(b);
   this.sleepers.clear();this.braced.clear()
  }
  // Matter can discard an explicit velocity on a sleeping body before
@@ -1137,12 +1160,83 @@ class PBDSand extends Grains {
   }
   return false
  }
+ // A narrow patch far from the centre supports a lever. Work in a
+ // gravity-aligned frame, with positive rotation towards the bed.
+ edgeContact(sim,b,u,v,sign,center,cols,pitch,patch){
+  const {load,moment,height,hits,layer,min,max,anchor}=patch;
+  const x=moment/load,y=height/load;
+  const reach2=x*x+y*y,span=max-min;
+  // Compare squared lengths so this test scales with the scene.
+  // Compact loads and hollow wheels keep their existing support model.
+  if(!b.inverseInertia||reach2<b.area*.8||reach2<.25*span*span||b.art.mesh?.primitive==='ring')return false;
+  const sense=(u==='x'?1:-1)*sign,omega=sense*b.angularVelocity;
+  const closing=sign*b.velocity[v]+omega*x;
+  if(hits<3||!this.floorSupport(sim,b,u,v,sign,center,x,pitch,anchor))this.tracks.delete(b);
+  if(closing<=0)return true;
+  const ratio=b.mass*b.inverseInertia,den=1+x*x*ratio;
+  // Limit bearing strength by the occupied width and supporting depth.
+  // Empty columns between contacts add no capacity.
+  const width=hits*pitch,depth=Math.min(sim.size,layer/hits);
+  // Sample the bed just beyond the tip. A buried end has more
+  // confinement than the same patch brushing a few exposed grains.
+  const dir=x<0?-1:1,edge=Math.floor((dir<0?min:max)/pitch);
+  let z=0,n=0;
+  for(let j=1;j<=6;j++){
+   const k=edge+dir*j;
+   if(k<0||k>=cols)break;
+   const i=this.surface[k];
+   if(i<0||this.foundation[i]===b.id+1)continue;
+   z+=this.bed[k];n++
+  }
+  const buried=n>=3?clamp(z/n-(center-y),0,sim.size):0;
+  // Normal and tangential effective masses include the rotational
+  // response at the contact point. The .022 factor tunes compliance.
+  const bearing=BED_DENSITY*width*depth*(1+(buried/(2*pitch))**2);
+  const share=bearing/(bearing+.022*b.mass/den);
+  const stop=closing*share/den;
+  const spin=omega-x*stop*ratio;
+  // Friction consumes slip, bounded by the normal impulse. A narrow
+  // contact cannot remove a fixed fraction of the body's total spin.
+  const slip=b.velocity[u]-spin*y;
+  const grip=Math.min(1,(2*width+buried)/Math.sqrt(reach2));
+  const limit=Math.min(.55,b.friction)*share*grip*stop;
+  const drag=clamp(slip/(1+y*y*ratio),-limit,limit);
+  const rise=Math.min(pitch*.35,Math.max(0,load/hits-pitch*(1-share)))*share/den;
+  b.sleepCounter=0;
+  if(rise)Body.setPosition(b,{[u]:b.position[u],[v]:b.position[v]-sign*rise});
+  Body.setVelocity(b,{[u]:b.velocity[u]-drag,[v]:b.velocity[v]-sign*stop});
+  Body.setAngularVelocity(b,sense*(spin+drag*y*ratio));
+  return true
+ }
+ // A bar can have one end on the floor and the other on sand. A
+ // one-sided patch alone must never anchor it. Require an actual
+ // opposite vertex at the floor and a quiet load before using the
+ // ordinary support-loss and sleep checks.
+ floorSupport(sim,b,u,v,sign,center,x,pitch,index){
+  if(index<0||b.speed>pitch*.08||Math.abs(b.angularVelocity*x)>pitch*.06)return false;
+  const across=b.position[u],base=sign>0?(v==='y'?sim.h:sim.w):0;
+  let touches=false;
+  for(const p of b.vertices)if((p[u]-across)*x<0&&base-sign*p[v]<pitch*.06){
+   touches=true;break
+  }
+  if(!touches)return false;
+  let track=this.tracks.get(b);
+  if(!track?.floor||track.axis!==v||track.sign!==sign||sim.t-track.time>.04||
+     Math.abs(center-track.z)+Math.abs(across-track.x)+Math.abs((b.angle-track.angle)*x)>pitch*.13){
+   track={floor:true,axis:v,sign,x:across,z:center,angle:b.angle,age:0};
+   this.tracks.set(b,track)
+  }
+  track.time=sim.t;
+  track.left=track.right=index;
+  track.stableSteps=++track.age>8?(track.stableSteps||0)+1:0;
+  return true
+ }
  // Heights on the two shoulders give the undisturbed surface normal.
  // Sample several grain diameters away from the contact: the small rut
  // under a rolling ball and a single protruding grain are not hills.
- shoulder(across,dir,radius,cols,pitch,id){
+ shoulder(across,dir,radius,cols,pitch,id,skip=0){
   const {bed,surface,foundation}=this;
-  const inner=Math.max(radius*.84,pitch*3);
+  const inner=Math.max(radius*.84,pitch*3)+skip*pitch;
   const c=Math.floor((across+dir*inner)/pitch);
   const n=clamp(Math.round(radius/pitch),8,10);
   let count=0,x=0,z=0;
@@ -1191,7 +1285,7 @@ class PBDSand extends Grains {
   }
   return false
  }
- slopeContact(sim,b,u,v,sign,center,cols,pitch,lift){
+ slopeContact(sim,b,u,v,sign,center,cols,pitch,lift,hits){
   const side=u==='y',across=b.position[u],speed=b.velocity[v]*sign;
   const {mesh,width,height,s}=b.art;
   const round=b.circleRadius>0||((mesh?.primitive==='ellipse'||mesh?.primitive==='ring')&&
@@ -1202,12 +1296,29 @@ class PBDSand extends Grains {
   if(!left)return false;
   const right=this.shoulder(across,1,radius,cols,pitch,b.id+1);
   if(!right)return false;
-  const grade=(left.z-right.z)/(right.x-left.x);
+  let grade=(left.z-right.z)/(right.x-left.x);
   const last=this.tracks.get(b);
   const riding=last?.slope!=null&&sim.t-last.time<.12&&last.axis===v&&last.sign===sign;
   // Change the threshold for starting a roll, not the drag on a moving body.
   const resistance=round ? .079 : clamp(b.friction*.54,.12,.58);
   const onset=resistance*1.15,friction=riding?resistance:onset;
+  // On a gentle descent a rut can flatten the readings next to the
+  // wheel. Only extend a roll if there is another downhill section in
+  // front of it. Keep the local slope at rest, at a crest or a wall.
+  if(round&&riding&&Math.abs(grade)<onset&&grade*b.velocity[u]>0){
+   const skip=clamp(Math.round(radius/pitch),8,10);
+   const outerLeft=this.shoulder(across,-1,radius,cols,pitch,b.id+1,skip);
+   const outerRight=this.shoulder(across,1,radius,cols,pitch,b.id+1,skip);
+   if(outerLeft&&outerRight){
+    const span=outerRight.x-outerLeft.x,far=(outerLeft.z-outerRight.z)/span;
+    const ahead=grade>0?(right.z-outerRight.z)/(outerRight.x-right.x):
+     (left.z-outerLeft.z)/(left.x-outerLeft.x);
+    // Allow half a grain of height noise. Ignore abrupt changes such
+    // as a distant ledge. Wider contacts favour the local reading.
+    if(far*grade>0&&Math.abs(far)>onset+pitch*.5/span&&Math.abs(far)<.23&&ahead>resistance)
+     grade+=b.mass/(b.mass+BED_DENSITY*hits*pitch*sim.size)*(far-grade)
+   }
+  }
   if(Math.abs(grade)<onset&&!(riding&&Math.abs(b.velocity[u])>pitch*.018))return false;
   // Once the downhill shoulder is already at the bottom of the ball,
   // sand heaped up on the uphill side alone must not propel it.
@@ -1339,7 +1450,7 @@ class PBDSand extends Grains {
     // this particular block actually lost either of its two supports.
     if(!moved&&track.feet&&this.stillSeated(track.feet[0],sim.size*.035)&&
        this.stillSeated(track.feet[1],sim.size*.035))continue;
-    this.sleepers.delete(b);Sleeping.set(b,false);this.wakeStack(b);
+    this.sleepers.delete(b);this.releaseSupport(b);this.wakeStack(b);
     track.quiet=track.stableSteps=0;track.feet=null;
     continue
    }
@@ -1809,6 +1920,7 @@ class PBDSand extends Grains {
   this.lowEnergy=peak<(s*.021)**2&&energy<n*(s*.0022)**2
  }
  step(sim){
+  if(this.tipping?.size)this.followTips(sim);
   const {items}=this,n=items.length;
   this.workCount=0;this.packets=null;this.grouped=0;
   if(!n){

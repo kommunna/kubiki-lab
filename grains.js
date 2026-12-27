@@ -629,7 +629,8 @@ class Grains{
    let left=-1,right=-1;
    const across=b.position[u];
    let contactMin=Infinity,contactMax=-Infinity;
-   let load=0,moment=0,hits=0,peak=0,layer=0,yieldSum=0;
+   const center=base-sign*b.position[v];
+   let load=0,moment=0,height=0,anchor=-1,hits=0,peak=0,layer=0,yieldSum=0;
    for(let c=lo;c<=hi;c++){
     let i=surface[c],overlap=bed[c]-bottom[c];
     while(i>=0&&(foundation[i]===b.id+1||overlap>sweep)){
@@ -649,6 +650,8 @@ class Grains{
     layer+=base-sign*grain[v]+grain.r-baseHeight[i];
     yieldSum+=damp(grain,sim.t) ? .22 : softness[grain.kind]??1;
     if(projectContacts){
+     if(overlap>peak)anchor=i;
+     height+=overlap*(center-bottom[c]);
      const x=grain[u];
      contactMin=Math.min(contactMin,x);contactMax=Math.max(contactMax,x);
      if(grain.rest&&speed<=pitch*.6){
@@ -657,7 +660,11 @@ class Grains{
     }
     hits++;peak=Math.max(peak,overlap);load+=overlap;moment+=overlap*((c+.5)*pitch-b.position[u])
    }
-   if(!hits||speed<-.1*pitch)continue;
+   if(!hits)continue;
+   if(projectContacts&&(contactMin>across||contactMax<across)&&
+      this.edgeContact(sim,b,u,v,sign,center,cols,pitch,
+       {load,moment,height,hits,layer,min:contactMin,max:contactMax,anchor}))continue;
+   if(speed<-.1*pitch)continue;
    // Resting grains straddling the centre can share the weight directly
    // below it. For impacts or one-sided support use the pressure centroid.
    if(restMin<b.position[u]&&b.position[u]<restMax)moment=0;
@@ -666,10 +673,9 @@ class Grains{
    // A landing has a finite compaction budget. Estimate pressure per
    // footprint width and add impact energy, without accumulating gravity
    // as a new impact on every resting frame.
-   const center=base-sign*b.position[v];
-   if(projectContacts&&this.slopeContact(sim,b,u,v,sign,center,cols,pitch,lift))continue;
+   if(projectContacts&&this.slopeContact(sim,b,u,v,sign,center,cols,pitch,lift,hits))continue;
    let track=this.tracks.get(b);
-   if(!track||track.slope!=null||track.axis!==v||track.sign!==sign||sim.t-track.time>.18||
+   if(!track||track.floor||track.slope!=null||track.axis!==v||track.sign!==sign||sim.t-track.time>.18||
       Math.abs(track.x-across)>s*.55||center>track.start+s*.18){
     const footprint=Math.max(pitch,b.bounds.max[u]-b.bounds.min[u]-Math.abs(b.velocity[u]));
     const pressure=b.mass/(.001*s*footprint);

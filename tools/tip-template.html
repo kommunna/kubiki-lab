@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Опора на песок · v84 и v85</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#3f322a;background:#f4efe9;font:16px/1.45 system-ui,sans-serif}
+main{width:min(1160px,94%);margin:clamp(16px,4vh,44px) auto}
+header,nav,form,footer,h2,.results{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,h2,.results{justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:clamp(21px,3vw,32px);letter-spacing:-.04em}h2{font-size:19px}
+a{color:#943525;font-weight:650}p{color:#695a4f;margin:6px 0}
+form{margin:18px 0 14px}label{flex:1;min-width:122px;font-weight:650;font-size:13px;color:#685949}
+label:first-child{flex:1.75}select{display:block;width:100%;margin-top:5px}
+button,select{background:#fffcf8;border:1px solid #d5c9b9;color:#3f322a;font:600 15px system-ui;padding:10px 12px;border-radius:12px;cursor:pointer}
+button:hover,select:hover{border-color:#ae5a44}
+#play{background:#a83629;color:white;border:1px solid #a83629;min-width:107px}
+button:disabled{opacity:.5;cursor:default}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article{border:1px solid #dfd4c8;border-radius:19px;overflow:hidden;background:#fffaf4}
+article+article{border-color:#8ab899}
+h2,.results{padding:10px 16px}
+h2 span{color:#796758;font-size:13px;font-weight:600}
+article+article h2{color:#21694d;background:#ecf5eb}
+canvas{display:block;width:100%;height:auto;background:#fffaf4}
+.results{border-top:1px solid #eee4da;font-size:14px;font-variant-numeric:tabular-nums;gap:4px}
+.results strong{font-size:18px}
+footer{margin-top:16px}output{font-variant-numeric:tabular-nums;margin-left:auto}
+progress{display:block;width:100%;accent-color:#32825d;height:10px;margin:12px 0}
+small{color:#6e5f54}
+@media(max-width:720px){
+ section{grid-template-columns:1fr;gap:9px}
+ header,nav,form,footer{gap:7px}form{margin:12px 0}
+ label,label:first-child{flex:auto;min-width:42%}
+ button,select{font-size:14px;padding:8px}h2,.results{padding:5px 12px;font-size:14px}
+ .results strong{font-size:16px}output{font-size:13px}
+}
+</style>
+<main>
+<header><h1>Как песок держит предметы</h1><nav><a href="../v84/">Играть в v84</a><a href="./">Играть в v85</a></nav></header>
+<p>Обе версии получают одинаковое движение руки. Сравните, как поведут себя предметы после отпускания.</p>
+<form id="settings">
+<label>Опыт<select id="scene"><option value="bed">Палка на ровном слое</option><option value="pile">Палка и горсть песка</option><option value="bank">Палка на большой кучке</option><option value="roll">Шар на склоне</option></select></label>
+<label>Материал<select id="material"><option value="iron">Железо</option><option value="wood">Дерево</option><option value="stone">Камень</option><option value="ice">Лёд</option></select></label>
+<label id="rodLabel">Наклон палки<select id="angle"><option value="30">30°</option><option value="45" selected>45°</option><option value="70">70°</option><option value="77">77°</option></select></label>
+<label id="depthLabel">Погружение<select id="depth"><option value="6">6 пикс.</option><option value="24">24 пикс.</option><option value="48">48 пикс.</option></select></label>
+<label id="bankLabel" hidden>Начальный склон<select id="bank"><option value="0">0°</option><option value="5">5°</option><option value="7">7°</option><option value="8" selected>8°</option><option value="9">9°</option><option value="10">10°</option><option value="12">12°</option><option value="16">16°</option></select></label>
+<label id="sizeLabel" hidden>Радиус шара<select id="radius"><option value="30">30 пикс.</option><option value="55" selected>55 пикс.</option></select></label>
+</form>
+<section>
+<article><h2>v84 <span>До изменения</span></h2><canvas id="before" width="860" height="460" aria-label="Опыт в версии 84"></canvas><div class="results"><strong id="a">—</strong><span id="ma"></span></div></article>
+<article><h2>v85 <span>Новая опора</span></h2><canvas id="after" width="860" height="460" aria-label="Опыт в версии 85"></canvas><div class="results"><strong id="b">—</strong><span id="mb"></span></div></article>
+</section>
+<footer><button id="play">Пауза</button><button id="one">Шаг</button><button id="reset">Повторить</button><output id="time">Подготовка поля…</output></footer>
+<progress id="progress" max="360" value="0"></progress>
+<small id="note"></small>
+</main>
+<!-- builds -->
+<script>
+'use strict';
+(()=>{
+ const el=id=>document.getElementById(id);
+ const contexts=['before','after'].map(key=>el(key).getContext('2d'));
+ const layer=document.createElement('canvas'),ctx=layer.getContext('2d');
+ let trials,limit,id,prev,credit,paused,ready,ball;
+ const decimal=v=>v.toFixed(1).replace('.',',');
+ function paint(){
+  const f=trials[0].frame;
+  for(let i=0;i<2;i++){
+   const t=trials[i],s=t.sim,c=contexts[i],key=i?'b':'a';
+   Art.draw(ctx,s);
+   c.clearRect(0,0,860,460);
+   // Crop the unused sky without stretching the image.
+   const w=Math.min(s.w,860),h=w*460/860;
+   c.drawImage(layer,(s.w-w)/2,s.h-h,w,h,0,0,860,460);
+   el(key).textContent=ball?decimal(t.travel)+' пикс.':decimal(t.tilt)+'°';
+   el('m'+key).textContent=ball?'Поворот '+decimal(t.b.angle*180/Math.PI)+'°':
+    t.flat?'До 5° за '+decimal(t.flat/60)+' с':'Наклон больше 5°'
+  }
+  el('progress').value=f;
+  el('time').textContent=decimal(f/60)+' с · '+f+' / '+limit;
+  el('play').textContent=f===limit?'Сначала':paused?'Пуск':'Пауза';
+  el('one').disabled=f===limit
+ }
+ function animate(now){
+  if(!ready){
+   const start=performance.now();
+   do{
+    const a=trials[0].warm(),b=trials[1].warm();
+    if(!a&&!b){
+     ready=true;prev=now+400;credit=0;
+     el('play').disabled=el('one').disabled=false;
+     paint();break
+    }
+   }while(performance.now()-start<10)
+  }else if(!paused&&now>=prev){
+   credit+=Math.min(3,(now-prev)*.06);prev=now;
+   if(credit>=1){
+    while(credit>=1&&trials[0].frame<limit){
+     trials.forEach(t=>t.step());credit--
+    }
+    paint()
+   }
+  }
+  if(!paused&&trials[0].frame<limit)id=requestAnimationFrame(animate)
+ }
+ function reset(){
+  cancelAnimationFrame(id);
+  const scene=el('scene').value,pile=scene==='pile'||scene==='bank';
+  ball=scene==='roll';
+  el('rodLabel').hidden=ball;el('depthLabel').hidden=scene!=='bed';
+  el('bankLabel').hidden=el('sizeLabel').hidden=!ball;
+  const opts={mode:pile?'pile':scene,rows:scene==='bank'?15:4,material:el('material').value,
+   angle:+el(ball?'bank':'angle').value,radius:+el('radius').value,depth:pile?6:+el('depth').value};
+  trials=[PreviousSandbox,Sandbox].map(S=>new TipScene(S,Matter.Body,opts));
+  layer.width=trials[0].sim.w;layer.height=trials[0].sim.h;
+  for(const c of contexts)c.clearRect(0,0,860,460);
+  limit=pile?540:360;paused=ready=false;
+  el('time').textContent='Подготовка поля…';el('progress').max=limit;el('progress').value=0;
+  for(const key of ['a','b','ma','mb'])el(key).textContent='—';
+  el('play').disabled=el('one').disabled=true;
+  el('note').textContent=trials[0].count+' зёрен. '+(ball?
+   'Показано смещение центра шара по горизонтали. Угол задан до оседания песка.':
+   'Показан текущий угол и время до первого наклона меньше 5° по модулю. '+
+   (pile?'Конец опускается на 6 пикселей. ':''))+' Один шаг равен 1/60 секунды игрового времени.';
+  id=requestAnimationFrame(animate)
+ }
+ el('play').onclick=()=>{
+  if(trials[0].frame===limit)return reset();
+  paused=!paused;cancelAnimationFrame(id);
+  if(!paused){prev=performance.now();credit=0;id=requestAnimationFrame(animate)}
+  paint()
+ };
+ el('one').onclick=()=>{paused=true;cancelAnimationFrame(id);trials.forEach(t=>t.step());paint()};
+ el('settings').onchange=el('reset').onclick=reset;
+ reset()
+})();
+</script>
+</html>
