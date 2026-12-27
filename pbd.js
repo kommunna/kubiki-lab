@@ -467,6 +467,10 @@ class SupportCache {
   }
  }
 }
+function diskRadius(b){
+ const o=b.art;
+ return b.circleRadius||(o.mesh?.primitive==='ellipse'&&o.width===o.height?o.width*o.s*.5:0)
+}
 class PBDSand extends Grains {
  // Created only when requested. Consumers keeping history must copy scalars.
  measureDensity(sim){
@@ -565,6 +569,147 @@ class PBDSand extends Grains {
    if(tiles[(y+1)*stride+x+1]===ACTIVE)return true
   }
   return false
+ }
+ // Heights on the two shoulders give the undisturbed surface normal.
+ // Sample several grain diameters away from the contact: the small rut
+ // under a rolling ball and a single protruding grain are not hills.
+ shoulder(across,dir,radius,cols,pitch,id){
+  const {bed,surface,foundation}=this;
+  const inner=Math.max(radius*.84,pitch*3);
+  const c=Math.floor((across+dir*inner)/pitch);
+  const n=clamp(Math.round(radius/pitch),8,10);
+  let count=0,x=0,z=0;
+  for(let k=c,j=0;j<n;j++,k+=dir){
+   if(k<0||k>=cols)break;
+   const i=surface[k];
+   if(i<0||foundation[i]===id)continue;
+   count++;x+=(k+.5)*pitch-across;z+=bed[k]
+  }
+  if(count<3)return null;
+  return {x:x/count,z:z/count}
+ }
+ blockedDownhill(sim,b,{u,v,grade,radius,depth,pitch,round,riding,left,right}){
+  const across=b.position[u],dir=Math.sign(grade);
+  // Matter has just solved contacts with other solids. Do not restart
+  // a roll through the neighbour that stopped it.
+  for(const pair of sim.engine.pairs.list){
+   if(!pair.isActive||pair.isSensor)continue;
+   const {parentA:a,parentB:c,normal}=pair.collision;
+   const other=b===a?c:b===c?a:null;
+   if(!other)continue;
+   if(normal[u]*(b===a?-1:1)*dir>.34&&
+      other.velocity[u]*dir<pitch*.05)return true
+  }
+  if(round){
+   // Collision pairs chatter at a polygon edge or disappear when a
+   // neighbour sleeps. Bridge only a sub-grain gap between round rims.
+   for(const other of sim.bodies){
+    if(other===b||other.isSensor||other.pocket)continue;
+    const dx=other.position[u]-across;
+    if(dx*grade<=0||other.velocity[u]*dir>pitch*.05)continue;
+    const r=diskRadius(other);
+    if(!r)continue;
+    const dy=other.position[v]-b.position[v];
+    if(Math.abs(dx)>(r+radius)*.34&&dx*dx+dy*dy<(r+radius+pitch*.18)**2)return true
+   }
+  }else if(!riding){
+   // A narrow trough between a neighbouring block and the wall is
+   // not an exposed bank. Do not start sliding a braced stack.
+   for(const other of sim.bodies){
+    if(other===b||other.isSensor||other.pocket)continue;
+    const {min,max}=other.bounds;
+    if(min[u]<across+right.x&&max[u]>across+left.x&&
+       min[v]<b.position[v]+depth&&max[v]>b.position[v]-depth)return true
+   }
+  }
+  return false
+ }
+ slopeContact(sim,b,u,v,sign,center,cols,pitch,lift){
+  const side=u==='y',across=b.position[u],speed=b.velocity[v]*sign;
+  const {mesh,width,height,s}=b.art;
+  const round=b.circleRadius>0||((mesh?.primitive==='ellipse'||mesh?.primitive==='ring')&&
+    Math.abs(width-height)<.12*Math.max(width,height));
+  const radius=b.circleRadius||s*(side?height:width)*.5;
+  const depth=b.circleRadius||s*(side?width:height)*.5;
+  const left=this.shoulder(across,-1,radius,cols,pitch,b.id+1);
+  if(!left)return false;
+  const right=this.shoulder(across,1,radius,cols,pitch,b.id+1);
+  if(!right)return false;
+  const grade=(left.z-right.z)/(right.x-left.x);
+  const last=this.tracks.get(b);
+  const riding=last?.slope!=null&&sim.t-last.time<.12&&last.axis===v&&last.sign===sign;
+  const friction=round ? .079 : clamp(b.friction*.54,.12,.58);
+  if(Math.abs(grade)<friction&&!(riding&&Math.abs(b.velocity[u])>pitch*.018))return false;
+  // Once the downhill shoulder is already at the bottom of the ball,
+  // sand heaped up on the uphill side alone must not propel it.
+  if(!riding&&round&&center+lift-depth-Math.min(left.z,right.z)<pitch*.42)return false;
+  const room=grade>0?(side?sim.h:sim.w)-across:across;
+  if(room<=radius+pitch*.35)return false;
+  // A buried body, or a load straddling a deep hole, has no exposed
+  // slope to travel along. Leave its compaction and sleep rules intact.
+  const clearance=center+lift-(left.z+left.x*grade);
+  if(clearance<depth*.52||clearance>depth*2.15+pitch*3||Math.abs(grade)>1.85)return false;
+  const bank={u,v,sign,grade,radius,depth,cols,pitch,round,riding,left,right};
+  if(this.blockedDownhill(sim,b,bank))return false;
+  const slope=riding?last.slope*.72+grade*.28:grade;
+  const cos=1/Math.sqrt(1+slope*slope),sin=slope*cos;
+  const lateral=b.velocity[u],normal=cos*speed-sin*lateral;
+  if(normal<=0)return riding;
+  // Resolve only the closing velocity against the bed normal. Tangential
+  // momentum survives from one tick to the next, including uphill travel.
+  let tangent=cos*lateral+sin*speed;
+  const drag=normal*friction*(riding ? .72 : 1);
+  tangent-=clamp(tangent,-drag,drag);
+  if(Math.abs(tangent)<.001)return false;
+  const sense=(side?-1:1)*sign;
+  let omega=b.angularVelocity;
+  if(round&&b.inverseInertia){
+   // Static friction exchanges spin with translation. The no-slip
+   // limit for a solid disk has I = m r²/2. Bound it for fast throws.
+   const slip=tangent-sense*omega*radius;
+   const change=clamp(slip/3,-normal*.52,normal*.52);
+   tangent-=change;omega+=sense*2*change/radius
+  }else if(b.inverseInertia){
+   // A sliding block pivots about the loaded corner until a face
+   // lies on the slope. Limit the turn by the normal impulse.
+   const face=Math.atan(slope)-sense*b.angle;
+   const limit=normal*radius*b.mass*b.inverseInertia;
+   omega=(omega+sense*clamp(Math.sin(4*face)*.025,-limit,limit))*.88
+  }
+  const track=riding?last:{axis:v,sign};
+  track.time=sim.t;track.slope=slope;
+  this.tracks.set(b,track);
+  // Spend part of a hard impact on a shallow rut without pulling
+  // the object into a fixed target as it travels down the bank.
+  const yieldDepth=Math.min(pitch*.8,normal*Math.min(.65,b.density*290));
+  const rise=Math.max(0,lift-yieldDepth);
+  b.sleepCounter=0;
+  Body.setPosition(b,{[u]:across,[v]:b.position[v]-sign*rise});
+  Body.setVelocity(b,{[u]:cos*tangent,[v]:sign*sin*tangent});
+  Body.setAngularVelocity(b,clamp(omega,-.24,.24));
+  this.shed(b,bank,Math.sign(slope),sin,tangent,normal);
+  return true
+ }
+ shed(b,{u,sign,cols,pitch,radius,grade,left},dir,sin,tangent,normal){
+  const across=b.position[u],side=u==='y';
+  // Release the exposed grains swept by the leading side. Feed only
+  // the surface, and let gravity and inter-grain contact carry the slip.
+  const shear=Math.max(0,tangent*dir);
+  const vx=side?'vy':'vx',vy=side?'vx':'vy';
+  const push=Math.min(pitch*.52,normal*.36+shear*.55);
+  if(push>pitch*.04&&across>=0&&across<cols*pitch){
+   const start=Math.floor(across/pitch);
+   const end=Math.min(cols-1,Math.max(0,start+dir*Math.ceil((radius+pitch*2)/pitch)));
+   for(let c=start;c!==end;c+=dir){
+    const i=this.surface[c];
+    if(i<0||this.foundation[i]===b.id+1)continue;
+    const p=this.items[i],along=dir*(p[u]-across);
+    const plane=left.z+(left.x+across-p[u])*grade;
+    if(along<0||Math.abs(this.bed[c]-plane)>pitch*2)continue;
+    if(dir*p[vx]>=push||dir*p[vx]<-push)continue;
+    p[vx]=dir*push;p[vy]+=sign*Math.min(.5,push*Math.abs(sin));p.rest=false
+   }
+  }
  }
  // Propagate the bed reaction up rigid contacts. Otherwise an upper
  // block keeps its downward velocity after the sand stops the base and
@@ -889,6 +1034,9 @@ class PBDSand extends Grains {
   const {pitch,cols,first,next}=this,probe=this.probe;
   for(const b of solids){
    const {min,max}=b.bounds,pad=pitch*1.6;
+   // The editable mask has staircase edges even on a perfect circle.
+   // Use its smooth outer surface until the player cuts or deforms it.
+   const disk=diskRadius(b);
    const left=clamp(Math.floor((min.x-pad)/pitch)+2,0,cols-1),right=clamp(Math.floor((max.x+pad)/pitch)+2,0,cols-1);
    const top=Math.max(0,Math.floor((min.y-pad)/pitch)+2),bottom=Math.min(this.rows-1,Math.floor((max.y+pad)/pitch)+2);
    for(let j=top;j<=bottom;j++)for(let k=j*cols+left;k<=j*cols+right;k++){
@@ -896,7 +1044,12 @@ class PBDSand extends Grains {
      const r=radii[i];
      if(x[i]<min.x-r||x[i]>max.x+r||y[i]<min.y-r||y[i]>max.y+r)continue;
      probe.x=x[i];probe.y=y[i];probe.vx=items[i].vx;probe.vy=items[i].vy;
-     if(!sim.water.collide(probe,b,r,sim,true))continue;
+     if(disk){
+      const dx=x[i]-b.position.x,dy=y[i]-b.position.y,d2=dx*dx+dy*dy;
+      if(d2>=(disk+r)**2)continue;
+      const k=(disk+r)/Math.sqrt(d2||1);
+      probe.x=b.position.x+(d2?dx*k:disk+r);probe.y=b.position.y+dy*k
+     }else if(!sim.water.collide(probe,b,r,sim,true))continue;
      if((probe.x-x[i])*gx+(probe.y-y[i])*gy<0)items[i].support=b.id+1;
      x[i]=clamp(probe.x,r,w-r);y[i]=clamp(probe.y,r,h-r)
     }

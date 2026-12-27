@@ -653,8 +653,9 @@ class Grains{
    // footprint width and add impact energy, without accumulating gravity
    // as a new impact on every resting frame.
    const center=base-sign*b.position[v];
+   if(projectContacts&&this.slopeContact(sim,b,u,v,sign,center,cols,pitch,lift))continue;
    let track=this.tracks.get(b);
-   if(!track||track.axis!==v||track.sign!==sign||sim.t-track.time>.18||
+   if(!track||track.slope!=null||track.axis!==v||track.sign!==sign||sim.t-track.time>.18||
       Math.abs(track.x-across)>s*.55||center>track.start+s*.18){
     const footprint=Math.max(pitch,b.bounds.max[u]-b.bounds.min[u]-Math.abs(b.velocity[u]));
     const pressure=b.mass/(.001*s*footprint);
@@ -689,10 +690,18 @@ class Grains{
      p.rest=false;p.support=0
     }
    }
-   const arm=(side?1:-1)*sign*moment/load;
+   // The normal of a disk passes through its centre. When the slope
+   // solver has ruled out rolling (flat or blocked), even one grounded
+   // grain can carry it. Keep the actual contact to detect support loss.
+   const disk=projectContacts&&b.art.mesh?.primitive==='ellipse'&&b.art.width===b.art.height;
+   if(disk){
+    if(left<0)left=right;
+    if(right<0)right=left
+   }
+   const arm=disk?0:(side?1:-1)*sign*moment/load;
    const impulse=Math.max(0,speed-arm*b.angularVelocity);
    const spin=arm*b.mass*b.inverseInertia;
-   const stop=coverage*impulse/(1+arm*spin);
+   const stop=(disk&&seated?1:coverage)*impulse/(1+arm*spin);
    let turn=b.angularVelocity+spin*stop;
    // Sand 2.0: once seated, a block can still rock as individual grains
    // settle. Resist slow rolling only while both sides carry the load.

@@ -19,30 +19,33 @@ footer{justify-content:space-between;font-size:14px}small{display:block;margin-t
 <select id="steps" aria-label="Сценарий опыта">
 <option value="30">Брусок · 30 шагов</option><option value="1">Брусок · один шаг</option>
 <option value="stack">На песке · 36 кубиков</option><option value="buried">В песке · 24 кубика</option>
+<option value="slope">Пологий склон · 12°</option><option value="mound">Высокая куча · 4 шара</option>
 </select>
 <button id="go">Повторить</button></header>
 <section><span id="stage">Подготовка</span><span id="gap"></span><span id="under"></span><span id="peak"></span></section>
 <canvas id="scene" width="900" height="600" aria-label="Железный брусок вытесняет коралловый песок"></canvas>
-<footer><output id="result"></output><a href="../?v=72">В игру</a></footer>
-<small>Один шаг физики на кадр. Стрелки показывают вытеснение. Бирюзовый цвет означает плотность до 85%, жёлтый — до 100%, малиновый — выше 100%.</small>
+<footer><output id="result"></output><a href="../?v=73">В игру</a></footer>
+<small id="help">Один шаг физики на кадр. Стрелки показывают вытеснение. Бирюзовый цвет означает плотность до 85%, жёлтый — до 100%, малиновый — выше 100%.</small>
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js?v=47"></script>
 <script src="../water.js?v=65"></script>
-<script src="../grains.js?v=72"></script>
-<script src="../pbd.js?v=72"></script>
+<script src="../grains.js?v=73"></script>
+<script src="../pbd.js?v=73"></script>
 <script src="../lab.js?v=58"></script>
 <script src="../shapes.js?v=65"></script>
 <script src="../buoyancy.js?v=55"></script>
 <script src="../physics.js?v=72"></script>
 <script src="../art.js?v=58"></script>
 <script src="../meter.js?v=71"></script>
+<script src="slope.js?v=73"></script>
 <script>
 'use strict';
 (()=>{
  const el=id=>document.getElementById(id);
  const c=el('scene').getContext('2d'),map=Object.create(FrameMeter.prototype);
  const button=el('go'),steps=el('steps'),show=el('show');
+ const help=el('help').textContent;
  let sim,density;
  function paint(){
   Art.draw(c,sim,null);
@@ -52,6 +55,31 @@ footer{justify-content:space-between;font-size:14px}small{display:block;margin-t
   if(show.checked)density=sim.pbd.measureDensity(sim);
   paint()
  };
+ function slopeTest(mound){
+  const scene=new SlopeScene(sim,mound?null:12),sand=sim.pbd;
+  let warm=0,frame=0;
+  el('title').textContent='Песок 2.0 · '+sand.items.length.toLocaleString('ru-RU')+' частиц';
+  el('scene').setAttribute('aria-label','Железный и три деревянных шара на двух склонах');
+  function tick(){
+   if(!frame){
+    for(let i=0;i<6&&warm<430&&!sand.idle;i++,warm++)sim.tick();
+    if(!sand.idle&&warm<430){paint();requestAnimationFrame(tick);return}
+    scene.drop()
+   }
+   sim.tick();frame++;
+   const resting=sim.bodies.filter(b=>b.isSleeping).length;
+   density=show.checked?sand.measureDensity(sim):null;
+   paint();
+   el('stage').textContent=(sand.idle&&resting===4?'Покой':'Движение')+' · '+frame+' / 580';
+   el('gap').textContent='Шары в покое · '+resting+' / 4';
+   el('under').textContent='Песчинок в расчёте · '+sand.workCount;
+   el('result').textContent='Смещение шаров по горизонтали от вершины · '+scene.travel().map(Math.round).join(' / ')+' px';
+   el('peak').textContent='Осыпалось · '+scene.downhill();
+   if(frame<580)requestAnimationFrame(tick);
+   else button.disabled=steps.disabled=false
+  }
+  requestAnimationFrame(tick)
+ }
  function loadTest(buried){
   const sand=sim.pbd,blocks=buried?24:36;
   let warm=0,frame=0,quiet=0;
@@ -90,12 +118,18 @@ footer{justify-content:space-between;font-size:14px}small{display:block;margin-t
   const duration=Number(steps.value);
   let seed=52;
   Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-  sim=new Sandbox(900,600,60);
+  const rolling=steps.value==='slope'||steps.value==='mound';
+  c.canvas.width=rolling?1120:900;c.canvas.height=rolling?650:600;
+  sim=new Sandbox(c.canvas.width,c.canvas.height,60);
+  el('help').textContent=rolling?
+   'Шары перечислены слева направо. Счётчик осыпания учитывает песчинки, сместившиеся от вершины больше чем на 6 пикселей и вниз больше чем на 2 пикселя.':
+   help;
   sim.gravity(9.81,0);
   const sand=sim.pbd;
 
   density=null;el('stage').textContent='Оседание';
   for(const id of ['result','peak','under','gap'])el(id).textContent='';
+  if(rolling)return slopeTest(steps.value==='mound');
   if(steps.value==='stack'||steps.value==='buried'){
    pour(3600,100);
    return loadTest(steps.value==='buried')
@@ -134,7 +168,7 @@ footer{justify-content:space-between;font-size:14px}small{display:block;margin-t
   requestAnimationFrame(tick)
  }
  const scene=new URLSearchParams(location.search).get('scene');
- if(scene==='stack'||scene==='buried'){steps.value=scene;show.checked=false}
+ if(['stack','buried','slope','mound'].includes(scene)){steps.value=scene;show.checked=false}
  steps.onchange=button.onclick=run;run()
 })()
 </script>
