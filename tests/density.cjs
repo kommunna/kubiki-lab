@@ -174,7 +174,7 @@ console.log('OK: compression, sand packing, side outlet, thin gaps, straight str
 
 // Optional stress scene. Same pointer targets and seeds as the original
 // compression repro. Check normal packing separately from the deep stress case.
-function press(seed,target,continuous=false){
+function press(seed,target,continuous=false,steps=30){
  const s=new Sandbox(900,600,60),q=s.pbd,rows=[];
  let state=seed;
  Math.random=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
@@ -187,16 +187,26 @@ function press(seed,target,continuous=false){
  const start=595-bar.position.y;
  let peak=0;
  const tagged=q.items.filter(p=>p.x>=90&&p.x<=810&&p.y>bar.position.y+5);
+ const prevX=q.items.map(p=>p.x),prevY=q.items.map(p=>p.y-bar.position.y);
+ let drained=false;
  for(let tick=0;tick<=360;tick++){
   if(tick>0){
-   if(tick<=30||continuous)s.move({x:450,y:595-(start+(target-start)*Math.min(tick,30)/30)},16.667*tick);
+   if(tick<=steps||continuous)s.move({x:450,y:595-(start+(target-start)*Math.min(tick,steps)/steps)},16.667*tick);
    s.tick()
   }
   const d=q.measureDensity(s);
   peak=Math.max(peak,d.peak);
   assert.ok(Number.isFinite(peak));
-  close(595-bar.position.y,start+(target-start)*Math.min(tick,30)/30);
-  if(![0,5,10,20,30,120,360].includes(tick))continue;
+  close(595-bar.position.y,start+(target-start)*Math.min(tick,steps)/steps);
+  if(tick>steps&&q.flow?.time===s.t&&q.flow.count)drained=true;
+  for(let i=0;i<q.items.length;i++){
+   const p=q.items[i],dy=p.y-bar.position.y;
+   if(prevX[i]>90&&prevX[i]<810&&p.x>90&&p.x<810){
+    assert.ok(prevY[i]*dy>=0,'a grain switched sides inside the blade span')
+   }
+   prevX[i]=p.x;prevY[i]=dy
+  }
+  if(![0,steps,5,10,20,30,120,360].includes(tick))continue;
   const gap=595-bar.position.y;
   let left=0,right=0;
   for(const p of tagged){
@@ -213,12 +223,16 @@ function press(seed,target,continuous=false){
   }
   if(gap>0&&gap<=30)close(d.second.mean,sum/(720*gap));
   assert.equal(q.items.length,5400);
+  if(target===10&&tick>=30)assert.ok(under<160,'overfilled slot under blade');
+  if(steps===1&&tick===20)assert.ok(drained&&d.peak<1.25,'queued sand must drain without new mouse input');
   rows.push({seed,target,tick,gap:gap.toFixed(1),under,left,right,facePct:Math.round(100*d.second.mean),peakPct:Math.round(100*d.peak)})
  }
  // Keep the packing and settling checks. Report all seeds before failing
  // so that a jam on the first deep stroke cannot hide the remaining data.
- if(peak>=1.25||!q.idle){
-  console.error('Compression check failed',{seed,target,continuous,peak,idle:q.idle});
+ // The single-tick teleport is a separate recovery test. All ordinary
+ // presses retain their original per-step peak and rest requirements.
+ if((steps===30&&peak>=1.25)||!q.idle){
+  console.error('Compression check failed',{seed,target,continuous,steps,peak,idle:q.idle});
   process.exitCode=1
  }
  return rows
@@ -229,6 +243,7 @@ if(process.argv.includes('--press')){
   console.table([52,134,455].flatMap(seed=>press(seed,230)));
   sideExit(30,false);sideExit(150,false);
   console.table([52,134,455].flatMap(seed=>press(seed,10)));
-  console.table(press(52,10,true))
+  console.table(press(52,10,true));
+  if(process.argv.includes('--instant'))console.table(press(52,10,false,1))
  }finally{Math.random=random}
 }

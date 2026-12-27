@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Кубики · Вытеснение песка 2.0</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4efe9;color:#46382c;font:15px system-ui}
+main{width:min(920px,96%,123vh);margin:2vh auto}header,footer,section{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(17px,2vw,24px);margin:0 auto 0 0}
+a{color:#a03930}button,select{cursor:pointer;border:none;background:#fffaf4;color:inherit;padding:9px 13px;border-radius:12px;font:inherit;font-weight:700}
+button{color:white;background:#b63730}button:disabled,select:disabled{opacity:.55;cursor:default}
+section{margin:12px 0;justify-content:space-between;font-variant-numeric:tabular-nums;font-size:14px}
+canvas{display:block;width:100%;margin-bottom:12px;background:#fcf9f4;border-radius:16px}
+footer{justify-content:space-between;font-size:14px}small{display:block;margin-top:8px;color:#725e50}
+</style>
+<main>
+<header><h1>Песок 2.0 · 5 400 частиц</h1>
+<label><input id="show" type="checkbox" checked> Карта плотности</label>
+<select id="steps" aria-label="Длительность нажатия"><option value="30">30 шагов</option><option value="1">Один шаг</option></select>
+<button id="go">Повторить</button></header>
+<section><span id="stage">Подготовка</span><span id="gap"></span><span id="under"></span><span id="peak"></span></section>
+<canvas id="scene" width="900" height="600" aria-label="Железный брусок вытесняет коралловый песок"></canvas>
+<footer><output id="result"></output><a href="../?v=71">В игру</a></footer>
+<small>Один шаг физики на кадр. Стрелки показывают вытеснение. Бирюзовый цвет означает плотность до 85%, жёлтый — до 100%, малиновый — выше 100%.</small>
+</main>
+<script src="../vendor/matter.min.js"></script>
+<script src="../flip.js?v=47"></script>
+<script src="../water.js?v=65"></script>
+<script src="../grains.js?v=68"></script>
+<script src="../pbd.js?v=71"></script>
+<script src="../lab.js?v=58"></script>
+<script src="../shapes.js?v=65"></script>
+<script src="../buoyancy.js?v=55"></script>
+<script src="../physics.js?v=71"></script>
+<script src="../art.js?v=58"></script>
+<script src="../meter.js?v=71"></script>
+<script>
+'use strict';
+(()=>{
+ const el=id=>document.getElementById(id);
+ const c=el('scene').getContext('2d'),map=Object.create(FrameMeter.prototype);
+ const button=el('go'),steps=el('steps'),show=el('show');
+ let sim,density;
+ function paint(){
+  Art.draw(c,sim,null);
+  if(show.checked&&density)map.drawMap(c,sim,1,density)
+ }
+ show.onchange=paint;
+ function run(){
+  button.disabled=steps.disabled=true;
+  const duration=Number(steps.value);
+  let seed=52;
+  Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  sim=new Sandbox(900,600,60);
+  sim.gravity(9.81,0);
+  const sand=sim.pbd;
+  for(let i=0;i<5400;i++)sand.put(sim,'sand2',30+i%126*6.7,100+Math.floor(i/126)*6.75);
+  density=null;el('stage').textContent='Оседание';
+  for(const id of ['result','peak','under','gap'])el(id).textContent='';
+  let warm=0,bar,y0,frame=0,max=0,cost=0,first,under;
+  function tick(now){
+   if(!bar){
+    for(let i=0;i<6&&warm<500&&!sand.idle;i++,warm++)sim.tick();
+    if(!sand.idle&&warm<500){paint();requestAnimationFrame(tick);return}
+    y0=Math.min(400,Math.min(...sand.items.map(p=>p.y-p.r))-25);
+    bar=sim.shapes.create(sim,'iron','rectangle',{x:90,y:y0-5,w:720,h:10});
+    sim.hold(bar,bar.position,[bar],0);
+    first=now
+   }else{
+    const t=performance.now();
+    if(frame<=duration)sim.move({x:450,y:y0+(585-y0)*frame/duration},16.667*frame);
+    sim.tick();
+    if(frame<=duration)cost+=performance.now()-t
+   }
+   density=sand.measureDensity(sim);
+   max=Math.max(max,density.peak);
+   paint();
+   const n=sand.items.reduce((v,p)=>v+(p.x>=90&&p.x<=810&&p.y>bar.position.y+5),0);
+   if(frame===duration)under=n;
+   el('stage').textContent=(sand.idle&&frame>duration?'Покой':frame<=duration?'Нажатие':'Удержание')+' · '+frame+' / 360';
+   el('gap').textContent='Зазор '+Math.round(595-bar.position.y)+' px';
+   el('under').textContent='Под бруском '+n;
+   el('peak').textContent='Пик за опыт '+Math.round(100*max)+'%';
+   if(frame>=duration)el('result').textContent='После нажатия '+under+' частиц · физика нажатия '+(cost/duration).toFixed(1)+' мс/шаг · '+Math.round(1000*frame/(now-first))+' FPS за опыт';
+   if(++frame<=360)requestAnimationFrame(tick);
+   else button.disabled=steps.disabled=false
+  }
+  requestAnimationFrame(tick)
+ }
+ button.onclick=run;run()
+})()
+</script>
+</html>

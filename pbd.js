@@ -59,217 +59,296 @@ class PackingGrid {
  }
 }
 
-// Sample in the frame of the pressing face. The long edge also identifies
-// a straight line drawn on a slight slope, where the mask has stair steps.
-class SandPress extends PackingGrid {
- // A pinned plate spanning the stroke is also a floor. Ignore the sand
- // on its far side. Do not treat the bounding box of a tilted wall as
- // a floor or bridge the opening in a compound body.
- floor(sim,g,left,right,front){
-  const {tx,ty,nx,ny}=this;
-  let edge=Math.max(0,nx*sim.w)+Math.max(0,ny*sim.h);
-  if(nx&&ny)return edge;
-  const axis=nx?'x':'y',side=nx?'y':'x',dir=nx||ny,across=tx||ty;
-  for(const body of sim.bodies){
-   if(g.members.has(body)||body.isSensor||body.pocket||!(body.isStatic||sim.lab.nails(body).length))continue;
-   if(Math.abs(Math.sin(2*body.angle))>.0001)continue;
-   for(let i=body.parts.length===1?0:1;i<body.parts.length;i++){
-    const {min,max}=body.parts[i].bounds;
-    if((across>0?min:max)[side]*across>left+.01||(across>0?max:min)[side]*across<right-.01)continue;
-    const wall=(dir>0?min:max)[axis]*dir;
-    if(wall>front&&wall<edge)edge=wall
-   }
-  }
-  return edge
- }
- stroke(sand,sim,g,part){
-  const {b}=part;
-  const vertices=b.vertices;
-  let length=0,tx=0,ty=0;
-  let prev=vertices[vertices.length-1];
-  for(const p of vertices){
-   const x=p.x-prev.x,y=p.y-prev.y,d=x*x+y*y;
-   if(d>length){length=d;tx=x;ty=y}
-   prev=p
-  }
-  if(!length)return;
-  length=Math.sqrt(length);tx/=length;ty/=length;
-  if(Math.abs(tx)<1e-8)tx=0;
-  if(Math.abs(ty)<1e-8)ty=0;
-  const dx=g.x-g.fromX,dy=g.y-g.fromY,normal=ty*dx-tx*dy;
-  if(Math.abs(normal)<1e-6)return;
-  const sign=Math.sign(normal),nx=ty*sign,ny=-tx*sign;
-  let left=Infinity,right=-Infinity,back=Infinity,front=-Infinity;
-  for(const p of vertices){
-   const x=p.x-b.position.x,y=p.y-b.position.y;
-   const u=tx*x+ty*y,v=nx*x+ny*y;
-   left=Math.min(left,u);right=Math.max(right,u);
-   back=Math.min(back,v);front=Math.max(front,v)
-  }
-  // Leave the ordinary plow alone for tools under two cubes wide.
-  // Reject mostly hollow shapes, but allow stair steps on thin strokes.
-  const width=right-left,pitch=sim.size*.5;
-  if(width<4*pitch||b.area<.62*width*(front-back))return;
-  const travel=Math.abs(normal),lo=left,hi=right,face=front;
-  // Measure from the last simulated pose, even for multiple pointer
-  // events between ticks. Use the requested offset along the tangent.
-  front+=(g.fromX+part.dx)*nx+(g.fromY+part.dy)*ny;
-  const tangent=(g.x+part.dx)*tx+(g.y+part.dy)*ty;
-  left+=tangent;right+=tangent;
-  this.tx=tx;this.ty=ty;this.nx=nx;this.ny=ny;
-  const edge=this.floor(sim,g,left,right,front);
-  if(!this.sample(sand,pitch,left,front,right,edge,this)||!this.peak)return;
-  // Sum equivalent solid depths across overlapping strips. Three cells
-  // smooth out isolated grains without averaging over the entire blade.
-  // Estimate the portion of the stroke that displaces packed sand.
-  // Never feed this estimate back into the pointer or release velocity.
-  let clearance=travel;
-  const span=3,layerCapacity=.93*pitch;
-  for(let i=0;i<=this.cols-span;i++){
-   let filled=0,near=Infinity;
-   for(let j=0;j<this.rows;j++){
-    const k=j*this.cols+i;
-    const packing=(this.cells[k]+this.cells[k+1]+this.cells[k+2])/span;
-    if(filled<layerCapacity&&filled+packing*this.dy>=layerCapacity){
-     near=j*this.dy+(layerCapacity-filled)/packing
-    }
-    filled+=packing*this.dy
-   }
-   if(filled<sim.size*.1)continue; // Less than one layer can roll away.
-   const u=left+(i+span/2)*this.dx;
-   let stop=edge;
-   if(nx&&ny){
-    stop=Math.min(((nx>0?sim.w:0)-u*tx)/nx,((ny>0?sim.h:0)-u*ty)/ny)
-   }
-   // Use bed and near-face packing only to estimate the local load.
-   clearance=Math.min(clearance,stop-front-filled/.90);
-   if(filled>2*pitch)clearance=Math.min(clearance,near-pitch)
-  }
-  if(clearance>=travel)return;
-  const compression=travel-Math.max(0,clearance);
-  part.sandLoad={tx,ty,nx,ny,lo,hi,face,compression};
- }
-}
-
-// Local pressure projection, only while a broad held face presses into sand.
-// Tangent and normal coordinates put the pressing edge on a row boundary.
-// The patch has a closed rim: only reachable loose cells can accept sand.
+// One temporary site per grain diameter. Sites are reservations, not the
+// integrator: PBD still owns positions, velocities, friction and contacts.
+const UNREACHABLE=0x3fffffff;
 class PressFlow {
- prepare(count){
-  if(this.p?.length>=count)return;
-  const n=count*2;
-  this.p=new Float32Array(n);this.fill=new Float32Array(n);
-  this.right=new Float32Array(n);this.down=new Float32Array(n);
-  this.open=new Uint8Array(n);this.queue=new Int32Array(n)
+ prepare(sim,n){
+  const pitch=sim.size*.104;
+  const cols=Math.max(1,Math.floor(sim.w/pitch)),rows=Math.max(1,Math.floor(sim.h/pitch));
+  const W=cols+2,H=rows+2,N=W*H;
+  if(this.W!==W||this.H!==H){
+   this.W=W;this.H=H;
+   this.links=new Uint8Array(N);
+   this.near=new Uint8Array(N);this.cost=new Uint8Array(N);this.load=new Uint8Array(N);
+   this.owner=new Int32Array(N);
+   this.dist=new Int32Array(N);
+   this.queue=new Int32Array(N);
+   this.path=new Int32Array(N);
+   this.dx=new Int32Array(N);this.dy=new Int32Array(N);
+   this.offset=[1,-1,W,-W,1+W,-1+W,1-W,-1-W];
+   this.free=new Uint8Array(N);this.mouth=new Uint8Array(N);this.fill=new Uint32Array(N);
+  }
+  if(!(this.at?.length>=n)){
+   this.at=new Int32Array(2*n);
+   this.extra=new Int32Array(2*n);
+   this.moved=new Uint8Array(2*n)
+  }
+  this.sx=sim.w/cols;this.sy=sim.h/rows;
+  this.moved.fill(0,0,n);this.dx.fill(0);this.dy.fill(0);
+  this.fill.fill(0);this.owner.fill(0);this.near.fill(0);this.cost.fill(0);this.load.fill(0);
+  this.count=0;this.transfers=0
  }
- move(sand,sim,part,solids){
-  const {tx,ty,nx,ny,lo,hi,face,compression}=part.sandLoad;
-  part.sandLoad=null;
-  const {w,h,size}=sim,tool=part.b;
-  const across=Math.max(4,Math.min(56,Math.round((hi-lo)/(.5*size))));
-  // Shear a shallow layer below the blade, but follow tall banks on
-  // either side far enough to find a free surface during a long push.
-  const pitch=(hi-lo)/across,margin=6,rise=10,depth=3;
-  const W=2+across+2*margin,H=2+rise+depth,n=W*H;
-  this.prepare(n);
-  const {p,fill,right,down,open,queue}=this;
-  p.fill(0,0,n);fill.fill(0,0,n);right.fill(0,0,n);down.fill(0,0,n);open.fill(0,0,n);
-  const x=tool.position.x,y=tool.position.y;
-  const left=tx*x+ty*y+lo-margin*pitch,top=nx*x+ny*y+face-rise*pitch;
-  const begin=1+margin,end=begin+across,base=(1+rise)*W;
-  const loose=.38,packed=.61,unit=Math.PI/(pitch*pitch);
-  const items=sand.items;
-  for(let i=0;i<items.length;i++){
-   const q=items[i],u=(tx*q.x+ty*q.y-left)/pitch,v=(nx*q.x+ny*q.y-top)/pitch;
-   if(u<0||u>=W-2||v<0||v>=H-2)continue;
-   fill[1+Math.floor(u)+(1+Math.floor(v))*W]+=unit*q.r*q.r
+ // Stock pieces have rounded corners. Match their collision envelope.
+ inside(o,u,v,r){
+  const w=o.width*o.s/2,h=o.height*o.s/2;
+  const corner=o.kind==='bomb'?Math.min(w,h):Math.min(h*.9,o.s*(o.kind==='brick'||o.kind==='glass'?.09:.196));
+  const dx=Math.max(0,Math.abs(u)-w+corner),dy=Math.max(0,Math.abs(v)-h+corner);
+  return dx*dx+dy*dy<(r+corner*(o.kind==='bomb'?.89:1))**2
+ }
+ geometry(sim,solids){
+  const {W,H,sx,sy,near,free,links}=this;
+  // Bit order is east, west, south, north. Mark closed forward links
+  // first, then replace these with bidirectional open links.
+  free.fill(0);links.fill(0);
+  for(let j=1;j<H-1;j++)free.fill(1,j*W+1,(j+1)*W-1);
+  // Mark the swept-disc clearance, not a body's bounding rectangle.
+  // Continuous segment tests also cover thin or rotated walls.
+  const r=sim.size*.049;
+  for(const b of solids){
+   const {min,max}=b.bounds,probe={x:0,y:0,r},one=[b];
+   const proximity=sim.grab?.members.has(b)?2:1;
+   const i0=Math.max(1,Math.floor(min.x/sx)-1),i1=Math.min(W-2,Math.ceil(max.x/sx)+2);
+   const j0=Math.max(1,Math.floor(min.y/sy)-1),j1=Math.min(H-2,Math.ceil(max.y/sy)+2);
+   const c=Math.cos(b.angle),s=Math.sin(b.angle);
+   for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
+    const k=j*W+i;
+    near[k]=Math.max(near[k],proximity);
+    if(!free[k])continue;
+    probe.x=(i-.5)*sx;probe.y=(j-.5)*sy;
+    const x=probe.x-b.position.x,y=probe.y-b.position.y;
+    const u=c*x+s*y,v=c*y-s*x;
+    if(b.art.mesh?sim.shapes.probe(b,u,v,r):
+       this.inside(b.art,u,v,r)){
+     free[k]=0;continue
+    }
+    if(Grains.clearance(probe,sx,0,one)<1)links[k]|=1;
+    if(Grains.clearance(probe,0,sy,one)<1)links[k]|=4
+   }
   }
-  // Cull distant bodies once, before testing cell links and grain paths.
-  const halfU=(W-2)*pitch*.5,halfV=(H-2)*pitch*.5;
-  const cx=tx*(left+halfU)+nx*(top+halfV),cy=ty*(left+halfU)+ny*(top+halfV);
-  const rx=Math.abs(tx)*halfU+Math.abs(nx)*halfV+size*.2;
-  const ry=Math.abs(ty)*halfU+Math.abs(ny)*halfV+size*.2;
-  const nearby=solids.filter(({bounds:{min,max}})=>max.x>=cx-rx&&min.x<=cx+rx&&max.y>=cy-ry&&min.y<=cy+ry);
-  const walls=nearby.filter(o=>o!==tool),probe={x:0,y:0,r:size*.04};
-  // Check both ways: a sweep starting inside a solid can move out of it.
-  function clear(x,y,dx,dy){
-   if(!walls.length)return true;
-   probe.x=x;probe.y=y;
-   if(Grains.clearance(probe,dx,dy,walls)<1)return false;
-   probe.x+=dx;probe.y+=dy;
-   return Grains.clearance(probe,-dx,-dy,walls)===1
+  for(let j=1;j<H-1;j++)for(let k=j*W+1;k<(j+1)*W-1;k++){
+   const blocked=links[k];links[k]&=10;
+   if(!free[k])continue;
+   if(free[k+1]&&!(blocked&1)){links[k]|=1;links[k+1]|=2}
+   if(free[k+W]&&!(blocked&4)){links[k]|=4;links[k+W]|=8}
   }
+ }
+ // A chain may span the whole bed. Give grains leaving a blade at
+ // least one tick outside its tip before they can flow back over it.
+ // Only affect transfer links. Ordinary rolling and cursor travel stay free.
+ guard(sim){
+  const {W,H,sx,sy,links,mouth}=this;
+  this.blade=false;
+  if(sim.grab?.parts.length!==1)return;
+  const b=sim.grab.parts[0].b;
+  if(b.isSensor||b.pocket)return;
+  const prev=sim.barriers.list.includes(b)?sim.barriers.old.get(b):null;
+  const a=b.angle+(b.art.width>=b.art.height?0:Math.PI/2);
+  const c=Math.cos(a),s=Math.sin(a);
+  const mid=b.position.x*c+b.position.y*s,normal=b.position.y*c-b.position.x*s;
+  const before=prev?prev.y*c-prev.x*s:normal;
+  const half=Math.max(b.art.width,b.art.height)*b.art.s*.5;
+  if(half<sim.size*.5)return;
+  this.blade=true;
+  this.tx=c;this.ty=s;this.mid=mid;
+  this.tolerance=half+sim.size*.053+(prev?Math.abs(mid-prev.x*c-prev.y*s):0);
+  const fast=Math.abs(before-normal)>sim.size*.3;
+  const span=half+sim.size*.034;
+  const xStep=c*sx,yStep=s*sy;
+  const reach=span+Math.max(Math.abs(xStep),Math.abs(yStep));
+  let minus=0,plus=0;
+  mouth.fill(0);
+  for(let j=1;j<H-1;j++){
+   const y=(j-.5)*sy,v=y*s-mid;
+   for(let i=1;i<W-1;i++){
+    const x=(i-.5)*sx,u=x*c+v;
+    if(Math.abs(u)<span)continue;
+    const k=j*W+i;
+    if(Math.abs(u)<=reach){
+     let bits=0;
+     if(Math.abs(u+xStep)<span)bits|=1;
+     if(Math.abs(u-xStep)<span)bits|=2;
+     if(Math.abs(u+yStep)<span)bits|=4;
+     if(Math.abs(u-yStep)<span)bits|=8;
+     mouth[k]=bits;
+     const t=y*c-x*s;
+     if(fast&&t>=Math.min(before,normal)-sy&&t<=Math.max(before,normal)+sy)links[k]&=~bits
+    }
+    if(this.free[k]&&Math.abs(y*c-x*s-normal)<sx*.5){
+     if(u<0)minus++;else plus++
+    }
+   }
+  }
+  if(minus<9||plus<9){
+   for(let j=1;j<H-1;j++)for(let i=1;i<W-1;i++){
+    const u=(i-.5)*xStep+(j-.5)*yStep-mid;
+    if(u<=-span&&minus<9||u>=span&&plus<9)mouth[j*W+i]|=16
+   }
+  }
+ }
+ // Reserve nearby space first. A small mismatch between an irregular
+ // packing and the lattice should never move distant sleeping grains.
+ assign(items,solids){
+  const {W,sx,sy,at,free,owner,near,extra,offset}=this;
+  let count=0;
+  for(let a=0;a<items.length;a++){
+   const p=items[a],k=1+Math.floor(p.x/sx)+(1+Math.floor(p.y/sy))*W;
+   at[a]=k;this.fill[k]++;
+   if(free[k]&&!owner[k])owner[k]=a+1;
+   else extra[count++]=a
+  }
+  const probe={};
+  let end=0;
+  for(let i=0;i<count;i++){
+   const a=extra[i],p=items[a],k=at[a];
+   probe.x=p.x;probe.y=p.y;probe.r=p.r*.89;
+   let best=Infinity,dest=0;
+   for(let z=0;z<8;z++){
+    const t=k+offset[z];
+    if(!free[t])continue;
+    const x=(t%W-.5)*sx-p.x,y=(Math.floor(t/W)-.5)*sy-p.y;
+    const cost=x*x+y*y+(owner[t]?4*sx*sy:0);
+    if(cost>=best||near[k]&&Grains.clearance(probe,x,y,solids)<1)continue;
+    best=cost;dest=t
+   }
+   if(dest&&!owner[dest]){owner[dest]=a+1;at[a]=dest}
+   else{
+    if(!free[k])at[a]=dest;
+    if(at[a])extra[end++]=a
+   }
+  }
+  return end
+ }
+ // Flood from free space through open faces. A full, disconnected
+ // component has no route and cannot borrow capacity across a wall.
+ distances(){
+  const {dist,links,owner,queue,free,W}=this;
+  dist.fill(UNREACHABLE);
   let tail=0;
-  // 0 = solid, 1 = occupied, 2 = reachable from an outlet.
-  for(let j=1;j<H-1;j++)for(let i=1;i<W-1;i++){
-   if(j<=rise&&i>=begin&&i<end)continue;
-   const u=left+(i-.5)*pitch,v=top+(j-.5)*pitch;
-   const px=tx*u+nx*v,py=ty*u+ny*v,k=j*W+i;
-   if(px<0||px>w||py<0||py>h)continue;
-   if(open[k-1]&&clear(px,py,-pitch*tx,-pitch*ty))right[k-1]=1;
-   if(open[k-W]&&clear(px,py,-pitch*nx,-pitch*ny))down[k-W]=1;
-   if(fill[k]<loose){open[k]=2;queue[tail++]=k}
-   else open[k]=1
+  for(let k=W;k<free.length-W;k++)if(free[k]&&!owner[k]){
+   dist[k]=0;
+   if(owner[k-1]||owner[k+1]||owner[k-W]||owner[k+W])queue[tail++]=k
   }
   for(let head=0;head<tail;head++){
-   const k=queue[head];
-   if(right[k-1]&&open[k-1]===1){open[k-1]=2;queue[tail++]=k-1}
-   if(right[k]&&open[k+1]===1){open[k+1]=2;queue[tail++]=k+1}
-   if(down[k-W]&&open[k-W]===1){open[k-W]=2;queue[tail++]=k-W}
-   if(down[k]&&open[k+W]===1){open[k+W]=2;queue[tail++]=k+W}
+   const k=queue[head],d=dist[k]+1;
+   if((links[k-1]&1)&&dist[k-1]>d){dist[k-1]=d;queue[tail++]=k-1}
+   if((links[k+1]&2)&&dist[k+1]>d){dist[k+1]=d;queue[tail++]=k+1}
+   if((links[k-W]&4)&&dist[k-W]>d){dist[k-W]=d;queue[tail++]=k-W}
+   if((links[k+W]&8)&&dist[k+W]>d){dist[k+W]=d;queue[tail++]=k+W}
   }
-  // Apply a bounded inward flux to contacted cells. Solve pressure only
-  // in sand connected to free space, never in a sealed pocket.
-  const source=Math.min(compression,size*.034),backPressure=.006;
-  let live=false;
-  for(let i=begin;i<end;i++)if(open[base+i]===2&&fill[base+i]>packed){live=true;break}
-  if(!live)return;
-  // Every shared face has one conductance for both adjacent cells.
-  // Dense neighbours resist transfer. Under the blade it is easier
-  // to shear sideways than to push into another layer of the bed.
-  const resistance=(a,b)=>1+1.5*Math.max(0,(a+b)*.5-.72);
-  let count=0;
-  for(let k=W+1;k<n-W-1;k++){
-   if(open[k]!==2)continue;
-   if(fill[k]>=loose)queue[count++]=k;
-   if(right[k]){
-    const alongBlade=k>=base&&k%W>=begin-1&&k%W<end;
-    right[k]=(alongBlade?1.75:1)/resistance(fill[k],fill[k+1])
-   }
-   if(down[k])down[k]=1/resistance(fill[k],fill[k+W])
-  }
-  // Relax only the occupied cells reachable from a free edge.
-  // At the tool, input = source - backPressure * pressure. Include the
-  // same term in the solve so a narrow outlet throttles its own input.
-  for(let pass=0;pass<64;pass++){
-   for(let a=0;a<count;a++){
-    const k=queue[a],L=right[k-1],R=right[k],T=down[k-W],B=down[k];
-    const flux=k>=base+begin&&k<base+end&&fill[k]>packed?source:0;
-    const avg=(flux+L*p[k-1]+R*p[k+1]+T*p[k-W]+B*p[k+W])/(L+R+T+B+(flux?backPressure:0));
-    p[k]=Math.max(0,p[k]+1.79*(avg-p[k]))
+ }
+ // Distances are lower bounds as more outlets are reserved. Repair
+ // stale labels locally by backing up to the last branch. Each link
+ // shifts a real neighbour, working back from the confirmed vacancy.
+ transfer(a,budget){
+  const {dist,links,owner,cost,load,path,at,dx,dy,moved,W}=this;
+  let k=at[a],len=0;
+  if(dist[k]>=UNREACHABLE)return budget;
+  while(owner[k]){
+   if(--budget<=0)return -1;
+   let best=UNREACHABLE,dest=0;
+   const bits=links[k];
+   if(bits&1){best=dist[k+1]+cost[k+1];dest=k+1}
+   if(bits&2){const n=dist[k-1]+cost[k-1];if(n<best||n===best&&load[k-1]<load[dest]){best=n;dest=k-1}}
+   if(bits&4){const n=dist[k+W]+cost[k+W];if(n<best||n===best&&load[k+W]<load[dest]){best=n;dest=k+W}}
+   if(bits&8){const n=dist[k-W]+cost[k-W];if(n<best||n===best&&load[k-W]<load[dest]){best=n;dest=k-W}}
+   if(best>=dist[k]){
+    if(best>=UNREACHABLE&&!len)return budget;
+    dist[k]=Math.min(UNREACHABLE,best+1);
+    if(len)k=path[--len];
+   }else{
+    path[len++]=k;k=dest
    }
   }
-  const limit=size*.13;
-  // Move grain centres, not velocities. The ordinary contact passes
-  // resolve small residuals without storing compression as bounce.
-  for(let i=0;i<items.length;i++){
-   const q=items[i],u=(tx*q.x+ty*q.y-left)/pitch,v=(nx*q.x+ny*q.y-top)/pitch;
-   if(u<0||u>=W-2||v<0||v>=H-2)continue;
-   const l=Math.floor(u),j=Math.floor(v),k=1+l+(1+j)*W;
-   if(open[k]!==2)continue;
-   const fx=u-l,fy=v-j;
-   const du=(1-fx)*right[k-1]*(p[k-1]-p[k])+fx*right[k]*(p[k]-p[k+1]);
-   const input=k>=base+begin&&k<base+end&&fill[k]>packed
-    ? Math.max(0,source-p[k]*backPressure) : down[k-W]*(p[k-W]-p[k]);
-   const dv=(1-fy)*input+fy*down[k]*(p[k]-p[k+W]);
-   const speed2=du*du+dv*dv;
-   if(speed2<(size*.001)**2)continue;
-   const m=Math.min(1,limit/Math.sqrt(speed2));
-   const dx=(tx*du+nx*dv)*m,dy=(ty*du+ny*dv)*m;
-   const safe=Grains.clearance(q,dx,dy,nearby);
-   if(!safe)continue;
-   q.x=clamp(q.x+dx*safe,q.r,w-q.r);q.y=clamp(q.y+dy*safe,q.r,h-q.r);
-   q.rest=false;q.support=0
+  this.transfers+=len;
+  for(let i=len-1;i>=0;i--){
+   const prev=path[i],id=owner[prev]-1;
+   owner[k]=id+1;at[id]=k;moved[id]=1;
+   // Favour less busy routes. A constricted passage gets a higher
+   // traversal cost, but remains available if it is the only way out.
+   if(++load[prev]%5===0)cost[prev]=1;
+   if(this.blade&&load[prev]>1&&(this.mouth[prev]&16))cost[prev]=3;
+   this.gate(id,k);
+   if(Math.abs(k-prev)===1)dx[prev]+=k-prev;
+   else dy[prev]+=(k-prev)/W;
+   k=prev
+  }
+  owner[k]=a+1;at[a]=k;moved[a]=1;
+  this.gate(a,k);
+  this.count++;
+  return budget
+ }
+ gate(id,k){
+  if(!this.blade||!(this.mouth[k]&15))return;
+  const p=this.items[id];
+  if(Math.abs(this.tx*p.x+this.ty*p.y-this.mid)<=this.tolerance)this.links[k]&=~this.mouth[k]
+ }
+ crowded(k){
+  const {W,fill,free}=this;
+  let amount=0,space=0;
+  for(let i=k-W;i<=k+W;i+=W){
+   amount+=fill[i-1]+fill[i]+fill[i+1];
+   space+=free[i-1]+free[i]+free[i+1]
+  }
+  return amount-space>=(space<=3?1:4)
+ }
+ move(sand,sim,solids,press){
+  const {items}=sand;
+  this.time=sim.t;this.items=items;this.prepare(sim,items.length);
+  this.geometry(sim,solids);
+  this.guard(sim);
+  const end=this.assign(items,solids);
+  const {W,H,sx,sy,at,extra,moved,near,owner}=this;
+  this.pending=false;this.backlog=0;
+  if(!end)return;
+  // Most ordinary heaps are below the overload threshold. In particular
+  // never stir a second sleeping pile just because a tool moved elsewhere.
+  let started=false;
+  const interval=12000;
+  let budget=interval,passes=0;
+  for(let i=0;i<end;i++){
+   const a=extra[i],k=at[a];
+   if(!(press&&near[k]===2)&&((items[a].rest&&near[k]!==2)||!this.crowded(k)))continue;
+   if(!started){this.distances();started=true}
+   // Cap repair work per tick. Under a deep press a fresh reverse
+   // flood is cheaper than continually repairing every old label.
+   if(budget<=0){
+    if(++passes>=24){this.pending=true;break}
+    this.distances();this.cost.fill(0);budget=interval;
+   }
+   budget=this.transfer(a,budget);
+   // Retry an unfinished route against a fresh field. Only a complete
+   // chain can change ownership, so we never lose a grain on timeout.
+   if(budget<0)i--;
+   if(this.count>=Math.max(128,items.length*.08)){this.pending=true;break}
+  }
+  if(!this.count)return;
+  // In an instantaneous sweep several dozen grains can share a site.
+  // Until their turn to drain, keep the redundant copies out of the
+  // pair solve. They still see gravity, solid walls and the viewport.
+  if(this.pending&&sim.grab){
+   for(let i=0;i<end;i++){
+    const a=extra[i],k=at[a];
+    if(!moved[a]&&near[k]===2&&this.fill[k]>3){
+     extra[this.backlog++]=a;moved[a]=2;items[a].rest=false
+    }
+   }
+  }
+  // Recheck local capacity next tick, even with no new pointer events.
+  // Stop as soon as there are no transfers or reachable vacancies.
+  this.pending=true;
+  const {w,h}=sim;
+  for(let k=W+1;k<(H-1)*W;k++){
+   const id=owner[k]-1;
+   if(id<0||moved[id]!==1)continue;
+   const p=items[id];
+   // Keep the visible grain centres irregular, but only away from solids.
+   // Do not turn large pressure corrections into kinetic energy.
+   const d=near[k]?0:.16;
+   const x=(k%W-.5+d*((id*37%31)/31-.5))*sx;
+   const y=(Math.floor(k/W)-.5+d*((id*57%41)/41-.5))*sy;
+   p.x=clamp(x,p.r,w-p.r);p.y=clamp(y,p.r,h-p.r);
+   p.rest=false;p.support=0
   }
  }
 }
@@ -386,17 +465,6 @@ class SupportCache {
  }
 }
 class PBDSand extends Grains {
- sampleCompression(sim,g){
-  for(const part of g.parts)part.sandLoad=null;
-  if(g.x===g.fromX&&g.y===g.fromY)return;
-  for(const part of g.parts){
-   const {b,ex,ey}=part;
-   const mesh=b.art.mesh;
-   if(b.isSensor||!mesh||mesh.primitive==='ellipse'||mesh.primitive==='ring'||Math.hypot(ex,ey)<sim.size)continue;
-   if(!this.pressGrid)this.pressGrid=new SandPress();
-   this.pressGrid.stroke(this,sim,g,part)
-  }
- }
  // Created only when requested. Consumers keeping history must copy scalars.
  measureDensity(sim){
   if(!this.density)this.density=new SandDensity();
@@ -414,7 +482,7 @@ class PBDSand extends Grains {
   this.pairs=new Uint32Array(0)
  }
  clear(){
-  this.wakeAll();
+  this.wakeAll();this.flow=null;this.overload=false;this.queueing=false;
   super.clear();this.poses.clear();this.cache=null;this.previous.length=this.workCount=0;this.revision++
  }
  // Capture the load tracks in the same graph as the bodies. A bed at
@@ -497,6 +565,7 @@ class PBDSand extends Grains {
   return first
  }
  blast(sim,x,y,reach){
+  this.overload=true;
   for(const p of this.items){
    const dx=p.x-x,dy=p.y-y,d2=dx*dx+dy*dy;
    if(d2>=reach*reach)continue;
@@ -603,6 +672,7 @@ class PBDSand extends Grains {
   const {first,next,cols,rows,x,y,locked,seat,degree,radii,work}=this;
   first.fill(-1,0,cols*rows);
   let count=0,{pairs}=this;
+  const queued=this.queueing&&this.flow.moved;
   const limit=pitch*pitch,full=n===this.items.length;
   let cache=this.cache;
   if(this.cacheSupports){
@@ -614,6 +684,7 @@ class PBDSand extends Grains {
   for(let a=0;a<n;a++){
    const i=full?a:work[a];
    const px=x[i],py=y[i],cell=cache?-cache.cell[i]:2+Math.floor(px/pitch)+cols*(2+Math.floor(py/pitch));
+   if(queued&&queued[i]===2){degree[i]=seat[i]=0;continue}
    if(cache&&!cache.dirty[cell]){
     next[i]=first[cell];first[cell]=i;
     continue
@@ -662,7 +733,14 @@ class PBDSand extends Grains {
     }
    }
    // Only earlier grains are in the grid, so this is i's first write.
+   // A compacted pocket from an impact or a pour can also need an
+   // outlet, with no tool held. Reuse the normal neighbour count.
+   if(local>=13)this.overload=true;
    degree[i]=deg;seat[i]=bits;
+   next[i]=first[cell];first[cell]=i
+  }
+  if(queued)for(let a=0;a<this.flow.backlog;a++){
+   const i=this.flow.extra[a],cell=2+Math.floor(x[i]/pitch)+cols*(2+Math.floor(y[i]/pitch));
    next[i]=first[cell];first[cell]=i
   }
   if(cache)cache.finish(this,n,full);
@@ -747,7 +825,10 @@ class PBDSand extends Grains {
  step(sim){
   const {items}=this,n=items.length;
   this.workCount=0;
-  if(!n){this.wakeAll();this.poses.clear();this.previous.length=0;this.list=null;this.idle=false;return}
+  if(!n){
+   this.flow=null;this.overload=false;this.queueing=false;
+   this.wakeAll();this.poses.clear();this.previous.length=0;this.list=null;this.idle=false;return
+  }
   const {size:s,w,h,engine}=sim,{x:gx,y:gy}=engine.gravity;
   const gravity=Math.hypot(gx,gy)||1,ux=gx/gravity,uy=gy/gravity;
   const solids=sim.bodies.filter(b=>!b.isSensor&&!b.pocket);
@@ -779,11 +860,16 @@ class PBDSand extends Grains {
   }
   if(solids.some(b=>!b.isStatic&&!this.sleepers.has(b)))this.support(sim,true);
   sim.barriers?.sweep(sim,items);
-  if(sim.grab)for(const part of sim.grab.parts)if(part.sandLoad){
-   if(!this.flow)this.flow=new PressFlow();
-   this.flow.move(this,sim,part,solids)
-  }
   this.trackSolids(solids);
+  // Swept poses are known here, including several moves per physics tick.
+  const press=sim.grab&&sim.grab.parts.some(({b})=>this.changedSupports.has(b.id+1));
+  if(reset)this.flow=null;
+  if(press||this.flow?.pending||this.overload){
+   this.overload=false;
+   if(!this.flow)this.flow=new PressFlow();
+   this.flow.move(this,sim,solids,press);
+  }
+  this.queueing=this.flow?.time===sim.t&&this.flow.backlog>0;
   if(!this.changedSupports.size&&asleep&&!items.some(p=>p.vx||p.vy||!p.rest||p.portalAt>sim.t))return this.syncRest(sim,solids);
   this.ensureCapacity(n,reset);
   this.syncItems(reset);
@@ -807,7 +893,7 @@ class PBDSand extends Grains {
   const size=this.workCount=this.selectTiles(n,moving),full=size===n;
   if(asleep&&!size)return this.syncRest(sim,solids);
   // Sorting out stable contacts only pays off when most grains are at rest.
-  this.cacheSupports=moving*2<size;
+  this.cacheSupports=!this.queueing&&moving*2<size;
   if(reset||this.count!==n||asleep)this.calm=0;
   this.idle=false;this.revision++;this.list=items;this.count=n;
   this.gx=gx;this.gy=gy;this.w=w;this.h=h;this.scale=s;

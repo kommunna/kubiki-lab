@@ -1386,7 +1386,7 @@ function frame(now){
   ctx.strokeStyle='#ad7742';ctx.lineWidth=4/zoom;ctx.stroke()
  }
  drawSelection();drawTip();
- if(clock)meter.end(sim,paintStart);
+ if(clock)meter.end(sim,paintStart,ctx,zoom);
  requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)

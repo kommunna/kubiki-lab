@@ -9,6 +9,14 @@ class FrameMeter{
   this.outputs=['msGrains','msPBD','msWater','msPhysics','msDraw','msUI'].map($);
   $('debugTool').onclick=()=>this.toggle(!this.enabled);
   $('meterClose').onclick=()=>this.toggle(false);
+  this.map=false;
+  $('packingMap').onclick=()=>{
+   this.map=!this.map;
+   $('packingMap').setAttribute('aria-pressed',String(this.map));
+   $('mapKey').hidden=!this.map;
+   const box=this.panel.getBoundingClientRect();
+   if(box.bottom>window.innerHeight)this.move(box.left,box.top)
+  };
   const grip=$('meterGrip');
   let drag=null;
   grip.onpointerdown=e=>{
@@ -71,7 +79,53 @@ class FrameMeter{
   }
   return sim.profile={time:now,begin,water:0,grains:0,pbd:0,physics:0}
  }
- end(sim,paintStart){
+ // The overlay uses the same packing values as the graph. Arrows are
+ // net transfers between sites on the last tick, not particle velocity.
+ drawMap(c,sim,zoom,p){
+  const grid=p.field,flow=sim.pbd.flow;
+  const {dx,dy,cols,rows,cells}=grid;
+  c.save();
+  const palette=['#08759566','#e59500a8','#bd104dca'];
+  const paint=g=>{
+   for(let j=0,k=0;j<g.rows;j++)for(let i=0;i<g.cols;i++,k++){
+    const v=g.cells[k];
+    if(v<.025)continue;
+    c.fillStyle=palette[v>1?2:v>=.85?1:0];
+    c.fillRect(g.left+i*g.dx,g.top+j*g.dy,g.dx,g.dy)
+   }
+  };
+  paint(grid);
+  if(p.face)paint(p.face);
+  if(flow?.time===sim.t&&flow.count&&flow.items===sim.pbd.items){
+   if(this.fx?.length!==cells.length){
+    this.fx=new Float32Array(cells.length);this.fy=new Float32Array(cells.length)
+   }
+   const {fx,fy}=this;
+   fx.fill(0);fy.fill(0);
+   for(let j=1;j<flow.H-1;j++){
+    const row=Math.floor((j-.5)*flow.sy/dy)*cols;
+    for(let i=1,k=j*flow.W+1;i<flow.W-1;i++,k++){
+     if(!flow.dx[k]&&!flow.dy[k])continue;
+     const t=row+Math.floor((i-.5)*flow.sx/dx);
+     fx[t]+=flow.dx[k];fy[t]+=flow.dy[k]
+    }
+   }
+   c.lineJoin=c.lineCap='round';
+   c.beginPath();
+   for(let j=0,k=0;j<rows;j++)for(let i=0;i<cols;i++,k++){
+    const d=Math.hypot(fx[k],fy[k]);
+    if(!d)continue;
+    const r=Math.min(dx,dy)*(.18+.15*Math.min(1,d/20));
+    const u=r*fx[k]/d,v=r*fy[k]/d,x=(i+.5)*dx,y=(j+.5)*dy;
+    c.moveTo(x-u,y-v);c.lineTo(x+u,y+v);
+    c.moveTo(x+.34*u-.55*v,y+.34*v+.55*u);c.lineTo(x+u,y+v);c.lineTo(x+.34*u+.55*v,y+.34*v-.55*u)
+   }
+   c.lineWidth=3.4/zoom;c.strokeStyle='#392821aa';c.stroke();
+   c.lineWidth=1.65/zoom;c.strokeStyle='#fffef5';c.stroke()
+  }
+  c.restore()
+ }
+ end(sim,paintStart,c,zoom){
   const p=sim.profile;sim.profile=null;
   p.draw=performance.now()-paintStart;
   p.bodies=sim.bodies.length;p.drops=sim.water.drops.length;p.countPBD=sim.pbd.items.length;
@@ -79,6 +133,7 @@ class FrameMeter{
   // is charged to the monitor (UI), outside the simulation and draw timers.
   if(p.countPBD){
    const density=sim.pbd.measureDensity(sim);
+   if(this.map)this.drawMap(c,sim,zoom,density);
    p.packing=density.peak;p.facePacking=density.face?.mean
   }
   let sand=0;for(const grain of sim.grains.items)if(grain.kind==='sand')sand++;
