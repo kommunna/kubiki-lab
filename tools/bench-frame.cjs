@@ -1,12 +1,11 @@
 'use strict';
-// node --expose-gc tools/bench-frame.cjs ../v82 [--once] [scenes...]
+// node --expose-gc tools/bench-frame.cjs ../v83 [--once] [scenes...]
 // Requires @napi-rs/canvas. Time one input, one fixed tick and one draw.
 // The separate browser page measures the actual rAF schedule.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {Canvas,Path2D,ImageData}=require('@napi-rs/canvas');
 global.Path2D=Path2D;
 const Trial=require('../tests/avalanche.js'),Scene=require('../tests/frame-scene.js');
-const FrameBudget=require('../meter.js');
 const [base,...flags]=process.argv.slice(2);
 const scenes=flags.filter(x=>!x.startsWith('--'));
 if(!scenes.length)scenes.push('lane','paddle','comb','wide','paddle+blocks','blocks');
@@ -15,14 +14,14 @@ const builds=[path.resolve(base),path.resolve(__dirname,'..')].map(dir=>{
  const read=f=>path.join(dir,f+'.js');
  const art=Function('OffscreenCanvas','Path2D','ImageData','Shapes','Matter',
   fs.readFileSync(read('art'),'utf8')+';return Art')(Canvas,Path2D,ImageData,require(read('shapes')),require(read('vendor/matter.min')));
- return {S:require(read('physics')),art}
+ return {S:require(read('physics')),art,FrameBudget:require(read('meter'))}
 });
-function start(kind,{S,art},i){
+function start(kind,{S,art,FrameBudget}){
  const scene=new Scene(S,Trial,kind);
  let k=0;
  while(scene.warm())assert.ok(++k<800);
  scene.mount();
- return {scene,art,ctx:new Canvas(1280,720).getContext('2d'),samples:[],budget:i?new FrameBudget():null}
+ return {scene,art,ctx:new Canvas(1280,720).getContext('2d'),samples:[],budget:typeof FrameBudget==='function'?new FrameBudget():null}
 }
 function step(t,f){
  const {scene,ctx,art,budget,samples}=t,s=scene.sim,q=s.pbd;
@@ -46,10 +45,10 @@ function report(t){
 }
 const fmt=a=>a.map(v=>v.toFixed(3)).join(' ');
 async function run(){
-console.log('physics draw sum p95 coarse% relaxed% meanPeak maxTravel | v82 then v83, ms per step');
+console.log('physics draw sum p95 coarse% relaxed% meanPeak maxTravel | base then current, ms per step');
 for(let rep=0;rep<(once?1:4);rep++)for(const kind of rep%2?scenes.slice().reverse():scenes){
  await new Promise(setImmediate);global.gc?.();
- const pair=builds.map((v,i)=>start(kind,v,i));
+ const pair=builds.map(v=>start(kind,v));
  for(let f=0;f<(kind==='lane'?90:180);f++){
   const first=(f+rep)%2;
   step(pair[first],f);step(pair[1-first],f);

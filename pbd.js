@@ -83,6 +83,7 @@ class PressureFaces {
     data[k++]=nx;data[k++]=ny;data[k++]=a.x;data[k++]=a.y;
     data[k++]=Math.sqrt(nx*nx+ny*ny);a=v
    }
+   data.reject=0;
    count++
   }
   faces.length=count;
@@ -97,10 +98,18 @@ class PressureFaces {
    const faces=a.faces||this.cache.get(a);
    for(let j=0;j<faces.length;j++){
     const f=faces[j];
+    // Adjacent probes often miss the same rounded edge. A single
+    // separating face rejects the whole segment. Keep original order
+    // for the complete test, including the closest-face tie breaker.
+    if(f.length>20){
+     const k=f.reject,u=f[k],v=f[k+1],d=u*(x-f[k+2])+v*(y-f[k+3])-r*f[k+4];
+     if(d>=0&&u*dx+v*dy>=-d)continue
+    }
     let enter=-Infinity,exit=1,closest=-Infinity,approach=false;
     for(let k=0;k<f.length;k+=5){
      const u=f[k],v=f[k+1],len=f[k+4],d=u*(x-f[k+2])+v*(y-f[k+3])-r*len;
      const speed=u*dx+v*dy;
+     if(d>=0&&speed>=-d){f.reject=k;exit=-Infinity;break}
      if(d>closest*len){closest=d/len;approach=speed<0}
      if(speed<0)enter=Math.max(enter,-d/speed);
      else if(speed>0)exit=Math.min(exit,-d/speed);
@@ -146,6 +155,22 @@ class PressureIndex {
   return i<0||j<0||i>=this.width||j>=this.height?all:this.bins[j*this.width+i]
  }
 }
+// tools/pressure.wat. The 24-bit priority leaves eight bits for the
+// existing load counter. Each 12000-iteration batch starts at distance
+// <= N and can increase the largest finite label by at most 4 per visit.
+let routeModule;
+function routeBuffers(n){
+ if(n<4096||n>0xffffff-50000||routeModule===null)return;
+ try{
+  if(!routeModule){
+   const routeCode='AGFzbQEAAAABDgFgCX9/f39/f39/fwF/AhABBHNhbmQGbWVtb3J5AgABAwIBAAcJAQVyb3V0ZQAACsIEAb8ECQF/AX8BfwF/AX8BfwF/AX8BfwJAA0AgAEECdCEJIAQgCWooAgBFDQEgAUEBayEBIAFBAEwEQEF/DwsgBiAAai0AACEKQX8hDiAKQQFxBEAgAEEBaiENIAMgDUECdGooAgAgByANai0AAGohECAQQQh0IAggDWotAAByQX8gEEH///8HSRshDyAPIA5JIREgDyAOIBEbIQ4gDSAMIBEbIQwLIApBAnEEQCAAQQFrIQ0gAyANQQJ0aigCACAHIA1qLQAAaiEQIBBBCHQgCCANai0AAHJBfyAQQf///wdJGyEPIA8gDkkhESAPIA4gERshDiANIAwgERshDAsgCkEEcQRAIAAgAmohDSADIA1BAnRqKAIAIAcgDWotAABqIRAgEEEIdCAIIA1qLQAAckF/IBBB////B0kbIQ8gDyAOSSERIA8gDiARGyEOIA0gDCARGyEMCyAKQQhxBEAgACACayENIAMgDUECdGooAgAgByANai0AAGohECAQQQh0IAggDWotAAByQX8gEEH///8HSRshDyAPIA5JIREgDyAOIBEbIQ4gDSAMIBEbIQwLQf////8DIA5BCHYgDkF/RhshDiAOIAMgCWooAgBPBEAgDkH/////A0YEQCALRQRAQX4gAWsPCwUgDkEBaiEOCyADIAlqIA42AgAgCwRAIAtBAWshCyAFIAtBAnRqKAIAIQALBSAFIAtBAnRqIAA2AgAgC0EBaiELIAwhAAsMAAsLQQAgADYCAEEEIAs2AgAgAQs=';
+   routeModule=new WebAssembly.Module(Uint8Array.from(atob(routeCode),c=>c.charCodeAt(0)))
+  }
+  const memory=new WebAssembly.Memory({initial:Math.ceil((8+n*15)/65536)});
+  const route=new WebAssembly.Instance(routeModule,{sand:{memory}}).exports.route;
+  return {route,buffer:memory.buffer,result:new Int32Array(memory.buffer,0,2)}
+ }catch{routeModule=null}
+}
 class PressFlow {
  prepare(sim,n){
   const pitch=sim.size*.104;
@@ -153,12 +178,17 @@ class PressFlow {
   const W=cols+2,H=rows+2,N=W*H;
   if(this.W!==W||this.H!==H){
    this.W=W;this.H=H;
-   this.links=new Uint8Array(N);
-   this.near=new Uint8Array(N);this.cost=new Uint8Array(N);this.load=new Uint8Array(N);
-   this.owner=new Int32Array(N);
-   this.dist=new Int32Array(N);
+   const fast=this.fast=routeBuffers(N);
+   let offset=8;
+   const array=Type=>{
+    if(!fast)return new Type(N);
+    const v=new Type(fast.buffer,offset,N);offset+=v.byteLength;return v
+   };
+   this.owner=array(Int32Array);this.dist=array(Int32Array);this.path=array(Int32Array);
+   this.links=array(Uint8Array);
+   this.near=new Uint8Array(N);this.cost=array(Uint8Array);this.load=array(Uint8Array);
+   this.field=new Int32Array(N);
    this.queue=new Int32Array(N);
-   this.path=new Int32Array(N);
    this.dx=new Int32Array(N);this.dy=new Int32Array(N);
    this.offset=[1,-1,W,-W,1+W,-1+W,1-W,-1-W];
    this.free=new Uint8Array(N);this.mouth=new Uint8Array(N);this.fill=new Uint32Array(N);
@@ -212,10 +242,15 @@ class PressFlow {
        this.inside(b.art,u,v,r)){
      free[k]=0;continue
     }
+   }
+   for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
+    const k=j*W+i;
+    if(!free[k]||!free[k+1]&&!free[k+W])continue;
+    probe.x=(i-.5)*sx;probe.y=(j-.5)*sy;
     const hits=index?index.query(probe,span,one):one;
     if(!hits?.length)continue;
-    if(faces.blocked(probe,sx,0,hits))links[k]|=1;
-    if(faces.blocked(probe,0,sy,hits))links[k]|=4
+    if(free[k+1]&&faces.blocked(probe,sx,0,hits))links[k]|=1;
+    if(free[k+W]&&faces.blocked(probe,0,sy,hits))links[k]|=4
    }
   }
   for(let j=1;j<H-1;j++)for(let k=j*W+1;k<(j+1)*W-1;k++){
@@ -250,6 +285,37 @@ class PressFlow {
   const reach=span+Math.max(Math.abs(xStep),Math.abs(yStep));
   let minus=0,plus=0;
   mouth.fill(0);
+  // For a horizontal tool every row has the same mouth. Only the
+  // free-space count at its centre and the swept rows depend on y.
+  if(s===0&&c===1){
+   for(let j=1;j<H-1;j++){
+    if(Math.abs((j-.5)*sy-normal)>=sx*.5)continue;
+    for(let i=1;i<W-1;i++){
+     const u=(i-.5)*sx-mid;
+     if(!this.free[j*W+i]||Math.abs(u)<span)continue;
+     if(u<0)minus++;else plus++
+    }
+   }
+   for(let i=1;i<W-1;i++){
+    const u=(i-.5)*sx-mid;
+    if(Math.abs(u)<span)continue;
+    let bits=0;
+    if(Math.abs(u)<=reach){
+     if(Math.abs(u+sx)<span)bits|=1;
+     if(Math.abs(u-sx)<span)bits|=2
+    }
+    if(u<0?minus<9:plus<9)bits|=16;
+    mouth[W+i]=bits
+   }
+   for(let j=1;j<H-1;j++){
+    if(j>1)mouth.copyWithin(j*W,W,2*W);
+    const y=(j-.5)*sy;
+    if(fast&&y>=Math.min(before,normal)-sy&&y<=Math.max(before,normal)+sy){
+     for(let k=j*W+1;k<(j+1)*W-1;k++)links[k]&=~(mouth[k]&3)
+    }
+   }
+   return
+  }
   for(let j=1;j<H-1;j++){
    const y=(j-.5)*sy,v=y*s-mid;
    for(let i=1;i<W-1;i++){
@@ -315,10 +381,60 @@ class PressFlow {
   }
   return end
  }
+ // Within a pressure step ownership only grows and blade gates only
+ // close. Save exact, unweighted distances separately from the mutable
+ // routing costs. A removed outlet or edge can only affect cells whose
+ // previous shortest paths led back to it. Mark those distances by ~d.
+ changed(k){
+  const field=this.field;
+  if(field[k]<0||field[k]===UNREACHABLE)return;
+  field[k]=~field[k];this.queue[this.dirty++]=k
+ }
+ repair(){
+  const {field,links,queue,W,path}=this;
+  const cap=field.length>>2;
+  let count=this.dirty;
+  for(let i=0;i<count;i++){
+   if(count>cap)return false;
+   const k=queue[i],d=(~field[k])+1;
+   if(field[k-1]===d&&(links[k-1]&1)){field[k-1]=~d;queue[count++]=k-1}
+   if(field[k+1]===d&&(links[k+1]&2)){field[k+1]=~d;queue[count++]=k+1}
+   if(field[k-W]===d&&(links[k-W]&4)){field[k-W]=~d;queue[count++]=k-W}
+   if(field[k+W]===d&&(links[k+W]&8)){field[k+W]=~d;queue[count++]=k+W}
+  }
+  // Reseed from still reachable neighbours. Their distances can differ,
+  // so process all improvements, including revisits. A sealed component
+  // has no seeds. Fall back to the full flood for a large affected region.
+  let tail=0;
+  for(let i=0;i<count;i++){
+   const k=queue[i],bits=links[k];
+   let best=UNREACHABLE;
+   if((bits&1)&&field[k+1]>=0)best=field[k+1];
+   if((bits&2)&&field[k-1]>=0&&field[k-1]<best)best=field[k-1];
+   if((bits&4)&&field[k+W]>=0&&field[k+W]<best)best=field[k+W];
+   if((bits&8)&&field[k-W]>=0&&field[k-W]<best)best=field[k-W];
+   if(best<UNREACHABLE){field[k]=best+1;path[tail++]=k}
+   else field[k]=UNREACHABLE
+  }
+  for(let i=0;i<tail;i++){
+   if(tail>cap)return false;
+   const k=path[i],d=field[k]+1;
+   if(field[k-1]>d&&(links[k-1]&1)){field[k-1]=d;path[tail++]=k-1}
+   if(field[k+1]>d&&(links[k+1]&2)){field[k+1]=d;path[tail++]=k+1}
+   if(field[k-W]>d&&(links[k-W]&4)){field[k-W]=d;path[tail++]=k-W}
+   if(field[k+W]>d&&(links[k+W]&8)){field[k+W]=d;path[tail++]=k+W}
+  }
+  return true
+ }
  // Flood from free space through open faces. A full, disconnected
  // component has no route and cannot borrow capacity across a wall.
- distances(){
-  const {dist,links,owner,queue,free,W}=this;
+ distances(reuse=false){
+  if(!reuse||!this.repair())this.flood();
+  this.dirty=0;
+  this.dist.set(this.field)
+ }
+ flood(){
+  const {field:dist,links,owner,queue,free,W}=this;
   dist.fill(UNREACHABLE);
   let tail=0;
   for(let k=W;k<free.length-W;k++)if(free[k]&&!owner[k]){
@@ -340,7 +456,12 @@ class PressFlow {
   const {dist,links,owner,cost,load,path,at,dx,dy,moved,W}=this;
   let k=at[a],len=0;
   if(dist[k]>=UNREACHABLE)return budget;
-  while(owner[k]){
+  if(this.fast){
+   const remaining=this.fast.route(k,budget,W,dist.byteOffset,owner.byteOffset,path.byteOffset,
+    links.byteOffset,cost.byteOffset,load.byteOffset);
+   if(remaining<0)return remaining===-1?-1:-2-remaining;
+   budget=remaining;k=this.fast.result[0];len=this.fast.result[1]
+  }else while(owner[k]){
    if(--budget<=0)return -1;
    let best=UNREACHABLE,dest=0;
    const bits=links[k];
@@ -356,6 +477,7 @@ class PressFlow {
     path[len++]=k;k=dest
    }
   }
+  this.changed(k);
   this.transfers+=len;
   for(let i=len-1;i>=0;i--){
    const prev=path[i],id=owner[prev]-1;
@@ -375,9 +497,11 @@ class PressFlow {
   return budget
  }
  gate(id,k){
-  if(!this.blade||!(this.mouth[k]&15))return;
+  if(!this.blade||!(this.mouth[k]&this.links[k]))return;
   const p=this.items[id];
-  if(Math.abs(this.tx*p.x+this.ty*p.y-this.mid)<=this.tolerance)this.links[k]&=~this.mouth[k]
+  if(Math.abs(this.tx*p.x+this.ty*p.y-this.mid)<=this.tolerance){
+   this.changed(k);this.links[k]&=~this.mouth[k]
+  }
  }
  crowded(k){
   const {W,fill,free}=this;
@@ -413,7 +537,7 @@ class PressFlow {
    // flood is cheaper than continually repairing every old label.
    if(budget<=0){
     if(++passes>=24){this.pending=true;break}
-    this.distances();this.cost.fill(0);budget=interval;
+    this.distances(true);this.cost.fill(0);budget=interval;
    }
    budget=this.transfer(a,budget);
    // Retry an unfinished route against a fresh field. Only a complete
