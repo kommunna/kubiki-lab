@@ -30,8 +30,8 @@ output{font-weight:600}small{display:block;margin:14px 0}
 #tools button[aria-pressed=true]{color:white;background:#ad3b32}
 </style>
 <main>
-<header><h1>Песок 2.0 · Осыпание склонов</h1><a href="../?v=80">В игру</a></header>
-<nav><a id="switch" href="avalanches.html?demo=1&v=80">Медленная струя</a><a href="avalanches.html?toss&v=80">Подброс</a><a href="avalanches.html?perf&v=80">Ускорение</a><a href="avalanches.html?core&v=80">Группы</a><a id="restart" href="">Повторить</a></nav>
+<header><h1>Песок 2.0 · Осыпание склонов</h1><a href="../?v=81">В игру</a></header>
+<nav><a id="switch" href="avalanches.html?demo=1&v=80">Медленная струя</a><a href="avalanches.html?toss&v=80">Подброс</a><a href="avalanches.html?perf&v=80">Ускорение</a><a href="avalanches.html?core&v=80">Группы</a><a href="avalanches.html?burst&v=81">Массовый подброс и взрыв</a><a id="restart" href="">Повторить</a></nav>
 <div id="tools" hidden><button type="button">Кубик</button><button type="button">Пластина</button><button type="button">Медленно</button><button type="button">Быстро</button><button type="button">Резко</button></div>
 <div class="compare">
 <figure><figcaption>Этап 5 · До</figcaption><canvas width="1280" height="720"></canvas><div id="shape5"></div></figure>
@@ -54,13 +54,13 @@ output{font-weight:600}small{display:block;margin:14px 0}
 <script src="../flip.js?v=47"></script>
 <script src="../water.js?v=65"></script>
 <script src="../grains.js?v=80"></script>
-<script src="../pbd.js?v=80"></script>
+<script src="../pbd.js?v=81"></script>
 <script src="../lab.js?v=58"></script>
 <script src="../shapes.js?v=79"></script>
 <script src="../buoyancy.js?v=55"></script>
 <script src="../physics.js?v=72"></script>
 <script src="../art.js?v=77"></script>
-<script src="avalanche.js?v=78"></script>
+<script src="avalanche.js?v=81"></script>
 <script src="toss.js?v=79"></script>
 <script>
 'use strict';
@@ -71,7 +71,8 @@ output{font-weight:600}small{display:block;margin:14px 0}
  const decimal=(x,d=1)=>x.toFixed(d).replace('.',',');
  el('restart').href=location.href;
  let overlay=true,latest=null;
- const params=new URLSearchParams(location.search),core=params.has('core'),perf=!core&&params.has('perf');
+ const params=new URLSearchParams(location.search),burst=params.has('burst');
+ const core=!burst&&params.has('core'),perf=!burst&&!core&&params.has('perf');
  function title(text,labels){
   document.querySelector('h1').textContent='Песок 2.0 · '+text;
   document.title='Кубики · '+text;
@@ -126,6 +127,11 @@ output{font-weight:600}small{display:block;margin:14px 0}
   }
   restart();
   return
+ }
+ if(burst){
+  title('Массовое движение',['Этап 7 · v80','С оптимизацией · v81']);
+  document.querySelectorAll('thead tr:last-child th').forEach((th,i)=>th.textContent=i%2?'v81':'v80');
+  el('intro').textContent='Повторяем восемь опытов этапа 7. В двух дополнительных опытах широкая пластина подбрасывает новую насыпь за семь шагов. Слева пакетная обработка выключена. Сверяем каждое зерно на каждом шаге.';
  }
  if(core){
   title('Группы в глубине насыпи',['По отдельности','С группировкой']);
@@ -190,8 +196,10 @@ output{font-weight:600}small{display:block;margin:14px 0}
  const median=a=>decimal(a.sort((x,y)=>x-y)[a.length>>1],2);
  let last=0;
  for(const n of [3200,10000]){
-  const pair=[5,6].map(stage=>{
-   const t=new SandTrial(Sandbox,perf||core?6:stage,n);
+  const makePair=()=>[5,6].map(stage=>{
+   const t=new SandTrial(Sandbox,perf||core||burst?6:stage,n);
+   // Keep the earlier comparisons on their original contact path.
+   t.q.batchImpulses=burst&&stage===6;
    if(core)t.q.adaptive=stage===6;
    if(perf&&stage===5)t.q.useKernel=false;
    t.sim.profile={pbd:0,water:0,grains:0};
@@ -199,6 +207,15 @@ output{font-weight:600}small{display:block;margin:14px 0}
    t.ctx=c.getContext('2d');
    return t
   });
+  let pair=makePair();
+  function compare(name){
+   const a=pair[0].q,b=pair[1].q;
+   if(perf&&!b.kernel)throw Error('WebAssembly недоступен. Игра продолжит работать на JavaScript.');
+   if(a.items.length!==b.items.length||a.idle!==b.idle||a.items.some((p,i)=>{
+    const q=b.items[i];
+    return p.x!==q.x||p.y!==q.y||p.vx!==q.vx||p.vy!==q.vy
+   }))throw Error('Разные траектории · '+name)
+  }
   async function run(name,count,advance){
    const physics=[[],[]],draw=[[],[]];
    for(let i=0;i<count;i++){
@@ -211,20 +228,14 @@ output{font-weight:600}small{display:block;margin:14px 0}
      Art.draw(ctx,sim);
      draw[ix].push(performance.now()-start)
     }
+    if(burst)compare(name+' · '+(i+1));
     if(performance.now()-last>35||i===count-1){
      status.textContent=n+' · '+name+' · '+(i+1)+' / '+count;
      preview(pair);
      await waitFrame();last=performance.now()
     }
    }
-   if(perf||core){
-    const a=pair[0].q,b=pair[1].q;
-    if(perf&&!b.kernel)throw Error('WebAssembly недоступен. Игра продолжит работать на JavaScript.');
-    if(a.items.length!==b.items.length||a.items.some((p,i)=>{
-     const q=b.items[i];
-     return p.x!==q.x||p.y!==q.y||p.vx!==q.vx||p.vy!==q.vy
-    }))throw Error('Разные траектории · '+name)
-   }
+   if(perf||core)compare(name);
    const row=el('results').insertRow();
    for(const v of [n,name,...physics.map(median),...draw.map(median)])row.insertCell().textContent=v
   }
@@ -232,6 +243,7 @@ output{font-weight:600}small{display:block;margin:14px 0}
    const steps=[0,0];
    for(let i=0;i<limit&&pair.some(t=>!t.q.idle);i++){
     pair.forEach((t,j)=>{if(!t.q.idle){t.withSeed(()=>t.sim.tick());steps[j]++}});
+    if(burst)compare(scene+' · '+(i+1));
     if(performance.now()-last>40){
      if(core){
       for(const t of pair)Art.draw(t.ctx,t.sim);
@@ -257,9 +269,18 @@ output{font-weight:600}small{display:block;margin:14px 0}
   await settle(430,'досыпания');
   for(const t of pair)t.withSeed(()=>t.q.blast(t.sim,614,630,194));
   await run('Взрыв',80);
-  if(pair.some(t=>t.q.items.length!==n+123))throw Error('Изменилось число зёрен')
+  if(pair.some(t=>t.q.items.length!==n+123))throw Error('Изменилось число зёрен');
+  if(burst){
+   if(n===3200&&!pair[1].q.kernel)el('intro').textContent+=' WebAssembly недоступен, обе стороны используют JavaScript.';
+   pair=makePair();
+   for(const t of pair)t.mountPlate();
+   await settle(800,'падения на пластину');
+   await run('Подброс',80,(t,i)=>t.liftPlate(i));
+   if(pair.some(t=>t.q.items.length!==n))throw Error('Изменилось число зёрен при подбросе')
+  }
  }
- status.textContent='Готово · 8 опытов'+(perf||core?' · Расхождений в контрольных кадрах нет':'')
+ status.textContent=burst?'Готово · 8 опытов и 2 подброса · Все траектории совпали':
+  'Готово · 8 опытов'+(perf||core?' · Расхождений в контрольных кадрах нет':'')
 })().catch(err=>{document.getElementById('state').textContent='Ошибка · '+err.message;console.error(err)});
 </script>
 </html>

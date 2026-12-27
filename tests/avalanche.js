@@ -20,6 +20,17 @@ class SandTrial{
   Math.random=this.random;
   try{return run()}finally{Math.random=previous}
  }
+ // The mass throw starts with the same falling bed as the blast test.
+ // Move a real held plate, allowing the sweep to launch individual grains.
+ mountPlate(){
+  const s=this.sim;
+  const b=s.shapes.create(s,'iron','rectangle',{x:90,y:655,w:1100,h:10});
+  s.hold(b,b.position,[b],0);
+  this.startY=b.position.y
+ }
+ liftPlate(i){
+  if(i<7)this.sim.move({x:640,y:this.startY-(i+1)*16},16.667*(i+1))
+ }
  slow(i){
   this.withSeed(()=>{
    if(i%4===0)this.q.pour(this.sim,450,320,3);

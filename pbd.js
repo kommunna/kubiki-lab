@@ -412,7 +412,8 @@ class SupportCache {
   this.x=new Float64Array(capacity);
   this.y=new Float64Array(capacity);
   this.contacts=new Uint32Array(capacity);
-  this.dirty=flags||new Uint8Array(cells)
+  this.dirty=flags||new Uint8Array(cells);
+  this.words=new DataView(this.dirty.buffer,this.dirty.byteOffset,this.dirty.byteLength)
  }
  mark(cell,cols){
   const flags=this.dirty;
@@ -428,6 +429,28 @@ class SupportCache {
   }
   flags[cell]=SOURCE
  }
+ // During a burst neighbouring grains repeatedly touch the same 5x5
+ // patch. OR a row at a time. Bit 0 marks the rim, bit 1 the inner
+ // square, bit 2 an already expanded centre. A rim crossing an inner
+ // square is still active, but is not itself an expanded centre.
+ markBatch(cell,cols){
+  const flags=this.dirty;
+  if(flags[cell]&4)return;
+  const first=cell-cols*2-2,last=cell+cols*2-2;
+  if(first<0||last+4>=flags.length){
+   // A predicted centre can temporarily leave the world.
+   for(let j=first;j<=last;j+=cols)for(let k=0;k<5;k++)
+    flags[j+k]|=j===first||j===last||k===0||k===4?BORDER:ACTIVE
+  }else{
+   const {words}=this;
+   for(let j=first;j<=last;j+=cols){
+    const mask=j===first||j===last?0x01010101:0x02020201;
+    words.setUint32(j,words.getUint32(j,true)|mask,true);
+    flags[j+4]|=BORDER
+   }
+  }
+  flags[cell]|=4
+ }
  begin(sand,n,pitch,full){
   const {work,cols,rows,locked,x,y,seat,degree}=sand;
   const {ids,cell,dirty,contacts}=this;
@@ -439,8 +462,13 @@ class SupportCache {
    const old=cell[i];
    if(cold)dirty[k]=SOURCE;
    else if(!old||!locked[i]||x[i]!==this.x[i]||y[i]!==this.y[i]){
-    if(old&&old!==k)this.mark(old,cols);
-    this.mark(k,cols)
+    if(sand.burst){
+     if(old&&old!==k)this.markBatch(old,cols);
+     this.markBatch(k,cols)
+    }else{
+     if(old&&old!==k)this.mark(old,cols);
+     this.mark(k,cols)
+    }
    }
    // Negative entries belong to this scan. Positive ones left over
    // from the last scan are departures (including a shrinking work set).
@@ -452,7 +480,11 @@ class SupportCache {
   }
   for(let a=0;a<this.length;a++){
    const i=ids[a];
-   if(cell[i]>0){this.mark(cell[i],cols);cell[i]=0}
+   if(cell[i]>0){
+    if(sand.burst)this.markBatch(cell[i],cols);
+    else this.mark(cell[i],cols);
+    cell[i]=0
+   }
   }
   this.length=n
  }
@@ -574,17 +606,20 @@ class SandSlopes {
 
 // Compiled from tools/contacts.wat. The optional module operates directly
 // on the typed arrays. Keep the scalar path for CSP and small scenes.
+// One candidate index and three doubles, including alignment padding.
+// Twelve neighbours plus the overflow slot, shared across all grains.
+const BURST_BYTES=13*32;
 let contactModule;
 function contactBuffers(cap,cells){
  if(!cells||cap<1024||contactModule===null)return null;
  try{
   if(!contactModule){
-   const code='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';
+   const code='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';
    contactModule=new WebAssembly.Module(Uint8Array.from(atob(code),c=>c.charCodeAt(0)))
   }
   // 5 doubles, 3 byte flags, a contact count, work and next indices,
   // 6 candidate pairs and a cached cell id per grain, plus grid heads.
-  const bytes=cap*(5*8+3+2+2*4+6*8+4)+cells*5;
+  const bytes=cap*(5*8+3+2+2*4+6*8+4)+cells*5+BURST_BYTES;
   const memory=new WebAssembly.Memory({initial:Math.ceil(bytes/65536)});
   const kernel=new WebAssembly.Instance(contactModule,{sand:{memory}}).exports;
   let offset=0;
@@ -754,11 +789,13 @@ class PBDSand extends Grains {
   this.previous=[];
   this.workCount=0;
   this.cache=null;this.cacheSupports=false;
+  this.batchImpulses=true;this.burst=false;
   this.adaptive=true;this.core=null;this.packTicks=0;
   this.naturalSlopes=true;this.slopes=null;
   this.pairs=new Uint32Array(0)
  }
  clear(){
+  this.burst=false;
   this.core=null;this.packTicks=0;this.slopes=null;
   this.wakeAll();this.flow=null;this.overload=false;this.queueing=false;
   super.clear();this.poses.clear();this.cache=null;this.previous.length=this.workCount=0;this.revision++
@@ -1069,7 +1106,8 @@ class PBDSand extends Grains {
    const dx=p.x-x,dy=p.y-y,d2=dx*dx+dy*dy;
    if(d2>=reach*reach)continue;
    const d=Math.sqrt(d2),kick=sim.size*.21*(1-d/reach)/(d||1);
-   p.vx+=dx*kick;p.vy+=dy*kick;p.rest=false;this.idle=false
+   p.vx+=dx*kick;p.vy+=dy*kick;p.rest=false;this.idle=false;
+   this.burst=this.batchImpulses&&this.items.length>=256
   }
  }
  // Sweeps move the centre outside the tool before prediction. Transfer
@@ -1084,7 +1122,10 @@ class PBDSand extends Grains {
   // The maximum matches the integrator's travel limit.
   const target=Math.min(len*.96,s*.13+len*.15,s*.18);
   const gain=(target-(p.vx*dx+p.vy*dy)/len)/len;
-  if(gain>0){p.vx+=dx*gain;p.vy+=dy*gain;p.launched=true}
+  if(gain>0){
+   p.vx+=dx*gain;p.vy+=dy*gain;p.launched=true;
+   this.burst=this.batchImpulses&&this.items.length>=256
+  }
  }
  plow(sim,b,dx,dy){
   super.plow(sim,b,dx,dy,true)
@@ -1148,6 +1189,7 @@ class PBDSand extends Grains {
    this.tileOf=new Uint32Array(cap);this.work=fast?fast.view(Uint32Array):new Uint32Array(cap);
    if(fast){
     this.pairs=fast.view(Uint32Array,cap*12);
+    fast.view(Uint8Array,BURST_BYTES); // scratch at pairs.byteOffset + pairs.byteLength
     this.next=fast.view(Int32Array);
     this.first=fast.view(Int32Array,this.cols*this.rows);
     this.fastCell=fast.view(Int32Array);
@@ -1184,12 +1226,38 @@ class PBDSand extends Grains {
   this.core??=new SandCore(this.x.length,this.tiles.length);
   this.core.pack(this,solids)
  }
+ // Union all moving footprints first. Each padded interval spans at
+ // most three tiles (pad = 2/3 of one tile). Expand the rim once per
+ // active tile, including those already woken by a solid or a removal.
+ wakeBatch(moving){
+  const {items,work,tiles,stride,tileSize,wide,high,pitch}=this,pad=2*pitch;
+  for(let a=0;a<moving;a++){
+   const p=items[work[a]];
+   const left=Math.max(0,Math.floor((p.x-pad)/tileSize))+1;
+   const right=Math.min(wide-1,Math.floor((p.x+pad)/tileSize))+1;
+   const top=Math.max(0,Math.floor((p.y-pad)/tileSize))+1;
+   const bottom=Math.min(high-1,Math.floor((p.y+pad)/tileSize))+1;
+   if(left>right)continue;
+   for(let y=top;y<=bottom;y++){
+    const row=y*stride;
+    tiles[row+left]=tiles[row+right]=tiles[row+((left+right)>>1)]=ACTIVE
+   }
+  }
+  for(let k=stride+1;k<=high*stride+wide;k++)if(tiles[k]===ACTIVE){
+   for(let j=k-stride;j<=k+stride;j+=stride){
+    if(!tiles[j-1])tiles[j-1]=BORDER;
+    if(!tiles[j])tiles[j]=BORDER;
+    if(!tiles[j+1])tiles[j+1]=BORDER
+   }
+  }
+ }
  selectTiles(n,moving){
   const {items,work,locked,tiles,tileOf,tileSize,stride}=this;
   // Free fall and global changes already require every grain.
   if(moving===n){this.core?.clear();return n}
   // Reuse the movement list from the external impulse check.
-  for(let a=0;a<moving;a++){
+  if(this.burst&&moving>=256&&moving*8>=stride*this.high)this.wakeBatch(moving);
+  else for(let a=0;a<moving;a++){
    const p=items[work[a]];
    this.wakeBox(p.x,p.y)
   }
@@ -1223,7 +1291,8 @@ class PBDSand extends Grains {
   // replace a view. Only pass offsets from this instance's memory.
   if(!queued&&this.kernel&&n>=256&&first.buffer===x.buffer&&next.buffer===x.buffer&&pairs.buffer===x.buffer&&
      (!cache||cache.dirty===this.fastDirty&&cache.cell===this.fastCell)){
-   const length=this.kernel.scan(x.byteOffset,y.byteOffset,radii.byteOffset,locked.byteOffset,
+   const scan=this.burst?this.kernel.burst:this.kernel.scan;
+   const length=scan(x.byteOffset,y.byteOffset,radii.byteOffset,locked.byteOffset,
     seat.byteOffset,degree.byteOffset,first.byteOffset,next.byteOffset,pairs.byteOffset,
     pairs.byteOffset+pairs.byteLength,full?0:work.byteOffset,n,cache?cache.cell.byteOffset:0,cache?cache.dirty.byteOffset:0,cols,cols*rows,pitch,gx,gy);
    if(length>=0){
@@ -1456,6 +1525,7 @@ class PBDSand extends Grains {
   const {items}=this,n=items.length;
   this.workCount=0;
   if(!n){
+   this.burst=false;
    this.core=null;this.packTicks=0;this.slopes=null;this.flow=null;this.overload=false;this.queueing=false;
    this.wakeAll();this.poses.clear();this.previous.length=0;this.list=null;this.idle=false;return
   }
@@ -1490,7 +1560,10 @@ class PBDSand extends Grains {
     this.sleepers.delete(b);this.wakeStack(b)
    }else track.time=sim.t
   }
-  if(solids.some(b=>!b.isStatic&&!b.isSleeping))this.support(sim,true);
+  // A held tool is excluded from load transfer in Grains.support.
+  // Its sweep and the four solid collision passes still run as usual.
+  const heldOnly=this.burst&&sim.grab&&solids.every(b=>sim.grab.members.has(b));
+  if(!heldOnly&&solids.some(b=>!b.isStatic&&!b.isSleeping))this.support(sim,true);
   sim.barriers?.sweep(sim,items);
   this.trackSolids(solids);
   // Swept poses are known here, including several moves per physics tick.
@@ -1563,6 +1636,7 @@ class PBDSand extends Grains {
     top=Math.min(top,p.y-s);bottom=Math.max(bottom,p.y+s)
    }
    this.sleepBounds=onBody?null:{left,right,top,bottom};
+   this.burst=false;
    this.idle=true;locked.fill(1,0,n);
    this.packCore(solids)
   }else if(this.adaptive&&n>=1024&&!press&&!this.queueing&&moving*6<n&&++this.packTicks>=96){
