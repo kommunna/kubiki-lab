@@ -649,7 +649,7 @@ class Sandbox{
    }
    if(obj.label==='sponge'&&other.label!=='balloon')this.squeeze(obj,speed);
    if(obj.label==='slime')obj.art.squash=Math.min(.25,speed/this.size);
-   if(obj.label==='wood'&&speed>1.3*Math.sqrt(this.size)&&
+   if(obj.label==='wood'&&!obj.art.flex&&speed>1.3*Math.sqrt(this.size)&&
       !['rubber','balloon','spring','sponge','slime','ash','glass'].includes(other.label))obj.art.fracturing=Shapes.strike(obj,pair);
    if(obj.label==='spring'&&!other.isStatic&&other.art&&other.label!=='spring'){
     const ux=Math.sin(obj.angle),uy=-Math.cos(obj.angle);
@@ -1498,6 +1498,7 @@ class Sandbox{
   if(this.pbd.sleepers.size)this.pbd.beforeStep();
   this.barriers.begin(this);
   this.integrate();this.carry();
+  Shapes.pressBeams(this);
   if(this.fusions.length){
    const merged=new Map();
    for(const hit of this.fusions){

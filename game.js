@@ -487,7 +487,7 @@ function popup(which){
   $(name+'List').hidden=which!==name;
   $(name+'Toggle').setAttribute('aria-expanded',which===name)
  }
- $('tipOptions').hidden=!!which||editor==='pointer'
+ $('tipOptions').hidden=!!which||editor==='bend'||editor==='pointer'
 }
 function toolPicker(name,main,wrapper,items,current){
  const list=$(name+'List'),toggle=$(name+'Toggle');
@@ -516,7 +516,7 @@ function toolPicker(name,main,wrapper,items,current){
  },true)
 }
 toolPicker('shape','shapeTool','shapesMenu',Object.keys(shapeNames),()=>activeShape);
-toolPicker('pointer','pointer','pointerMenu',['cursorMode','finger'],()=>activePointer==='finger'?'finger':'cursorMode');
+toolPicker('pointer','pointer','pointerMenu',['cursorMode','finger','bend'],()=>activePointer==='pointer'?'cursorMode':activePointer);
 function lineAt(g,p,snap){
  const a=g.points[0];
  let dx=p.x-a.x,dy=p.y-a.y,len=Math.hypot(dx,dy);
@@ -632,19 +632,20 @@ const widths={pencil:44,eraser:52,line:22,finger:76};
 function penWidth(){return Math.max(2.6*sim.size/Shapes.N,sim.size*widths[editor]/100)}
 function syncTools(){
  for(const k of tools)$(k).setAttribute('aria-pressed',editor===k);
- const finger=activePointer==='finger';
- $('pointerGlyph').setAttribute('href',finger?'#fingerIcon':'#cursorIcon');
- $('pointer').title=finger?'Палец (F) · Проведите по предметам, жидкости или песку':cursorTitle;
- $('pointer').setAttribute('aria-label',finger?'Палец':'Курсор');
+ const finger=activePointer==='finger',bend=activePointer==='bend';
+ $('pointerGlyph').setAttribute('href',bend?'#bendIcon':finger?'#fingerIcon':'#cursorIcon');
+ $('pointer').title=bend?'Сгиб (G) · Потяните поперёк железной или деревянной планки':finger?'Палец (F) · Проведите по предметам, жидкости или песку':cursorTitle;
+ $('pointer').setAttribute('aria-label',bend?'Сгиб':finger?'Палец':'Курсор');
  $('pointer').setAttribute('aria-pressed',editor===activePointer&&!tool);
- $('cursorMode').setAttribute('aria-checked',!finger);
+ $('cursorMode').setAttribute('aria-checked',!finger&&!bend);
+ $('bend').setAttribute('aria-checked',bend);
  $('finger').setAttribute('aria-checked',finger);
  const [label,key,symbol]=shapeNames[activeShape];
  $('shapeGlyph').setAttribute('href','#'+symbol);
  $('shapeTool').title=label+' ('+key+')';$('shapeTool').setAttribute('aria-label',label);
  $('shapeTool').setAttribute('aria-pressed',shapeMode(editor));
  for(const k of Object.keys(shapeNames))$(k).setAttribute('aria-checked',activeShape===k);
- $('tipOptions').hidden=editor==='pointer'||!$('shapeList').hidden||!$('pointerList').hidden;
+ $('tipOptions').hidden=editor==='bend'||editor==='pointer'||!$('shapeList').hidden||!$('pointerList').hidden;
  $('ink').hidden=!drawing(editor);
  $('fillShape').hidden=editor!=='pencil';
  $('diameter').hidden=shapeMode(editor)&&editor!=='line';
@@ -660,7 +661,7 @@ function syncTools(){
 function mode(k){
  if(gesture)return;
  popup();
- if(k==='pointer'||k==='finger')activePointer=k;
+ if(k==='pointer'||k==='finger'||k==='bend')activePointer=k;
  if(shapeMode(k))activeShape=k;
  const chosen=selection.values().next().value?.label;
  if(drawing(k)&&Shapes.pens.has(chosen)&&available(chosen))ink=chosen;
@@ -694,6 +695,18 @@ function drawTip(){
  if(editor==='pointer')return;
  const g=gesture;
  ctx.save();
+ if(editor==='bend'){
+  if(mouse){
+   const ratio=g?.mode==='bend'?Math.min(1,g.grip.r.peak):0;
+   ctx.lineWidth=2/zoom;ctx.strokeStyle=ratio>.7?'#bf3529':'#23777d';
+   ctx.beginPath();ctx.arc(mouse.x,mouse.y,7/zoom,0,Math.PI*2);ctx.stroke();
+   if(g?.mode==='bend'){
+    ctx.beginPath();ctx.arc(mouse.x,mouse.y,11/zoom,-Math.PI/2,ratio*2*Math.PI-Math.PI/2);ctx.stroke();
+    measurement(mouse,Math.round(ratio*100)+'%')
+   }
+  }
+  ctx.restore();return
+ }
  if(editor==='finger'){
   if(mouse){
    const {x,y}=mouse,pressed=g?.mode==='finger';
@@ -750,11 +763,13 @@ function choose(next,keep=false){
  if(next&&(!available(next)||!tray.includes(next)))return;
  if(next&&Shapes.pens.has(next))ink=next;
  else if(!keep)editor='pointer';
- if(next&&(editor==='finger'||drawing(editor)&&!Shapes.pens.has(next)))editor='pointer';
+ if(next&&(editor==='bend'||editor==='finger'||drawing(editor)&&!Shapes.pens.has(next)))editor='pointer';
  if(!next&&editor==='pointer')activePointer='pointer';
  tool=next;mouse=null;dialog();if(tool)selection.clear();
  const action=notes[tool]?tool:['powder','slime','nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
- if(editor==='finger'&&!shown.has('finger')){
+ if(editor==='bend'&&!shown.has('bend')){
+  shown.add('bend');toast('Потяните поперёк железной или деревянной планки. Концы удерживаются до отпускания. Сильный сгиб разорвёт материал.',4300)
+ }else if(editor==='finger'&&!shown.has('finger')){
   shown.add('finger');toast('Проведите по полю, чтобы толкнуть предметы, воду или песок. Ползунок меняет диаметр пальца.',3400)
  }else if(shapeMode(editor)&&!shown.has('shapes')){
   shown.add('shapes');toast('Потяните по полю. Shift задаёт квадрат, овал или фиксирует угол линии.',3200)
@@ -1192,6 +1207,26 @@ function stroke(g,p,time){
   if(inField(g.last))place(g.kind,g.last)
  }
 }
+function bendStroke(g,p,finish=false){
+ const h=g.grip;
+ if(g.done||!Shapes.pullHandle(sim,h,p))return;
+ const dist=h.target-h.origin;
+ if(!g.saved&&Math.abs(dist)<.25)return;
+ if(!g.saved){checkpoint(g.before);g.before=null;g.saved=true}
+ // Resample a fast flick so pointer event frequency does not decide the break.
+ const goal=h.target;
+ let y=g.applied??h.origin;
+ for(let i=0;i<32&&(Math.abs(goal-y)>=1||finish&&Math.abs(goal-y)>.01);i++){
+  y+=Math.max(-1,Math.min(1,goal-y));h.target=y;
+  const count=sim.bodies.length;
+  const more=i<31&&(Math.abs(goal-y)>=1||finish&&Math.abs(goal-y)>.01);
+  if(Shapes.stepBeam(sim,h.b,h.r,h,more)){
+   g.done=true;toast('Частей после разрыва — '+(1+sim.bodies.length-count),1500);break
+  }
+  if(h.r.blocked){toast('Для разрыва освободите место на поле',1700);break}
+ }
+ g.applied=y
+}
 function fingerStroke(g,p,time,final=false){
  // Treat tiny mouse events as one stroke. A flick between two frames
  // still reaches the solver even when the pointer has already lifted.
@@ -1220,6 +1255,11 @@ world.addEventListener('pointerdown',e=>{
  }
  if(e.button===1||e.altKey){
   gesture={id,mode:'pan',focus:p};world.style.cursor='grabbing';return
+ }
+ if(editor==='bend'){
+  const before=b&&captureStep(),grip=b&&Shapes.bendHandle(sim,b,p);
+  if(!grip){toast('Выберите сплошную планку из железа или дерева.',1800);return}
+  gesture={id,mode:'bend',grip,before};return
  }
  if(editor==='finger'){
   if(sim.paused){toast('Снимите паузу, чтобы толкать материалы',1600);return}
@@ -1290,6 +1330,7 @@ window.addEventListener('pointermove',e=>{
  const p=point(e);mouse=inField(p)&&(gesture||e.target===world)?p:null;
  if(!gesture){if(mouse&&!tool&&editor==='pointer')world.style.cursor=e.altKey&&sim.pick(p)?'copy':handleAt(p)?.cursor||(sim.balloonAt(p)?'pointer':sim.pick(p)?'grab':'default');return}
  switch(gesture.mode){
+  case 'bend':bendStroke(gesture,p);break;
   case 'finger':fingerStroke(gesture,p,e.timeStamp);break;
   case 'line':gesture.box=lineAt(gesture,p,e.shiftKey);gesture.last=p;break;
   case 'rectangle':case 'ring':case 'ellipse':gesture.box=boxAt(gesture,p,e.shiftKey);gesture.last=p;break;
@@ -1311,9 +1352,14 @@ function end(e){
  if(e&&touches.delete(e.pointerId)&&!touches.size)pinch=null;
  if(!gesture||e&&e.pointerId!==gesture.id)return;
  const g=gesture;gesture=null;
+ if(g.mode==='bend'&&!g.grip.existed&&!g.saved&&(!e||e.type!=='pointerup'))delete g.grip.b.art.flex;
  if(g.mode==='shelf'){finishShelfDrag(g,e);mouse=null;return}
  if(e?.type==='pointerup'){
   const p=point(e);
+  if(g.mode==='bend'){
+   bendStroke(g,p,true);
+   if(!g.saved&&!g.grip.existed)delete g.grip.b.art.flex
+  }
   if(g.mode==='finger')fingerStroke(g,p,e.timeStamp,true);
   if(g.mode==='rotate'||g.mode==='resize')trackDrag(g,p);
   if(shapeMode(g.mode)){
@@ -1375,6 +1421,7 @@ window.addEventListener('keydown',e=>{
  if(e.code==='KeyP')mode('pencil');
  if(e.code==='KeyV')mode('pointer');
  if(e.code==='KeyF')mode('finger');
+ if(e.code==='KeyG')mode('bend');
  if(e.code==='KeyE')mode('eraser');
  if(e.code==='Space'){e.preventDefault();toggle()}
  if(e.code==='Escape'){end();selection.clear();choose(null)}
@@ -1415,7 +1462,7 @@ function frame(now){
   }
   if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
   if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
-  if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing'].includes(gesture?.mode)){
+  if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing','bend'].includes(gesture?.mode)){
    const begin=clock&&performance.now();
    sim.tick();
    if(clock)clock.physics+=performance.now()-begin

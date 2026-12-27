@@ -1,0 +1,34 @@
+'use strict';
+// Run with node tools/bench-flex.cjs ../v91 from a current checkout.
+// Interleave fixed steps. Leave construction, drawing and the impact step
+// out of the steady-state statistics. All numbers are milliseconds.
+const path=require('node:path');
+if(!process.argv[2])throw Error('Supply a checkout to compare against');
+const versions=[path.resolve(process.argv[2]),path.resolve(__dirname,'..')].map(base=>
+ [require(base+'/physics'),require(base+'/vendor/matter.min')]);
+function make([S,M],n){
+ const sim=new S(900,620*n,60);sim.gravity(0,0);
+ for(let i=0;i<n;i++){
+  const y=300+i*620,b=sim.shapes.create(sim,'iron','rectangle',{x:250,y,w:400,h:14});
+  sim.nail(b,{x:265,y:y+7});sim.nail(b,{x:635,y:y+7});
+  for(const x of [362,538])M.Body.setVelocity(sim.add('iron',x,y-31),{x:0,y:17})
+ }
+ return sim
+}
+function run(n){
+ const data=[[],[]],first=[[],[]];
+ for(let repeat=0;repeat<18;repeat++){
+  const sims=versions.map(v=>make(v,n));
+  for(let f=0;f<60;f++)for(let j=0;j<2;j++){
+   const i=(repeat+j)%2;
+   const t=performance.now();sims[i].tick();
+   if(repeat>=4)(f===0?first:data)[i].push(performance.now()-t)
+  }
+ }
+ for(let i=0;i<2;i++){
+  data[i].sort((a,b)=>a-b);first[i].sort((a,b)=>a-b);
+  console.log(i?'current':'base',n,'beams, impact',first[i][7].toFixed(3),
+   'median',data[i][data[i].length>>1].toFixed(3),'p95',data[i][Math.floor(.95*data[i].length)].toFixed(3))
+ }
+}
+for(let pair=0;pair<2;pair++){run(1);run(8)}

@@ -3,6 +3,7 @@
 // contour all use the same cells. Interior cells never become individual bodies.
 (function(root,M){
 const {Body,Bodies,Sleeping}=M;
+const Flex=typeof require==="function"?require("./flex.js"):root.Flex;
 const N=18, stride=65536, key=(x,y)=>x+y*stride;
 const Y=i=>Math.round(i/stride), X=i=>i-Y(i)*stride;
 const neighbours=[1,-1,stride,-stride];
@@ -98,13 +99,18 @@ function inertia(b){
 }
 // Rebuild outside the solver. Keep the parent identity for constraints,
 // object selection, magnets, timers and existing achievements.
-function rebuild(sim,b,mesh,pos,angle,velocity,spin){
+function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false){
+ if(!flex){delete b.art.flex;delete b.art.strikes}
  const pin=b.isStatic,o=b.art,d=o.s/N;
  if(pin)Body.setStatic(b,false);
  const opts={density:b.density,friction:b.friction,restitution:b.restitution,label:b.label,isSensor:b.isSensor};
  // The mask already has numeric rectangles. Skip creating and
  // parsing an SVG path per part when a dissolving edge changes.
  let parts=mesh.rects.map(r=>{
+  if(r.points){
+   const vertices=r.points.map(([x,y])=>({x:(x-mesh.cx)*d,y:(y-mesh.cy)*d}));
+   return Body.create({...opts,position:M.Vertices.centre(vertices),vertices})
+  }
   const w=r.w*d,h=r.h*d;
   return Body.create({...opts,position:{x:(r.x+r.w/2-mesh.cx)*d,y:(r.y+r.h/2-mesh.cy)*d},
    vertices:[{x:0,y:0},{x:w,y:0},{x:w,y:h},{x:0,y:h}]})
@@ -123,14 +129,33 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin){
  if(pin)Body.setStatic(b,true);
  sim.contain(b)
 }
-function replace(sim,b,source,groups,mode){
+function wakeNearby(sim,parts){
+ const active=new Set(parts),gap=sim.size*.067;
+ for(const a of active){
+  const {min,max}=a.bounds;
+  for(const other of sim.bodies){
+   if(other.isStatic||other.isSensor||!other.isSleeping||active.has(other))continue;
+   const r=other.bounds;
+   if(r.max.x<min.x-gap||r.min.x>max.x+gap||r.max.y<min.y-gap||r.min.y>max.y+gap)continue;
+   Sleeping.set(other,false);active.add(other)
+  }
+ }
+}
+function replace(sim,b,source,groups,mode,contours){
+ const prior={bounds:{min:{...b.bounds.min},max:{...b.bounds.max}}};
  const o=b.art,a=b.angle,v={...b.velocity},spin=b.angularVelocity,ratio=source.cells.size;
  if(!groups.length){sim.remove(b);return []}
  const anchors=sim.lab.nails(b).map(j=>{
   const q=local(b,j.pointA),at=key(Math.floor(q.x+source.cx),Math.floor(q.y+source.cy));
-  return {j,index:groups.findIndex(part=>part.has(at))}
+  let index=groups.findIndex(part=>part.has(at));
+  // The continuous contact edge can be half a cell away from its mask.
+  if(contours&&index<0){
+   const nearest=nearCell(source,q.x+source.cx,q.y+source.cy);
+   index=groups.findIndex(part=>part.has(nearest))
+  }
+  return {j,index}
  });
- const meshes=groups.map(geometry);
+ const meshes=contours||groups.map(geometry);
  const places=meshes.map(m=>world(b,m.cx-source.cx,m.cy-source.cy));
  const old={...o},result=[];
  for(let i=0;i<meshes.length;i++){
@@ -185,7 +210,7 @@ function replace(sim,b,source,groups,mode){
  for(const {j,index} of anchors){
   if(result[index])sim.lab.bind(j,result[index]);else sim.lab.unhook(j)
  }
- sim.wakeStack();return result
+ wakeNearby(sim,[prior,...result]);return result
 }
 function draw(sim,kind,points,width,solid=true,settings={}){
  if(!pens.has(kind)||!points.length)return;
@@ -342,7 +367,7 @@ function sandEdges(m,x,y){
 function probe(b,u,v,r,sand=false){
  const m=b.art.mesh,d=b.art.s/N,x=u/d+m.cx,y=v/d+m.cy;
  if(x<m.left-r/d||y<m.top-r/d||x>m.right+r/d||y>m.bottom+r/d)return;
- if(m.rects.length===1)return rectangleHit(u,v,(m.right-m.left)*d/2,(m.bottom-m.top)*d/2,r);
+ if(m.rects.length===1&&!m.rim)return rectangleHit(u,v,(m.right-m.left)*d/2,(m.bottom-m.top)*d/2,r);
  const inside=m.cells.has(key(Math.floor(x),Math.floor(y)));
  if(inside&&sand==="occupancy")return true;
  const edges=boundary(m);
@@ -637,6 +662,11 @@ function simplify(points){
 function outline(m){
  if(m.path)return m.path;
  const edges=new Map(),path=new Path2D();
+ if(m.rim){
+  path.moveTo(m.rim[0][0]-m.cx,m.rim[0][1]-m.cy);
+  for(const [x,y] of m.rim.slice(1))path.lineTo(x-m.cx,y-m.cy);
+  path.closePath();Object.defineProperty(m,'path',{value:path});return path
+ }
  if(m.primitive==='ring'){
   const rx=(m.right-m.left)/2,ry=(m.bottom-m.top)/2;
   path.ellipse(0,0,rx,ry,0,0,Math.PI*2);
@@ -760,9 +790,273 @@ function conduct(b){
  return peak
 }
 
-// A collision may touch several parts of a bent strip in one tick. Keep
-// the most energetic contact, including the speed contributed by rotation.
-function loadMetal(sim,b,other,pair){
+// Between cuts Matter owns the pose of one rigid parent. Flex owns relative
+// displacement in the material frame. A section cannot span a hole.
+function beam(b,manual=false){
+ const o=b.art;
+ if(o.flex)return o.flex;
+ if(!Flex||!Flex.laws[b.label]||b.isStatic||b.pocket)return;
+ if(!manual&&(!o.mesh||Math.max(o.width,o.height)<2.2*Math.min(o.width,o.height)))return;
+ const m=o.mesh||stock(b),vertical=m.bottom-m.top>m.right-m.left;
+ const start=vertical?m.top:m.left,width=(vertical?m.bottom:m.right)-start;
+ if(width<(manual?10:21)||m.cells.size<30||m.primitive==='ring'||m.primitive==='ellipse')return;
+ const lo=new Int32Array(width).fill(1e8),hi=new Int32Array(width).fill(-1e8);
+ for(const id of m.cells){
+  const u=(vertical?Y(id):X(id))-start,v=vertical?X(id):Y(id);
+  lo[u]=Math.min(lo[u],v);hi[u]=Math.max(hi[u],v+1)
+ }
+ let count=0;
+ for(let u=0;u<width;u++){
+  if(hi[u]<=lo[u]||u&&Math.min(hi[u],hi[u-1])<=Math.max(lo[u],lo[u-1]))return;
+  count+=hi[u]-lo[u]
+ }
+ if(count!==m.cells.size)return;
+ const r=Flex.create(b.label,width,count/width);
+ Object.assign(r,{vertical,start,lo,hi,offset:new Int32Array(width),flat:m.rects?.length===1&&!m.rim,
+   base:m,painted:new Float64Array(r.n+1)});
+ return o.flex=r
+}
+function station(b,r,p){
+ const m=b.art.mesh||r.base;
+ return (r.vertical?p.y+m.cy:p.x+m.cx)-r.start
+}
+function bendHandle(sim,b,point){
+ const existed=!!b.art.flex,r=beam(b,true);
+ if(!r)return;
+ const x=station(b,r,local(b,point)),i=Math.max(1,Math.min(r.n-1,Math.round(x/r.pitch)));
+ return {b,r,existed,x:i*r.pitch,origin:r.q[i],start:{...point},target:r.q[i]}
+}
+function pullHandle(sim,g,p){
+ if(!g||g.b.art.flex!==g.r||!sim.bodies.includes(g.b))return false;
+ const {r,b}=g;
+ const a=local(b,g.start),z=local(b,p);
+ g.target=g.origin+(r.vertical?z.x-a.x:z.y-a.y);
+ return true
+}
+function onBeamImpact(sim,b,hit,blast=false){
+ const r=beam(b);
+ if(!r)return false;
+ const x=station(b,r,hit.p),normal=r.vertical?hit.x:hit.y;
+ if(Math.abs(normal)<.22)return true;
+ const heat=b.label==='iron'?metalAt(b,world(b,hit.p.x,hit.p.y)):0;
+ const t=r.thickness;
+ const drive=hit.intensity*(b.label==='iron'?4.8:3.3)*normal*(1+.78*heat)/(1+(t/8)**1.6);
+ const cap=b.label==='wood'?7:42;
+ Flex.hit(r,x,Math.max(-cap,Math.min(cap,drive)));
+ b.art.nextImpact=sim.t+.16;
+ if(heat>=.7)b.art.forged=true;
+ if(blast)stepBeam(sim,b,r);
+ return true
+}
+// Probe resting loads only on multiply supported beams. Substep impulses
+// already used by the rigid solver are never added to its velocity again.
+function pressBeams(sim){
+ if(sim.lab.joints.length<2)return;
+ const supported=new Set(),seen=new Set();
+ for(const j of sim.lab.joints){
+  const b=j.bodyB;
+  if(j.bodyA||!b||!Flex?.laws[b.label]||!b.art.mesh||b.isStatic)continue;
+  if(seen.has(b))supported.add(b);
+  seen.add(b)
+ }
+ if(!supported.size)return;
+ for(const pair of sim.engine.pairs.list){
+  if(!pair.isActive||pair.isSensor)continue;
+  const {parentA:a,parentB:b,normal:n}=pair.collision;
+  for(let k=0;k<2;k++){
+   const body=k?b:a;
+   if(!supported.has(body))continue;
+   const r=beam(body);if(!r)continue;
+   const c=Math.cos(body.angle),s=Math.sin(body.angle);
+   const v=(k?-1:1)*(r.vertical?c*n.x+s*n.y:c*n.y-s*n.x);
+   if(Math.abs(v)<.2)continue;
+   for(let i=0;i<pair.contactCount;i++){
+    const p=pair.contacts[i],impulse=Math.abs(p.normalImpulse);
+    if(!(impulse>.001))continue;
+    const drive=v*Math.min(.58,impulse*.024*(60/sim.size)**3)*Math.min(2,6/r.thickness);
+    Flex.load(r,station(body,r,local(body,p.vertex)),drive)
+   }
+  }
+ }
+}
+function rekeyFields(o,r,delta){
+ for(const prop of ['temper','damp','embers','front']){
+  const field=o[prop];if(!field?.size)continue;
+  const copy=new Map();
+  for(const [id,value] of field){
+   const u=(r.vertical?Y(id):X(id))-r.start;
+   if(u>=0&&u<r.width)copy.set(id+delta[u]*(r.vertical?1:stride),value)
+  }
+  o[prop]=copy
+ }
+}
+// Exact piecewise-affine image of a solid rectangle. Preserve area and
+// avoid stair-step contacts. Compact spans whose deviation is sub-pixel.
+function stripMesh(r,cells){
+ const {width:w,vertical:v,start:u,thickness:t,q,pitch:h,n}=r;
+ const rects=[],rim=[],far=[];
+ let avg=0,lo=Infinity,hi=-Infinity;
+ const spans=[0];
+ for(let i=0;i<n;){
+  let j=i+1;
+  for(;j<n;j++){
+   let ok=true;
+   for(let k=i+1;k<=j;k++){
+    const y=q[i]+(q[j+1]-q[i])*(k-i)/(j+1-i);
+    if(Math.abs(y-q[k])>.07){ok=false;break}
+   }
+   if(!ok)break
+  }
+  spans.push(j);avg+=(q[i]+q[j])*(j-i)/(2*n);i=j
+ }
+ const mid=r.lo[0]+t/2+avg;
+ const pt=(a,b)=>v?[b,a]:[a,b];
+ for(const i of spans){
+  const y=r.lo[0]+q[i],p=pt(u+i*h,y),z=pt(u+i*h,y+t);
+  lo=Math.min(lo,y);hi=Math.max(hi,y+t);
+  if(i){
+   const a=rim.at(-1),d=far.at(-1),points=v?[a,d,z,p]:[a,p,z,d];
+   const x0=Math.min(a[0],p[0]),y0=Math.min(a[1],p[1]);
+   rects.push({x:x0,y:y0,w:Math.max(d[0],z[0])-x0,h:Math.max(d[1],z[1])-y0,points})
+  }
+  rim.push(p);far.push(z)
+ }
+ const [cx,cy]=pt(u+w/2,mid),[left,top]=pt(u,Math.floor(lo+.5)),[right,bottom]=pt(u+w,Math.ceil(hi-.5));
+ return {cells,rects,left,top,right,bottom,cx,cy,rim:rim.concat(far.reverse())}
+}
+function moveBeam(sim,b,r,cutting){
+ const o=b.art,old=o.mesh||r.base,delta=new Int32Array(r.width);
+ let changed=false,change=0;
+ for(let i=0;i<=r.n;i++)change=Math.max(change,Math.abs(r.q[i]-r.painted[i]));
+ if(!cutting&&change<.105&&!(r.idle===4&&change>.015))return;
+ for(let u=0;u<r.width;u++){
+  delta[u]=Math.round(Flex.at(r,u+.5))-r.offset[u];
+  if(delta[u])changed=true
+ }
+ if(!changed&&!r.flat)return;
+ let cells=old.cells;
+ if(changed){
+  cells=new Set();
+  for(let u=0;u<r.width;u++){
+   const off=r.offset[u]+delta[u],x=u+r.start;
+   for(let y=r.lo[u];y<r.hi[u];y++)cells.add(r.vertical?key(y+off,x):key(x,y+off))
+  }
+  rekeyFields(o,r,delta);
+  if(o.fissure)for(const p of o.fissure){
+   const u=Math.floor(r.vertical?p.y:p.x)-r.start;
+   if(u>=0&&u<r.width)p[r.vertical?'x':'y']+=delta[u]
+  }
+  for(let u=0;u<r.width;u++)r.offset[u]+=delta[u]
+ }
+ r.painted.set(r.q);
+ const straight=r.flat&&r.q.every(x=>Math.abs(x)<.04);
+ const m=straight?r.base:r.flat?stripMesh(r,cells):geometry(cells);
+ const pins=sim.lab.nails(b),mass=b.mass;
+ const pos=world(b,m.cx-old.cx,m.cy-old.cy);
+ rebuild(sim,b,m,pos,b.angle,{...b.velocity},b.angularVelocity,true);
+ Body.setMass(b,mass);inertia(b);
+ for(const j of pins)sim.lab.bind(j,b);
+ if(change>.15)wakeNearby(sim,[b])
+}
+function tear(sim,b,r,cuts){
+ const o=b.art,m=o.mesh||r.base;
+ const bins=Array.from({length:cuts.length+1},()=>new Set());
+ for(const id of m.cells){
+  const u=(r.vertical?Y(id):X(id))-r.start;
+  let i=0;while(i<cuts.length&&u>=cuts[i])i++;
+  bins[i].add(id)
+ }
+ // Rectangular stock remains continuous between section boundaries.
+ // Retain its smooth collision surfaces on each side of the break.
+ const groups=r.flat?bins:bins.flatMap(g=>split(g));
+ if(groups.length<2||sim.bodies.length+groups.length-1>300){
+  r.blocked=true;r.need=groups.length-1;r.v.fill(0);return false
+ }
+ const a=b.angle,c=Math.cos(a),s=Math.sin(a),mass=b.mass;
+ const center={...b.position},vel={...b.velocity},spin=b.angularVelocity;
+ const speed=groups.map(g=>{
+  let u=0,v=0;
+  for(const k of g){const x=(r.vertical?Y(k):X(k))-r.start;u+=x+.5;v+=r.v[Math.round((x+.5)/r.pitch)]}
+  return {x:u/g.size,y:Math.max(-5,Math.min(5,v/g.size))}
+ });
+ const mean=speed.reduce((n,p,i)=>n+p.y*groups[i].size/m.cells.size,0);
+ const along=speed.reduce((n,p,i)=>n+p.x*groups[i].size/m.cells.size,0);
+ const edges=[0,...cuts,r.width];
+ const contours=r.flat?groups.map((cells,i)=>{
+  const start=edges[i],width=edges[i+1]-start;
+  const n=Math.max(1,Math.round(width/r.pitch)),pitch=width/n;
+  const q=Float64Array.from({length:n+1},(_,k)=>Flex.at(r,start+k*pitch));
+  return stripMesh({...r,start:r.start+start,width,n,pitch,q},cells)
+ }):null;
+ delete o.flex;o.cracked=false;o.fissure=null;o.impact=null;
+ const parts=replace(sim,b,m,groups,'edit',contours);
+ for(let i=0;i<parts.length;i++){
+  const part=parts[i],p=part.art;
+  p.fractures=(p.fractures||0)+1;p.torn=true;p.ready=p.nextImpact=sim.t+.28;
+  if(p.kind==='iron'&&!o.temper)p.heat=o.heat;
+  Body.setMass(part,mass*groups[i].size/m.cells.size);inertia(part);
+  const out=((speed[i].x-along)/r.width)*b.art.s*.08;
+  const transverse=(speed[i].y-mean)*b.art.s/N*.5;
+  const u=r.vertical?transverse:out,v=r.vertical?out:transverse;
+  Body.setVelocity(part,{x:vel.x-spin*(part.position.y-center.y)+c*u-s*v,y:vel.y+spin*(part.position.x-center.x)+s*u+c*v})
+ }
+ for(const x of cuts){
+  const u=x+r.start,v=r.lo[x]+r.offset[x]+r.thickness*.5;
+  const dx=(r.vertical?v:u)-m.cx,dy=(r.vertical?u:v)-m.cy;
+  for(let i=-2;i<=2;i++){
+   const vx=i*.86,vy=-(1.4+Math.sin(i*8)*1.3);
+   sim.particle(center.x+(dx*c-dy*s)*o.s/N,center.y+(dx*s+dy*c)*o.s/N,
+    (vx*c-vy*s)*o.s,(vx*s+vy*c)*o.s,o.s*.034,.21,o.kind==='wood'?'splinter':'dust')
+  }
+ }
+ return true
+}
+function stepBeam(sim,b,r,handle,defer=false){
+ const o=b.art;
+ if(!handle&&(b.isStatic||b.pocket||sim.grab?.members?.has(b)))return;
+ const loaded=r.force.some(Boolean);
+ if(!handle&&r.idle>=4&&loaded===r.loaded){
+  if(!loaded)return;
+  // A settled load should not burn a full solve every frame.
+  if(r.quiet&&r.force.every((x,i)=>Math.abs(x-r.quiet[i])<.009)){
+   r.force.fill(0);return
+  }
+  r.idle=0
+ }
+ if(loaded)r.quiet=r.force.slice();
+ if(r.loaded!==loaded){r.idle=0;r.loaded=loaded}
+ const pins=sim.lab.nails(b).map(j=>station(b,r,local(b,j.pointA)));
+ if(o.kind==='iron'){
+  r.heat.fill(o.temper?0:o.heat||0);
+  if(o.temper)for(const [id,h] of o.temper){
+   const i=Math.round(((r.vertical?Y(id):X(id))+.5-r.start)/r.pitch);
+   if(i>=0&&i<=r.n)r.heat[i]=Math.max(r.heat[i],h)
+  }
+ }
+ if(r.blocked&&sim.bodies.length+r.need>300){r.force.fill(0);return}
+ r.blocked=false;
+ const cuts=Flex.solve(r,pins,handle);
+ // Long elastic modes can move less than the sleep tolerance per tick
+ // before they have straightened. Return an unloaded, undamaged beam
+ // to its rest contour instead of freezing a false dent into its hull.
+ if(!handle&&!loaded&&r.idle>=4&&!r.wear.some(Boolean)&&!cuts.length){
+  r.q.fill(0);r.v.fill(0);r.peak=0;r.strain.fill(0)
+ }
+ if(!defer||cuts.length)moveBeam(sim,b,r,cuts.length);
+ if(cuts.length&&tear(sim,b,r,cuts))return true;
+ if(o.kind==='wood'&&r.peak>.45&&!o.fissure){
+  const x=Math.min(r.width-1,Math.round(r.crack*r.pitch)),pts=[];
+  for(let i=0;i<(r.hi[x]-r.lo[x])*.68;i++){
+   const u=x+r.start+(i%2)*.38,v=r.lo[x]+r.offset[x]+i;
+   pts.push(r.vertical?{x:v,y:u}:{x:u,y:v})
+  }
+  o.fissure=pts
+ }
+}
+
+// A collision may touch several sections in one tick. Keep one peak per
+// striker, so two simultaneous blows can tear different parts of the beam.
+function loadImpact(sim,b,other,pair){
  const {normal:n,parentA,supports,supportCount}=pair.collision;
  const dir=parentA===b?1:-1,nx=dir*n.x,ny=dir*n.y;
  const mass=1/(b.inverseMass+other.inverseMass);
@@ -780,9 +1074,28 @@ function loadMetal(sim,b,other,pair){
   }else if(speed>peak){peak=speed;point=p}
  }
  const intensity=Math.min(2.5,mass/(sim.size**2*.0028))*peak**2/sim.size*(soft?.12:1);
- if(!point||intensity<.24||b.art.impact?.intensity>=intensity)return;
+ if(!point||intensity<.24)return;
  const co=Math.cos(b.angle),si=Math.sin(b.angle);
- b.art.impact={p:local(b,point),x:co*nx+si*ny,y:co*ny-si*nx,intensity}
+ const hit={p:local(b,point),x:co*nx+si*ny,y:co*ny-si*nx,intensity};
+ if(beam(b)){
+  // With deep penetration SAT can return a fallback support at the remote
+  // end of the beam. A load must stay inside the other part's projection.
+  const r=b.art.flex,axis=r.vertical?'y':'x';
+  const otherPart=parentA===b?pair.collision.bodyB:pair.collision.bodyA;
+  let min=Infinity,max=-Infinity;
+  for(const v of otherPart.vertices){
+   const u=local(b,v)[axis];min=Math.min(min,u);max=Math.max(max,u)
+  }
+  if(hit.p[axis]<min-.05||hit.p[axis]>max+.05)hit.p[axis]=(min+max)/2;
+  // A free beam turns when struck off-centre. Include its rotational
+  // inverse mass at contact. Matter scales polygon inertia by four.
+  if(!sim.lab.nails(b).length){
+   const arm=(hit.p.x*hit.y-hit.p.y*hit.x)*b.art.s/N;
+   hit.intensity/=1+4*mass*arm*arm*b.inverseInertia
+  }
+  const hits=b.art.strikes??=new Map();
+  if(!(hits.get(other.id)?.intensity>=intensity))hits.set(other.id,hit)
+ }else if(!(b.art.impact?.intensity>=intensity))b.art.impact=hit
 }
 // Move continuous strips of material along the load axis. A section ends
 // at the first void, so a second wall across a gap does not bend with it.
@@ -867,7 +1180,7 @@ function bendMetal(sim,b,m,force){
 function impact(sim,b,other,speed,pair){
  const o=b.art;
  if(!o||b.isStatic||o.nextImpact>sim.t||o.relax||other.label==='balloon'||sim.grab?.parts.some(p=>p.b===b))return;
- if(b.label==='iron')return loadMetal(sim,b,other,pair);
+ if(b.label==='iron'||b.label==='wood'&&speed>Math.sqrt(sim.size)*.4&&beam(b))return loadImpact(sim,b,other,pair);
  const profile=flexible[b.label];
  const hard=b.label==='ice'&&o.custom;
  if(!profile&&!hard)return;
@@ -1322,7 +1635,15 @@ function step(sim,b){
   if(!o.relax)o.nextImpact=sim.t+.07;
   return
  }
- const force=o.impact;if(!force)return;
+ if(o.strikes){
+  if(o.flex)for(const hit of o.strikes.values())onBeamImpact(sim,b,hit);
+  o.strikes=null
+ }
+ const force=o.impact;
+ if(!force){
+  if(o.flex)stepBeam(sim,b,o.flex);
+  return
+ }
  o.impact=null;
  if(sim.grab?.parts.some(p=>p.b===b))return;
  const m=o.mesh||stock(b),{x,y,p,intensity,profile,hard}=force;
@@ -1620,8 +1941,8 @@ function blastDamage(sim,b,center,small){
  if(distance>range)return false;
  const power=1-distance/range;
  if(b.label==='iron'){
-  bendMetal(sim,b,m,{p:{x:hit.x-m.cx,y:hit.y-m.cy},x:hit.nx,y:hit.ny,
-    intensity:(small?4.7:11)*power});
+  const pressure={p:{x:hit.x-m.cx,y:hit.y-m.cy},x:hit.nx,y:hit.ny,intensity:(small?4.7:11)*power};
+  if(!onBeamImpact(sim,b,pressure,true))bendMetal(sim,b,m,pressure);
   return false
  }
  const radius=.76*N*(.68+power)*(small?.78:1);
@@ -1719,6 +2040,6 @@ function consume(sim,b,hole){
  return true
 }
 
-const Shapes={ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);
