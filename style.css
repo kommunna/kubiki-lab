@@ -307,27 +307,18 @@ button:active{transform:scale(.94)}
 #workbench #pause[aria-pressed=true]{background:var(--red);color:white}
 #workbench #pause svg{fill:currentColor;stroke:none;width:17px}
 #dock #catalogs{display:grid;place-content:center;justify-items:center;gap:4px;flex:none;width:68px;height:68px;margin-right:6px;border-radius:17px;background:#fffdf8;box-shadow:0 3px 0 #e1d4c2,var(--elev);font:900 12px/1 Nunito,sans-serif}
-#catalogs svg{width:44px}
+#catalogs svg{width:44px;overflow:visible}
 #dock #catalogs:is(:hover,:focus-visible){color:var(--red);background:#fff8e9}
-#catalogs svg{overflow:visible}
-.miniBook,.miniBook use{transform-origin:26px 41px}
-.miniBook.green{color:#62a15e;--offset:-19px;--tilt:-19deg;--delay:0ms;transform:translate(1px,-1px) scale(.93)}
-.miniBook.blue{color:#587fc4;--offset:19px;--tilt:19deg;--delay:160ms;transform:translate(2px,-1px) scale(.92)}
-.miniBook.red{color:#d64a44;--offset:0px;--tilt:-6deg;--delay:80ms;transform:rotate(-5deg)}
-.miniBook.green use{transform:rotate(-10deg)}
-.miniBook.blue use{transform:rotate(8deg)}
-#catalogs:is(:hover,:focus-visible) .miniBook{transform:translate(var(--offset),-1px) scale(.57,.94)}
-#catalogs:is(:hover,:focus-visible) .miniBook use{transform:rotate(0)}
+/* Rotate full-size covers about their centres. The red book stays in front. */
+.miniBook{transform-origin:25.5px 23px}
+.miniBook.green{color:#59a941;transform:translate(-1.5px,0) rotate(-4deg) scale(.91)}
+.miniBook.blue{color:#587fc4;transform:translate(5px,2px) rotate(11deg) scale(.91)}
+.miniBook.red{color:#d64a44;transform:translate(-2px,0) rotate(-4deg)}
+#catalogs:is(:hover,:focus-visible) .green{transform:translate(-14px,1px) rotate(-16deg)}
+#catalogs:is(:hover,:focus-visible) .blue{transform:translate(14px,1.5px) rotate(18deg)}
+#catalogs:is(:hover,:focus-visible) .red{transform:translate(0,-2px) rotate(1deg)}
 @media(prefers-reduced-motion:no-preference){
- .miniBook,.miniBook use{transition:transform .23s ease-in-out}
- #catalogs:is(:hover,:focus-visible) .miniBook{transition:transform .32s cubic-bezier(.2,.8,.25,1.08)}
- #catalogs:is(:hover,:focus-visible) .miniBook use{animation:standBook .48s cubic-bezier(.35,.03,.24,1) var(--delay) both}
-}
-@keyframes standBook{
- 0%,32%{transform:rotate(var(--tilt))}
- 70%{transform:translateY(-3px) rotate(0)}
- 86%{transform:translateY(.6px) rotate(0)}
- to{transform:translateY(0) rotate(0)}
+ .miniBook{transition:transform 155ms cubic-bezier(.2,.72,.26,1)}
 }
 #shop{color:var(--ink);background:transparent;overflow:auto;border:0;box-shadow:none}
 #shop,#shop *{touch-action:pan-y}

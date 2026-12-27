@@ -27,10 +27,18 @@ const game='index.html',test='tests/frame.html',scripts=[];
 const page=read(game).replace('<title>Кубики ·',title).replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
  .replace(/<script defer src="([^"?]+)[^"]*"><\/script>/g,(_,src)=>{scripts.push(inline(game,src));return ''})
  .replace('</body>',()=>matter+font+scripts.join('\n')+'\n</body>');
-const study=read(test).replace('<title>Кубики ·',title).replace('href="../"','href="./"')
- .replace('</main>',()=>'</main>\n'+matter)
- .replace(/<script src="([^"?]+)[^"]*"><\/script>/g,(_,src)=>inline(test,src));
+function buildStudy(source){
+ return read(source).replace('<title>Кубики ·',title).replace('href="../"','href="./"')
+  .replace('</main>',()=>'</main>\n'+matter)
+  .replace(/<script src="([^"?]+)[^"]*"><\/script>/g,(_,src)=>inline(source,src))
+}
+const study=buildStudy(test);
 if(scripts.length!==14||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
 fs.mkdirSync(folder);
 fs.writeFileSync(path.join(folder,game),page);
 fs.writeFileSync(path.join(folder,'test.html'),study);
+if(process.argv.includes('--deformation')){
+ const demo=buildStudy('tests/deformation.html');
+ if(/<script [^>]*src=/.test(demo))throw Error('Unresolved script');
+ fs.writeFileSync(path.join(folder,'deformation.html'),demo)
+}

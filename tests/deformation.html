@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Как меняется форма</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4efe9;color:#46382d;font:16px/1.45 system-ui,sans-serif}
+main{width:min(980px,94%);margin:24px auto 44px}
+header,.controls,.timeline,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.timeline,footer{justify-content:space-between}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,4vw,31px);letter-spacing:-.04em}
+h2{font-size:21px}h3{font-size:16px}p,small{color:#66574a;font-size:14px}
+p{margin:8px 0 16px}a{color:#a6362e;font-weight:650}
+.controls{margin:8px 0}button,select{font:inherit;font-weight:650;border:1px solid #d6c6b6;color:inherit;cursor:pointer;background:#fffcf6;border-radius:12px;padding:8px 12px}
+button:hover,select:hover{border-color:#b34436}#play{background:#b93b34;color:white;border-color:#b93b34;min-width:105px}
+label{cursor:pointer;display:flex;align-items:center;gap:6px;font-size:14px;font-weight:620}
+input{cursor:pointer;accent-color:#b83d33}#frame{flex:1;min-width:90px}#outline{width:17px;height:17px;accent-color:#08747d}
+.timeline{margin:14px 0;font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}
+output{min-width:112px;text-align:right}
+.grid{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:12px}
+article{border-radius:16px;padding:12px 6px;background:#fffcf6;box-shadow:0 2px 3px #71492012;min-width:0;text-align:center}
+canvas{display:block;width:100%;height:auto;margin:5px auto;max-width:180px}
+article small{display:block;font-size:13px;white-space:pre-line;font-variant-numeric:tabular-nums}
+#plates{grid-template-columns:repeat(3,1fr)}#plates canvas{max-width:none}
+#plates article{padding:10px}#plates output{font-size:14px;font-weight:680}
+#show{color:#096773;margin-left:auto}
+footer{border-top:1px solid #decebd;padding-top:18px;margin-top:24px}
+@media(max-width:860px){#samples{grid-template-columns:repeat(3,1fr)}#show{margin-left:0}}
+@media(max-width:650px){#plates{grid-template-columns:1fr}#plates canvas{max-width:400px}main{margin-top:14px}button,select{padding:7px 10px;font-size:14px}}
+@media(max-width:470px){#samples{grid-template-columns:repeat(2,1fr)}.controls{gap:6px}.grid{gap:7px}article{padding:8px 5px}canvas{max-width:128px}}
+</style>
+<main>
+<header><h1>Как меняется форма при ударе</h1><a href="../">Открыть игру</a></header>
+<p>Шесть блоков ударяются о пол. Камера следует за каждым блоком. Бирюзовая линия показывает границу, по которой движок рассчитывает столкновения. Передвиньте ползунок или запустите замедленный повтор, чтобы увидеть восстановление формы.</p>
+<div class="controls">
+ <button id="play">Смотреть</button>
+ <button data-frame="0">До удара</button><button data-frame="1">Удар</button><button data-frame="37">Через 0,6 с</button>
+ <label id="show"><input type="checkbox" id="outline" checked>Граница столкновений</label>
+</div>
+<div class="timeline"><label for="frame">Шаг</label><input id="frame" type="range" min="0" max="37" value="1"><output id="time" for="frame"></output></div>
+<section class="grid" id="samples" aria-label="Сравнение материалов"></section>
+<p>Сторона блока 60 пикселей, начальная скорость 11 пикселей за шаг. Гравитация выключена. Шаг длится 1/60 секунды. Число частей показывает, из скольких выпуклых фигур движок собирает одно тело. При восстановлении гладкий контур может смениться ступенчатым.</p>
+<footer><h2>Как гнётся железо</h2>
+<label>Скорость удара
+<select id="speed"><option value="3">3 пикс./шаг</option><option value="11">11 пикс./шаг</option><option selected value="22">22 пикс./шаг</option></select></label></footer>
+<p>Железный кубик ударяет по закреплённой с двух сторон полосе. Под каждой полосой показано, на сколько ячеек увеличилась высота её контура после удара. Одна ячейка занимает примерно 3,3 пикселя.</p>
+<section class="grid" id="plates" aria-label="Испытание железных полос"></section>
+<small>Размеры полос указаны до округления по сетке. В третьем опыте железо нагрето до максимума перед запуском. Все три полосы имеют длину 400 пикселей.</small>
+</main>
+<script src="../vendor/matter.min.js"></script>
+<script src="../flip.js"></script>
+<script src="../water.js"></script>
+<script src="../grains.js"></script>
+<script src="../pbd.js"></script>
+<script src="../lab.js"></script>
+<script src="../shapes.js"></script>
+<script src="../buoyancy.js"></script>
+<script src="../physics.js"></script>
+<script src="../art.js"></script>
+<script>
+'use strict';
+(()=>{
+ const el=id=>document.getElementById(id);
+ const card=(group,title,width,height)=>{
+  const panel=document.createElement('article'),label=document.createElement('h3');
+  const canvas=document.createElement('canvas'),text=document.createElement('small');
+  label.textContent=title;canvas.width=width;canvas.height=height;
+  canvas.setAttribute('aria-label',title);
+  panel.append(label,canvas,text);el(group).append(panel);
+  return {c:canvas.getContext('2d'),text}
+ };
+ const samples=Object.entries({rubber:'Резина',sponge:'Губка',jelly:'Желе',slime:'Слизь',cube:'Кубик',plastic:'Пластилин'})
+  .map(([kind,label])=>({kind,...card('samples',label,336,282)}));
+ const boundary=document.createElement('canvas');
+ boundary.width=336;boundary.height=282;
+ const pen=boundary.getContext('2d');
+ function trace(b,c){
+  // Stroke the convex pieces together, then cut out the full interior.
+  const path=new Path2D();
+  for(let i=b.parts.length===1?0:1;i<b.parts.length;i++){
+   const v=b.parts[i].vertices;
+   path.moveTo(v[0].x,v[0].y);
+   for(let j=1;j<v.length;j++)path.lineTo(v[j].x,v[j].y);
+   path.closePath()
+  }
+  pen.save();pen.clearRect(0,0,336,282);pen.setTransform(c.getTransform());
+  pen.strokeStyle='#08747d';pen.lineJoin='round';pen.lineWidth=2.8;pen.stroke(path);
+  pen.clip(path);pen.resetTransform();pen.clearRect(0,0,336,282);pen.restore();
+  c.save();c.resetTransform();c.drawImage(boundary,0,0);c.restore()
+ }
+ function paint(sample,step){
+  const {c,text,kind}=sample;
+  if(!sample.sim||step<sample.step){
+   const sim=sample.sim=new Sandbox(300,680,60);
+   sim.gravity(0,0);sample.step=0;
+   sample.b=sim.add(kind,150,648);
+   Matter.Body.setVelocity(sample.b,{x:0,y:11})
+  }
+  const {sim,b}=sample;
+  while(sample.step<step){sim.tick();sample.step++}
+  c.resetTransform();c.clearRect(0,0,336,282);
+  c.setTransform(3,0,0,3,168-3*b.position.x,132-3*b.position.y);
+  c.fillStyle='#efe2ce';c.fillRect(0,sim.h,sim.w,100);
+  Art.draw(c,sim);
+  if(el('outline').checked)trace(b,c);
+  const parts=Math.max(1,b.parts.length-1);
+  const state=!step?'До удара':b.art.relax?.elastic?'Сжатие на экране':b.art.relax?'Вмятина':kind==='plastic'?'След остался':'Вмятины нет';
+  text.textContent=state+'\nЧастей в теле  '+parts;
+  text.title='Число частей тела в расчёте столкновений'
+ }
+ let timer;
+ function stop(){
+  clearInterval(timer);timer=null;el('play').textContent='Смотреть'
+ }
+ function jump(step){
+  el('frame').value=step;
+  for(const sample of samples)paint(sample,step);
+  el('time').textContent=step===0?'До удара':step===1?'Момент удара':step+' · '+((step-1)/60).toFixed(2).replace('.',',')+' с'
+ }
+ for(const button of document.querySelectorAll('[data-frame]'))button.onclick=()=>{
+  stop();jump(+button.dataset.frame)
+ };
+ el('frame').oninput=()=>{stop();jump(+el('frame').value)};
+ el('outline').onchange=()=>jump(+el('frame').value);
+ el('play').onclick=()=>{
+  if(timer){stop();el('play').textContent='Дальше';return}
+  if(+el('frame').value>=37)jump(0);
+  el('play').textContent='Пауза';
+  timer=setInterval(()=>{
+   jump(+el('frame').value+1);
+   if(+el('frame').value>=37)stop()
+  },100)
+ };
+ const plates=[[14,false],[60,false],[60,true]].map(([h,heat])=>({
+  h,heat,...card('plates',h+' пикс. · '+(heat?'нагретая':'холодная'),880,384)
+ }));
+ function strike(){
+  const speed=+el('speed').value;
+  for(const {h,heat,c,text} of plates){
+   const sim=new Sandbox(900,620,60);sim.gravity(0,0);
+   const b=sim.shapes.create(sim,'iron','rectangle',{x:220,y:300,w:400,h});
+   sim.nail(b,{x:235,y:300+h/2});sim.nail(b,{x:605,y:300+h/2});
+   b.art.heat=Number(heat);
+   const box=sim.add('iron',410,145),m=b.art.mesh;
+   Matter.Body.setVelocity(box,{x:0,y:speed});
+   for(let i=0;i<Math.ceil(135/speed)+3;i++)sim.tick();
+   c.setTransform(2,0,0,2,-400,-404);
+   Art.draw(c,sim);
+   const changed=b.art.mesh;
+   const delta=changed.bottom-changed.top-(m.bottom-m.top);
+   text.textContent='Изменение высоты  +'+delta+' яч.'
+  }
+ }
+ el('speed').onchange=strike;
+ jump(1);strike()
+})();
+</script>
+</html>

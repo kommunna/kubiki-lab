@@ -22,11 +22,11 @@ function paint(c,kind,x,y,size,variant=0,t=0){
   if(kind==='acid'){circle(54,58,8,'#508637');circle(66,72,5,'#508637')}
   if(kind==='honey')stroke('M29 49L71 49M24 64H76',8,'#bd6c23')
  }else if(kind==='sand'||kind==='sand2'){
-  // Golden dune, with a second ridge and a falling stream.
-  path('M4 82Q25 72 38 47Q47 31 56 48Q69 66 96 81Q101 90 89 91H11Q-2 91 4 82',grad('#ffeb98','#dda836'));
-  path('M47 42Q45 57 63 72Q76 83 92 84Q103 90 88 91H13Q38 86 55 77Q35 63 47 42','#ad721f52');
-  stroke('M22 78Q32 69 37 61',5,'#fff7cc');
-  for(const [u,v,r] of [[48,26,6],[64,12,5],[31,34,4],[76,54,5],[19,58,4]])circle(u,v,r,'#edc257')
+  // Beige dune, with a second ridge and a falling stream.
+  path('M4 82Q25 72 38 47Q47 31 56 48Q69 66 96 81Q101 90 89 91H11Q-2 91 4 82',grad('#ebd1ac','#b58150'));
+  path('M47 42Q45 57 63 72Q76 83 92 84Q103 90 88 91H13Q38 86 55 77Q35 63 47 42','#854a274f');
+  stroke('M22 78Q32 69 37 61',5,'#fff0d6');
+  for(const [u,v,r] of [[48,26,6],[64,12,5],[31,34,4],[76,54,5],[19,58,4]])circle(u,v,r,'#cf9f69')
  }else if(kind==='snow'){
   const base='#a2caf0';
   for(let i=0;i<4;i++)for(let j=i;j<4;j++){
@@ -447,10 +447,10 @@ function material(c,b,t){
 }
 const ashColors=['#776e6a','#948a82','#aba399','#bfb8ae'];
 const powderColors=['#352e43','#50455d','#655a73','#453d56'];
-const sandColors=['#edcd70','#f5d87e','#e7c368','#ffe69b'];
+const sandColors=['#cca773','#d8b78a','#b98b58','#e5c9a5'];
 function grainColor(p,t){
  if(p.heat>.12)return ['#dc914b','#f08132','#ff6b25','#ff9632','#ffbc42','#ffdc78'][Math.min(5,Math.floor(p.heat*6))];
- if(p.kind==='sand2'||p.kind==='sand')return p.moisture?'#b18c46':sandColors[p.shade];
+ if(p.kind==='sand2'||p.kind==='sand')return p.moisture?'#926039':sandColors[p.shade];
  if(p.kind==='snow')return p.shade===1?'#b5dbef':'#ffffff';
  if(p.kind==='ash')return ashColors[p.shade];
  return p.wetUntil>t?'#477996':p.fuse<Infinity?'#ff8b38':powderColors[p.shade]
@@ -497,7 +497,7 @@ function sandStamp(layer,r,variant,damp){
   if(!weight)continue;
   // Bake flecks once. No game random numbers or time-dependent texture.
   const a=random(),noise=(random()+random()-1)*24+(a<.06?-34:a>.94?47:0);
-  const tone=Math.round((noise*layer.noise+((variant&3)-1.5)*5-y/r*5-damp*4.5)*weight/148);
+  const tone=Math.round((noise*layer.noise+((variant&3)-1.5)*5-y/r*5-damp*layer.darken)*weight/148);
   offsets.push(y*layer.w+x);
   values.push((tone<<16)+weight)
  }
@@ -573,7 +573,7 @@ function flightStamp(layer,r,variant,spread,damp){
   }
  }
  // As the group spreads, shrink its centre and expose seven smaller grains.
- const tint=((variant&3)-1.5)*6-damp*4.5;
+ const tint=((variant&3)-1.5)*6-damp*layer.darken;
  spot(0,0,r*(1.65-1.12*f)+.45,tint,1);
  for(let i=0;i<7;i++){
   const theta=angle+i*2.39996+(rand()-.5)*.64;
@@ -618,11 +618,14 @@ function addSand(pixels,w,x,y,{span,offsets,values}){
   if(j>=0&&j<pixels.length&&Math.abs(j%w-x)<=span)pixels[j]+=values[i]
  }
 }
-// Ochre shadows, yellow sand and pale quartz highlights.
-const sandStops=[[106,75,31],[176,135,61],[236,205,119],[255,231,157],[255,251,217]];
-const makeRamp=sandStops=>Int32Array.from({length:256},(_,i)=>{
- const n=i/64,k=Math.floor(n),f=n-k;
- const channel=j=>Math.round(sandStops[k][j]*(1-f)+sandStops[k+1][j]*f);
+// Brown mineral flecks, warm beige grains and cream highlights.
+const sandStops=[
+ [70,38,19],[103,61,33],[126,76,41],[161,112,65],[205,168,116],
+ [222,193,154],[232,205,170],[245,218,182],[255,241,220]
+];
+const makeRamp=stops=>Int32Array.from({length:256},(_,i)=>{
+ const n=i*(stops.length-1)/256,k=Math.floor(n),f=n-k;
+ const channel=j=>Math.round(stops[k][j]*(1-f)+stops[k+1][j]*f);
  return -16777216|channel(0)|channel(1)<<8|channel(2)<<16
 });
 const sandRamp=makeRamp(sandStops);
@@ -994,13 +997,14 @@ function grainCloud(c,sim,items,system){
   canvas.width=w;canvas.height=h;
   const ctx=canvas.getContext('2d');
   if(!ctx?.createImageData)return false;
-  const ramp=system.finish?.ramp||sandRamp,noise=system.finish?.noise||1;
+  const ramp=system.finish?.ramp||sandRamp,noise=system.finish?.noise??1.72;
+  const darken=system.finish?4.5:3.05;
   const fast=surface&&!system.referenceSurface&&acceleratedSurface(w,h,ramp);
   const image=fast?.image||ctx.createImageData(w,h);
   const pixels=fast?.pixels||(surface?new Int32Array(image.data.buffer):new Uint32Array(image.data.buffer));
   const depth=fast?.depth||(surface?new Uint16Array(w*(h+1)):null);
   const output=fast&&pixels.buffer!==image.data.buffer?new Int32Array(image.data.buffer):null;
-  grainLayer={canvas,w,h,ox,oy,ramp,noise,ctx,image,pixels,cache:new Map(),depth,seal,kernel:fast?.kernel,table:fast?.table,output};
+  grainLayer={canvas,w,h,ox,oy,ramp,noise,darken,ctx,image,pixels,cache:new Map(),depth,seal,kernel:fast?.kernel,table:fast?.table,output};
   grainLayers.set(system,grainLayer)
  }
  const layer=grainLayer,{pixels}=layer;

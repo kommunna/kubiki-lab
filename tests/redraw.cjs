@@ -279,15 +279,27 @@ console.log('OK: powder, wet powder, ash, snow, fallback grain finish and changi
  for(const kind of ['ash','powder','sand']){
   const bed=sim.pbd={mixed:kind!=='sand',items:[],revision:1};
   for(let y=42;y<=150;y+=6)for(let x=28;x<=408;x+=6)
-   bed.items.push({x,y,r:3.1,kind,shade:0,wetUntil:0,heat:0,fuse:Infinity});
+   bed.items.push({x,y,r:3.1,kind,shade:kind==='sand'?bed.items.length%4:0,wetUntil:0,heat:0,fuse:Infinity});
   const read=(engine=art,q=bed)=>{
    engine.draw(ctx,{...sim,pbd:q});
    return frame.pixels.slice()
   };
   const cold=read();
   if(kind==='sand'){
-   const col=cold[100*448+176];
-   assert.ok((col>>8&255)>(col&255)*.74&&(col>>16&255)<(col>>8&255)*.81)
+   // The reference is a mix of light and dark grains. Test the mean
+   // over the bed instead of constraining a single quartz fleck.
+   function mean(pixels){
+    let r=0,g=0,b=0,n=0;
+    for(const col of pixels)if(col>>>24===255){
+     r+=col&255;g+=col>>8&255;b+=col>>16&255;n++
+    }
+    return [r/n,g/n,b/n]
+   }
+   const dry=mean(cold);
+   const wet=mean(read(scalar,{...bed,items:bed.items.map(p=>({...p,moisture:.65}))}));
+   console.log('Dry and damp RGB',dry.map(Math.round),wet.map(Math.round));
+   assert.ok(dry.every((v,i)=>Math.abs(v-[199,161,114][i])<12));
+   assert.ok(wet.every((v,i)=>v<dry[i]-12))
   }
   for(const center of [125,253,379]){
    bed.cooling=kind!=='powder';
@@ -309,4 +321,4 @@ console.log('OK: powder, wet powder, ash, snow, fallback grain finish and changi
  }
  assert.equal(arcs,0)
 }
-console.log('OK: yellow sand and continuous heat, no glow outside material or after cooling');
+console.log('OK: beige sand and continuous heat, no glow outside material or after cooling');
