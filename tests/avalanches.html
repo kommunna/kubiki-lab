@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Кубики · Осыпание песка</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4efe9;color:#46382c;font:15px/1.4 system-ui}
+main{width:min(980px,94%);margin:3vh auto}a{color:#a03930}
+header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(18px,3vw,26px);margin:0}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+figure{margin:0;min-width:0}figcaption{font-weight:bold;margin:6px 0}
+canvas{display:block;width:100%;background:#fffaf4;border-radius:12px;border-bottom:3px solid #d5c9b9}
+figure:last-child canvas{border-color:#be4837}
+nav{margin:12px 0}
+nav a,button{background:#e8ddce;color:inherit;border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:650;cursor:pointer;text-decoration:none}
+nav a:first-child,button{background:#b64034;color:white}
+nav a:hover,button:hover{filter:brightness(.92)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:right;border-bottom:1px solid #d5c9b9;padding:5px}
+th:nth-child(2),td:nth-child(2){text-align:left;padding-left:4%}
+th[colspan]{text-align:center;padding-left:5px}
+thead th[colspan],td:nth-child(3),td:nth-child(5){border-left:1px solid #d5c9b9}
+td:nth-child(even):not(:nth-child(2)){font-weight:700;color:#9e3f31}
+output{font-weight:600}small{display:block;margin:14px 0}
+@media(max-width:550px){table{font-size:12px}th,td{padding:4px 2px}.compare{gap:5px}figcaption,body{font-size:13px}}
+</style>
+<main>
+<header><h1>Песок 2.0 · Осыпание склонов</h1><a href="../?v=78">В игру</a></header>
+<nav><a id="switch" href="avalanches.html?demo=1&v=78">Медленная струя</a><a href="redraw.html?v=78">Этапы 4.1 и 5</a><a id="restart" href="">Повторить</a></nav>
+<div class="compare">
+<figure><figcaption>Этап 5 · До</figcaption><canvas width="1280" height="720"></canvas><div id="shape5"></div></figure>
+<figure><figcaption>Этап 6 · После</figcaption><canvas width="1280" height="720"></canvas><div id="shape6"></div></figure>
+</div>
+<footer><output id="state">Подготовка</output><button type="button" id="pause" hidden>Пауза</button></footer>
+<p id="intro">Восемь опытов на поле 1280 × 720. Одинаковые начальная укладка и подача песка. После начала движения координаты могут различаться.</p>
+<div id="bench">
+<table>
+<thead><tr><th rowspan="2">Зёрен</th><th rowspan="2">Сцена</th><th colspan="2">Физика, мс</th><th colspan="2">Рисунок, мс</th></tr>
+<tr><th>Этап 5</th><th>Этап 6</th><th>Этап 5</th><th>Этап 6</th></tr></thead>
+<tbody id="results"></tbody>
+</table>
+<small>Медиана времени расчёта «Песка 2.0» и вызова отрисовки Canvas за кадр. Порядок версий чередуется. Ожидание оседания и вывод превью в замер не входят. Короткие вызовы округляются до нуля. Видеокарта может закончить работу позже.</small>
+<div id="rest"></div>
+</div>
+</main>
+<script src="../vendor/matter.min.js"></script>
+<script src="../flip.js?v=47"></script>
+<script src="../water.js?v=65"></script>
+<script src="../grains.js?v=73"></script>
+<script src="../pbd.js?v=78"></script>
+<script src="../lab.js?v=58"></script>
+<script src="../shapes.js?v=65"></script>
+<script src="../buoyancy.js?v=55"></script>
+<script src="../physics.js?v=72"></script>
+<script src="../art.js?v=77"></script>
+<script src="avalanche.js?v=78"></script>
+<script>
+'use strict';
+(async()=>{
+ const el=id=>document.getElementById(id),status=el('state');
+ const waitFrame=()=>new Promise(requestAnimationFrame);
+ const views=[...document.querySelectorAll('canvas')].map(c=>c.getContext('2d'));
+ const decimal=(x,d=1)=>x.toFixed(d).replace('.',',');
+ el('restart').href=location.href;
+ if(new URLSearchParams(location.search).has('demo')){
+  el('bench').hidden=true;
+  el('switch').href='avalanches.html?v=78';el('switch').textContent='Восемь замеров';
+  el('intro').textContent='В каждую кучу падают по три зерна каждые четыре шага. Сравните, как движется край склона. Угол всей насыпи оцениваем по высоте и ширине без одиночных зёрен у пола.';
+  const pair=[5,6].map(stage=>new SandTrial(Sandbox,stage));
+  let paused=false,frame=0;
+  const pause=el('pause');pause.hidden=false;
+  pause.onclick=()=>{paused=!paused;pause.textContent=paused?'Продолжить':'Пауза'};
+  // Crop only the preview, keeping the full simulation and drawing scale.
+  for(const view of views){view.canvas.width=640;view.canvas.height=320;view.translate(-130,-280)}
+  while(frame<1200||pair.some(t=>!t.q.idle)){
+   await waitFrame();
+   if(paused)continue;
+   if(frame>1750)throw Error('Склон не перешёл в покой');
+   for(let j=0;j<2;j++,frame++)for(const t of pair){
+    if(frame<1200)t.slow(frame);
+    else if(!t.q.idle)t.sim.tick()
+   }
+   pair.forEach((t,index)=>{
+    Art.draw(views[index],t.sim);
+    if(frame>=1200&&t.q.idle&&!el('shape'+t.stage).textContent){
+     const {height,width,angle}=t.shape();
+     el('shape'+t.stage).textContent='Высота '+decimal(height)+' · Ширина '+decimal(width)+' · Угол ≈ '+decimal(angle)+'°'
+    }
+   });
+   status.textContent=frame<1200?'Подача · '+pair[0].q.items.length+' из 900 зёрен':'Оседание'
+  }
+  pause.hidden=true;status.textContent='Обе насыпи в покое · по 900 зёрен';return
+ }
+ const median=a=>decimal(a.sort((x,y)=>x-y)[a.length>>1],2);
+ let last=0;
+ for(const n of [3200,10000]){
+  const pair=[5,6].map(stage=>{
+   const t=new SandTrial(Sandbox,stage,n);
+   t.sim.profile={pbd:0,water:0,grains:0};
+   const c=document.createElement('canvas');c.width=1280;c.height=720;
+   t.ctx=c.getContext('2d');
+   return t
+  });
+  async function run(name,count,advance){
+   const physics=[[],[]],draw=[[],[]];
+   for(let i=0;i<count;i++){
+    for(let j=0;j<2;j++){
+     const ix=(i+j)%2,t=pair[ix],{sim,ctx}=t;
+     sim.profile.pbd=0;
+     t.withSeed(()=>{advance?.(t,i);sim.tick()});
+     physics[ix].push(sim.profile.pbd);
+     const start=performance.now();
+     Art.draw(ctx,sim);
+     draw[ix].push(performance.now()-start)
+    }
+    if(performance.now()-last>35||i===count-1){
+     status.textContent=n+' · '+name+' · '+(i+1)+' / '+count;
+     pair.forEach((t,j)=>{views[j].clearRect(0,0,1280,720);views[j].drawImage(t.ctx.canvas,0,0)});
+     await waitFrame();last=performance.now()
+    }
+   }
+   const row=el('results').insertRow();
+   for(const v of [n,name,...physics.map(median),...draw.map(median)])row.insertCell().textContent=v
+  }
+  async function settle(limit,scene){
+   const steps=[0,0];
+   for(let i=0;i<limit&&pair.some(t=>!t.q.idle);i++){
+    pair.forEach((t,j)=>{if(!t.q.idle){t.withSeed(()=>t.sim.tick());steps[j]++}});
+    if(performance.now()-last>40){
+     status.textContent=n+' · Оседание · '+(i+1);
+     await waitFrame();last=performance.now()
+    }
+   }
+   if(pair.some(t=>!t.q.idle))throw Error('Песок не перешёл в покой');
+   const note=document.createElement('div');
+   note.textContent=n+' · Шаги до покоя после '+scene+' · '+steps.join(' → ');
+   el('rest').appendChild(note)
+  }
+  await run('Падение',84);
+  await settle(616,'падения');
+  await run('Покой',80);
+  await run('Досыпание',123,({sim,q},i)=>{if(i%3===0)q.pour(sim,770,68,3)});
+  await settle(430,'досыпания');
+  for(const t of pair)t.withSeed(()=>t.q.blast(t.sim,614,630,194));
+  await run('Взрыв',80);
+  if(pair.some(t=>t.q.items.length!==n+123))throw Error('Изменилось число зёрен')
+ }
+ status.textContent='Готово · 8 опытов'
+})().catch(err=>{document.getElementById('state').textContent='Ошибка · '+err.message;console.error(err)});
+</script>
+</html>

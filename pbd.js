@@ -471,6 +471,104 @@ function diskRadius(b){
  const o=b.art;
  return b.circleRadius||(o.mesh?.primitive==='ellipse'&&o.width===o.height?o.width*o.s*.5:0)
 }
+// Heights expressed in the frame of gravity. Sample a strip several grains
+// wide so an isolated bump or a falling grain cannot start a slide.
+const START_GRADE=Math.tan(38*Math.PI/180),STOP_GRADE=Math.tan(31*Math.PI/180);
+class SandSlopes {
+ constructor(sim,gx,gy){
+  const pitch=this.pitch=sim.size*.154;
+  this.origin=Math.min(0,gy*sim.w)+Math.min(0,-gx*sim.h);
+  const n=Math.ceil((Math.abs(gy)*sim.w+Math.abs(gx)*sim.h)/pitch)+1;
+  this.top=new Int32Array(n);
+  this.depth=new Float64Array(n);
+  this.direction=new Int8Array(n);
+  this.level=new Float64Array(n);this.level.fill(Infinity);
+  this.attempts=new Uint8Array(n);
+  this.head=new Int32Array(n);
+  this.step=0
+ }
+ release(sand,solids,gx,gy,gravity,held){
+  const {items,locked,quiet,degree}=sand;
+  const {pitch,depth,top,direction,level,attempts,origin}=this;
+  if(!this.next||this.next.length<items.length)this.next=new Int32Array(items.length*2);
+  const {head,next}=this;
+  head.fill(-1);depth.fill(Infinity);
+  // Retain a linked list per strip for the surface pass. Ignore spray
+  // and fast movers, but include sleeping neighbours in the profile.
+  for(let i=0;i<items.length;i++){
+   const p=items[i];
+   if(!locked[i]&&(!degree[i]||p.vx*p.vx+p.vy*p.vy>pitch*pitch*.038))continue;
+   const k=Math.floor((p.x*gy-p.y*gx-origin)/pitch);
+   next[i]=head[k];head[k]=i;
+   const v=p.x*gx+p.y*gy-p.r;
+   if(v<depth[k]){depth[k]=v;top[k]=i}
+  }
+  let released=0;
+  for(let k=0;k<depth.length;k++){
+   const mid=depth[k];
+   if(!Number.isFinite(mid)){direction[k]=0;continue}
+   let grade=0,dir=0;
+   for(let j=-1;j<=1;j+=2){
+    const a=depth[k+j],b=depth[k+2*j],c=depth[k+3*j],d=depth[k+4*j];
+    if(!Number.isFinite(a+b+c+d))continue;
+    if(Math.max(Math.abs(mid-a),Math.abs(b-a),Math.abs(c-b),Math.abs(d-c))>pitch*4.5)continue;
+    // Least-squares slope of five consecutive samples. The sign of
+    // direction indicates downhill, magnitude 2 is a pending start.
+    const g=(2*(d-mid)+c-a)/(10*pitch);
+    if(g>grade&&g>=(direction[k]===j?STOP_GRADE:START_GRADE)){grade=g;dir=j}
+   }
+   if(!dir){direction[k]=0;level[k]=Math.max(level[k],mid);continue}
+   // At the toe of a confined bank the bed already reaches a wall.
+   // Do not feed extra lateral velocity into this compressed wedge.
+   const end=dir<0?0:depth.length-2;
+   if(Math.abs(k-end)<=15){
+    // Check continuity over at most three profile widths. The last
+    // partial strip at the edge need not be wide enough for a grain.
+    let confined=true;
+    for(let b=k+5*dir;(end-b)*dir>=1;b+=dir){
+     if(!Number.isFinite(depth[b])){confined=false;break}
+    }
+    if(confined)continue
+   }
+   const i=top[k],p=items[i];
+   if(p.support||(sand.workCount<items.length&&sand.tiles[sand.tileOf[i]]!==ACTIVE))continue;
+   if(direction[k]!==dir&&direction[k]!==dir*2){direction[k]=dir*2;continue}
+   // Do not keep kicking a jammed crest. Rearm after a fresh layer
+   // has accumulated. Only an ongoing slip uses the lower stop grade.
+   if(level[k]-mid>pitch*.7){level[k]=mid;attempts[k]=0}
+   if(attempts[k]>=3)continue;
+   let blocked=false;
+   for(const body of solids){
+    const {min,max}=body.bounds;
+    // A held tool can keep a bank under pressure without moving.
+    // Leave the outlet fans at both ends to the displacement solver.
+    const pad=held?.has(body)?Math.max(max.x-min.x,max.y-min.y,pitch*1.6):pitch*1.6;
+    if(p.x>=min.x-pad&&p.x<=max.x+pad&&p.y>=min.y-pad&&p.y<=max.y+pad){blocked=true;break}
+   }
+   if(blocked)continue;
+   let count=0;
+   // Free the skin of the bank only. Supply the missing downhill
+   // component across gravity, never move grains through neighbours.
+   // Gravity, friction and collision resolution handle the descent.
+   const speed=pitch*.25*Math.sqrt(Math.min(1.6,gravity)*clamp(grade,.76,1.3));
+   for(let j=head[k];j>=0;j=next[j]){
+    const grain=items[j];
+    if(grain.support)continue;
+    const u=(grain.x*gy-grain.y*gx-origin)/pitch-k;
+    const at=grain.x*gx+grain.y*gy-grain.r-mid;
+    if(at>pitch*(.91+dir*(u-.5)*Math.min(grade,1.5)))continue;
+    const dv=speed-dir*(grain.vx*gy-grain.vy*gx);
+    if(dv<=0||dv>speed*1.35)continue;
+    grain.vx+=gy*dir*dv;grain.vy-=gx*dir*dv;
+    locked[j]=quiet[j]=0;grain.rest=false;count++
+   }
+   if(!count)continue;
+   direction[k]=dir;attempts[k]++;released+=count
+  }
+  return released>0
+ }
+}
+
 class PBDSand extends Grains {
  // Created only when requested. Consumers keeping history must copy scalars.
  measureDensity(sim){
@@ -486,9 +584,11 @@ class PBDSand extends Grains {
   this.previous=[];
   this.workCount=0;
   this.cache=null;this.cacheSupports=false;
+  this.naturalSlopes=true;this.slopes=null;
   this.pairs=new Uint32Array(0)
  }
  clear(){
+  this.slopes=null;
   this.wakeAll();this.flow=null;this.overload=false;this.queueing=false;
   super.clear();this.poses.clear();this.cache=null;this.previous.length=this.workCount=0;this.revision++
  }
@@ -1060,7 +1160,7 @@ class PBDSand extends Grains {
   const {items}=this,n=items.length;
   this.workCount=0;
   if(!n){
-   this.flow=null;this.overload=false;this.queueing=false;
+   this.slopes=null;this.flow=null;this.overload=false;this.queueing=false;
    this.wakeAll();this.poses.clear();this.previous.length=0;this.list=null;this.idle=false;return
   }
   const {size:s,w,h,engine}=sim,{x:gx,y:gy}=engine.gravity;
@@ -1098,7 +1198,7 @@ class PBDSand extends Grains {
   this.trackSolids(solids);
   // Swept poses are known here, including several moves per physics tick.
   const press=sim.grab&&sim.grab.parts.some(({b})=>this.changedSupports.has(b.id+1));
-  if(reset)this.flow=null;
+  if(reset){this.flow=null;this.slopes=null}
   if(press||this.flow?.pending||this.overload){
    this.overload=false;
    if(!this.flow)this.flow=new PressFlow();
@@ -1193,7 +1293,12 @@ class PBDSand extends Grains {
     }else quiet[i]=0
    }
   }
-  this.calm=peak<(s*.021)**2&&energy<n*(s*.0022)**2?(this.calm||0)+1:0;
+  let slipped=false;
+  if(this.naturalSlopes&&n>=12&&(gx||gy)&&!this.queueing&&!press){
+   const slopes=this.slopes??=new SandSlopes(sim,ux,uy);
+   if(++slopes.step%4===0)slipped=slopes.release(this,solids,ux,uy,gravity,sim.grab?.members)
+  }
+  this.calm=!slipped&&peak<(s*.021)**2&&energy<n*(s*.0022)**2?(this.calm||0)+1:0;
   if(this.calm>=16&&this.calm%4===0&&this.connected(sim)){
    let left=w,right=0,top=h,bottom=0,onBody=false;
    for(const p of items){

@@ -23,7 +23,7 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
 @media(max-width:500px){table{font-size:12px}}
 </style>
 <main>
-<header><h1>Песок 2.0 · Два способа отрисовки</h1><a href="../?v=77">В игру</a></header>
+<header><h1>Песок 2.0 · Два способа отрисовки</h1><a href="../?v=78">В игру</a></header>
 <p>Передвигайте ползунок, чтобы сравнить один и тот же кадр. В таблице показано медианное время отрисовки в миллисекундах без расчёта физики и сверки пикселей.</p>
 <div class="preview">
 <canvas id="view" width="1280" height="720" aria-label="Текущий опыт с песком"></canvas>
@@ -38,13 +38,13 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
 </table>
 <p id="backend"></p>
 <small>Размер поля 1280 × 720. Оба слоя получают одни и те же координаты. <span id="method">В контрольных кадрах сравниваем все пиксели двух версий, включая прозрачность.</span> В покое оба используют готовый слой. Короткие вызовы могут округляться до нуля. Скорость зависит от браузера и устройства.</small>
-<nav><a href="" id="repeat">Повторить опыты</a><a href="redraw.html?stage=3&v=77" id="third">Этапы 2 и 3</a><a href="redraw.html?stage=4&v=77" id="fourth">Этапы 3 и 4</a><a href="redraw.html?stage=4.1&v=77" id="fourOne">Этапы 4 и 4.1</a><a href="redraw.html?v=77" id="latest">Этапы 4.1 и 5</a></nav>
+<nav><a href="" id="repeat">Повторить опыты</a><a href="redraw.html?stage=3&v=77" id="third">Этапы 2 и 3</a><a href="redraw.html?stage=4&v=77" id="fourth">Этапы 3 и 4</a><a href="redraw.html?stage=4.1&v=77" id="fourOne">Этапы 4 и 4.1</a><a href="redraw.html?v=77" id="latest">Этапы 4.1 и 5</a><a href="avalanches.html?v=78">Этапы 5 и 6</a></nav>
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js?v=47"></script>
 <script src="../water.js?v=65"></script>
 <script src="../grains.js?v=73"></script>
-<script src="../pbd.js?v=73"></script>
+<script src="../pbd.js?v=78"></script>
 <script src="../lab.js?v=58"></script>
 <script src="../shapes.js?v=65"></script>
 <script src="../buoyancy.js?v=55"></script>
@@ -145,6 +145,7 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
    let seed=21;
    Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
    const sim=new Sandbox(w,h,60),q=sim.pbd,cols=n===3200?91:160;
+   q.naturalSlopes=false; // Replay the original physics for stages 2–5.
    sim.gravity(9.81,0);
    for(let i=0;i<n;i++)q.put(sim,'sand2',w/2+(i%cols-(cols-1)/2)*6.72,15+Math.floor(i/cols)*6.78);
    // Both views share the same simulation. Keep independent rendering caches.
