@@ -1025,7 +1025,7 @@ class Sandbox{
    g.vx-=n.x*into;g.vy-=n.y*into
   }
   g.x=x;g.y=y;g.last=time;
-  if(!this.paused&&this.pbd.items.length)this.pbd.limitCompression(this,g);
+  if(!this.paused&&this.pbd.items.length)this.pbd.sampleCompression(this,g);
   this.anchor(g,g.x,g.y);this.carry();
   if(this.paused){
    for(const f of this.balloons)if(g.parts.some(p=>p.b===f.owner)){

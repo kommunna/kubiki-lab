@@ -121,7 +121,9 @@ class SandPress extends PackingGrid {
   if(!this.sample(sand,pitch,left,front,right,edge,this)||!this.peak)return;
   // Sum equivalent solid depths across overlapping strips. Three cells
   // smooth out isolated grains without averaging over the entire blade.
-  let allowed=travel;
+  // Estimate the portion of the stroke that displaces packed sand.
+  // Never feed this estimate back into the pointer or release velocity.
+  let clearance=travel;
   const span=3,layerCapacity=.93*pitch;
   for(let i=0;i<=this.cols-span;i++){
    let filled=0,near=Infinity;
@@ -139,24 +141,17 @@ class SandPress extends PackingGrid {
    if(nx&&ny){
     stop=Math.min(((nx>0?sim.w:0)-u*tx)/nx,((ny>0?sim.h:0)-u*ty)/ny)
    }
-   // Reserve 10% void space in the column. In deep sand, keep the first
-   // cell below 93% on average to leave room for local variation. These
-   // are projection targets, not clamps on the readings or particle count.
-   allowed=Math.min(allowed,stop-front-filled/.90);
-   if(filled>2*pitch)allowed=Math.min(allowed,near-pitch)
+   // Use bed and near-face packing only to estimate the local load.
+   clearance=Math.min(clearance,stop-front-filled/.90);
+   if(filled>2*pitch)clearance=Math.min(clearance,near-pitch)
   }
-  if(allowed>=travel)return;
-  const blocked=travel-Math.max(0,allowed);
-  part.sandLoad={tx,ty,nx,ny,lo,hi,face,blocked};
-  // Only shorten pointer components pushing into the pile. Never add
-  // sideways motion or store the rejected distance as a throw impulse.
-  const fraction=1-blocked/(Math.max(0,nx*dx)+Math.max(0,ny*dy));
-  if(nx*dx>0){g.x=g.fromX+dx*fraction;if(nx*g.vx>0)g.vx=0}
-  if(ny*dy>0){g.y=g.fromY+dy*fraction;if(ny*g.vy>0)g.vy=0}
+  if(clearance>=travel)return;
+  const compression=travel-Math.max(0,clearance);
+  part.sandLoad={tx,ty,nx,ny,lo,hi,face,compression};
  }
 }
 
-// Local pressure projection, only while a broad held face is blocked.
+// Local pressure projection, only while a broad held face presses into sand.
 // Tangent and normal coordinates put the pressing edge on a row boundary.
 // The patch has a closed rim: only reachable loose cells can accept sand.
 class PressFlow {
@@ -168,7 +163,7 @@ class PressFlow {
   this.open=new Uint8Array(n);this.queue=new Int32Array(n)
  }
  move(sand,sim,part,solids){
-  const {tx,ty,nx,ny,lo,hi,face,blocked}=part.sandLoad;
+  const {tx,ty,nx,ny,lo,hi,face,compression}=part.sandLoad;
   part.sandLoad=null;
   const {w,h,size}=sim,tool=part.b;
   const across=Math.max(4,Math.min(56,Math.round((hi-lo)/(.5*size))));
@@ -225,7 +220,7 @@ class PressFlow {
   }
   // Apply a bounded inward flux to contacted cells. Solve pressure only
   // in sand connected to free space, never in a sealed pocket.
-  const source=Math.min(blocked,size*.034),backPressure=.006;
+  const source=Math.min(compression,size*.034),backPressure=.006;
   let live=false;
   for(let i=begin;i<end;i++)if(open[base+i]===2&&fill[base+i]>packed){live=true;break}
   if(!live)return;
@@ -391,7 +386,7 @@ class SupportCache {
  }
 }
 class PBDSand extends Grains {
- limitCompression(sim,g){
+ sampleCompression(sim,g){
   for(const part of g.parts)part.sandLoad=null;
   if(g.x===g.fromX&&g.y===g.fromY)return;
   for(const part of g.parts){
