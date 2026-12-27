@@ -59,6 +59,39 @@ function glassBreaks(pane,other,speed,size){
  const threshold=(other.label==='brick'?size*.053:Math.sqrt(size)*1.14)*scale;
  return speed*speed*transfer>=threshold*threshold
 }
+// Sweep a round fingertip over each real convex part, including corners.
+// Return just the first contact, so a compound shape gets one impulse.
+function fingerContact(body,start,ux,uy,length,r,left,top,right,bottom){
+ let hit=null,best=length;
+ const {parts}=body;
+ for(let i=parts.length>1?1:0;i<parts.length;i++){
+  const part=parts[i],{min,max}=part.bounds;
+  if(max.x<left||min.x>right||max.y<top||min.y>bottom)continue;
+  const vertices=part.vertices;
+  if(M.Vertices.contains(vertices,start))return start;
+  for(let j=0;j<vertices.length;j++){
+   const a=vertices[j],b=vertices[(j+1)%vertices.length];
+   const dx=a.x-start.x,dy=a.y-start.y;
+   // An edge and its round end cap cover the expanded polygon.
+   const cross=dx*uy-dy*ux,along=dx*ux+dy*uy;
+   if(along>=0&&Math.abs(cross)<r){
+    const t=Math.max(0,along-Math.sqrt(r*r-cross*cross));
+    if(t<=best){best=t;hit=a}
+   }
+   const ex=b.x-a.x,ey=b.y-a.y,len=Math.sqrt(ex*ex+ey*ey);
+   if(!len)continue;
+   const tx=ex/len,ty=ey/len,normal=uy*tx-ux*ty;
+   if(normal<=1e-8)continue;
+   const dist=dy*tx-dx*ty;
+   if(dist<0)continue;
+   const t=Math.max(0,(dist-r)/normal);
+   if(t>best)continue;
+   const u=(ux*t-dx)*tx+(uy*t-dy)*ty;
+   if(u>=0&&u<=len){best=t;hit={x:a.x+tx*u,y:a.y+ty*u}}
+  }
+ }
+ return hit
+}
 class Sandbox{
  constructor(w,h,size,notify=()=>{}){
   this.engine=Engine.create({enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
@@ -339,6 +372,51 @@ class Sandbox{
     Body.setVelocity(m,{x:m.velocity.x-ux*impulse*(1-share),y:m.velocity.y-uy*impulse*(1-share)})
    }
   }
+ }
+ // A stroke supplies only the missing speed along the drag. No joints,
+ // temporary bodies, teleports or impulses on a stationary press.
+ pushFinger(from,to,r,ms){
+  const dx=to.x-from.x,dy=to.y-from.y,len=Math.hypot(dx,dy);
+  if(this.paused||!(len>0&&r>0))return false;
+  const ux=dx/len,uy=dy/len,s=this.size;
+  const speed=Math.min(s*.27,len*1000/(60*Math.max(5,ms||16)));
+  const left=Math.min(from.x,to.x)-r,right=Math.max(from.x,to.x)+r;
+  const top=Math.min(from.y,to.y)-r,bottom=Math.max(from.y,to.y)+r;
+  let changed=false;
+  for(const b of this.bodies){
+   const {min,max}=b.bounds;
+   if(b.isStatic||b.isSensor||b.pocket||max.x<left||max.y<top||min.x>right||min.y>bottom)continue;
+   const hit=fingerContact(b,from,ux,uy,len,r,left,top,right,bottom);
+   if(!hit)continue;
+   const arm=(hit.x-b.position.x)*uy-(hit.y-b.position.y)*ux;
+   const relative=speed-b.velocity.x*ux-b.velocity.y*uy-arm*b.angularVelocity;
+   if(relative<=0)continue;
+   const impulse=relative/(b.inverseMass+arm*arm*b.inverseInertia+1/(.00165*s*s));
+   Sleeping.set(b,false);
+   Body.setVelocity(b,{x:b.velocity.x+ux*impulse*b.inverseMass,y:b.velocity.y+uy*impulse*b.inverseMass});
+   Body.setAngularVelocity(b,clamp(b.angularVelocity+impulse*arm*b.inverseInertia,-.42,.42));
+   changed=true
+  }
+  for(const group of [this.pbd.items,this.water.drops]){
+   const loose=group===this.pbd.items;
+   for(let i=0;i<group.length;i++){
+    const p=group[i],edge=loose?p.r:s*.062;
+    if(p.x<left-edge||p.x>right+edge||p.y<top-edge||p.y>bottom+edge)continue;
+    const px=p.x-from.x,py=p.y-from.y,along=clamp(px*ux+py*uy,0,len);
+    const x=px-along*ux,y=py-along*uy;
+    const f=1-(x*x+y*y)/((r+edge)*(r+edge));
+    if(f<=0)continue;
+    const target=Math.min(speed,s*(loose?.18:.245));
+    const delta=target-p.vx*ux-p.vy*uy;
+    if(delta<=0)continue;
+    const weight=f*(2-f),load=loose?p.loadFactor:p.density;
+    const gain=delta*weight*Math.min(1,.95/Math.sqrt(load||1));
+    p.vx+=ux*gain;p.vy+=uy*gain;
+    if(loose){p.rest=false;this.pbd.idle=false}
+    changed=true
+   }
+  }
+  return changed
  }
  wind(x,y,dx,dy,power=1,range=4.5,source=null){
   const d=Math.hypot(dx,dy)||1,s=this.size;

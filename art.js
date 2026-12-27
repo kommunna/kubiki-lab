@@ -22,11 +22,11 @@ function paint(c,kind,x,y,size,variant=0,t=0){
   if(kind==='acid'){circle(54,58,8,'#508637');circle(66,72,5,'#508637')}
   if(kind==='honey')stroke('M29 49L71 49M24 64H76',8,'#bd6c23')
  }else if(kind==='sand'||kind==='sand2'){
-  // Coral dune, with a second ridge and a falling stream.
-  path('M4 82Q25 72 38 47Q47 31 56 48Q69 66 96 81Q101 90 89 91H11Q-2 91 4 82',grad('#ffb07a','#dd624e'));
-  path('M47 42Q45 57 63 72Q76 83 92 84Q103 90 88 91H13Q38 86 55 77Q35 63 47 42','#c94b464f');
-  stroke('M22 78Q32 69 37 61',5,'#ffdbab');
-  for(const [u,v,r] of [[48,26,6],[64,12,5],[31,34,4],[76,54,5],[19,58,4]])circle(u,v,r,'#ed8460')
+  // Golden dune, with a second ridge and a falling stream.
+  path('M4 82Q25 72 38 47Q47 31 56 48Q69 66 96 81Q101 90 89 91H11Q-2 91 4 82',grad('#ffeb98','#dda836'));
+  path('M47 42Q45 57 63 72Q76 83 92 84Q103 90 88 91H13Q38 86 55 77Q35 63 47 42','#ad721f52');
+  stroke('M22 78Q32 69 37 61',5,'#fff7cc');
+  for(const [u,v,r] of [[48,26,6],[64,12,5],[31,34,4],[76,54,5],[19,58,4]])circle(u,v,r,'#edc257')
  }else if(kind==='snow'){
   const base='#a2caf0';
   for(let i=0;i<4;i++)for(let j=i;j<4;j++){
@@ -447,12 +447,10 @@ function material(c,b,t){
 }
 const ashColors=['#776e6a','#948a82','#aba399','#bfb8ae'];
 const powderColors=['#352e43','#50455d','#655a73','#453d56'];
-const coral=['#ec8665','#f59d73','#e87d61','#ffad7d'];
-const sandColors=['#e6b365','#efc282','#dfac62','#ffc85d'];
+const sandColors=['#edcd70','#f5d87e','#e7c368','#ffe69b'];
 function grainColor(p,t){
  if(p.heat>.12)return ['#dc914b','#f08132','#ff6b25','#ff9632','#ffbc42','#ffdc78'][Math.min(5,Math.floor(p.heat*6))];
- if(p.kind==='sand2')return coral[p.shade];
- if(p.kind==='sand')return p.moisture?'#ac513f':coral[p.shade];
+ if(p.kind==='sand2'||p.kind==='sand')return p.moisture?'#b18c46':sandColors[p.shade];
  if(p.kind==='snow')return p.shade===1?'#b5dbef':'#ffffff';
  if(p.kind==='ash')return ashColors[p.shade];
  return p.wetUntil>t?'#477996':p.fuse<Infinity?'#ff8b38':powderColors[p.shade]
@@ -620,8 +618,8 @@ function addSand(pixels,w,x,y,{span,offsets,values}){
   if(j>=0&&j<pixels.length&&Math.abs(j%w-x)<=span)pixels[j]+=values[i]
  }
 }
-// A coral ramp from rust through peach to pale mineral flecks.
-const sandStops=[[132,45,38],[202,86,60],[236,132,90],[255,182,124],[255,237,204]];
+// Ochre shadows, yellow sand and pale quartz highlights.
+const sandStops=[[106,75,31],[176,135,61],[236,205,119],[255,231,157],[255,251,217]];
 const makeRamp=sandStops=>Int32Array.from({length:256},(_,i)=>{
  const n=i/64,k=Math.floor(n),f=n-k;
  const channel=j=>Math.round(sandStops[k][j]*(1-f)+sandStops[k+1][j]*f);
@@ -750,6 +748,74 @@ function markSand(rows,x,y,r,shadow,seal){
  const mask=sandMask(x,r);
  for(let row=Math.max(0,(y-r-seal)>>tileShift);row<=((y+r+shadow)>>tileShift)&&row<rows.length;row++)rows[row]|=mask
 }
+// Average heat over neighbours of the same material on a small grid.
+// Quadratic weights avoid jumps when a grain crosses a cell boundary.
+// Only surface colour changes. The alpha mask and simulation stay intact.
+const glowRamp=makeRamp([[165,49,22],[224,67,18],[255,114,25],[255,172,46],[255,239,150]]);
+function heatField(layer,items,sim,scale,rows){
+ const {w,h,grains}=layer;
+ let field=layer.heat;
+ if(field?.active){
+  // Clear the previous glow even when the last ember moved or went out.
+  for(let i=0;i<rows.length;i++)rows[i]|=field.dirty[i];
+  field.active=false
+ }
+ if(!layer.depth||!(layer.heated??sim.pbd.cooling))return;
+ const step=Math.max(2,sim.size*scale*.113),cols=Math.ceil(w/step)+5,n=cols*(Math.ceil(h/step)+5);
+ if(!field||field.sum.length<n)layer.heat=field={
+  sum:new Float32Array(n),weight:new Float32Array(n),dirty:new Uint32Array(rows.length)
+ };
+ const {sum,weight,dirty}=field;
+ sum.fill(0,0,n);weight.fill(0,0,n);dirty.fill(0);
+ let l=w,r=0,t=h,d=0;
+ const pad=Math.ceil(step*2.5)+1;
+ for(let i=0;i<items.length;i++){
+  const p=items[i],{x,y}=grains[i];
+  const burning=p.kind==='powder'&&p.fuse<Infinity&&p.wetUntil<=sim.t;
+  const heat=burning?Math.max(p.heat||0,.26,.94-5*p.fuse):p.heat||0;
+  if(heat>0){
+   markSand(dirty,x,y,pad,0,0);
+   l=Math.min(l,x-pad);t=Math.min(t,y-pad);r=Math.max(r,x+pad);d=Math.max(d,y+pad)
+  }
+  const u=x/step+2,v=y/step+2,c=Math.round(u),b=Math.round(v);
+  const a=u-c,f=v-b,k=c+b*cols;
+  const left=.5*(.5-a)**2,mid=.75-a*a,right=.5*(.5+a)**2;
+  for(let j=-1;j<=1;j++){
+   const m=k+j*cols,wy=j===0?.75-f*f:.5*(.5+j*f)**2;
+   weight[m-1]+=wy*left;weight[m]+=wy*mid;weight[m+1]+=wy*right;
+   if(heat>0){sum[m-1]+=wy*left*heat;sum[m]+=wy*mid*heat;sum[m+1]+=wy*right*heat}
+  }
+ }
+ if(l>=r)return;
+ for(let i=0;i<dirty.length;i++)rows[i]|=dirty[i];
+ for(let i=0;i<n;i++)if(sum[i])sum[i]/=Math.max(.15,weight[i]);
+ Object.assign(field,{active:true,l,r,t,d,step,cols})
+}
+function tintHeat(layer,regions){
+ const {w,pixels,heat:{sum,cols,step,l,t,r,d}}=layer;
+ for(const rect of regions){
+  const first=Math.max(l,rect.l),end=Math.min(r,rect.r);
+  for(let y=Math.max(t,rect.t);y<Math.min(d,rect.d);y++){
+   const v=y/step,b=v|0,f=v-b,row=(b+2)*cols+2;
+   for(let x=first,i=y*w+x;x<end;x++,i++){
+    const pixel=pixels[i];
+    if(!pixel)continue;
+    const u=x/step,c=u|0,a=u-c,k=row+c;
+    const temp=(sum[k]*(1-a)+sum[k+1]*a)*(1-f)+(sum[k+cols]*(1-a)+sum[k+cols+1]*a)*f;
+    if(!(temp>.012))continue;
+    const mix=Math.min(.91,(temp-.012)*2.1);
+    // Keep fine variations in brightness even inside a white-hot patch.
+    const color=glowRamp[Math.min(255,Math.round(temp*255))];
+    const red=pixel&255,green=(pixel>>8)&255,blue=(pixel>>16)&255;
+    const fleck=(green-142)*.24;
+    const cr=Math.min(255,red+mix*((color&255)-red+fleck));
+    const cg=Math.min(255,green+mix*(((color>>8)&255)-green+fleck));
+    const cb=Math.max(0,blue+mix*(((color>>16)&255)-blue+fleck));
+    pixels[i]=(pixel&0xff000000)|(cr|0)|(cg<<8)|(cb<<16)
+   }
+  }
+ }
+}
 function sandRegions(layer,items,sim,scale){
  const {w,h}=layer;
  const rows=layer.rows??=new Uint32Array(Math.ceil(h/tileSize));
@@ -796,6 +862,7 @@ function sandRegions(layer,items,sim,scale){
  while(read<count)removed();
  grains.length=items.length;
  left=Math.max(left,0);right=Math.min(right,w);top=Math.max(top,0);bottom=Math.min(bottom+shadow,h);
+ if(layer.heat?.active||sim.pbd.cooling||layer.heated)heatField(layer,items,sim,scale,rows);
  repaintSand(layer,rows,grains,left,top,right,bottom);
  const width=right-left,height=bottom-top;
  return [left,top,width,height,(left+layer.ox)/scale,(top+layer.oy)/scale,width/scale,height/scale]
@@ -855,6 +922,7 @@ function repaintSand(layer,rows,grains,left,top,right,bottom){
   }
   if(kernel)shadePacked(layer,regions);
   else if(layer.depth)shadeSand(layer,regions);
+  if(layer.heat?.active)tintHeat(layer,regions);
   if(full)uploadRegion(layer,x0,y0,x1-x0,y1-y0);
   else for(const {l,t,r,d} of regions)uploadSand(layer,l,t,r-l,d-t)
  }
@@ -944,6 +1012,7 @@ function grainCloud(c,sim,items,system){
   c.drawImage(layer.canvas,...last.region);return true
  }
  if(local){
+  layer.heated=system.finish?!!system.heated:undefined;
   const region=sandRegions(layer,items,sim,scale);
   layer.last={items,count:items.length,tail:items[items.length-1],scale,revision:system.revision,region};
   c.drawImage(layer.canvas,...region);return true
@@ -978,14 +1047,14 @@ const mixedLayers=new WeakMap();
 function drawMixture(c,sim,q){
  let group=mixedLayers.get(q);
  if(!group){
-  group={sand:[],layers:new Map(),hot:[]};
+  group={sand:[],layers:new Map()};
   mixedLayers.set(q,group)
  }
  if(group.source!==q.items||group.count!==q.items.length||group.revision!==q.revision||sim.t>=group.expiry){
   group.source=q.items;group.count=q.items.length;group.revision=q.revision;
-  group.sand.length=group.hot.length=0;group.expiry=Infinity;
+  group.sand.length=0;group.expiry=Infinity;
   for(const layer of group.layers.values()){
-   layer.items.length=0;layer.l=layer.t=Infinity;layer.r=layer.b=-Infinity
+   layer.heated=false;layer.items.length=0;layer.l=layer.t=Infinity;layer.r=layer.b=-Infinity
   }
   for(const p of q.items){
    if(p.kind==='sand'||p.kind==='sand2'){group.sand.push(p);continue}
@@ -998,7 +1067,11 @@ function drawMixture(c,sim,q){
    layer.l=Math.min(layer.l,p.x);layer.r=Math.max(layer.r,p.x);
    layer.t=Math.min(layer.t,p.y);layer.b=Math.max(layer.b,p.y);
    if(p.wetUntil>sim.t)group.expiry=Math.min(group.expiry,p.wetUntil);
-   if(p.heat>.12||p.fuse<Infinity&&p.wetUntil<=sim.t)group.hot.push(p)
+   if(p.heat>0)layer.heated=true;
+   if(p.fuse<Infinity&&p.wetUntil<=sim.t){
+    layer.heated=true;
+    group.expiry=Math.min(group.expiry,sim.t+1/120)
+   }
   }
   for(const [kind,layer] of group.layers){
    if(!layer.items.length)group.layers.delete(kind);
@@ -1007,10 +1080,6 @@ function drawMixture(c,sim,q){
  }
  grains(c,sim,q,group.sand);
  for(const layer of group.layers.values())grains(c,sim,layer);
- // Preserve visible ignition and glowing ash on top of the grain texture.
- for(const p of group.hot){
-  c.fillStyle=grainColor(p,sim.t);c.beginPath();c.arc(p.x,p.y,p.r*.86,0,2*Math.PI);c.fill()
- }
 }
 function grains(c,sim,system,list=system.items){
  if(!list.length)return;

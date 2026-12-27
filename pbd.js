@@ -1770,19 +1770,22 @@ class PBDSand extends Grains {
  }
  blast(sim,x,y,reach,airborne){
   this.overload=true;
+  let ignited=false;
   for(const p of this.items){
    const dx=p.x-x,dy=p.y-y,d2=dx*dx+dy*dy;
    if(d2>=reach*reach)continue;
    const d=Math.sqrt(d2);
    if(p.kind==='powder'&&p.wetUntil<=sim.t){
     const delay=.044+.049*d/sim.size;
-    if(p.fuse>delay){p.fuse=delay;p.houston=airborne}
+    if(p.fuse>delay){p.fuse=delay;p.houston=airborne;ignited=true}
     continue
    }
    const kick=sim.size*.21*(1-d/reach)/(d||1)/(p.loadFactor||1);
    p.vx+=dx*kick;p.vy+=dy*kick;p.rest=false;this.idle=false;
    this.burst=this.batchImpulses&&this.items.length>=256
   }
+  // Refresh glowing powder even when all other grains remain asleep.
+  if(ignited)this.revision++
  }
  // Sweeps move the centre outside the tool before prediction. Transfer
  // the missing take-off velocity along an upward stroke, without adding

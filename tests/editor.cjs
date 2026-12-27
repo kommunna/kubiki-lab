@@ -333,6 +333,25 @@ sandboxMode=true;sim=new Sandbox(1200,600,60,unlock);paid.clear();restoreAwards(
 assert(Object.keys(materials).every(available)&&available('gravity')&&sim.add('coal',130,250));
 assert.equal(tray.length,0);
 sim.earn('orbital');assert(!read('orbital.v1'));
+// A completed flick between frames is a single undoable impulse.
+sim.clear();sim.paused=false;undoStack.length=redoStack.length=0;
+$('pointerToggle').onclick();assert(!$('pointerList').hidden&&$('shapeList').hidden);
+$('finger').onclick();assert.equal(editor,'finger');assert.equal(tool,null);
+assert($('pointerList').hidden&&!$('tipOptions').hidden&&$('ink').hidden);
+$('diameter').value='84';$('diameter').oninput();assert.equal(widths.finger,84);
+sim.add('cube',300,210);
+world.pointerdown(pointer(120,210));window.pointerup(pointer(550,210));
+assert.equal(undoStack.length,1);assert(sim.bodies[0].velocity.x>0&&!sim.grab);
+world.pointerdown(pointer(120,90));window.pointerup(pointer(550,90));
+assert.equal(undoStack.length,1);
+window.keydown({code:'KeyV'});assert.equal(editor,'pointer');
+window.keydown({code:'KeyF'});assert.equal(editor,'finger');
+$('shapeToggle').onclick();assert($('pointerList').hidden&&$('tipOptions').hidden);
+$('pointerToggle').onclick();assert($('shapeList').hidden);
+$('cursorMode').onclick();assert.equal(editor,'pointer');assert($('pointerList').hidden);
+mode('finger');tray.push('cube');choose('cube');assert.equal(editor,'pointer');tray.pop();
+mode('finger');undoKey();assert.equal(sim.bodies[0].velocity.x,0);
+console.log('OK: finger picker, diameter, flick, shortcuts, shelf selection and undo');
 // A second independent brush and a frame-by-frame breakdown.
 sim.clear();tray.push('sand');mode('pointer');choose('sand');prefs.sand.moisture=60;sim.paused=false;
 world.pointerdown(pointer(400,200));frame(last+100);window.pointerup(pointer(400,200));

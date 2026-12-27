@@ -270,3 +270,43 @@ console.log(frames,'pixel comparisons passed. Continuous bed, stable texture, fl
  assert.equal(palettes.size,4)
 }
 console.log('OK: powder, wet powder, ash, snow, fallback grain finish and changing crop');
+// Temperature should colour the material itself, with no extra disks.
+// Cold, heating, moving and cooling states must match a fresh scalar pass.
+{
+ sim.w=448;sim.h=196;
+ const scalar=renderer(DirectImage,undefined);
+ let arcs=0;ctx.arc=()=>arcs++;
+ for(const kind of ['ash','powder','sand']){
+  const bed=sim.pbd={mixed:kind!=='sand',items:[],revision:1};
+  for(let y=42;y<=150;y+=6)for(let x=28;x<=408;x+=6)
+   bed.items.push({x,y,r:3.1,kind,shade:0,wetUntil:0,heat:0,fuse:Infinity});
+  const read=(engine=art,q=bed)=>{
+   engine.draw(ctx,{...sim,pbd:q});
+   return frame.pixels.slice()
+  };
+  const cold=read();
+  if(kind==='sand'){
+   const col=cold[100*448+176];
+   assert.ok((col>>8&255)>(col&255)*.74&&(col>>16&255)<(col>>8&255)*.81)
+  }
+  for(const center of [125,253,379]){
+   bed.cooling=kind!=='powder';
+   for(const p of bed.items){
+    const dist=Math.hypot(p.x-center,p.y-96);
+    if(kind==='powder')p.fuse=dist<38?.03:Infinity;
+    else p.heat=Math.max(0,.82-dist/78)
+   }
+   bed.revision++;
+   const hot=read();
+   assert.deepEqual(hot,read(scalar,{...bed}));
+   assert.notDeepEqual(hot,cold);
+   for(let i=0;i<hot.length;i++)assert.equal(hot[i]>>>24,cold[i]>>>24);
+   for(let x=center-12;x<=center+12;x++)assert((hot[96*448+x]&255)>215,kind)
+  }
+  for(const p of bed.items){p.heat=0;p.fuse=Infinity}
+  bed.cooling=false;bed.revision++;
+  assert.deepEqual(read(),cold)
+ }
+ assert.equal(arcs,0)
+}
+console.log('OK: yellow sand and continuous heat, no glow outside material or after cooling');

@@ -5,21 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=80">
+<link rel="stylesheet" href="style.css?v=90">
 <script defer src="vendor/matter.min.js"></script>
 <script defer src="flip.js?v=47"></script>
-<script defer src="water.js?v=89"></script>
-<script defer src="grains.js?v=89"></script>
-<script defer src="pbd.js?v=89"></script>
-<script defer src="lab.js?v=89"></script>
-<script defer src="shapes.js?v=89"></script>
+<script defer src="water.js?v=90"></script>
+<script defer src="grains.js?v=90"></script>
+<script defer src="pbd.js?v=90"></script>
+<script defer src="lab.js?v=90"></script>
+<script defer src="shapes.js?v=90"></script>
 <script defer src="buoyancy.js?v=55"></script>
-<script defer src="physics.js?v=89"></script>
-<script defer src="art.js?v=89"></script>
-<script defer src="catalog.js?v=89"></script>
+<script defer src="physics.js?v=90"></script>
+<script defer src="art.js?v=90"></script>
+<script defer src="catalog.js?v=90"></script>
 <script defer src="journal.js?v=34"></script>
-<script defer src="meter.js?v=89"></script>
-<script defer src="game.js?v=89"></script>
+<script defer src="meter.js?v=90"></script>
+<script defer src="game.js?v=90"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -48,6 +48,11 @@
 <linearGradient id="goldInk" x2="0" y2="1">
  <stop stop-color="#ffce15"/><stop offset="1" stop-color="#ef8704"/>
 </linearGradient>
+<symbol id="cursorIcon" viewBox="0 0 24 24"><path d="M4 3l16 10-7 1-3 7z" fill="currentColor"/></symbol>
+<symbol id="fingerIcon" viewBox="0 0 24 24">
+ <path d="M8.2 13.9V4.1a1.8 1.8 0 0 1 3.6 0v6.2a1.8 1.8 0 0 1 3.5.2v.6a1.75 1.75 0 0 1 3.4.4v.9a1.65 1.65 0 0 1 3.2.6v2.1c0 3.8-2.6 6.7-6.5 6.7h-3a7 7 0 0 1-5.3-2.6l-4.3-5.6c-1.3-1.8.9-3.6 2.4-2.3z" stroke-width="1.75"/>
+ <path d="M11.8 10.1V13m3.5-2v2.6m3.4-1.5v2.3" stroke-width="1.6"/>
+</symbol>
 <symbol id="ballIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="currentColor"/><path d="M7 10q.8-3 4-3.8" stroke="var(--gleam,#fffdf9)" stroke-width="1.7"/></symbol>
 <symbol id="ringIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6" stroke-width="2.6"/></symbol>
 <symbol id="rectIcon" viewBox="0 0 24 24"><rect x="2.7" y="5" width="18.6" height="14" rx="1.7" stroke-width="2.3"/></symbol>
@@ -82,9 +87,16 @@
   <button id="pencil" title="Карандаш (P)" aria-label="Карандаш" aria-pressed="false">
    <svg viewBox="0 0 24 24"><path d="M4 15 16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1zM14 5l5 5M4 15l5 5M7 17 17 7"/></svg>
   </button>
-  <button id="pointer" title="Курсор (V) · За углом рамки — поворот · Alt + перетаскивание — копия · Ctrl+C / Ctrl+V · Ctrl+Z / Ctrl+Shift+Z" aria-label="Курсор" aria-pressed="true">
-   <svg viewBox="0 0 24 24"><path d="M4 3l16 10-7 1-3 7z" fill="currentColor"/></svg>
-  </button>
+  <div id="pointerMenu">
+   <button id="pointer" title="Курсор (V) · За углом рамки — поворот · Alt + перетаскивание — копия · Ctrl+C / Ctrl+V · Ctrl+Z / Ctrl+Shift+Z" aria-label="Курсор" aria-pressed="true">
+    <svg viewBox="0 0 24 24"><use id="pointerGlyph" href="#cursorIcon"/></svg>
+   </button>
+   <button id="pointerToggle" aria-label="Выбрать курсор или палец" aria-controls="pointerList" aria-expanded="false" aria-haspopup="menu" title="Курсор или палец"><svg viewBox="0 0 14 14"><path d="m3 5 4 4 4-4"/></svg></button>
+   <div id="pointerList" role="menu" aria-label="Курсор или палец" hidden>
+    <button id="cursorMode" role="menuitemradio" aria-checked="true"><svg viewBox="0 0 24 24"><use href="#cursorIcon"/></svg>Курсор<kbd>V</kbd></button>
+    <button id="finger" role="menuitemradio" aria-checked="false"><svg viewBox="0 0 24 24"><use href="#fingerIcon"/></svg>Палец<kbd>F</kbd></button>
+   </div>
+  </div>
   <button id="eraser" title="Ластик (E)" aria-label="Ластик" aria-pressed="false">
    <svg viewBox="0 0 24 24"><path d="m3 13 10-10a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3L11 21H8l-5-5a2 2 0 0 1 0-3Zm5-5 8 8m-5 5h10"/></svg>
   </button>
@@ -182,20 +194,21 @@
  <div id="dockHome"><div id="dock">
   <button id="catalogs" title="Открыть витрину каталогов" aria-haspopup="dialog" aria-controls="shop">
    <svg viewBox="0 0 52 44" aria-hidden="true">
-    <g transform="rotate(7 25 37)">
-     <rect x="14" y="3" width="27" height="37" rx="3.5" fill="#39633b"/>
-     <rect x="14" y="2" width="27" height="35" rx="3.5" fill="#6ba157"/>
-     <path d="M17 37h21" stroke="#fff1ce" stroke-width="2.5" stroke-linecap="round"/>
-    </g>
-    <g transform="rotate(-6 24 24)">
-     <rect x="10" y="6" width="29" height="36" rx="4" fill="#913031"/>
-     <rect x="11" y="9" width="27" height="31" rx="3" fill="#ffeac4"/>
-     <rect x="10" y="4" width="29" height="33" rx="3.5" fill="#d64a44"/>
-     <rect x="14.5" y="6.8" width="21.5" height="27.5" rx="2" fill="none" stroke="#f68270"/>
-     <path stroke="#6b5549" stroke-width="2.3" stroke-linecap="round" d="M8 10h4m-4 7h4m-4 7h4m-4 7h4"/>
-     <path stroke="#eed9bd" stroke-width="1" stroke-linecap="round" d="M8 9.5h3m-3 7h3m-3 7h3m-3 7h3"/>
-     <path fill="#fff1c8" d="M25 11q.6 8.6 8 9-7.4.5-8 9-.7-8.5-8-9 7.3-.4 8-9"/>
-    </g>
+    <defs>
+     <g id="catalogCover">
+      <rect x="11" y="6" width="29" height="36" rx="4" fill="currentColor"/>
+      <rect x="11" y="6" width="29" height="36" rx="4" fill="#331c21" opacity=".34"/>
+      <rect x="12" y="9" width="27" height="31" rx="3" fill="#ffeac4"/>
+      <rect x="11" y="4" width="29" height="33" rx="3.5" fill="currentColor"/>
+      <rect x="15.5" y="6.8" width="21.5" height="27.5" rx="2" fill="none" stroke="#fff1bc" opacity=".54"/>
+      <path stroke="#624339" stroke-width="2.4" stroke-linecap="round" d="M9 10h4m-4 7h4m-4 7h4m-4 7h4"/>
+      <path stroke="#ffedcd" stroke-width="1" stroke-linecap="round" d="M9 9.5h3m-3 7h3m-3 7h3m-3 7h3"/>
+      <path fill="#fff1c8" d="M26 11q.6 8.6 8 9-7.4.5-8 9-.7-8.5-8-9 7.3-.4 8-9"/>
+     </g>
+    </defs>
+    <g class="miniBook green"><use href="#catalogCover"/></g>
+    <g class="miniBook blue"><use href="#catalogCover"/></g>
+    <g class="miniBook red"><use href="#catalogCover"/></g>
    </svg>Каталоги
   </button>
   <button id="openAll" hidden>Открыть все</button>

@@ -479,34 +479,44 @@ let activeShape='ellipse';
 const shapeNames={ellipse:['Шар','B','ballIcon'],ring:['Круг','O','ringIcon'],rectangle:['Прямоугольник','R','rectIcon'],line:['Линия','L','lineIcon']};
 const shapeMode=k=>Object.hasOwn(shapeNames,k);
 const drawing=k=>k==='pencil'||shapeMode(k);
-const tools=['pointer','pencil','eraser'];
-function shapePopup(open){
- $('shapeList').hidden=!open;
- $('shapeToggle').setAttribute('aria-expanded',open);
- $('tipOptions').hidden=open||editor==='pointer';
- if(open)$(activeShape).focus()
-}
-function chooseShape(k){
- activeShape=k;shapePopup(false);mode(k);syncTools();$('shapeTool').focus()
-}
-$('shapeTool').onclick=()=>chooseShape(activeShape);
-$('shapeToggle').onclick=()=>shapePopup($('shapeList').hidden);
-$('shapeToggle').onkeydown=e=>{
- if(e.key==='ArrowDown'){e.preventDefault();shapePopup(true)}
-};
-$('shapeList').onkeydown=e=>{
- const kinds=Object.keys(shapeNames),index=kinds.indexOf(e.target.id);
- if(['ArrowDown','ArrowUp'].includes(e.key)){
-  e.preventDefault();$(kinds[(index+kinds.length+(e.key==='ArrowDown'?1:-1))%kinds.length]).focus()
+const tools=['pencil','eraser'];
+let activePointer='pointer';
+const cursorTitle=$('pointer').title;
+function popup(which){
+ for(const name of ['pointer','shape']){
+  $(name+'List').hidden=which!==name;
+  $(name+'Toggle').setAttribute('aria-expanded',which===name)
  }
- if(e.key==='Escape'){shapePopup(false);$('shapeToggle').focus()}
- if(e.key==='Tab')shapePopup(false);
- e.stopPropagation()
-};
-for(const k of Object.keys(shapeNames))$(k).onclick=()=>chooseShape(k);
-document.addEventListener?.('pointerdown',e=>{
- if(!$('shapeList').hidden&&!$('shapesMenu').contains(e.target))shapePopup(false)
-},true);
+ $('tipOptions').hidden=!!which||editor==='pointer'
+}
+function toolPicker(name,main,wrapper,items,current){
+ const list=$(name+'List'),toggle=$(name+'Toggle');
+ function open(){popup(name);$(current()).focus()}
+ function select(id){
+  mode(id==='cursorMode'?'pointer':id);
+  $(main).focus()
+ }
+ $(main).onclick=()=>select(current());
+ toggle.onclick=()=>list.hidden?open():popup();
+ toggle.onkeydown=e=>{
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();open()}
+ };
+ list.onkeydown=e=>{
+  if(['ArrowDown','ArrowUp'].includes(e.key)){
+   const index=items.indexOf(e.target.id);
+   e.preventDefault();$(items[(index+items.length+(e.key==='ArrowDown'?1:-1))%items.length]).focus()
+  }
+  if(e.key==='Escape'){popup();toggle.focus()}
+  if(e.key==='Tab')popup();
+  e.stopPropagation()
+ };
+ for(const id of items)$(id).onclick=()=>select(id);
+ document.addEventListener?.('pointerdown',e=>{
+  if(!list.hidden&&!$(wrapper).contains(e.target))popup()
+ },true)
+}
+toolPicker('shape','shapeTool','shapesMenu',Object.keys(shapeNames),()=>activeShape);
+toolPicker('pointer','pointer','pointerMenu',['cursorMode','finger'],()=>activePointer==='finger'?'finger':'cursorMode');
 function lineAt(g,p,snap){
  const a=g.points[0];
  let dx=p.x-a.x,dy=p.y-a.y,len=Math.hypot(dx,dy);
@@ -618,29 +628,39 @@ function swing(g,p){
  g.previous=now;g.spin=sim.swing(j,Math.atan2(Math.sin(da),Math.cos(da)))
 }
 
-const widths={pencil:44,eraser:52,line:22};
+const widths={pencil:44,eraser:52,line:22,finger:76};
 function penWidth(){return Math.max(2.6*sim.size/Shapes.N,sim.size*widths[editor]/100)}
 function syncTools(){
- for(const k of tools)$(k).setAttribute('aria-pressed',editor===k&&(k!=='pointer'||!tool));
+ for(const k of tools)$(k).setAttribute('aria-pressed',editor===k);
+ const finger=activePointer==='finger';
+ $('pointerGlyph').setAttribute('href',finger?'#fingerIcon':'#cursorIcon');
+ $('pointer').title=finger?'Палец (F) · Проведите по предметам, жидкости или песку':cursorTitle;
+ $('pointer').setAttribute('aria-label',finger?'Палец':'Курсор');
+ $('pointer').setAttribute('aria-pressed',editor===activePointer&&!tool);
+ $('cursorMode').setAttribute('aria-checked',!finger);
+ $('finger').setAttribute('aria-checked',finger);
  const [label,key,symbol]=shapeNames[activeShape];
  $('shapeGlyph').setAttribute('href','#'+symbol);
  $('shapeTool').title=label+' ('+key+')';$('shapeTool').setAttribute('aria-label',label);
  $('shapeTool').setAttribute('aria-pressed',shapeMode(editor));
  for(const k of Object.keys(shapeNames))$(k).setAttribute('aria-checked',activeShape===k);
- $('tipOptions').hidden=editor==='pointer'||!$('shapeList').hidden;
+ $('tipOptions').hidden=editor==='pointer'||!$('shapeList').hidden||!$('pointerList').hidden;
  $('ink').hidden=!drawing(editor);
  $('fillShape').hidden=editor!=='pencil';
  $('diameter').hidden=shapeMode(editor)&&editor!=='line';
  $('ink').textContent=materials[ink];
  $('diameter').value=widths[editor]||44;
- $('sample').style.setProperty('--swatch',editor==='eraser'?'#928579':Art.ink(ink));
+ $('diameter').title=editor==='finger'?'Диаметр пальца':'Толщина инструмента';
+ $('diameter').setAttribute('aria-label',$('diameter').title);
+ $('sample').style.setProperty('--swatch',editor==='finger'?'#c4473e':editor==='eraser'?'#928579':Art.ink(ink));
  $('sample').style.setProperty('--dot',Math.max(4,(widths[editor]||44)/6)+'px');
  for(const b of $('shelf').children)b.setAttribute('aria-pressed',drawing(editor)?b.dataset.kind===ink:b.dataset.kind===tool);
- world.style.cursor=editor==='eraser'?'none':tool?'crosshair':'default'
+ world.style.cursor=editor==='eraser'||editor==='finger'?'none':tool?'crosshair':'default'
 }
 function mode(k){
  if(gesture)return;
- shapePopup(false);
+ popup();
+ if(k==='pointer'||k==='finger')activePointer=k;
  if(shapeMode(k))activeShape=k;
  const chosen=selection.values().next().value?.label;
  if(drawing(k)&&Shapes.pens.has(chosen)&&available(chosen))ink=chosen;
@@ -674,6 +694,17 @@ function drawTip(){
  if(editor==='pointer')return;
  const g=gesture;
  ctx.save();
+ if(editor==='finger'){
+  if(mouse){
+   const {x,y}=mouse,pressed=g?.mode==='finger';
+   ctx.beginPath();ctx.arc(x,y,penWidth()/2,0,Math.PI*2);
+   ctx.fillStyle=pressed?'#e352342e':'#ffce821f';ctx.fill();
+   ctx.lineWidth=3.5/zoom;ctx.strokeStyle='#fffef0de';ctx.stroke();
+   ctx.lineWidth=1.6/zoom;ctx.strokeStyle=pressed?'#ba312f':'#a25640';ctx.stroke();
+   ctx.beginPath();ctx.arc(x,y,(pressed?3:2)/zoom,0,Math.PI*2);ctx.fillStyle=ctx.strokeStyle;ctx.fill()
+  }
+  ctx.restore();return
+ }
  if(shapeMode(editor)){
   if(shapeMode(g?.mode)){
    if(g.mode==='line'){
@@ -719,10 +750,13 @@ function choose(next,keep=false){
  if(next&&(!available(next)||!tray.includes(next)))return;
  if(next&&Shapes.pens.has(next))ink=next;
  else if(!keep)editor='pointer';
- if(drawing(editor)&&next&&!Shapes.pens.has(next))editor='pointer';
+ if(next&&(editor==='finger'||drawing(editor)&&!Shapes.pens.has(next)))editor='pointer';
+ if(!next&&editor==='pointer')activePointer='pointer';
  tool=next;mouse=null;dialog();if(tool)selection.clear();
  const action=notes[tool]?tool:['powder','slime','nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
- if(shapeMode(editor)&&!shown.has('shapes')){
+ if(editor==='finger'&&!shown.has('finger')){
+  shown.add('finger');toast('Проведите по полю, чтобы толкнуть предметы, воду или песок. Ползунок меняет диаметр пальца.',3400)
+ }else if(shapeMode(editor)&&!shown.has('shapes')){
   shown.add('shapes');toast('Потяните по полю. Shift задаёт квадрат, овал или фиксирует угол линии.',3200)
  }else if(editor==='pencil'&&!shown.has('pencil')){
   shown.add('pencil');toast('Рисуйте на поле. Начните на фигуре из того же материала, чтобы продолжить её.',3300)
@@ -1158,6 +1192,15 @@ function stroke(g,p,time){
   if(inField(g.last))place(g.kind,g.last)
  }
 }
+function fingerStroke(g,p,time,final=false){
+ // Treat tiny mouse events as one stroke. A flick between two frames
+ // still reaches the solver even when the pointer has already lifted.
+ if(!final&&Math.hypot(p.x-g.last.x,p.y-g.last.y)<1/zoom)return;
+ if(sim.pushFinger(g.last,p,g.width/2,time-g.time)&&g.before){
+  checkpoint(g.before);g.before=null
+ }
+ g.last=p;g.time=time
+}
 world.addEventListener('pointerdown',e=>{
  if(expanded){expanded=false;refreshOptions(true)}
  if(!$('progress').hidden){dialog();return}
@@ -1177,6 +1220,11 @@ world.addEventListener('pointerdown',e=>{
  }
  if(e.button===1||e.altKey){
   gesture={id,mode:'pan',focus:p};world.style.cursor='grabbing';return
+ }
+ if(editor==='finger'){
+  if(sim.paused){toast('Снимите паузу, чтобы толкать материалы',1600);return}
+  gesture={id,mode:'finger',width:penWidth(),last:p,time:e.timeStamp,before:captureStep()};
+  return
  }
  const corner=handleAt(p,e.pointerType==='touch'?15:9);
  if(corner){
@@ -1242,6 +1290,7 @@ window.addEventListener('pointermove',e=>{
  const p=point(e);mouse=inField(p)&&(gesture||e.target===world)?p:null;
  if(!gesture){if(mouse&&!tool&&editor==='pointer')world.style.cursor=e.altKey&&sim.pick(p)?'copy':handleAt(p)?.cursor||(sim.balloonAt(p)?'pointer':sim.pick(p)?'grab':'default');return}
  switch(gesture.mode){
+  case 'finger':fingerStroke(gesture,p,e.timeStamp);break;
   case 'line':gesture.box=lineAt(gesture,p,e.shiftKey);gesture.last=p;break;
   case 'rectangle':case 'ring':case 'ellipse':gesture.box=boxAt(gesture,p,e.shiftKey);gesture.last=p;break;
   case 'rotate':trackDrag(gesture,p);turnSelection(gesture,p,e.shiftKey);break;
@@ -1265,6 +1314,7 @@ function end(e){
  if(g.mode==='shelf'){finishShelfDrag(g,e);mouse=null;return}
  if(e?.type==='pointerup'){
   const p=point(e);
+  if(g.mode==='finger')fingerStroke(g,p,e.timeStamp,true);
   if(g.mode==='rotate'||g.mode==='resize')trackDrag(g,p);
   if(shapeMode(g.mode)){
    const opts={...defaultOptions,settings:prefs[g.kind]};
@@ -1324,6 +1374,7 @@ window.addEventListener('keydown',e=>{
  if(e.code==='KeyL')mode('line');
  if(e.code==='KeyP')mode('pencil');
  if(e.code==='KeyV')mode('pointer');
+ if(e.code==='KeyF')mode('finger');
  if(e.code==='KeyE')mode('eraser');
  if(e.code==='Space'){e.preventDefault();toggle()}
  if(e.code==='Escape'){end();selection.clear();choose(null)}
