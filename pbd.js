@@ -63,11 +63,59 @@ class PackingGrid {
 // integrator: PBD still owns positions, velocities, friction and contacts.
 const UNREACHABLE=0x3fffffff;
 // Short pressure paths start at a grain or at the centre of its site.
-// Broad phase only: the final test is still Grains.clearance, including
-// the original vertex order and the full swept segment at thin edges.
+// Same expanded-face sweep as Grains.clearance, including thin edges.
+// Cache the original convex face equations for this pose. We only need
+// to know if a segment is blocked. Stop on the first blocking part.
+// Keep the original operation order at grazing and overlapping starts.
+class PressureFaces {
+ constructor(){this.cache=new WeakMap()}
+ prepare(b){
+  let faces=this.cache.get(b);
+  if(!faces)this.cache.set(b,faces=[]);
+  let count=0;
+  for(let i=b.parts.length===1?0:1;i<b.parts.length;i++){
+   const vs=b.parts[i].vertices;
+   let a=vs[vs.length-1],k=0;
+   let data=faces[count];
+   if(data?.length!==vs.length*5)data=faces[count]=new Float64Array(vs.length*5);
+   for(const v of vs){
+    const nx=v.y-a.y,ny=a.x-v.x;
+    data[k++]=nx;data[k++]=ny;data[k++]=a.x;data[k++]=a.y;
+    data[k++]=Math.sqrt(nx*nx+ny*ny);a=v
+   }
+   count++
+  }
+  faces.length=count;
+  return faces
+ }
+ blocked(p,dx,dy,hits){
+  const x=p.x,y=p.y,r=p.r;
+  const l=x+Math.min(0,dx),h=x+Math.max(0,dx),t=y+Math.min(0,dy),b=y+Math.max(0,dy);
+  for(let i=0;i<hits.length;i++){
+   const a=hits[i],{min,max}=a.bounds;
+   if(h<min.x-r||l>max.x+r||b<min.y-r||t>max.y+r)continue;
+   const faces=a.faces||this.cache.get(a);
+   for(let j=0;j<faces.length;j++){
+    const f=faces[j];
+    let enter=-Infinity,exit=1,closest=-Infinity,approach=false;
+    for(let k=0;k<f.length;k+=5){
+     const u=f[k],v=f[k+1],len=f[k+4],d=u*(x-f[k+2])+v*(y-f[k+3])-r*len;
+     const speed=u*dx+v*dy;
+     if(d>closest*len){closest=d/len;approach=speed<0}
+     if(speed<0)enter=Math.max(enter,-d/speed);
+     else if(speed>0)exit=Math.min(exit,-d/speed);
+     else if(d>=0){exit=-Infinity;break}
+     if(exit<=enter)break
+    }
+    if(enter<exit&&exit>0&&(enter>=0||approach))return true
+   }
+  }
+  return false
+ }
+}
 class PressureIndex {
  constructor(){this.bins=[];this.used=[]}
- build(solids,sim,span){
+ build(solids,sim,span,faces){
   const {bins,used}=this;
   for(const a of used)a.length=0;
   used.length=0;
@@ -81,7 +129,7 @@ class PressureIndex {
     const top=Math.max(0,Math.floor((min.y-m)/step)),bottom=Math.min(h-1,Math.floor((max.y+m)/step));
     // Keep parent bounds. Splitting a rectangular compound only affects
     // which faces are visited, not the cut-off at the parent perimeter.
-    const candidate=split?{bounds:b.bounds,parts:[part]}:b;
+    const candidate=split?{bounds:b.bounds,parts:[part],faces:[faces.cache.get(b)[i-1]]}:b;
     for(let j=top;j<=bottom;j++)for(let k=j*w+left;k<=j*w+right;k++){
      const a=bins[k]??=[];
      if(!a.length)used.push(a);
@@ -141,12 +189,14 @@ class PressFlow {
   // Mark the swept-disc clearance, not a body's bounding rectangle.
   // Continuous segment tests also cover thin or rotated walls.
   const r=sim.size*.049,span=Math.max(sx,sy);
+  const faces=this.faces??=new PressureFaces();
+  for(const b of solids)faces.prepare(b);
   const large=solids.some(b=>b.parts.length>12);
-  this.index=solids.length>=8||large?(this.allIndex??=new PressureIndex()).build(solids,sim,span):null;
+  this.index=solids.length>=8||large?(this.allIndex??=new PressureIndex()).build(solids,sim,span,faces):null;
   for(const b of solids){
    const {min,max}=b.bounds,probe={x:0,y:0,r},one=[b];
    const index=b.parts.length<=12?null:solids.length===1?this.index:
-    (this.partIndex??=new PressureIndex()).build(one,sim,span);
+    (this.partIndex??=new PressureIndex()).build(one,sim,span,faces);
    const proximity=sim.grab?.members.has(b)?2:1;
    const i0=Math.max(1,Math.floor(min.x/sx)-1),i1=Math.min(W-2,Math.ceil(max.x/sx)+2);
    const j0=Math.max(1,Math.floor(min.y/sy)-1),j1=Math.min(H-2,Math.ceil(max.y/sy)+2);
@@ -164,8 +214,8 @@ class PressFlow {
     }
     const hits=index?index.query(probe,span,one):one;
     if(!hits?.length)continue;
-    if(Grains.clearance(probe,sx,0,hits)<1)links[k]|=1;
-    if(Grains.clearance(probe,0,sy,hits)<1)links[k]|=4
+    if(faces.blocked(probe,sx,0,hits))links[k]|=1;
+    if(faces.blocked(probe,0,sy,hits))links[k]|=4
    }
   }
   for(let j=1;j<H-1;j++)for(let k=j*W+1;k<(j+1)*W-1;k++){
@@ -253,7 +303,7 @@ class PressFlow {
     if(cost>=best)continue;
     if(near[k]){
      const hits=this.index?this.index.query(probe,Math.max(Math.abs(x),Math.abs(y)),solids):solids;
-     if(hits?.length&&Grains.clearance(probe,x,y,hits)<1)continue
+     if(hits?.length&&this.faces.blocked(probe,x,y,hits))continue
     }
     best=cost;dest=t
    }
@@ -1374,12 +1424,25 @@ class PBDSand extends Grains {
   }else if(cache){cache.length=0;cache=null}
   // Resizing the world or growing an unusually long pair list can
   // replace a view. Only pass offsets from this instance's memory.
-  if(!queued&&this.kernel&&n>=256&&first.buffer===x.buffer&&next.buffer===x.buffer&&pairs.buffer===x.buffer&&
+  if((!queued||!cache&&this.burst)&&this.kernel&&n>=256&&first.buffer===x.buffer&&next.buffer===x.buffer&&pairs.buffer===x.buffer&&
      (!cache||cache.dirty===this.fastDirty&&cache.cell===this.fastCell)){
    const scan=this.burst?this.kernel.burst:this.kernel.scan;
-   const length=scan(x.byteOffset,y.byteOffset,radii.byteOffset,locked.byteOffset,
+   // An overloaded pocket skips redundant pairs, but all of its grains
+   // still need the exact wall tests. The support cache is off in this
+   // case, so its scratch array can hold the compact insertion order.
+   let subset=full?0:work.byteOffset,used=n;
+   if(queued){
+    subset=this.fastCell.byteOffset;used=0;
+    for(let a=0;a<n;a++){
+     const i=full?a:work[a];
+     if(queued[i]===2)degree[i]=seat[i]=0;
+     else this.fastCell[used++]=i
+    }
+   }
+   const length=!used?0:scan(x.byteOffset,y.byteOffset,radii.byteOffset,locked.byteOffset,
     seat.byteOffset,degree.byteOffset,first.byteOffset,next.byteOffset,pairs.byteOffset,
-    pairs.byteOffset+pairs.byteLength,full?0:work.byteOffset,n,cache?cache.cell.byteOffset:0,cache?cache.dirty.byteOffset:0,cols,cols*rows,pitch,gx,gy);
+    pairs.byteOffset+pairs.byteLength,subset,used,cache?cache.cell.byteOffset:0,cache?cache.dirty.byteOffset:0,cols,cols*rows,pitch,gx,gy);
+   if(queued&&length!==-1)this.insertBacklog(pitch);
    // An overloaded pocket still uses the first 24 neighbours in order.
    // Preserve the request for pressure relief on the following tick.
    if(length< -1){this.overload=true;return -length-2}
@@ -1449,23 +1512,27 @@ class PBDSand extends Grains {
    degree[i]=deg;seat[i]=bits;
    next[i]=first[cell];first[cell]=i
   }
-  if(queued)for(let a=0;a<this.flow.backlog;a++){
-   const i=this.flow.extra[a],cell=2+Math.floor(x[i]/pitch)+cols*(2+Math.floor(y[i]/pitch));
-   next[i]=first[cell];first[cell]=i
-  }
+  if(queued)this.insertBacklog(pitch);
   if(cache)cache.finish(this,n,full);
   return count
  }
+ insertBacklog(pitch){
+  const {first,next,cols,x,y}=this;
+  for(let a=0;a<this.flow.backlog;a++){
+   const i=this.flow.extra[a],cell=2+Math.floor(x[i]/pitch)+cols*(2+Math.floor(y[i]/pitch));
+   next[i]=first[cell];first[cell]=i
+  }
+ }
  // Resolve each pair along its own normal. Tangential displacement is
  // limited by the contact pressure, so a supported slope can resist slip.
- project(count,gx,gy,pass){
+ project(count,gx,gy,pass,passes=PASSES){
   const reverse=pass&1;
   const {x,y,x0,y0,radii,pairs,locked,degree,quiet}=this;
   if(this.kernel&&count>=256&&x.buffer===pairs.buffer){
    const low=pairs.byteOffset,high=low+count*4;
    this.kernel.project(x.byteOffset,y.byteOffset,x0.byteOffset,y0.byteOffset,radii.byteOffset,
     locked.byteOffset,quiet.byteOffset,degree.byteOffset,reverse?high-8:low,
-    reverse?low-8:high,reverse?-8:8,pass===PASSES-1,gx,gy);
+    reverse?low-8:high,reverse?-8:8,pass===passes-1,gx,gy);
    return
   }
   for(let a=reverse?count-2:0;a>=0&&a<count;a+=reverse?-2:2){
@@ -1478,7 +1545,7 @@ class PBDSand extends Grains {
    const penetration=span-d;
    // A grain painted inside the bed needs room. Wake its immediate
    // support only if the previous passes could not relieve the overlap.
-   if(pass===PASSES-1&&(locked[i]||locked[j])&&penetration>span*.10&&degree[i]>=3&&degree[j]>=3){
+   if(pass===passes-1&&(locked[i]||locked[j])&&penetration>span*.10&&degree[i]>=3&&degree[j]>=3){
     locked[i]=locked[j]=quiet[i]=quiet[j]=0
    }
    const slide=ny*(x0[i]-x0[j])-nx*(y0[i]-y0[j]);
@@ -1657,13 +1724,21 @@ class PBDSand extends Grains {
    }else track.time=sim.t
   }
   // A held tool is excluded from load transfer in Grains.support.
-  // Its sweep and the four solid collision passes still run as usual.
-  const heldOnly=this.burst&&sim.grab&&solids.every(b=>sim.grab.members.has(b));
-  if(!heldOnly&&solids.some(b=>!b.isStatic&&!b.isSleeping))this.support(sim,true);
+  // Its sweep and all solid collision passes still run as usual.
+  if(solids.some(b=>!b.isStatic&&!b.isSleeping&&!sim.grab?.members.has(b)))this.support(sim,true);
   sim.barriers?.sweep(sim,items);
   this.trackSolids(solids);
   // Swept poses are known here, including several moves per physics tick.
-  const press=sim.grab&&sim.grab.parts.some(({b})=>this.changedSupports.has(b.id+1));
+  // A handle in empty air must not pressurise an unrelated bed. The
+  // sweep already moved struck grains. Also include newly vacated supports
+  // and a generous margin for adjacent pressure-grid reservations.
+  const press=sim.grab&&sim.grab.parts.some(({b})=>{
+   if(!this.changedSupports.has(b.id+1))return false;
+   const {min,max}=b.bounds,pad=s*.5;
+   for(const p of items)if(p.support===b.id+1||
+    p.x>=min.x-pad&&p.x<=max.x+pad&&p.y>=min.y-pad&&p.y<=max.y+pad)return true;
+   return false
+  });
   if(reset){this.flow=null;this.slopes=null}
   if(press||this.flow?.pending||this.overload){
    this.overload=false;
@@ -1709,11 +1784,15 @@ class PBDSand extends Grains {
   const contactGravity=Math.min(.278,s*.022/gravity);
   const residual=Math.min(.08,s*.004/gravity);
   const restSpeed=Math.min(s*.0014,gravity*.11);
+  // Under sustained frame pressure keep both predictions and both
+  // directions of friction, but do fewer relaxation iterations during
+  // mass stirring. Slow settling and isolated contacts retain all four.
+  const passes=this.relaxed&&press&&size>=2048&&steps===2&&this.burst?2:PASSES;
   for(let sub=0;sub<steps;sub++){
    this.predict(size,full,s,dt,gx,gy,contactGravity,residual);
    const count=this.neighbours(size,pitch,ux,uy);
-   for(let pass=0;pass<PASSES;pass++){
-    this.project(count,ux,uy,pass);
+   for(let pass=0;pass<passes;pass++){
+    this.project(count,ux,uy,pass,passes);
     this.bounds(sim,solids,gx,gy)
    }
    this.commitStep(sim,moving,size,full,ux,uy,steps,restSpeed)

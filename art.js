@@ -884,7 +884,10 @@ function drawDisk(pixels,w,x,y,{span,offsets,values}){
 }
 function grainCloud(c,sim,items,system){
  let grainLayer=grainLayers.get(system);
- const scale=Math.min(Math.abs(c.getTransform()?.a),1600/sim.w,1100/sim.h,175/sim.size);
+ const detail=Math.abs(c.getTransform()?.a);
+ const scale=system===sim.pbd&&system.coarse
+  ?Math.min(detail,960/sim.w,640/sim.h,42/sim.size)
+  :Math.min(detail,1600/sim.w,1100/sim.h,175/sim.size);
  const w=Math.ceil(sim.w*scale),h=Math.ceil(sim.h*scale);
  if(!w||!h||typeof OffscreenCanvas==='undefined'&&typeof document==='undefined')return false;
  // The comparison scene can request the original particle view.

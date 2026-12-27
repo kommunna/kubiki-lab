@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Проверка плавности</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#3b302b;background:#f4efe9;font:16px/1.45 system-ui,sans-serif}
+main{width:min(1050px,94%);margin:18px auto 28px}
+header,form,footer{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+h1{font-size:clamp(20px,3vw,27px);margin:0;letter-spacing:-.03em}
+a{color:#943525;font-weight:650}
+form{margin:14px 0 10px}
+button,select{font:inherit;font-weight:600;color:inherit;background:#fffaf6;border:1px solid #d5c9b9;padding:9px 14px;border-radius:10px;cursor:pointer}
+select{flex:1;min-width:0}button{background:#a83629;color:white;border:1px solid #a83629}
+button:hover{background:#8c2f25}
+canvas{display:block;width:100%;height:auto;background:#fffaf4;border-radius:14px}
+progress{display:block;width:100%;height:8px;accent-color:#b73c2e;margin:10px 0}
+dl{display:grid;grid-template-columns:repeat(4,1fr);margin:12px 0;gap:8px}
+dl div{padding:10px 14px;background:#fffaf4;border-radius:12px}
+dd{margin:0;font-size:clamp(18px,3vw,23px);font-weight:720;font-variant-numeric:tabular-nums}
+dt,small,p{font-size:14px;color:#685750}
+p{margin:8px 0}output{font-weight:600}small{display:block}
+@media(max-width:620px){dl{grid-template-columns:repeat(2,1fr)}form{gap:5px}button,select{font-size:14px;padding:8px}}
+</style>
+<main>
+<header><h1>Кубики · Проверка плавности</h1><a href="../">Открыть игру</a></header>
+<form id="controls">
+<select id="scene" aria-label="Сценарий">
+<option value="paddle+blocks">Лопатка и 36 кубиков</option>
+<option value="wide">Гребёнка из 203 частей</option>
+<option value="comb">Гребёнка из 53 частей</option>
+<option value="paddle">Лопатка</option>
+<option value="blocks">Падение 36 кубиков</option>
+<option value="lane">Взмахи над 56 блоками без песка</option>
+</select>
+<button>Повторить</button>
+</form>
+<canvas id="screen" width="1280" height="720" aria-label="Опыт на поле 1280 × 720"></canvas>
+<progress id="progress" value="0" max="180" aria-label="Ход опыта"></progress>
+<footer><output id="status">Подготовка поля…</output><small id="detail"></small></footer>
+<dl>
+<div><dt>Кадров в секунду</dt><dd id="rate">—</dd></div>
+<div><dt>Физика за кадр</dt><dd id="physics">—</dd></div>
+<div><dt>Рисование за кадр</dt><dd id="paint">—</dd></div>
+<div><dt>Интервал p95</dt><dd id="tail">—</dd></div>
+</dl>
+<p id="info"></p>
+<small>Оставьте вкладку открытой. FPS измеряется по кадрам браузера после первых 36 шагов. Физика и рисование показаны в среднем за кадр. В 95% случаев интервал между кадрами укладывается в p95. На медленном устройстве игровое время может идти медленнее реального.</small>
+</main>
+<script src="../vendor/matter.min.js"></script>
+<script src="../flip.js?v=47"></script>
+<script src="../water.js?v=65"></script>
+<script src="../grains.js?v=80"></script>
+<script src="../pbd.js?v=83"></script>
+<script src="../lab.js?v=58"></script>
+<script src="../shapes.js?v=82"></script>
+<script src="../buoyancy.js?v=55"></script>
+<script src="../physics.js?v=83"></script>
+<script src="../art.js?v=83"></script>
+<script src="../meter.js?v=83"></script>
+<script src="avalanche.js?v=81"></script>
+<script src="frame-scene.js?v=83"></script>
+<script>
+'use strict';
+(()=>{
+ const el=k=>document.getElementById(k),ctx=el('screen').getContext('2d'),menu=el('scene');
+ const keys=['rate','physics','paint','tail'];
+ let id,active=false;
+ function start(){
+  cancelAnimationFrame(id);active=true;
+  const kind=menu.value,lane=kind==='lane',end=lane?90:180;
+  const scene=new FrameScene(Sandbox,SandTrial,kind),s=scene.sim,q=s.pbd,budget=new FrameBudget();
+  let tick=0,last,elapsed=0,physics=0,paint=0,warm=0,pending=null,reduced=0,steps=0;
+  const times=[];
+  for(const key of keys)el(key).textContent='—';
+  el('progress').max=end;el('progress').value=0;
+  el('info').textContent=lane?'Кубик проходит 780 пикселей за шаг по пустой полосе. Нижние стопки ещё немного оседают под собственным весом.':'Поле 1280 × 720, 10 000 песчинок. Разрешение слоя песка и число проходов по контактам меняются автоматически, как в игре.';
+  el('detail').textContent='';
+  el('status').textContent=lane?'Собираем стопки…':'Ждём оседания песка…';
+  function ready(){
+   const begin=performance.now();
+   do{
+    if(!scene.warm()){
+     scene.mount();Art.draw(ctx,s);
+     el('status').textContent='Разогрев…';
+     id=requestAnimationFrame(frame);return
+    }
+    if(++warm>800){active=false;el('status').textContent='Поле не успело осесть. Повторите опыт.';return}
+   }while(performance.now()-begin<12);
+   Art.draw(ctx,s);
+   id=requestAnimationFrame(ready)
+  }
+  function frame(now){
+   if(last==null){last=now;id=requestAnimationFrame(frame);return}
+   const interval=Math.max(0,now-last);last=now;
+   if(pending){
+    times.push(interval);elapsed+=interval;physics+=pending.physics;paint+=pending.paint;
+    steps+=pending.steps;reduced+=pending.reduced;
+    if(times.length%10===1||tick>=end){
+     const n=times.length,ms=v=>v.toFixed(1).replace('.',',')+' мс';
+     const values=[Math.round(1000*n/elapsed),ms(physics/n),ms(paint/n),ms(times.slice().sort((x,y)=>x-y)[Math.ceil(.95*n)-1])];
+     keys.forEach((k,i)=>el(k).textContent=values[i]);
+     el('status').textContent=(tick>=end?'Готово':'Замер')+' · '+tick+' из '+end+' шагов';
+     el('detail').textContent=lane?'Наибольшее смещение блока '+scene.maxTravel.toFixed(1).replace('.',',')+' пикс.':
+      'Шагов в секунду '+Math.round(steps*1000/elapsed)+' · Сниженная детализация в '+Math.round(100*reduced/n)+'% кадров'
+    }
+   }
+   if(tick>=end){active=false;return}
+   const measure=tick>=36,due=budget.begin(interval,!!q.items.length);
+   budget.apply(s);
+   const begin=performance.now();
+   let count=0;
+   while(count<due&&tick<end){
+    if(count&&!budget.fits(count,performance.now()-begin))break;
+    scene.move(tick++);s.tick();count++
+   }
+   const middle=performance.now();
+   Art.draw(ctx,s);
+   const finish=performance.now();
+   budget.sample(s,count,middle-begin,finish-middle);
+   scene.measure();el('progress').value=tick;
+   pending=measure?{physics:middle-begin,paint:finish-middle,steps:count,reduced:+q.coarse}:null;
+   id=requestAnimationFrame(frame)
+  }
+  id=requestAnimationFrame(ready)
+ }
+ menu.onchange=start;
+ el('controls').onsubmit=e=>{e.preventDefault();start()};
+ document.addEventListener('visibilitychange',()=>{
+  if(!active)return;
+  if(document.hidden)cancelAnimationFrame(id);else start()
+ });
+ start()
+})();
+</script>
+</html>

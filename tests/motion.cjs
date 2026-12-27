@@ -70,7 +70,10 @@ for(const angle of [0,.785398,1.56,2.1,-.36]){
   const p={x:t.random()*s.w,y:t.random()*s.h,r:1+t.random()*3};
   const dx=(t.random()-.5)*(i%2?14:80),dy=(t.random()-.5)*16;
   const list=flow.index.query(p,Math.max(Math.abs(dx),Math.abs(dy)),solids);
-  assert.equal(Grains.clearance(p,dx,dy,list||[]),Grains.clearance(p,dx,dy,solids))
+  const ref=Grains.clearance(p,dx,dy,solids);
+  assert.equal(Grains.clearance(p,dx,dy,list||[]),ref);
+  assert.equal(flow.faces.blocked(p,dx,dy,list||[]),ref<1);
+  assert.equal(flow.faces.blocked(p,dx,dy,solids),ref<1)
  }
 }
 console.log('OK: 10,000 indexed and complete segment queries, including long moves');

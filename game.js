@@ -806,7 +806,7 @@ shop.onclick=e=>{
  const r=shop.getBoundingClientRect();
  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)shop.close()
 };
-shop.onclose=()=>{if(!shop.open){end();const first=tray[page*perPage];moveDock('dockHome');showItems(first)}last=performance.now();acc=0;if(!book.open&&document.activeElement===document.body)$('catalogs').focus()};
+shop.onclose=()=>{if(!shop.open){end();const first=tray[page*perPage];moveDock('dockHome');showItems(first)}last=performance.now();timing.reset();if(!book.open&&document.activeElement===document.body)$('catalogs').focus()};
 function toggle(){
  sim.paused=!sim.paused;if(sim.paused)sim.onPause();dialog();
  $('pause').setAttribute('aria-pressed',sim.paused);
@@ -818,7 +818,7 @@ function toggle(){
 $('pause').onclick=$('paused').onclick=toggle;
 book.onclose=()=>{
  stopPageTurn();book.hidden=true;refreshTabs();
- last=performance.now();acc=0;$(volumes[volume].tab).focus()
+ last=performance.now();timing.reset();$(volumes[volume].tab).focus()
 };
 book.onclick=e=>{
  if(e.target!==book)return;
@@ -1342,20 +1342,21 @@ const reducedMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)');
 resize();shelf();syncTools();updateAward();gravity();formatForce();
 BookInk.step(0,sim.engine.gravity,true);
 const meter=new FrameMeter();
-let last=performance.now(),acc=0;
+const timing=new FrameBudget();
+let last=performance.now();
 // A background tab should not simulate minutes of missed input on return.
-document.addEventListener?.('visibilitychange',()=>{last=performance.now();acc=0;meter.reset()});
+document.addEventListener?.('visibilitychange',()=>{last=performance.now();timing.reset();meter.reset()});
 
 function frame(now){
  const elapsed=Math.max(0,now-last);last=now;
  if(shop.open||book.open||offer.open||adBusy){meter.suspend();requestAnimationFrame(frame);return}
  const clock=meter.enabled?meter.start(now,sim):null;
  if(!sandboxMode&&!sim.paused)BookInk.step(elapsed/1000,sim.engine.gravity,reducedMotion?.matches);
- // Keep the entire elapsed time, including slow frames. Split long queues
- // over successive renders without discarding any fixed physics steps.
- acc+=elapsed/1000;
- let remaining=6;
- while(acc+1e-10>=1/60&&remaining-- > 0){
+ const due=timing.begin(elapsed,sim.pbd.items.length>0),stepStart=performance.now();
+ timing.apply(sim);
+ let ticks=0;
+ for(;ticks<due;ticks++){
+  if(ticks&&!timing.fits(ticks,performance.now()-stepStart))break;
   if(gesture?.mode==='paint'&&brush.includes(gesture.kind)&&mouse&&!sim.paused&&sim.t>=(gesture.flowAt||0)){
    const k=gesture.kind;
    if(Lab.liquids.includes(k))sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity,k);
@@ -1369,8 +1370,8 @@ function frame(now){
    sim.tick();
    if(clock)clock.physics+=performance.now()-begin
   }
-  acc-=1/60;
  }
+ const stepEnd=performance.now();
  if(sim.paused&&!sim.orderly&&sim.bodies.length>=12&&sim.dirtyField){sim.dirtyField=false;sim.checkField()}
  if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}
 
@@ -1387,6 +1388,7 @@ function frame(now){
  }
  drawSelection();drawTip();
  if(clock)meter.end(sim,paintStart,ctx,zoom);
+ timing.sample(sim,ticks,stepEnd-stepStart,performance.now()-stepEnd);
  requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)

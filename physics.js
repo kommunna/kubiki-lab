@@ -42,7 +42,7 @@ function sweepPart(a,b,x,y,dx,dy,hit){
   if(dx*px+dy*py>=-1e-7)return;
   nx=px;ny=py;enter=0
  }
- hit.t=enter;hit.x=nx;hit.y=ny;hit.body=b.parent
+ hit.overlap=enter===0?Math.max(0,depth):0;hit.t=enter;hit.x=nx;hit.y=ny;hit.body=b.parent
 }
 class Sandbox{
  constructor(w,h,size,notify=()=>{}){
@@ -907,7 +907,7 @@ class Sandbox{
   return Math.abs(moved-angle)<1e-6?clamp(moved,-.25,.25):0
  }
  hold(b,p,group=[b],time){
-  this.release();this.wakeStack();
+  this.release();
   this.finalSweep=null;
   if((b.isStatic&&!b.isSensor)||this.lab.nails(b).length)return;
   const all=Array.from(group);
@@ -926,11 +926,23 @@ class Sandbox{
    const ey=Math.max(...b.vertices.map(v=>Math.abs(v.y-b.position.y)));
    return {b,dx:b.position.x-p.x,dy:b.position.y-p.y,angle:b.angle,ex,ey}
   });
+  // Wake only the stack that may have lost its support. A remote
+  // sleeping pile should stay asleep when a new handle is picked up.
+  const stack=new Set(parts.map(p=>p.b)),gap=this.size*.067;
+  for(const a of stack){
+   const {min,max}=a.bounds;
+   for(const other of this.bodies){
+    if(other.isStatic||other.isSensor||!other.isSleeping||stack.has(other))continue;
+    const r=other.bounds;
+    if(r.max.x<min.x-gap||r.min.x>max.x+gap||r.max.y<min.y-gap||r.min.y>max.y+gap)continue;
+    Sleeping.set(other,false);stack.add(other)
+   }
+  }
   this.grab={parts,members:new Set(parts.map(p=>p.b)),x:p.x,y:p.y,fromX:p.x,fromY:p.y,vx:0,vy:0,last:time}
  }
  // Resolve against actual convex parts, not a bounding rectangle spanning
  // empty cutouts. A shared translation keeps the selection rigid.
- dragPath(g,dx,dy,preview=false,secondary=false){
+ dragPath(g,dx,dy,preview=false,secondary=false,approach=false){
   let x=0,y=0;
   if(preview)g.blocked=null;
   const hit={t:1,x:0,y:0};
@@ -965,12 +977,13 @@ class Sandbox{
      }
     }
    }
+   if(approach)return hit.t;
    // Matter splits the positional correction between both bodies.
    // Return the handle's share to a free target only if its path is clear.
    if(!preview&&!secondary&&hit.t<1&&hit.body){
     const b=hit.body;
     if(!b.isStatic&&!this.lab.nails(b).length){
-     const m=(dx*hit.x+dy*hit.y)*(1-hit.t)-.001;
+     const m=(dx*hit.x+dy*hit.y)*(1-hit.t)-hit.overlap-.001;
      const sx=m*hit.x,sy=m*hit.y;
      let fits=true;
      for(const v of b.vertices)if(v.x+sx<0||v.x+sx>this.w||v.y+sy<0||v.y+sy>this.h){fits=false;break}
@@ -1080,7 +1093,10 @@ class Sandbox{
   }
   this.buoyancy.prepare(this);
   const thin=g.parts.some(({b})=>b.art.mesh||Math.min(b.art.height,b.art.width)<.35);
-  const steps=Math.max(this.flightSteps(),Math.ceil(Math.hypot(dx,dy)/(this.size*(thin?.115:.25))));
+  // The pointer is kinematic. Never use its speed to subdivide the
+  // entire world: cached resting impulses would be replayed at a new dt.
+  const steps=this.flightSteps(),stride=this.size*(thin?.115:.25);
+  this.flightRate=steps;
   // Let a dragged object enter jelly without pushing the host away.
   for(const part of g.parts){
    const b=part.b;
@@ -1094,30 +1110,36 @@ class Sandbox{
   let x=g.fromX,y=g.fromY;
   this.anchor(g,x,y);
   for(let i=1;i<=steps;i++){
+   const tx=g.fromX+dx*i/steps,ty=g.fromY+dy*i/steps;
+   let mx=tx-x,my=ty-y;
+   const length=Math.hypot(mx,my);
+   if(length>stride){
+    // Sweep to first impact, leaving a short physical step for Matter.
+    // The remainder is constrained below, including narrow cut-outs.
+    const t=Math.min(1-stride/length,this.dragPath(g,mx,my,false,false,true));
+    x+=mx*t;y+=my*t;
+    this.anchor(g,x,y);
+    const k=Math.min(stride/length,1-t);
+    mx*=k;my*=k
+   }
    for(const {b} of g.parts){
     Sleeping.set(b,false);
-    Body.setVelocity(b,{x:dx,y:dy})
+    Body.setVelocity(b,{x:mx*steps,y:my*steps})
    }
    Engine.update(this.engine,1000*dt/steps);
-   // The solver has pushed loose bodies. Advance only through the space
-   // they actually vacated, including at the screen boundary.
-   if(dx||dy){
-    for(const b of this.bodies){
-     if(b.isStatic||g.members.has(b))continue;
-     if(b.bounds.min.x<0||b.bounds.min.y<0||b.bounds.max.x>this.w||b.bounds.max.y>this.h){
-      this.contain(b);
-      // The boundary rebound should not re-enter the held body at the
-      // full speed of a pointer that crossed the screen in a single tick.
-      if(b.speed>this.size*.38)Body.setSpeed(b,this.size*.38)
-     }
-     if(Math.abs(b.angularVelocity)>.5)Body.setAngularVelocity(b,Math.sign(b.angularVelocity)*.5)
-    }
-    this.anchor(g,x,y);
-    const move=this.dragPath(g,g.fromX+dx*i/steps-x,g.fromY+dy*i/steps-y);
-    x+=move.x;y+=move.y
-   }
    this.anchor(g,x,y);
+   if(dx||dy){
+    // Only the handle and the objects in its way need further work.
+    // Short increments let a free target reach a nearby wall.
+    const x0=x,y0=y,n=Math.max(1,Math.ceil(Math.hypot(tx-x,ty-y)/stride));
+    for(let j=1;j<=n;j++){
+     const move=this.dragPath(g,x0+(tx-x0)*j/n-x,y0+(ty-y0)*j/n-y);
+     if(!move.x&&!move.y)break;
+     x+=move.x;y+=move.y;this.anchor(g,x,y)
+    }
+   }
   }
+  this.flightRate=1;
   for(const part of g.parts){
    part.b.collisionFilter.mask=part.mask;
    part.b.inverseMass=part.im;part.b.inverseInertia=part.ii

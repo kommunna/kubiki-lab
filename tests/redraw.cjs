@@ -41,7 +41,7 @@ function draw(){
  const partial=frame;
  // Compare the retained surface with a fresh reconstruction. Use a new
  // layer for the reference to detect stale pixels outside the crop.
- const fresh={items,revision:0,referenceSurface:true};
+ const fresh={items,revision:0,referenceSurface:true,coarse:sim.pbd.coarse};
  art.draw(ctx,showParticles?{...sim,pbd:null,grains:fresh}:{...sim,pbd:fresh});
  assert.deepEqual(partial.crop,frame.crop);
  if(!Buffer.from(partial.pixels.buffer).equals(Buffer.from(frame.pixels.buffer))){
@@ -217,4 +217,12 @@ for(const scale of [.65,1,2.91]){
  }
  moving.items.splice(2,3);moving.revision++;draw()
 }
+// A quality switch must invalidate even an otherwise unchanged revision.
+zoom=1;draw();
+const originalPixels=frame.pixels.slice();
+sim.pbd.coarse=true;draw();
+assert.ok(frame.pixels.length<originalPixels.length);
+assert.equal(draw().uploads,0);
+sim.pbd.coarse=false;draw();
+assert.deepEqual(frame.pixels,originalPixels);
 console.log(frames,'pixel comparisons passed. Continuous bed, stable texture, flight and landing.');

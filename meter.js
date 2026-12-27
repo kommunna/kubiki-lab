@@ -201,3 +201,49 @@ class FrameMeter{
   }
  }
 }
+
+// Keep the physics clock fixed. Rendering a recent pointer position takes
+// priority over replaying a queue of expensive ticks after a slow frame.
+class FrameBudget{
+ constructor(){this.reset()}
+ reset(){
+  this.credit=this.paint=this.slow=this.cool=this.level=0
+ }
+ begin(ms,hasSand){
+  this.credit+=ms*.06;
+  this.limited=hasSand;
+  const due=Math.floor(this.credit+1e-8);
+  // Preserve the existing six-step catch-up for other materials.
+  this.credit-=hasSand?due:Math.min(6,due);
+  // A 30 Hz display may have time for two steps. Don't keep increasing
+  // the catch-up budget if the steps themselves are slowing the display.
+  this.budget=Math.max(15,Math.min(29,ms*.9));
+  return Math.min(hasSand?3:6,due)
+ }
+ fits(steps,spent){
+  return !this.limited||spent+spent/steps+this.paint<=this.budget
+ }
+ apply(sim){
+  const q=sim.pbd;
+  if(sim.paused||q.idle||q.items.length<2048)this.level=this.slow=this.cool=0;
+  q.coarse=this.level>=1;
+  q.relaxed=this.level>=2
+ }
+ sample(sim,steps,spent,paint){
+  this.paint=paint;
+  if(!steps||sim.paused)return;
+  const q=sim.pbd,large=q.workCount>=2048&&!q.idle;
+  const cost=spent/steps+paint;
+  // Reduce the surface first. Require another sustained overrun before
+  // reducing contact passes. Different exit thresholds avoid flicker.
+  if(large&&cost>(this.level?16:14)){
+   this.cool=0;
+   if(++this.slow>=5&&this.level<2){this.level++;this.slow=0}
+  }else{
+   this.slow=Math.max(0,this.slow-1);
+   if(large&&cost>9)this.cool=0;
+   else if(++this.cool>=45){this.cool=0;this.level=Math.max(0,this.level-1)}
+  }
+ }
+}
+if(typeof module!=='undefined')module.exports=FrameBudget;
