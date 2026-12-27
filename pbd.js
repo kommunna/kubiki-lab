@@ -492,16 +492,19 @@ class SandSlopes {
   const {pitch,depth,top,direction,level,attempts,origin}=this;
   if(!this.next||this.next.length<items.length)this.next=new Int32Array(items.length*2);
   const {head,next}=this;
-  head.fill(-1);depth.fill(Infinity);
+  const core=sand.core?.count?sand.core:null;
+  head.fill(-1);
+  if(core)core.seed(this,sand,gx,gy);else depth.fill(Infinity);
   // Retain a linked list per strip for the surface pass. Ignore spray
   // and fast movers, but include sleeping neighbours in the profile.
-  for(let i=0;i<items.length;i++){
-   const p=items[i];
+  const limit=core?core.length:items.length;
+  for(let a=0;a<limit;a++){
+   const i=core?core.ids[a]:a,p=items[i];
    if(!locked[i]&&(!degree[i]||p.vx*p.vx+p.vy*p.vy>pitch*pitch*.038))continue;
    const k=Math.floor((p.x*gy-p.y*gx-origin)/pitch);
    next[i]=head[k];head[k]=i;
    const v=p.x*gx+p.y*gy-p.r;
-   if(v<depth[k]){depth[k]=v;top[k]=i}
+   if(v<depth[k]||v===depth[k]&&i<top[k]){depth[k]=v;top[k]=i}
   }
   let released=0;
   for(let k=0;k<depth.length;k++){
@@ -593,6 +596,149 @@ function contactBuffers(cap,cells){
  }catch{contactModule=null;return null}
 }
 
+// The load solver builds the bed from the floor up. While a core exists,
+// retain its exact column profiles every 16 rows. A change at either end
+// of a move invalidates that layer and everything above it, including
+// diagonal contacts. The private links survive the PBD neighbour search.
+class BedLayers {
+ constructor(sand,cols,rows){
+  const n=sand.core.ids.length;
+  this.next=new Int32Array(n);
+  this.x=new Float64Array(n);this.y=new Float64Array(n);
+  this.r=new Float64Array(n);this.support=new Float64Array(n);
+  this.row=new Int32Array(n);
+  this.bed=new Float32Array(cols*Math.ceil(rows/16));
+  this.surface=new Int32Array(this.bed.length);
+  this.foundation=sand.foundation;
+  this.size=0
+ }
+ start(sand,cols,rows,pitch,base,sign,side){
+  const {items,bed,surface}=sand;
+  const {x,y,r,support,row}=this;
+  const old=this.size;
+  let dirty=old&&items.length>=old?rows:0;
+  for(let i=0;i<items.length;i++){
+   const p=items[i],fast=Math.abs(side?p.vx:p.vy)>pitch*.7;
+   if(i<old&&x[i]===p.x&&y[i]===p.y&&r[i]===p.r&&support[i]===p.support&&fast===(row[i]===rows))continue;
+   if(i<old)dirty=Math.min(dirty,row[i]);
+   const z=base-sign*(side?p.x:p.y);
+   row[i]=fast?rows:clamp(Math.floor(z/(pitch*.45)),0,rows-1);
+   x[i]=p.x;y[i]=p.y;r[i]=p.r;support[i]=p.support;
+   dirty=Math.min(dirty,row[i])
+  }
+  this.size=items.length;
+  if(dirty===rows)return rows;
+  const start=dirty&~15;
+  if(start){
+   const k=(start>>4)*cols;
+   bed.set(this.bed.subarray(k,k+cols));
+   surface.set(this.surface.subarray(k,k+cols))
+  }
+  return start
+ }
+ remember(sand,cols,row){
+  const offset=(row>>4)*cols;
+  this.bed.set(sand.bed.subarray(0,cols),offset);
+  this.surface.set(sand.surface.subarray(0,cols),offset)
+ }
+}
+
+// The solver keeps one stationary unit per buried tile. Grain objects
+// remain the lossless backing store for drawing, undo and external tools.
+// Reopening a unit only changes membership: no resampling or new velocity.
+class SandCore {
+ constructor(capacity,cells){
+  this.fill=new Int32Array(cells);
+  this.groups=new Uint16Array(cells);
+  this.keys=new Uint32Array(cells);
+  this.owner=new Uint32Array(capacity);
+  this.ids=new Uint32Array(capacity);
+  this.clear()
+ }
+ clear(){this.count=this.grains=this.end=this.length=0;this.layers=null}
+ loadLayers(sand,cols,rows){
+  if(!this.count||this.ids.length<sand.items.length)return null;
+  if(this.layers?.foundation!==sand.foundation)this.layers=new BedLayers(sand,cols,rows);
+  return this.layers
+ }
+ pack(sand,solids){
+  const {items,locked,stride,tileSize,wide,high,pitch,tiles}=sand;
+  const {fill,groups,keys,owner}=this;
+  this.count=this.grains=0;
+  fill.fill(0);groups.fill(0);
+  // A moving grain, a supporting object or a portal makes the entire
+  // neighbourhood ineligible. Require a dense ring on all eight sides.
+  for(let i=0;i<items.length;i++){
+   const p=items[i],k=(1+Math.floor(p.y/tileSize))*stride+1+Math.floor(p.x/tileSize);
+   owner[i]=k;sand.tileOf[i]=k;
+   if(!locked[i]||!p.rest||p.support||p.vx||p.vy)fill[k]=-1;
+   else if(fill[k]>=0)fill[k]++
+  }
+  for(const b of solids){
+   const {min,max}=b.bounds;
+   const left=Math.max(0,Math.floor((min.x-pitch)/tileSize));
+   const right=Math.min(wide-1,Math.floor((max.x+pitch)/tileSize));
+   const top=Math.max(0,Math.floor((min.y-pitch)/tileSize));
+   const bottom=Math.min(high-1,Math.floor((max.y+pitch)/tileSize));
+   for(let j=top;j<=bottom;j++)for(let i=left;i<=right;i++)fill[(j+1)*stride+i+1]=-1
+  }
+  for(let j=2;j<high;j++)for(let k=j*stride+2;k<j*stride+wide;k++){
+   const n=fill[k];
+   if(n<10||n>32||(!sand.idle&&tiles[k]))continue;
+   if(fill[k-1]<7||fill[k+1]<7||fill[k-stride]<7||fill[k+stride]<7||
+      fill[k-stride-1]<7||fill[k-stride+1]<7||fill[k+stride-1]<7||fill[k+stride+1]<7)continue;
+   groups[k]=n;keys[this.count++]=k;this.grains+=n
+  }
+  if(this.grains<items.length*.2){this.clear();return}
+  this.end=items.length;
+  this.index()
+ }
+ index(){
+  // The compact list preserves insertion order, including after a
+  // split. Pair ordering matters for the iterative friction solve.
+  const {ids,groups,owner,end}=this;
+  let length=0;
+  for(let i=0;i<end;i++)if(!groups[owner[i]])ids[length++]=i;
+  this.length=length;
+  this.profile=null
+ }
+ expose(sand){
+  // Open the contact halo as well as the footprint before the first
+  // substep, so a moving contact always sees the full resolution.
+  const {tiles,items}=sand,{keys,groups,ids}=this;
+  let count=0;
+  for(let a=0;a<this.count;a++){
+   const k=keys[a];
+   if(tiles[k]){this.grains-=groups[k];groups[k]=0}
+   else keys[count++]=k
+  }
+  if(this.grains<items.length*.12){this.clear();return}
+  if(count!==this.count){this.count=count;this.index()}
+  // New pours append after the packed prefix.
+  const limit=items.length-this.grains;
+  for(let a=this.length;a<limit;a++)ids[a]=a+this.grains;
+  this.length=limit
+ }
+ // Supply the exact static contribution to the avalanche profile, even
+ // when a column runs across a cavity. Moving strips win ties by index.
+ seed(bank,sand,gx,gy){
+  const {top,depth,pitch,origin}=bank;
+  if(this.profile!==bank){
+   if(this.depth?.length!==depth.length){
+    this.depth=new Float64Array(depth.length);this.top=new Int32Array(depth.length)
+   }
+   this.depth.fill(Infinity);
+   for(let i=0;i<this.end;i++)if(this.groups[this.owner[i]]){
+    const p=sand.items[i],k=Math.floor((p.x*gy-p.y*gx-origin)/pitch);
+    const v=p.x*gx+p.y*gy-p.r;
+    if(v<this.depth[k]){this.depth[k]=v;this.top[k]=i}
+   }
+   this.profile=bank
+  }
+  depth.set(this.depth);top.set(this.top)
+ }
+}
+
 class PBDSand extends Grains {
  // Created only when requested. Consumers keeping history must copy scalars.
  measureDensity(sim){
@@ -608,11 +754,12 @@ class PBDSand extends Grains {
   this.previous=[];
   this.workCount=0;
   this.cache=null;this.cacheSupports=false;
+  this.adaptive=true;this.core=null;this.packTicks=0;
   this.naturalSlopes=true;this.slopes=null;
   this.pairs=new Uint32Array(0)
  }
  clear(){
-  this.slopes=null;
+  this.core=null;this.packTicks=0;this.slopes=null;
   this.wakeAll();this.flow=null;this.overload=false;this.queueing=false;
   super.clear();this.poses.clear();this.cache=null;this.previous.length=this.workCount=0;this.revision++
  }
@@ -764,7 +911,7 @@ class PBDSand extends Grains {
   const riding=last?.slope!=null&&sim.t-last.time<.12&&last.axis===v&&last.sign===sign;
   // Change the threshold for starting a roll, not the drag on a moving body.
   const resistance=round ? .079 : clamp(b.friction*.54,.12,.58);
-  const onset=resistance*.85,friction=riding?resistance:onset;
+  const onset=resistance*1.15,friction=riding?resistance:onset;
   if(Math.abs(grade)<onset&&!(riding&&Math.abs(b.velocity[u])>pitch*.018))return false;
   // Once the downhill shoulder is already at the bottom of the ball,
   // sand heaped up on the uphill side alone must not propel it.
@@ -985,6 +1132,7 @@ class PBDSand extends Grains {
  ensureCapacity(n,reset){
   if(!this.x||this.x.length<n||this.kernel&&this.first.buffer!==this.x.buffer){
    // Eight-grain alignment keeps the packed arrays naturally aligned.
+   this.core=null;
    const cap=Math.max(this.x?.length||256,Math.ceil(n/4)*8);
    this.fastCell=this.fastDirty=null;
    const fast=this.useKernel===false?null:contactBuffers(cap,this.cols*this.rows);
@@ -1015,7 +1163,7 @@ class PBDSand extends Grains {
   let end=previous.length;
   if(reset){this.cache=null;end=0}
   else if(end&&previous[end-1]!==items[end-1]){
-   this.cache=null;let to=0;
+   this.core?.clear();this.cache=null;let to=0;
    for(let from=0;from<end;from++){
     const p=previous[from];
     if(items[to]!==p){this.wakeBox(p.x,p.y);continue}
@@ -1030,14 +1178,26 @@ class PBDSand extends Grains {
    previous[i]=items[i];locked[i]=quiet[i]=degree[i]=0
   }
  }
+ packCore(solids){
+  this.packTicks=0;
+  if(!this.adaptive||this.items.length<1024)return;
+  this.core??=new SandCore(this.x.length,this.tiles.length);
+  this.core.pack(this,solids)
+ }
  selectTiles(n,moving){
   const {items,work,locked,tiles,tileOf,tileSize,stride}=this;
   // Free fall and global changes already require every grain.
-  if(moving===n)return n
-  for(let i=0;i<n;i++)if(!locked[i])this.wakeBox(items[i].x,items[i].y);
+  if(moving===n){this.core?.clear();return n}
+  // Reuse the movement list from the external impulse check.
+  for(let a=0;a<moving;a++){
+   const p=items[work[a]];
+   this.wakeBox(p.x,p.y)
+  }
+  if(this.core?.count)this.core.expose(this);
+  const core=this.core?.count?this.core:null,limit=core?core.length:n;
   let count=0,touched=moving>0;
-  for(let i=0;i<n;i++){
-   const p=items[i],k=(1+Math.floor(p.y/tileSize))*stride+1+Math.floor(p.x/tileSize);
+  for(let a=0;a<limit;a++){
+   const i=core?core.ids[a]:a,p=items[i],k=(1+Math.floor(p.y/tileSize))*stride+1+Math.floor(p.x/tileSize);
    tileOf[i]=k;
    if(tiles[k]===ACTIVE)touched=true;
    if(tiles[k]||!locked[i])work[count++]=i
@@ -1296,7 +1456,7 @@ class PBDSand extends Grains {
   const {items}=this,n=items.length;
   this.workCount=0;
   if(!n){
-   this.slopes=null;this.flow=null;this.overload=false;this.queueing=false;
+   this.core=null;this.packTicks=0;this.slopes=null;this.flow=null;this.overload=false;this.queueing=false;
    this.wakeAll();this.poses.clear();this.previous.length=0;this.list=null;this.idle=false;return
   }
   const {size:s,w,h,engine}=sim,{x:gx,y:gy}=engine.gravity;
@@ -1304,6 +1464,7 @@ class PBDSand extends Grains {
   const solids=sim.bodies.filter(b=>!b.isSensor&&!b.pocket);
   const reset=this.list!==items||this.gx!==gx||this.gy!==gy||
    this.w!==w||this.h!==h||this.scale!==s;
+  if(reset||!this.adaptive){this.core=null;this.packTicks=0}
   const asleep=this.idle&&!reset&&this.count===n;
   const area=this.sleepBounds;
   // Moving objects on the other side of the screen cannot disturb a pile
@@ -1344,9 +1505,11 @@ class PBDSand extends Grains {
   if(!this.changedSupports.size&&asleep&&!items.some(p=>p.vx||p.vy||!p.rest||p.portalAt>sim.t))return this.syncRest(sim,solids);
   this.ensureCapacity(n,reset);
   this.syncItems(reset);
-  const {x,y,radii,locked,quiet}=this;
+  const {x,y,radii,locked,quiet,work}=this;
   if(reset)this.fast=0;
   let peak=0,moving=0;
+  // Wind, portals and pressure can write directly to any member of a
+  // group. Check those writes before excluding buried grains from work.
   for(let i=0;i<n;i++){
    const p=items[i];radii[i]=p.r;
    if(locked[i]){
@@ -1358,7 +1521,7 @@ class PBDSand extends Grains {
        !(p.support&&this.changedSupports.has(p.support)))continue;
     locked[i]=quiet[i]=0
    }
-   p.support=0;moving++;
+   p.support=0;work[moving++]=i;
    peak=Math.max(peak,p.vx*p.vx+p.vy*p.vy)
   }
   const size=this.workCount=this.selectTiles(n,moving),full=size===n;
@@ -1400,7 +1563,12 @@ class PBDSand extends Grains {
     top=Math.min(top,p.y-s);bottom=Math.max(bottom,p.y+s)
    }
    this.sleepBounds=onBody?null:{left,right,top,bottom};
-   this.idle=true;locked.fill(1,0,n)
+   this.idle=true;locked.fill(1,0,n);
+   this.packCore(solids)
+  }else if(this.adaptive&&n>=1024&&!press&&!this.queueing&&moving*6<n&&++this.packTicks>=96){
+   // Long-running pours need not wait for global sleep to merge a
+   // locally settled region. Leave the entire current work set alone.
+   this.packCore(solids)
   }
   this.syncRest(sim,solids)
  }

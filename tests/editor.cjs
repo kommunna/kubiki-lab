@@ -350,6 +350,7 @@ assert.deepEqual(sim.pbd.items,beforeMap);
 $('packingMap').onclick();assert(!meter.map&&$('mapKey').hidden);
 const sample=meter.data[0];
 assert(sample.packing>0&&!$('meterPacking').hidden);
+assert.equal(sample.grouped,0);assert.equal(sample.groups,0);assert(!$('meterCore').hidden);
 assert.equal($('peakPacking').textContent,Math.round(100*sample.packing)+'%');
 assert.equal($('facePacking').textContent,'—');
 assert(Math.abs(sample.work-meter.keys.reduce((n,k)=>n+sample[k],0))<.001);

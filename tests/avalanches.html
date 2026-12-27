@@ -30,8 +30,8 @@ output{font-weight:600}small{display:block;margin:14px 0}
 #tools button[aria-pressed=true]{color:white;background:#ad3b32}
 </style>
 <main>
-<header><h1>Песок 2.0 · Осыпание склонов</h1><a href="../?v=79">В игру</a></header>
-<nav><a id="switch" href="avalanches.html?demo=1&v=79">Медленная струя</a><a href="avalanches.html?toss&v=79">Подброс</a><a href="avalanches.html?perf&v=79">Ускорение</a><a id="restart" href="">Повторить</a></nav>
+<header><h1>Песок 2.0 · Осыпание склонов</h1><a href="../?v=80">В игру</a></header>
+<nav><a id="switch" href="avalanches.html?demo=1&v=80">Медленная струя</a><a href="avalanches.html?toss&v=80">Подброс</a><a href="avalanches.html?perf&v=80">Ускорение</a><a href="avalanches.html?core&v=80">Группы</a><a id="restart" href="">Повторить</a></nav>
 <div id="tools" hidden><button type="button">Кубик</button><button type="button">Пластина</button><button type="button">Медленно</button><button type="button">Быстро</button><button type="button">Резко</button></div>
 <div class="compare">
 <figure><figcaption>Этап 5 · До</figcaption><canvas width="1280" height="720"></canvas><div id="shape5"></div></figure>
@@ -48,13 +48,13 @@ output{font-weight:600}small{display:block;margin:14px 0}
 <small>Медиана времени расчёта «Песка 2.0» и вызова отрисовки Canvas за кадр. Порядок версий чередуется. Ожидание оседания и вывод превью в замер не входят. Короткие вызовы округляются до нуля. Видеокарта может закончить работу позже.</small>
 <div id="rest"></div>
 </div>
-<small><a href="avalanches.html?v=79">Этапы 5 и 6</a> · <a href="redraw.html?v=79">Этапы 4.1 и 5</a></small>
+<small><a href="avalanches.html?v=80">Этапы 5 и 6</a> · <a href="redraw.html?v=80">Этапы 4.1 и 5</a></small>
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js?v=47"></script>
 <script src="../water.js?v=65"></script>
-<script src="../grains.js?v=79"></script>
-<script src="../pbd.js?v=79"></script>
+<script src="../grains.js?v=80"></script>
+<script src="../pbd.js?v=80"></script>
 <script src="../lab.js?v=58"></script>
 <script src="../shapes.js?v=79"></script>
 <script src="../buoyancy.js?v=55"></script>
@@ -70,7 +70,8 @@ output{font-weight:600}small{display:block;margin:14px 0}
  const views=[...document.querySelectorAll('canvas')].map(c=>c.getContext('2d'));
  const decimal=(x,d=1)=>x.toFixed(d).replace('.',',');
  el('restart').href=location.href;
- const params=new URLSearchParams(location.search),perf=params.has('perf');
+ let overlay=true,latest=null;
+ const params=new URLSearchParams(location.search),core=params.has('core'),perf=!core&&params.has('perf');
  function title(text,labels){
   document.querySelector('h1').textContent='Песок 2.0 · '+text;
   document.title='Кубики · '+text;
@@ -126,13 +127,23 @@ output{font-weight:600}small{display:block;margin:14px 0}
   restart();
   return
  }
+ if(core){
+  title('Группы в глубине насыпи',['По отдельности','С группировкой']);
+  document.querySelectorAll('thead tr:last-child th').forEach((th,i)=>th.textContent=i%2?'С группами':'Без групп');
+  el('intro').textContent='Справа бирюзовым выделены участки, которые считаются как одно целое. При движении они раскрываются. После каждого опыта сверяем координаты и скорости всех зёрен. Подсветка в замер не входит.';
+  const toggle=el('pause');toggle.hidden=false;toggle.textContent='Скрыть группы';
+  toggle.onclick=()=>{
+   overlay=!overlay;toggle.textContent=overlay?'Скрыть группы':'Показать группы';
+   if(latest)preview(latest)
+  }
+ }
  if(perf){
   title('Расчёт контактов',['JavaScript','WebAssembly']);
-  el('intro').textContent='Обе стороны используют одну физическую модель версии 79. Сравниваем обычный и ускоренный расчёт контактов. После каждого опыта сверяем координаты и скорости всех зёрен.'
+  el('intro').textContent='Обе стороны используют одну физическую модель версии 80. Сравниваем обычный и ускоренный расчёт контактов. После каждого опыта сверяем координаты и скорости всех зёрен.'
  }
  if(params.has('demo')){
   el('bench').hidden=true;
-  el('switch').href='avalanches.html?v=79';el('switch').textContent='Восемь замеров';
+  el('switch').href='avalanches.html?v=80';el('switch').textContent='Восемь замеров';
   el('intro').textContent='В каждую кучу падают по три зерна каждые четыре шага. Сравните, как движется край склона. Угол всей насыпи оцениваем по высоте и ширине без одиночных зёрен у пола.';
   const pair=[5,6].map(stage=>new SandTrial(Sandbox,stage));
   let paused=false,frame=0;
@@ -159,11 +170,29 @@ output{font-weight:600}small{display:block;margin:14px 0}
   }
   pause.hidden=true;status.textContent='Обе насыпи в покое · по 900 зёрен';return
  }
+ function preview(pair){
+  latest=pair;
+  pair.forEach((t,j)=>{
+   const c=views[j],q=t.q;
+   c.clearRect(0,0,1280,720);c.drawImage(t.ctx.canvas,0,0);
+   if(!core)return;
+   const groups=q.core?.count||0,total=q.core?.grains||0;
+   el('shape'+(5+j)).textContent=j?'Зёрен в группах · '+total+' / Групп · '+groups:'Всего зёрен · '+q.items.length;
+   if(!overlay||!groups)return;
+   const size=q.tileSize;
+   c.fillStyle='rgba(0,115,124,.65)';
+   for(let i=0;i<groups;i++){
+    const k=q.core.keys[i];
+    c.fillRect((k%q.stride-1)*size+1,(Math.floor(k/q.stride)-1)*size+1,size-2,size-2)
+   }
+  })
+ }
  const median=a=>decimal(a.sort((x,y)=>x-y)[a.length>>1],2);
  let last=0;
  for(const n of [3200,10000]){
   const pair=[5,6].map(stage=>{
-   const t=new SandTrial(Sandbox,perf?6:stage,n);
+   const t=new SandTrial(Sandbox,perf||core?6:stage,n);
+   if(core)t.q.adaptive=stage===6;
    if(perf&&stage===5)t.q.useKernel=false;
    t.sim.profile={pbd:0,water:0,grains:0};
    const c=document.createElement('canvas');c.width=1280;c.height=720;
@@ -184,13 +213,13 @@ output{font-weight:600}small{display:block;margin:14px 0}
     }
     if(performance.now()-last>35||i===count-1){
      status.textContent=n+' · '+name+' · '+(i+1)+' / '+count;
-     pair.forEach((t,j)=>{views[j].clearRect(0,0,1280,720);views[j].drawImage(t.ctx.canvas,0,0)});
+     preview(pair);
      await waitFrame();last=performance.now()
     }
    }
-   if(perf){
+   if(perf||core){
     const a=pair[0].q,b=pair[1].q;
-    if(!b.kernel)throw Error('WebAssembly недоступен. Игра продолжит работать на JavaScript.');
+    if(perf&&!b.kernel)throw Error('WebAssembly недоступен. Игра продолжит работать на JavaScript.');
     if(a.items.length!==b.items.length||a.items.some((p,i)=>{
      const q=b.items[i];
      return p.x!==q.x||p.y!==q.y||p.vx!==q.vx||p.vy!==q.vy
@@ -204,6 +233,10 @@ output{font-weight:600}small{display:block;margin:14px 0}
    for(let i=0;i<limit&&pair.some(t=>!t.q.idle);i++){
     pair.forEach((t,j)=>{if(!t.q.idle){t.withSeed(()=>t.sim.tick());steps[j]++}});
     if(performance.now()-last>40){
+     if(core){
+      for(const t of pair)Art.draw(t.ctx,t.sim);
+      preview(pair)
+     }
      status.textContent=n+' · Оседание · '+(i+1);
      await waitFrame();last=performance.now()
     }
@@ -211,6 +244,10 @@ output{font-weight:600}small{display:block;margin:14px 0}
    if(pair.some(t=>!t.q.idle))throw Error('Песок не перешёл в покой');
    const note=document.createElement('div');
    note.textContent=n+' · Шаги до покоя после '+scene+' · '+steps.join(' → ');
+   if(core){
+    const c=pair[1].q.core;
+    note.textContent+=' · Зёрен в группах · '+(c?.grains||0)+' из '+pair[1].q.items.length
+   }
    el('rest').appendChild(note)
   }
   await run('Падение',84);
@@ -222,7 +259,7 @@ output{font-weight:600}small{display:block;margin:14px 0}
   await run('Взрыв',80);
   if(pair.some(t=>t.q.items.length!==n+123))throw Error('Изменилось число зёрен')
  }
- status.textContent='Готово · 8 опытов'+(perf?' · Расхождений в контрольных кадрах нет':'')
+ status.textContent='Готово · 8 опытов'+(perf||core?' · Расхождений в контрольных кадрах нет':'')
 })().catch(err=>{document.getElementById('state').textContent='Ошибка · '+err.message;console.error(err)});
 </script>
 </html>

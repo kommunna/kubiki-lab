@@ -41,5 +41,5 @@ function roll(angle){
  assert.ok(b.isSleeping&&q.idle);
  return b.position.x-200
 }
-assert.ok(Math.abs(roll(0))<1&&roll(4)>25);
+assert.ok(Math.abs(roll(0))<1&&Math.abs(roll(4))<1&&Math.abs(roll(5))<1&&roll(6)>25);
 console.log('OK: lift, sideways momentum, rotated gravity, flat bed and shallow bank');

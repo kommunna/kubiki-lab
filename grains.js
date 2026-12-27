@@ -527,7 +527,7 @@ class Grains{
   p.compact=true;this.lastPress.set(b,sim.t)
  }
  // Resolve the load before solid contacts displace the grains. Only connected
- // layers transmit pressure. Rebuild every tick so a removed shelf releases it.
+ // layers transmit pressure. A changed shelf invalidates the load path above.
  support(sim,projectContacts=false){
   const {w,h,size:s,bodies,engine}=sim,{x:gx,y:gy}=engine.gravity;
   if(!(gx||gy)||!bodies.length||this.items.length<3)return;
@@ -546,45 +546,58 @@ class Grains{
    this.foundation=new Int32Array(this.items.length*2);
    this.baseHeight=new Float32Array(this.items.length*2)
   }
-  const {items,order,next,bed,bottom,surface,foundation,baseHeight,contacts}=this;
-  order.fill(-1,0,rows);bed.fill(0,0,cols);surface.fill(-1,0,cols);
-  for(let i=0;i<items.length;i++){
-   const p=items[i],z=base-sign*p[v];
-   if(Math.abs(side?p.vx:p.vy)>pitch*.7)continue;
-   const row=clamp(Math.floor(z/(pitch*.45)),0,rows-1);
+  const {items,order,bed,bottom,surface,foundation,baseHeight,contacts}=this;
+  const layers=projectContacts&&this.core?.loadLayers(this,cols,rows);
+  const next=layers?layers.next:this.next;
+  const start=layers?layers.start(this,cols,rows,pitch,base,sign,side):0;
+  if(!start){bed.fill(0,0,cols);surface.fill(-1,0,cols)}
+  order.fill(-1,start,rows);
+  if(start<rows)for(let i=0;i<items.length;i++){
+   let row;
+   if(layers){
+    row=layers.row[i];
+    if(row<start||row===rows)continue
+   }else{
+    const p=items[i],z=base-sign*p[v];
+    if(Math.abs(side?p.vx:p.vy)>pitch*.7)continue;
+    row=clamp(Math.floor(z/(pitch*.45)),0,rows-1)
+   }
    next[i]=order[row];order[row]=i
   }
-  for(let row=0;row<rows;row++)for(let i=order[row],after;i>=0;i=after){
-   after=next[i];
-   const p=items[i],c=clamp(Math.floor(p[u]/pitch),0,cols-1),z=base-sign*p[v];
-   if(z+p.r<=bed[c])continue;
-   const prev=surface[c];
-   let supportIndex=prev;
-   if(!p.support&&z-p.r>bed[c]+pitch*.48){
-    if(projectContacts){
-     // A gap in one column need not break the whole load path. Transfer
-     // through a lower grain in contact, using the PBD contact tolerance.
-     supportIndex=-1;
-     let best=0;
-     for(let k=c-1;k<=c+1;k+=2){
-      if(k<0||k>=cols)continue;
-      const j=surface[k];
-      if(j<0)continue;
-      const q=items[j],dx=p[u]-q[u],down=sign*(q[v]-p[v]),span=p.r+q.r;
-      if(down>span*.15&&down>best&&dx*dx+down*down<(span+this.pitch*.038)**2){
-       supportIndex=j;best=down
+  for(let row=start;row<rows;row++){
+   if(layers&&!(row&15))layers.remember(this,cols,row);
+   for(let i=order[row],after;i>=0;i=after){
+    after=next[i];
+    const p=items[i],c=clamp(Math.floor((side?p.y:p.x)/pitch),0,cols-1),z=base-sign*(side?p.x:p.y);
+    if(z+p.r<=bed[c])continue;
+    const prev=surface[c];
+    let supportIndex=prev;
+    if(!p.support&&z-p.r>bed[c]+pitch*.48){
+     if(projectContacts){
+      // A gap in one column need not break the whole load path. Transfer
+      // through a lower grain in contact, using the PBD contact tolerance.
+      supportIndex=-1;
+      let best=0;
+      for(let k=c-1;k<=c+1;k+=2){
+       if(k<0||k>=cols)continue;
+       const j=surface[k];
+       if(j<0)continue;
+       const q=items[j],dx=side?p.y-q.y:p.x-q.x,down=sign*(side?q.x-p.x:q.y-p.y),span=p.r+q.r;
+       if(down>span*.15&&down>best&&dx*dx+down*down<(span+this.pitch*.038)**2){
+        supportIndex=j;best=down
+       }
       }
-     }
-     if(supportIndex<0)continue
-    }else if(!c||c===cols-1||z-p.r>Math.min(bed[c-1],bed[c+1])+pitch*.36)continue
+      if(supportIndex<0)continue
+     }else if(!c||c===cols-1||z-p.r>Math.min(bed[c-1],bed[c+1])+pitch*.36)continue
+    }
+    // Inherit the actual supporting plate and layer depth, even when
+    // the contact came from the side. The query chain stays in column c
+    // so grains resting on the body cannot hide the layer beneath it.
+    baseHeight[i]=p.support?z-p.r:supportIndex<0?0:baseHeight[supportIndex];
+    foundation[i]=p.support||(supportIndex<0?0:foundation[supportIndex]);
+    next[i]=p.support||prev<0||foundation[i]!==foundation[prev]?prev:next[prev];
+    bed[c]=z+p.r;surface[c]=i
    }
-   // Inherit the actual supporting plate and layer depth, even when
-   // the contact came from the side. The query chain stays in column c
-   // so grains resting on the body cannot hide the layer beneath it.
-   baseHeight[i]=p.support?z-p.r:supportIndex<0?0:baseHeight[supportIndex];
-   foundation[i]=p.support||(supportIndex<0?0:foundation[supportIndex]);
-   next[i]=p.support||prev<0||foundation[i]!==foundation[prev]?prev:next[prev];
-   bed[c]=z+p.r;surface[c]=i
   }
   for(const b of bodies){
    if(projectContacts&&this.sleepers.has(b))continue;

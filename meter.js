@@ -132,6 +132,7 @@ class FrameMeter{
   // Store numbers, not the live grids, for scrubbing the graph. Sampling
   // is charged to the monitor (UI), outside the simulation and draw timers.
   if(p.countPBD){
+   p.groups=sim.pbd.core?.count||0;p.grouped=sim.pbd.core?.grains||0;
    const density=sim.pbd.measureDensity(sim);
    if(this.map)this.drawMap(c,sim,zoom,density);
    p.packing=density.peak;p.facePacking=density.face?.mean
@@ -156,9 +157,11 @@ class FrameMeter{
   $('workMs').textContent=ms(p.work);
   $('countBodies').textContent=p.bodies;$('countDrops').textContent=p.drops;
   $('countSand').textContent=p.countSand;$('countPBD').textContent=p.countPBD;
-  $('meterPacking').hidden=!p.countPBD;
+  $('meterPacking').hidden=$('meterCore').hidden=!p.countPBD;
   if(p.countPBD){
    const percent=v=>v==null?'—':Math.round(100*v)+'%';
+   $('groupedGrains').textContent=p.grouped;
+   $('sandGroups').textContent=p.groups;
    $('peakPacking').textContent=percent(p.packing);
    $('facePacking').textContent=percent(p.facePacking);
    $('peakPacking').classList.toggle('over',Math.round(100*p.packing)>100)
