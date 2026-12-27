@@ -44,6 +44,21 @@ function sweepPart(a,b,x,y,dx,dy,hit){
  }
  hit.overlap=enter===0?Math.max(0,depth):0;hit.t=enter;hit.x=nx;hit.y=ny;hit.body=b.parent
 }
+// Compare the normal impact energy with the pane's capacity. Area and
+// the shorter side both matter: a long thin shard is still fragile.
+// Use the reference glass density for a fixed pane (Matter mass = Infinity).
+function glassBreaks(pane,other,speed,size){
+ if(other.label==='balloon')return false;
+ const area=pane.area/(size*size),o=pane.art;
+ const section=Math.min(o.width,o.height);
+ const scale=clamp(1+.17*(Math.sqrt(area)-1)+.09*(section-1),.90,1.35);
+ const mass=pane.isStatic?pane.area*.00085:pane.mass;
+ // An immovable surface takes the full hit. A much lighter free object
+ // can yield before the pane reaches the breaking threshold.
+ const transfer=other.isStatic?1:Math.min(1,2*other.mass/(mass+other.mass));
+ const threshold=(other.label==='brick'?size*.053:Math.sqrt(size)*1.14)*scale;
+ return speed*speed*transfer>=threshold*threshold
+}
 class Sandbox{
  constructor(w,h,size,notify=()=>{}){
   this.engine=Engine.create({enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
@@ -575,7 +590,7 @@ class Sandbox{
    }
    if(obj.label!=='glass'||obj.art.broken)continue;
    const brick=other.label==='brick';
-   if(other.label==='balloon'||speed<(brick?this.size*.043:Math.sqrt(this.size)*.98))continue;
+   if(!glassBreaks(obj,other,speed,this.size))continue;
    pair.isSensor=true;
    obj.art.broken=true;obj.art.hit=Shapes.strike(obj,pair);
    const flight=other.art?.flight;

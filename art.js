@@ -121,8 +121,10 @@ function paint(c,kind,x,y,size,variant=0,t=0){
   stroke('M14 32Q14 14 33 14',7,'#efffd9');
   circle(68,31,9,'#b3f5b6');circle(70,29,4,'#e2ffd7');circle(44,55,5,'#c7ffbf')
  }else if(kind==='powder'){
-  for(const [a,b,r] of [[11,83,9],[31,85,10],[53,84,11],[74,87,9],[91,80,7],[20,65,8],[40,65,9],[62,66,10],[78,70,6],[33,47,7],[50,47,9],[41,30,6],[14,45,4],[91,57,4]]){
-   circle(a,b,r,grad('#86788c','#393345'));circle(a-r*.25,b-r*.32,r*.26,'#c1b6cd')
+  path('M6 80Q24 73 38 49Q48 33 60 51Q72 71 94 82Q98 90 87 91H12Q1 90 6 80',grad('#83768c','#322a3f'));
+  path('M49 43Q56 68 90 83Q99 90 84 91H29Q58 84 64 79Q44 62 49 43','#22182b55');
+  for(const [x,y,r] of [[27,72,3],[34,63,2],[41,56,2],[42,78,2],[17,82,1.4],[45,68,1.5],[58,74,1.7],[73,81,1.5],[24,50,3],[16,63,2.4]]){
+   circle(x,y,r,y<55?'#554765':'#ddcfeb91')
   }
   path('M67 8L71 21L83 25L71 29L67 41L63 29L51 25L63 21Z','#ffcf66');
   stroke('M35 21L42 31M26 32L32 35',4,'#ffab5d')
@@ -497,7 +499,7 @@ function sandStamp(layer,r,variant,damp){
   if(!weight)continue;
   // Bake flecks once. No game random numbers or time-dependent texture.
   const a=random(),noise=(random()+random()-1)*24+(a<.06?-34:a>.94?47:0);
-  const tone=Math.round((noise+((variant&3)-1.5)*5-y/r*5-damp*4.5)*weight/148);
+  const tone=Math.round((noise*layer.noise+((variant&3)-1.5)*5-y/r*5-damp*4.5)*weight/148);
   offsets.push(y*layer.w+x);
   values.push((tone<<16)+weight)
  }
@@ -579,7 +581,7 @@ function flightStamp(layer,r,variant,spread,damp){
   const theta=angle+i*2.39996+(rand()-.5)*.64;
   const distance=r*(.72+f*(.43+i*.174+rand()*.38));
   const reach=r*(.31+rand()*.30)+.41;
-  const color=tint+(rand()-.5)*64;
+  const color=tint+(rand()-.5)*64*layer.noise;
   spot(Math.cos(theta)*distance,Math.sin(theta)*distance,reach,color,Math.min(1,f*2.1))
  }
  if(level>=5){
@@ -620,11 +622,20 @@ function addSand(pixels,w,x,y,{span,offsets,values}){
 }
 // A coral ramp from rust through peach to pale mineral flecks.
 const sandStops=[[132,45,38],[202,86,60],[236,132,90],[255,182,124],[255,237,204]];
-const sandRamp=Int32Array.from({length:256},(_,i)=>{
+const makeRamp=sandStops=>Int32Array.from({length:256},(_,i)=>{
  const n=i/64,k=Math.floor(n),f=n-k;
  const channel=j=>Math.round(sandStops[k][j]*(1-f)+sandStops[k+1][j]*f);
  return -16777216|channel(0)|channel(1)<<8|channel(2)<<16
 });
+const sandRamp=makeRamp(sandStops);
+// One material profile drives both the scalar and SIMD surface. Shared
+// footprints are deterministic, including in paused scenes and after undo.
+const finishes={
+ powder:{ramp:makeRamp([[18,16,30],[43,37,57],[72,63,87],[123,110,141],[215,203,220]]),noise:1.55},
+ ash:{ramp:makeRamp([[53,48,54],[105,96,98],[153,144,139],[192,185,173],[240,232,213]]),noise:1.24},
+ snow:{ramp:makeRamp([[112,157,191],[165,201,226],[211,232,246],[242,249,255],[255,255,255]]),noise:.84}
+};
+const mineral={ramp:makeRamp([[50,42,38],[94,75,60],[154,127,99],[204,181,146],[248,229,199]]),noise:1};
 // A short history of the cover above each pixel gives exposed sand more
 // light. Small pores only remove a bit of shade instead of casting streaks.
 const sandLight=new Uint8Array(1<<16);
@@ -639,7 +650,7 @@ function shadeSand(layer,regions){
     const packed=pixels[i],coverage=packed&65535,above=depth[i];
     if(!(packed|above)){depth[i+w]=0;continue}
     const light=sandLight[above],tone=125+(packed>>16)+light;
-    const col=sandRamp[Math.max(0,Math.min(255,tone))];
+    const col=layer.ramp[Math.max(0,Math.min(255,tone))];
     if(coverage>=68){
      depth[i+w]=(above<<1)|1;
      pixels[i]=col
@@ -659,7 +670,7 @@ function shadeSand(layer,regions){
 // The scalar implementation above is also the fallback for older browsers
 // and sites where the content security policy disallows WebAssembly.
 let sandModule;
-function acceleratedSurface(w,h){
+function acceleratedSurface(w,h,ramp){
  if(sandModule===null)return null;
  try{
   if(!sandModule){
@@ -676,9 +687,9 @@ function acceleratedSurface(w,h){
   const buf=memory.buffer;
   // Pre-clamp the ramp for every signed 16-bit pigment plus 0..48 light.
   const lut=new Int32Array(buf,65536,65536+48);
-  lut.fill(sandRamp[0],0,32768-125);
-  lut.fill(sandRamp[255],32768+131);
-  lut.set(sandRamp,32768-125);
+  lut.fill(ramp[0],0,32768-125);
+  lut.fill(ramp[255],32768+131);
+  lut.set(ramp,32768-125);
   new Uint8Array(buf,0,sandLight.length).set(sandLight);
   const pixels=new Int32Array(buf,start,w*h);
   const depth=new Uint16Array(buf,history,w*(h+1));
@@ -754,9 +765,10 @@ function sandRegions(layer,items,sim,scale){
   markSand(rows,old.x,old.y,old.disk.span,shadow,layer.seal)
  }
  for(let i=0;i<items.length;i++){
-  const p=items[i],x=Math.floor(p.x*scale),y=Math.floor(p.y*scale);
+  const p=items[i],x=Math.floor(p.x*scale)-layer.ox,y=Math.floor(p.y*scale)-layer.oy;
   while(read<count&&grains[read].p!==p)removed();
-  const damp=p.moisture?Math.min(12,1+Math.floor(p.moisture*12)):0;
+  const damp=p.moisture?Math.min(12,1+Math.floor(p.moisture*12)):
+   p.kind==='ash'&&p.coalAsh?6:p.kind==='powder'&&p.wetUntil>sim.t?10:0;
   const old=read<count?grains[read++]:null,color=layer.depth?p.shade+4*damp:grainColor(p,sim.t);
   const spread=flight&&p.rest!==true?flightLevel(flight,p):0;
   let disk;
@@ -786,7 +798,7 @@ function sandRegions(layer,items,sim,scale){
  left=Math.max(left,0);right=Math.min(right,w);top=Math.max(top,0);bottom=Math.min(bottom+shadow,h);
  repaintSand(layer,rows,grains,left,top,right,bottom);
  const width=right-left,height=bottom-top;
- return [left,top,width,height,left/scale,top/scale,width/scale,height/scale]
+ return [left,top,width,height,(left+layer.ox)/scale,(top+layer.oy)/scale,width/scale,height/scale]
 }
 function repaintSand(layer,rows,grains,left,top,right,bottom){
  const {w}=layer,prev=layer.last?.region;
@@ -886,31 +898,47 @@ function drawDisk(pixels,w,x,y,{span,offsets,values}){
 function grainCloud(c,sim,items,system){
  let grainLayer=grainLayers.get(system);
  const detail=Math.abs(c.getTransform()?.a);
- const scale=system===sim.pbd&&system.coarse
+ const scale=(system===sim.pbd||system.finish)&&sim.pbd.coarse
   ?Math.min(detail,960/sim.w,640/sim.h,42/sim.size)
   :Math.min(detail,1600/sim.w,1100/sim.h,175/sim.size);
- const w=Math.ceil(sim.w*scale),h=Math.ceil(sim.h*scale);
+ let w=Math.ceil(sim.w*scale),h=Math.ceil(sim.h*scale),ox=0,oy=0;
+ // Auxiliary materials often occupy a tiny patch. Retain the current
+ // window while the entire plume fits, with room for shadows and scatter.
+ if(system.finish){
+  const pad=Math.ceil(sim.size*scale*.41)+20;
+  const left=Math.max(0,Math.floor(system.l*scale)-pad),top=Math.max(0,Math.floor(system.t*scale)-pad);
+  const right=Math.min(w,Math.ceil(system.r*scale)+pad),bottom=Math.min(h,Math.ceil(system.b*scale)+pad);
+  if(grainLayer&&grainLayer.ox<=left&&grainLayer.oy<=top&&grainLayer.ox+grainLayer.w>=right&&
+     grainLayer.oy+grainLayer.h>=bottom&&grainLayer.w<=w&&grainLayer.h<=h){
+   ({w,h,ox,oy}=grainLayer)
+  }else{
+   ox=Math.max(0,Math.floor(left/128)*128-128);oy=Math.max(0,Math.floor(top/128)*128-128);
+   w=Math.min(w,Math.ceil(right/128)*128+128)-ox;
+   h=Math.min(h,Math.ceil(bottom/128)*128+128)-oy
+  }
+ }
  if(!w||!h||typeof OffscreenCanvas==='undefined'&&typeof document==='undefined')return false;
  // The comparison scene can request the original particle view.
- const surface=system===sim.pbd&&!system.showParticles;
+ const surface=!!system.finish||system===sim.pbd&&!system.showParticles;
  const seal=surface?Math.min(8,Math.max(2,Math.round(sim.size*scale*.075))):0;
- if(!grainLayer||grainLayer.w!==w||grainLayer.h!==h||grainLayer.seal!==seal){
+ if(!grainLayer||grainLayer.w!==w||grainLayer.h!==h||grainLayer.seal!==seal||grainLayer.ox!==ox||grainLayer.oy!==oy){
   const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(w,h):document.createElement('canvas');
   canvas.width=w;canvas.height=h;
   const ctx=canvas.getContext('2d');
   if(!ctx?.createImageData)return false;
-  const fast=surface&&!system.referenceSurface&&acceleratedSurface(w,h);
+  const ramp=system.finish?.ramp||sandRamp,noise=system.finish?.noise||1;
+  const fast=surface&&!system.referenceSurface&&acceleratedSurface(w,h,ramp);
   const image=fast?.image||ctx.createImageData(w,h);
   const pixels=fast?.pixels||(surface?new Int32Array(image.data.buffer):new Uint32Array(image.data.buffer));
   const depth=fast?.depth||(surface?new Uint16Array(w*(h+1)):null);
   const output=fast&&pixels.buffer!==image.data.buffer?new Int32Array(image.data.buffer):null;
-  grainLayer={canvas,w,h,ctx,image,pixels,cache:new Map(),depth,seal,kernel:fast?.kernel,table:fast?.table,output};
+  grainLayer={canvas,w,h,ox,oy,ramp,noise,ctx,image,pixels,cache:new Map(),depth,seal,kernel:fast?.kernel,table:fast?.table,output};
   grainLayers.set(system,grainLayer)
  }
  const layer=grainLayer,{pixels}=layer;
  // Reuse the last composited image for a sleeping bed and repeated
  // refreshes of the same simulation tick. The drawn region is cropped.
- const last=layer.last,local=system===sim.pbd;
+ const last=layer.last,local=system===sim.pbd||!!system.finish;
  if(last&&last.items===items&&last.count===items.length&&last.revision===system.revision&&
    last.scale===scale&&(!local||last.tail===items[items.length-1])){
   c.drawImage(layer.canvas,...last.region);return true
@@ -939,7 +967,7 @@ function grainCloud(c,sim,items,system){
  const width=right-left,height=bottom-top;
  if(width>0&&height>0){
   layer.ctx.putImageData(layer.image,0,0,left,top,width,height);
-  const region=[left,top,width,height,left/scale,top/scale,width/scale,height/scale];
+  const region=[left,top,width,height,(left+layer.ox)/scale,(top+layer.oy)/scale,width/scale,height/scale];
   layer.last={items,count:items.length,scale,revision:system.revision,region};
   c.drawImage(layer.canvas,...region);
   for(let y=top;y<bottom;y++)pixels.fill(0,y*w+left,y*w+right)
@@ -947,9 +975,46 @@ function grainCloud(c,sim,items,system){
  return true
 }
 const mixedLayers=new WeakMap();
+function drawMixture(c,sim,q){
+ let group=mixedLayers.get(q);
+ if(!group){
+  group={sand:[],layers:new Map(),hot:[]};
+  mixedLayers.set(q,group)
+ }
+ if(group.source!==q.items||group.count!==q.items.length||group.revision!==q.revision||sim.t>=group.expiry){
+  group.source=q.items;group.count=q.items.length;group.revision=q.revision;
+  group.sand.length=group.hot.length=0;group.expiry=Infinity;
+  for(const layer of group.layers.values()){
+   layer.items.length=0;layer.l=layer.t=Infinity;layer.r=layer.b=-Infinity
+  }
+  for(const p of q.items){
+   if(p.kind==='sand'||p.kind==='sand2'){group.sand.push(p);continue}
+   let layer=group.layers.get(p.kind);
+   if(!layer){
+    layer={finish:finishes[p.kind]||mineral,items:[],revision:0,l:Infinity,t:Infinity,r:-Infinity,b:-Infinity};
+    group.layers.set(p.kind,layer)
+   }
+   layer.items.push(p);
+   layer.l=Math.min(layer.l,p.x);layer.r=Math.max(layer.r,p.x);
+   layer.t=Math.min(layer.t,p.y);layer.b=Math.max(layer.b,p.y);
+   if(p.wetUntil>sim.t)group.expiry=Math.min(group.expiry,p.wetUntil);
+   if(p.heat>.12||p.fuse<Infinity&&p.wetUntil<=sim.t)group.hot.push(p)
+  }
+  for(const [kind,layer] of group.layers){
+   if(!layer.items.length)group.layers.delete(kind);
+   else layer.revision++
+  }
+ }
+ grains(c,sim,q,group.sand);
+ for(const layer of group.layers.values())grains(c,sim,layer);
+ // Preserve visible ignition and glowing ash on top of the grain texture.
+ for(const p of group.hot){
+  c.fillStyle=grainColor(p,sim.t);c.beginPath();c.arc(p.x,p.y,p.r*.86,0,2*Math.PI);c.fill()
+ }
+}
 function grains(c,sim,system,list=system.items){
  if(!list.length)return;
- const surface=system===sim.pbd&&!system.showParticles;
+ const surface=!!system.finish||system===sim.pbd&&!system.showParticles;
  if(list.length>(surface?0:420)&&c.getTransform&&grainCloud(c,sim,list,system))return;
  if(system===sim.pbd)grainLayers.delete(system);
  for(const p of list){
@@ -1295,20 +1360,13 @@ function draw(c,sim,preview){
    c.textAlign='center';c.textBaseline='middle';c.font='900 '+s*.33+'px Nunito, sans-serif';c.fillStyle='#fffcf3';c.fillText(Math.ceil(o.fuse),x,y+1);
   }
  }
- // One physical bed. Keep the continuous sand texture and the discrete
- // specks of the other materials in separate, reusable drawing layers.
+ // The solver still sees one bed. A new material needs only a finish.
  const q=sim.pbd;
- if(q?.mixed){
-  let group=mixedLayers.get(q);
-  if(!group){group={sand:[],other:{items:[]}};mixedLayers.set(q,group)}
-  if(group.source!==q.items||group.count!==q.items.length||group.revision!==q.revision){
-   group.source=q.items;group.count=q.items.length;group.revision=q.revision;
-   group.sand.length=group.other.items.length=0;
-   group.other.revision=q.revision;
-   for(const p of q.items)(p.kind==='sand'?group.sand:group.other.items).push(p)
-  }
-  grains(c,sim,q,group.sand);grains(c,sim,group.other)
- }else if(q)grains(c,sim,q);
+ if(q?.mixed&&!q.showParticles)drawMixture(c,sim,q);
+ else if(q){
+  mixedLayers.delete(q);
+  grains(c,sim,q)
+ }
  if(sim.grains&&sim.grains!==q)grains(c,sim,sim.grains);
  attachments(c,sim);
  for(const b of bodies)if(b.label==='hole'){

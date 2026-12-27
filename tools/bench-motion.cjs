@@ -7,6 +7,7 @@
 const assert=require('node:assert/strict'),path=require('node:path');
 const Trial=require('../tests/avalanche.js');
 const [file,...options]=process.argv.slice(2);
+// --wet compares both builds on a bed at 60% initial saturation.
 const versions=[require(path.resolve(file)),require('../physics.js')];
 // --rigid isolates the discarded pressure-patch model on v81.
 // --groups isolates only the moving-wall packet path on v82.
@@ -52,6 +53,7 @@ function setup(S,kind,test){
  if(!test&&options.includes('--groups'))q.movingGroups=false;
  if(test&&options.includes('--rigid'))require('../tests/rigid-patches.js')(q);
  let f=0;while(!q.idle&&f++<800)s.tick();assert.ok(q.idle);
+ if(options.includes('--wet'))for(const p of q.items)q.setMoisture(p,.6,s.t);
  if(kind!=='blocks'){
   let paddle;
   if(kind==='comb'||kind==='wide'){
@@ -78,6 +80,7 @@ function compare([a,b],kind,f){
  for(let i=0;i<n;i++){
   const p=x.items[i],q=y.items[i];
   if(p.x!==q.x||p.y!==q.y||p.vx!==q.vx||p.vy!==q.vy||p.rest!==q.rest||
+     p.seated!==q.seated||p.moisture!==q.moisture||
      p.launched!==q.launched||!!p.support!==!!q.support||x.locked[i]!==y.locked[i]||
      x.quiet[i]!==y.quiet[i]||x.degree[i]!==y.degree[i]||x.seat[i]!==y.seat[i])
    assert.fail(kind+' step '+f+' grain '+i+' '+[p.x,p.y,q.x,q.y])

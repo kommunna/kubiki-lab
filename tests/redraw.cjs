@@ -226,3 +226,47 @@ assert.equal(draw().uploads,0);
 sim.pbd.coarse=false;draw();
 assert.deepEqual(frame.pixels,originalPixels);
 console.log(frames,'pixel comparisons passed. Continuous bed, stable texture, flight and landing.');
+
+// Compare continuous surfaces, including cropped windows crossing tile
+// boundaries, under SIMD and scalar rendering and after local erasure.
+{
+ const fallback=renderer(DirectImage,undefined),palettes=new Set();
+ const read=(engine,bed,t=0)=>{
+  const W=1090,H=500,screen=new Uint32Array(W*H);
+  const c={...ctx,getTransform:()=>({a:1}),drawImage(canvas,l,t,w,h,dx,dy){
+   for(let j=0;j<h;j++){
+    const from=(j+t)*canvas.width+l;
+    screen.set(canvas.pixels.subarray(from,from+w),(j+dy)*W+dx)
+   }
+  }};
+  engine.draw(c,{...sim,t,w:W,h:H,pbd:bed});
+  return screen
+ };
+ for(const kind of ['powder','ash','snow','future']){
+  const bed={items:[],revision:2,mixed:true};
+  for(let y=0;y<18;y++)for(let x=0;x<30;x++)
+   bed.items.push({x:240+6*x,y:260+6*y,r:3.1,kind,shade:(x+y)%4,wetUntil:0,heat:0,fuse:Infinity});
+  const base=read(art,bed);
+  palettes.add(base[300*1090+289]);
+  const tones=new Set();
+  for(let y=275;y<344;y++)for(let x=252;x<392;x++){
+   const px=base[y*1090+x];tones.add(px);
+   assert.ok(px>>>24,'pore inside '+kind)
+  }
+  assert.ok(tones.size>20);
+  assert.deepEqual(read(fallback,bed),base);
+  if(kind==='powder'){
+   for(const p of bed.items)p.wetUntil=3;
+   bed.revision++;
+   assert.notDeepEqual(read(art,bed,2),base);
+   assert.deepEqual(read(art,bed,4),base)
+  }
+  for(const dx of [18,420,-275]){
+   for(const p of bed.items)p.x+=dx;
+   bed.items.splice(10,18);bed.revision++;
+   assert.deepEqual(read(art,bed,4),read(fallback,{...bed},4))
+  }
+ }
+ assert.equal(palettes.size,4)
+}
+console.log('OK: powder, wet powder, ash, snow, fallback grain finish and changing crop');

@@ -403,29 +403,40 @@ class MotionPatches {
  prepare(sim,group,walls){
   const pitch=this.pitch=sim.size*.46;
   const cols=this.cols=Math.ceil(sim.w/pitch)+1,n=cols*(Math.ceil(sim.h/pitch)+1);
-  if(!this.head||this.head.length<n){
-   this.head=new Int32Array(n);this.keys=new Int32Array(n);
-   this.near=new Uint8Array(n)
+  // Cohesive grains share a 2x2 swept footprint in a dense bed. Keep
+  // the original grid for the narrow phase and for loose/dry grains.
+  const merge=sim.pbd.mergeWet!==false&&sim.pbd.wet&&walls.list.length>=4&&group.length>=n*3;
+  const slots=merge?n*2:n;
+  if(!this.head||this.head.length<slots){
+   this.head=new Int32Array(slots);this.keys=new Int32Array(slots);
+   this.near=new Uint8Array(slots)
   }
   if(!this.next||this.next.length<group.length)this.next=new Int32Array(group.length*2);
   this.near.fill(0,0,n);
   const {near}=this;
+  let moving=false;
   // Also share an exclusion margin for the four subsequent projections.
   // A grain travelling further than that margin gets a full sweep.
   for(const b of walls.list){
    const {min,max}=b.bounds;
    const l=Math.max(0,Math.floor(min.x/pitch)-1),r=Math.min(cols-1,Math.floor(max.x/pitch)+1);
    const t=Math.max(0,Math.floor(min.y/pitch)-1),u=Math.min(n/cols-1,Math.floor(max.y/pitch)+1);
+   const prev=walls.old.get(b);
+   if(!moving&&prev.mesh===b.art.mesh&&Math.abs(b.position.x-prev.x)+Math.abs(b.position.y-prev.y)+
+      Math.abs(b.angle-prev.angle)*b.art.s*(b.art.width+b.art.height)>=sim.size*.012)moving=true;
    for(let j=t;j<=u;j++)near.fill(1,j*cols+l,j*cols+r+1)
   }
-  this.head.fill(-1,0,n);
+  this.coarseStart=n;this.large=0;
+  if(!moving){this.length=0;return true}
+  this.head.fill(-1,0,slots);
   const {head,next,keys}=this;
   let length=0;
   for(let i=0;i<group.length;i++){
    const p=group[i];
    if(!(p.x>=0&&p.x<=sim.w&&p.y>=0&&p.y<=sim.h))return false;
-   const k=Math.floor(p.x/pitch)+Math.floor(p.y/pitch)*cols;
-   if(head[k]<0)keys[length++]=k;
+   const u=Math.floor(p.x/pitch),v=Math.floor(p.y/pitch);
+   const k=merge&&p.bond>=.5?n+(u&~1)+(v&~1)*cols:u+v*cols;
+   if(head[k]<0){keys[length++]=k;if(k>=n)this.large++}
    else sim.pbd.grouped+=next[head[k]]<0?2:1;
    next[i]=head[k];head[k]=i
   }
@@ -433,7 +444,8 @@ class MotionPatches {
   return true
  }
  sweep(sim,group,walls){
-  const {head,next,keys,cols,pitch,length}=this,half=pitch*.5;
+  const {head,next,keys,cols,pitch,length,coarseStart}=this;
+  if(!length)return;
   // After any hit, retain the original parcel membership but never
   // reject that parcel by its old footprint against subsequent walls.
   const split=this.split?.length>=length?this.split:(this.split=new Uint8Array(head.length));
@@ -444,11 +456,13 @@ class MotionPatches {
    const dx=b.position.x-prev.x,dy=b.position.y-prev.y,angle=b.angle-prev.angle;
    if(Math.abs(dx)+Math.abs(dy)+Math.abs(angle)*b.art.s*(b.art.width+b.art.height)<sim.size*.012)continue;
    const co=Math.cos(angle),si=Math.sin(angle),{min,max}=b.bounds;
-   const pad=(Math.abs(co)+Math.abs(si))*half+1e-6;
+   const extent=Math.abs(co)+Math.abs(si);
    for(let a=0;a<length;a++){
     const k=keys[a];
     if(!split[a]){
-     const cx=(k%cols+.5)*pitch,cy=(Math.floor(k/cols)+.5)*pitch;
+     const large=k>=coarseStart,key=large?k-coarseStart:k;
+     const half=large?pitch:pitch*.5,pad=extent*half+1e-6;
+     const cx=key%cols*pitch+half,cy=Math.floor(key/cols)*pitch+half;
      const x=cx-prev.x,y=cy-prev.y;
      const tx=b.position.x+co*x-si*y,ty=b.position.y+si*x+co*y;
      if(cx+half<min.x&&tx+pad<min.x||cx-half>max.x&&tx-pad>max.x||

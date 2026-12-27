@@ -678,7 +678,7 @@ class SupportCache {
  begin(sand,n,pitch,full){
   const {work,cols,rows,locked,x,y,seat,degree}=sand;
   const {ids,cell,dirty,contacts}=this;
-  const cold=!this.length;
+  const cold=!this.length,batch=sand.burst||sand.batchWake!==false&&n>=256;
   if(cold)cell.fill(0);
   else dirty.fill(0,0,cols*rows);
   for(let a=0;a<n;a++){
@@ -686,7 +686,7 @@ class SupportCache {
    const old=cell[i];
    if(cold)dirty[k]=SOURCE;
    else if(!old||!locked[i]||x[i]!==this.x[i]||y[i]!==this.y[i]){
-    if(sand.burst){
+    if(batch){
      if(old&&old!==k)this.markBatch(old,cols);
      this.markBatch(k,cols)
     }else{
@@ -705,7 +705,7 @@ class SupportCache {
   for(let a=0;a<this.length;a++){
    const i=ids[a];
    if(cell[i]>0){
-    if(sand.burst)this.markBatch(cell[i],cols);
+    if(batch)this.markBatch(cell[i],cols);
     else this.mark(cell[i],cols);
     cell[i]=0
    }
@@ -840,12 +840,13 @@ function contactBuffers(cap,cells){
  if(!cells||cap<1024||contactModule===null)return null;
  try{
   if(!contactModule){
-   const code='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';
+   const code='AGFzbQEAAAABPgNgFn9/f39/f39/f39/f3x8f39/f39/fHwAYBN/f39/f39/f39/f39/f39/fHx8AX9gCn9/f39/f39/fHwAAhABBHNhbmQGbWVtb3J5AgABAwUEAAEBAgciBAdwcm9qZWN0AAAEc2NhbgABBWJ1cnN0AAIFd2FsbHMAAwr8GgSNCyEBfwF/AX8BfwF8AXwBfAF8AXwBfAF/AX8BfwF/AXwBfAF8AXwBfAF8AXwBfAF8AXwBfAF8AXwBfAF8AXwBfwF/AX8gDgRAIAghFkECIRcCQANAIAggCUYNASAIKAIAISAgCCgCBCEhIAggCmohCCATRQRAIA4gIGotAAAgDiAhai0AAHEhFyAXQQFGIBdBCE9yDQELICBBA3QhIiAhQQN0ISMgACAiaisDACIkIAAgI2orAwAiJqEhKCABICJqKwMAIiUgASAjaisDACInoSEpIAQgImorAwAgBCAjaisDAKAhKyAoICiiICkgKaKgISogKkS7vdfZ33zbPWMgKiArICuiRJqZmZmZmfU/omRyDQAgKp8hKiAqICuhIR8gFCEeIBNFBEAgECAiaisDACAQICNqKwMApEQAAAAAAAAAACAXGyEeCyACICJqKwMAIAIgI2orAwChIRwgAyAiaisDACADICNqKwMAoSEdIB9EAAAAAAAAAABkBEAgHyArRHsUrkfhesQ/oiAeomQNASAcIByiIB0gHaKgICsgK6JE16NwPQrX8z+iZA0BIB+aIB6iRHE9CtejcO0/oiEsBSAfmiArRClcj8L1KMw/oqREzczMzMzM3D+iISwLIBdBAkYEQCAPICBqLQAAIRggDyAhai0AACEZIBggGUsEQCAPICFqIBg6AAAFIA8gIGogGToAAAsLICggKqMhKCApICqjISkgEwRARAAAAAAAAOA/ITIgFSEuBSASICJqKwMAIRogEiAjaisDACEbIBsgGiAboKMhMkTsUbgeheuxPyAeokR7FK5H4Xp0PyARICJqKwMAIBEgI2orAwCgoqAhLgtEAAAAAAAA8D8gMiAFICFqLQAAGyEyRAAAAAAAAAAAIDIgBSAgai0AABshMkQAAAAAAADwPyAyoSEzICsgLqIhLiApIByiICggHaKhIS0gLpogLiAtpKUhLSAoICyiICkgLaKgITAgKSAsoiAoIC2ioSExIAAgImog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';
    contactModule=new WebAssembly.Module(Uint8Array.from(atob(code),c=>c.charCodeAt(0)))
   }
   // 5 doubles, 3 byte flags, a contact count, work and next indices,
   // 6 candidate pairs and a cached cell id per grain, plus grid heads.
-  const bytes=cap*(5*8+3+2+2*4+6*8+4)+cells*5+BURST_BYTES;
+  // Reserve three f64 material properties and two byte flags per grain.
+  const bytes=cap*(5*8+3+2+2*4+6*8+4+26)+cells*5+BURST_BYTES;
   const memory=new WebAssembly.Memory({initial:Math.ceil(bytes/65536)});
   const kernel=new WebAssembly.Instance(contactModule,{sand:{memory}}).exports;
   let offset=0;
@@ -1703,13 +1704,22 @@ class PBDSand extends Grains {
   }
   const {phase,saturation,strength,inertia}=this;
   let mask=0;
+  const first=items[full?0:work[0]];
+  const wet=first?.moisture||0;
+  let uniform=wet>0&&this.mergeWet!==false;
   for(let a=0;a<size;a++){
    const i=full?a:work[a],p=items[i];
    // Dry sand and wet sand share the same contact law at zero saturation.
    const kind=p.kind==='sand'?p.moisture?2:1:p.kind==='snow'?4:p.kind==='powder'?8:16;
+   if(p.moisture!==wet)uniform=false;
    phase[i]=kind;mask|=kind;this.wetSeat[i]=p.seated||0;
    saturation[i]=p.moisture||0;strength[i]=kind===4?.42:p.bond||0;inertia[i]=p.loadFactor||1
   }
+  // An entire moving patch at one saturation can share a material law.
+  // Keep the individual contact history and exact mass ratio of 1/2.
+  this.uniform=uniform&&mask===2;
+  this.commonBond=this.uniform?first.bond:0;
+  this.commonShear=.07*this.commonBond+.005*(wet+wet);
   return mask!==1&&mask!==8&&mask!==16
  }
  // A single short-range correction on the existing neighbour list.
@@ -1821,8 +1831,11 @@ class PBDSand extends Grains {
    const {min,max}=b.bounds;
    this.wakeBox(min.x,min.y,max.x,max.y);
    changedSupports.add(b.id+1);
-   poses.set(b,{...b.position,a:b.angle,mesh:b.art.mesh,width:b.art.width,height:b.art.height,
-    left:min.x,top:min.y,right:max.x,bottom:max.y})
+   const pose=old||{};
+   pose.x=b.position.x;pose.y=b.position.y;pose.a=b.angle;pose.mesh=b.art.mesh;
+   pose.width=b.art.width;pose.height=b.art.height;
+   pose.left=min.x;pose.top=min.y;pose.right=max.x;pose.bottom=max.y;
+   if(!old)poses.set(b,pose)
   }
   if(poses.size!==solids.length)for(const [b,old] of poses){
    if(solids.includes(b))continue;
@@ -1848,7 +1861,11 @@ class PBDSand extends Grains {
    for(const name of ['x0','y0','radii'])this[name]=fast?fast.view(Float64Array):new Float64Array(cap);
    this.seat=fast?fast.view(Uint8Array):new Uint8Array(cap);
    this.tileOf=new Uint32Array(cap);this.work=fast?fast.view(Uint32Array):new Uint32Array(cap);
+   this.phase=null;
    if(fast){
+    this.strength=fast.view(Float64Array);this.inertia=fast.view(Float64Array);
+    this.saturation=fast.view(Float64Array);
+    this.phase=fast.view(Uint8Array);this.wetSeat=fast.view(Uint8Array);
     this.pairs=fast.view(Uint32Array,cap*12);
     fast.view(Uint8Array,BURST_BYTES); // scratch at pairs.byteOffset + pairs.byteLength
     this.next=fast.view(Int32Array);
@@ -1917,7 +1934,7 @@ class PBDSand extends Grains {
   // Free fall and global changes already require every grain.
   if(moving===n){this.core?.clear();return n}
   // Reuse the movement list from the external impulse check.
-  if(this.burst&&moving>=256&&moving*8>=stride*this.high)this.wakeBatch(moving);
+  if((this.burst||this.batchWake!==false)&&moving>=256&&moving*8>=stride*this.high)this.wakeBatch(moving);
   else for(let a=0;a<moving;a++){
    const p=items[work[a]];
    this.wakeBox(p.x,p.y)
@@ -1952,7 +1969,7 @@ class PBDSand extends Grains {
   // replace a view. Only pass offsets from this instance's memory.
   if((!queued||!cache&&this.burst)&&this.kernel&&n>=256&&first.buffer===x.buffer&&next.buffer===x.buffer&&pairs.buffer===x.buffer&&
      (!cache||cache.dirty===this.fastDirty&&cache.cell===this.fastCell)){
-   const scan=this.burst?this.kernel.burst:this.kernel.scan;
+   const scan=this.burst||this.batchWake!==false&&n>=2048&&!cache?this.kernel.burst:this.kernel.scan;
    // An overloaded pocket skips redundant pairs, but all of its grains
    // still need the exact wall tests. The support cache is off in this
    // case, so its scratch array can hold the compact insertion order.
@@ -2051,14 +2068,17 @@ class PBDSand extends Grains {
  }
  // Resolve each pair along its own normal. Tangential displacement is
  // limited by the contact pressure, so a supported slope can resist slip.
- project(count,gx,gy,pass,passes=PASSES){
+ project(count,gx,gy,pass,passes=PASSES,bind=false){
   const reverse=pass&1;
   const {x,y,x0,y0,radii,pairs,locked,degree,quiet}=this;
   if(this.kernel&&count>=256&&x.buffer===pairs.buffer){
    const low=pairs.byteOffset,high=low+count*4;
    this.kernel.project(x.byteOffset,y.byteOffset,x0.byteOffset,y0.byteOffset,radii.byteOffset,
     locked.byteOffset,quiet.byteOffset,degree.byteOffset,reverse?high-8:low,
-    reverse?low-8:high,reverse?-8:8,pass===passes-1,gx,gy);
+    reverse?low-8:high,reverse?-8:8,pass===passes-1,gx,gy,
+    bind?this.phase.byteOffset:0,bind?this.wetSeat.byteOffset:0,bind?this.strength.byteOffset:0,
+    bind?this.saturation.byteOffset:0,bind?this.inertia.byteOffset:0,
+    bind&&this.uniform,bind?this.commonBond:0,bind?this.commonShear:0);
    return
   }
   for(let a=reverse?count-2:0;a>=0&&a<count;a+=reverse?-2:2){
@@ -2090,7 +2110,7 @@ class PBDSand extends Grains {
  bounds(sim,solids,gx,gy){
   const {items,x,y,x0,y0,radii,locked,work,workCount}=this,{w,h}=sim;
   const full=workCount===items.length;
-  if(this.burst&&this.kernel&&workCount>=256){
+  if((this.burst||this.batchWake!==false)&&this.kernel&&workCount>=256){
    this.kernel.walls(x.byteOffset,y.byteOffset,x0.byteOffset,y0.byteOffset,radii.byteOffset,
     locked.byteOffset,full?0:work.byteOffset,workCount,w,h)
   }else for(let a=0;a<workCount;a++){
@@ -2334,10 +2354,12 @@ class PBDSand extends Grains {
   for(let sub=0;sub<steps;sub++){
    this.predict(size,full,s,dt,gx,gy,contactGravity,residual);
    const count=this.neighbours(size,pitch,ux,uy);
-   if(bind)this.bindPairs(count);
+   const coupled=bind&&this.kernel&&this.wetKernel!==false&&count>=256&&
+    this.pairs.buffer===this.x.buffer&&this.phase.buffer===this.x.buffer;
+   if(bind&&!coupled)this.bindPairs(count);
    for(let pass=0;pass<passes;pass++){
     // On gravity changes the old load direction must not pin a falling layer.
-    this.project(count,this.reorient?0:ux,this.reorient?0:uy,pass,passes);
+    this.project(count,this.reorient?0:ux,this.reorient?0:uy,pass,passes,coupled&&pass===0);
     this.bounds(sim,solids,gx,gy)
    }
    this.commitStep(sim,moving,size,full,ux,uy,steps,restSpeed)

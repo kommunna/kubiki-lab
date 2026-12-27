@@ -17,7 +17,10 @@ const builds=[path.resolve(base),path.resolve(__dirname,'..')].map(dir=>{
  return {S:require(read('physics')),art,FrameBudget:require(read('meter'))}
 });
 const wet=flags.includes('--wet');
-if(wet)builds.push({...builds[1],moisture:.6});
+// --wet-both pairs the same moisture level in builds with wet contacts.
+const both=flags.includes('--wet-both');
+if(both)for(const build of builds)build.moisture=.6;
+else if(wet)builds.push({...builds[1],moisture:.6});
 function start(kind,{S,art,FrameBudget,moisture}){
  const scene=new Scene(S,Trial,kind);
  let k=0;
@@ -48,7 +51,7 @@ function report(t){
 }
 const fmt=a=>a.map(v=>v.toFixed(3)).join(' ');
 async function run(){
-console.log('physics draw sum p95 coarse% relaxed% meanPeak maxTravel | base then current, ms per step',wet?'then current 60%':'');
+console.log('physics draw sum p95 coarse% relaxed% meanPeak maxTravel | base then current, ms per step',both?'both 60%':wet?'then current 60%':'');
 for(let rep=0;rep<(once?1:4);rep++)for(const kind of rep%2?scenes.slice().reverse():scenes){
  await new Promise(setImmediate);global.gc?.();
  const pair=builds.map(v=>start(kind,v));
