@@ -480,6 +480,82 @@ function stamp(layer,r,color,glint){
  disk={values:Uint32Array.from(values),offsets:Int32Array.from(offsets),span};
  bucket[key]=disk;return disk
 }
+// A Sand 2.0 sample contributes coverage and a small signed pigment offset.
+// Neighbouring footprints add, so the interior has no outlines or highlights
+// around individual solver particles. The integer stamps travel with the sand.
+function sandStamp(layer,r,variant){
+ const key=r*64+variant;
+ const hit=layer.cache.get(key);
+ if(hit)return hit;
+ const reach=1.65*r+.45,span=Math.ceil(reach),offsets=[],values=[];
+ let seed=variant+171;
+ const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ for(let y=-span;y<=span;y++)for(let x=-span;x<=span;x++){
+  const falloff=1-(x*x+y*y)/(reach*reach);
+  if(falloff<=0)continue;
+  const weight=Math.round(107*falloff*falloff+42*falloff);
+  if(!weight)continue;
+  // Bake flecks once. No game random numbers or time-dependent texture.
+  const a=random(),noise=(random()+random()-1)*24+(a<.06?-34:a>.94?47:0);
+  const tone=Math.round((noise+((variant&3)-1.5)*5-y/r*5)*weight/148);
+  offsets.push(y*layer.w+x);
+  values.push((tone<<16)+weight)
+ }
+ const disk={span,offsets:Int32Array.from(offsets),values:Int32Array.from(values)};
+ layer.cache.set(key,disk);return disk
+}
+function addSand(pixels,w,x,y,{span,offsets,values}){
+ const pos=x+y*w;
+ if(x>=span&&x+span<w&&y>=span&&(y+span)*w<pixels.length){
+  // The footprint is symmetric about a single centre sample (odd length).
+  const last=values.length-1;
+  for(let i=0;i<last;i+=2){
+   pixels[pos+offsets[i]]+=values[i];
+   pixels[pos+offsets[i+1]]+=values[i+1]
+  }
+  pixels[pos+offsets[last]]+=values[last]
+ }else for(let i=0;i<values.length;i++){
+  const j=pos+offsets[i];
+  if(j>=0&&j<pixels.length&&Math.abs(j%w-x)<=span)pixels[j]+=values[i]
+ }
+}
+// A coral ramp from rust through peach to pale mineral flecks.
+const sandStops=[[132,45,38],[202,86,60],[236,132,90],[255,182,124],[255,237,204]];
+const sandRamp=Int32Array.from({length:256},(_,i)=>{
+ const n=i/64,k=Math.floor(n),f=n-k;
+ const channel=j=>Math.round(sandStops[k][j]*(1-f)+sandStops[k+1][j]*f);
+ return -16777216|channel(0)|channel(1)<<8|channel(2)<<16
+});
+// A short history of the cover above each pixel gives exposed sand more
+// light. Small pores only remove a bit of shade instead of casting streaks.
+const sandLight=new Uint8Array(1<<16);
+sandLight[0]=48;
+for(let bits=1;bits<sandLight.length;bits++)sandLight[bits]=sandLight[bits&(bits-1)]-3;
+function shadeSand(layer,regions){
+ const {w,pixels,depth,seal}=layer;
+ const near=(1<<seal)-1,look=seal*w,last=pixels.length-look;
+ for(const {l,t,r,d} of regions){
+  for(let y=t;y<d;y++){
+   for(let i=y*w+l,end=y*w+r;i<end;i++){
+    const packed=pixels[i],coverage=packed&65535,above=depth[i];
+    if(!(packed|above)){depth[i+w]=0;continue}
+    const light=sandLight[above],tone=125+(packed>>16)+light;
+    const col=sandRamp[Math.max(0,Math.min(255,tone))];
+    if(coverage>=68){
+     depth[i+w]=(above<<1)|1;
+     pixels[i]=col
+    }else{
+     depth[i+w]=above<<1|(coverage>=42);
+     // Fill pinholes only in covered areas with sand just below.
+     // Use raw coverage for depth so patches cannot grow recursively.
+     if((above&near)&&light<=24&&(i<last?(pixels[i+look]&65535)>=54:coverage>0))pixels[i]=col;
+     else if(coverage<=36)pixels[i]=0;
+     else pixels[i]=(col&0xffffff)|((coverage-36)<<27)
+    }
+   }
+  }
+ }
+}
 // Keep the last *drawn* state. There may be several physics steps between
 // frames, and editing a paused scene may remove grains without a step.
 // The layer is at most 1600 px wide, so one 32-bit mask covers a tile row.
@@ -487,29 +563,36 @@ const tileShift=6,tileSize=1<<tileShift;
 function sandMask(x,r){
  return (2<<((x+r)>>tileShift))-(1<<Math.max(0,(x-r)>>tileShift))
 }
-function markSand(rows,x,y,r){
+// Shade reads up to 16 rows above and checks a few rows below for pores.
+// Invalidate that entire influence on both sides of each changed footprint.
+function markSand(rows,x,y,r,shadow,seal){
  const mask=sandMask(x,r);
- for(let row=Math.max(0,(y-r)>>tileShift);row<=((y+r)>>tileShift)&&row<rows.length;row++)rows[row]|=mask
+ for(let row=Math.max(0,(y-r-seal)>>tileShift);row<=((y+r+shadow)>>tileShift)&&row<rows.length;row++)rows[row]|=mask
 }
 function sandRegions(layer,items,sim,scale){
  const {w,h}=layer;
  const rows=layer.rows??=new Uint32Array(Math.ceil(h/tileSize));
  const grains=layer.grains??=[];
- const count=grains.length;
+ const count=grains.length,shadow=layer.depth?16:0;
  rows.fill(0);
  let left=w,right=0,top=h,bottom=0,read=0;
  // Edits compact the array without changing the order of survivors.
  // On replacement or reordering, invalidate the unmatched suffix.
  function removed(){
   const old=grains[read++];
-  markSand(rows,old.x,old.y,old.disk.span)
+  markSand(rows,old.x,old.y,old.disk.span,shadow,layer.seal)
  }
  for(let i=0;i<items.length;i++){
   const p=items[i],x=Math.floor(p.x*scale),y=Math.floor(p.y*scale);
   while(read<count&&grains[read].p!==p)removed();
-  const old=read<count?grains[read++]:null,color=grainColor(p,sim.t);
-  const disk=old&&old.r===p.r&&old.color===color&&layer.last.scale===scale?
-   old.disk:stamp(layer,Math.max(1,Math.round(p.r*scale*2)*.5),color,p.r>2.2);
+  const old=read<count?grains[read++]:null,color=layer.depth?p.shade:grainColor(p,sim.t);
+  let disk;
+  if(old&&old.r===p.r&&old.color===color&&layer.last.scale===scale)disk=old.disk;
+  else{
+   const r=Math.max(1,Math.round(p.r*scale*2)*.5);
+   // Derive the pattern from stable particle attributes, not its list index.
+   disk=layer.depth?sandStamp(layer,r,p.shade+(Math.floor(p.r*123)%8)*4):stamp(layer,r,color,p.r>2.2)
+  }
   const span=disk.span;
   left=Math.min(left,x-span);right=Math.max(right,x+span+1);
   top=Math.min(top,y-span);bottom=Math.max(bottom,y+span+1);
@@ -517,14 +600,14 @@ function sandRegions(layer,items,sim,scale){
    grains[i]=old;
    old.r=p.r;old.color=color;
    if(old.x===x&&old.y===y&&old.disk===disk)continue;
-   markSand(rows,old.x,old.y,old.disk.span);
+   markSand(rows,old.x,old.y,old.disk.span,shadow,layer.seal);
    old.x=x;old.y=y;old.disk=disk
   }else grains[i]={p,x,y,disk,r:p.r,color};
-  markSand(rows,x,y,span)
+  markSand(rows,x,y,span,shadow,layer.seal)
  }
  while(read<count)removed();
  grains.length=items.length;
- left=Math.max(left,0);right=Math.min(right,w);top=Math.max(top,0);bottom=Math.min(bottom,h);
+ left=Math.max(left,0);right=Math.min(right,w);top=Math.max(top,0);bottom=Math.min(bottom+shadow,h);
  repaintSand(layer,rows,grains,left,top,right,bottom);
  const width=right-left,height=bottom-top;
  return [left,top,width,height,left/scale,top/scale,width/scale,height/scale]
@@ -556,20 +639,24 @@ function repaintSand(layer,rows,grains,left,top,right,bottom){
   // When the whole heap moves, a single upload is cheaper than many strips.
   const full=area>=(x1-x0)*(y1-y0)*.62;
   if(full)regions.splice(0,regions.length,{l:x0,t:y0,r:x1,d:y1});
+  // Rebuild the coverage below each patch too, for the pore check.
+  // Patches are shaded top to bottom so the lookahead sees unshaded data.
   for(const {l,t,r,d} of regions){
-   for(let y=t;y<d;y++)layer.pixels.fill(0,y*w+l,y*w+r)
+   const end=Math.min(layer.h,d+layer.seal);
+   for(let y=t;y<end;y++)layer.pixels.fill(0,y*w+l,y*w+r)
   }
-  // Draw stationary neighbours too, in the original order (ties in alpha
-  // are resolved by the last grain). Only cleared regions are uploaded.
+  // Draw stationary neighbours too. Only the dirty rectangles are uploaded.
   for(let i=0;i<grains.length;i++){
    const {x,y,disk}=grains[i],s=disk.span;
    if(!full){
     const mask=sandMask(x,s);
     // The largest Sand 2.0 disk has a diameter below one tile.
-    if(!((rows[(y-s)>>tileShift]|rows[(y+s)>>tileShift])&mask))continue
+    if(!((rows[(y-s-layer.seal)>>tileShift]|rows[(y+s)>>tileShift])&mask))continue
    }
-   drawDisk(layer.pixels,w,x,y,disk)
+   if(layer.depth)addSand(layer.pixels,w,x,y,disk);
+   else drawDisk(layer.pixels,w,x,y,disk)
   }
+  if(layer.depth)shadeSand(layer,regions);
   if(full)layer.ctx.putImageData(layer.image,0,0,x0,y0,x1-x0,y1-y0);
   else for(const {l,t,r,d} of regions)uploadSand(layer,l,t,r-l,d-t)
  }
@@ -615,13 +702,20 @@ function grainCloud(c,sim,items,system){
  const scale=Math.min(Math.abs(c.getTransform()?.a),1600/sim.w,1100/sim.h,175/sim.size);
  const w=Math.ceil(sim.w*scale),h=Math.ceil(sim.h*scale);
  if(!w||!h||typeof OffscreenCanvas==='undefined'&&typeof document==='undefined')return false;
- if(!grainLayer||grainLayer.w!==w||grainLayer.h!==h){
+ // The comparison scene can request the original particle view.
+ const surface=system===sim.pbd&&!system.showParticles;
+ const seal=surface?Math.min(8,Math.max(2,Math.round(sim.size*scale*.075))):0;
+ if(!grainLayer||grainLayer.w!==w||grainLayer.h!==h||grainLayer.seal!==seal){
   const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(w,h):document.createElement('canvas');
   canvas.width=w;canvas.height=h;
   const ctx=canvas.getContext('2d');
   if(!ctx?.createImageData)return false;
   const image=ctx.createImageData(w,h);
-  grainLayer={canvas,w,h,ctx,image,pixels:new Uint32Array(image.data.buffer),cache:new Map()};grainLayers.set(system,grainLayer)
+  // Reuse the same image buffer for accumulation and the final RGBA.
+  const pixels=surface?new Int32Array(image.data.buffer):new Uint32Array(image.data.buffer);
+  const depth=surface?new Uint16Array(w*(h+1)):null;
+  grainLayer={canvas,w,h,ctx,image,pixels,cache:new Map(),depth,seal};
+  grainLayers.set(system,grainLayer)
  }
  const layer=grainLayer,{pixels}=layer;
  // Reuse the last composited image for a sleeping bed and repeated
@@ -664,7 +758,8 @@ function grainCloud(c,sim,items,system){
 }
 function grains(c,sim,system){
  const list=system.items;
- if(list.length>420&&c.getTransform&&grainCloud(c,sim,list,system))return;
+ const surface=system===sim.pbd&&!system.showParticles;
+ if(list.length>(surface?0:420)&&c.getTransform&&grainCloud(c,sim,list,system))return;
  if(system===sim.pbd)grainLayers.delete(system);
  for(const p of list){
   c.fillStyle=grainColor(p,sim.t);

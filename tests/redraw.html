@@ -1,14 +1,18 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Кубики · Перерисовка песка</title>
+<title>Кубики · Сравнение отрисовки песка</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f4efe9;color:#46382c;font:15px system-ui}
 main{width:min(820px,94%);margin:3vh auto}a{color:#a03930}
 header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 h1{font-size:clamp(18px,3vw,26px);margin:0}
-canvas{display:block;width:min(100%,65vh);background:#fffaf4;border-radius:12px;margin:12px auto}
+.preview{margin:12px auto 16px}
+canvas{display:block;width:100%;background:#fffaf4;border-radius:12px}
+label{display:flex;justify-content:space-between;font-size:13px;font-weight:650;margin-top:8px}
+input{display:block;width:100%;margin:6px 0;accent-color:#b64034;cursor:ew-resize}
+nav{display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 th,td{text-align:right;border-bottom:1px solid #d5c9b9;padding:6px 3px}
 th:nth-child(2),td:nth-child(2){text-align:left;padding-left:4%}
@@ -16,16 +20,20 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
 @media(max-width:500px){table{font-size:12px}}
 </style>
 <main>
-<header><h1>Песок 2.0 · Перерисовка</h1><a href="../?v=74">В игру</a></header>
-<p>Одна симуляция, два способа отрисовки. В таблице показано медианное время вызова Canvas за кадр в миллисекундах. Расчёт физики и проверка изображения в замер не входят.</p>
+<header><h1>Песок 2.0 · Два способа отрисовки</h1><a href="../?v=75">В игру</a></header>
+<p>Передвигайте ползунок, чтобы сравнить один и тот же кадр. В таблице показано медианное время отрисовки в миллисекундах без расчёта физики и сверки пикселей.</p>
+<div class="preview">
 <canvas id="view" width="1280" height="720" aria-label="Текущий опыт с песком"></canvas>
+<label for="split"><span id="before">Этап 3 · Частицы</span><span id="after">Этап 4 · Поверхность</span></label>
+<input id="split" type="range" min="0" max="100" value="50" aria-label="Граница сравнения">
+</div>
 <footer><output id="state">Подготовка</output><span id="checks"></span></footer>
 <table>
-<thead><tr><th>На старте</th><th>Сцена</th><th>Весь слой</th><th>По участкам</th></tr></thead>
+<thead><tr><th>На старте</th><th>Сцена</th><th id="a">Этап 3</th><th id="b">Этап 4</th></tr></thead>
 <tbody id="results"></tbody>
 </table>
-<small>Размер поля 1280 × 720. Каждая сцена начинается с одинаковой раскладки для обоих способов. В покое оба используют готовый слой. Короткие вызовы могут округляться до нуля. Скорость зависит от браузера и устройства.</small>
-<a href="redraw.html?v=74">Повторить опыты</a>
+<small>Размер поля 1280 × 720. Оба слоя получают одни и те же координаты. В контрольных кадрах сверяем результат обновления по участкам с полной перерисовкой того же вида песка. В покое оба используют готовый слой. Короткие вызовы могут округляться до нуля. Скорость зависит от браузера и устройства.</small>
+<nav><a href="" id="repeat">Повторить опыты</a><a href="redraw.html?stage=3&v=75" id="other">Сравнить этапы 2 и 3</a></nav>
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js?v=47"></script>
@@ -36,7 +44,7 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
 <script src="../shapes.js?v=65"></script>
 <script src="../buoyancy.js?v=55"></script>
 <script src="../physics.js?v=72"></script>
-<script src="../art.js?v=74"></script>
+<script src="../art.js?v=75"></script>
 <script>
 'use strict';
 (async()=>{
@@ -47,14 +55,29 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
   canvas.width=w;canvas.height=h;
   return canvas.getContext('2d',{willReadFrequently:read})
  }
- const full=buffer(),local=buffer(),reader=buffer(true);
+ const oldTest=new URLSearchParams(location.search).get('stage')==='3';
+ if(oldTest){
+  el('before').textContent='Этап 2 · Весь слой';el('after').textContent='Этап 3 · По участкам';
+  el('a').textContent='Этап 2';el('b').textContent='Этап 3';
+  el('other').textContent='Сравнить этапы 3 и 4';el('other').href='redraw.html?v=75'
+ }
+ el('repeat').href=location.href;
+ const before=buffer(),after=buffer(),reader=buffer(true),reference=oldTest?before:buffer();
+ function preview(){
+  const split=Math.round(w*el('split').value/100);
+  view.clearRect(0,0,w,h);
+  if(split)view.drawImage(before.canvas,0,0,split,h,0,0,split,h);
+  if(split<w)view.drawImage(after.canvas,split,0,w-split,h,split,0,w-split,h);
+  if(split&&split<w){view.fillStyle='#65382188';view.fillRect(split-1,0,2,h)}
+ }
+ el('split').oninput=preview;
  function pixels(ctx){
   reader.clearRect(0,0,w,h);reader.drawImage(ctx.canvas,0,0);
   return new Uint32Array(reader.getImageData(0,0,w,h).data.buffer)
  }
  let checks=0,last=0;
  function compare(){
-  const a=pixels(full),b=pixels(local);
+  const a=pixels(reference),b=pixels(after);
   for(let i=0;i<a.length;i++)if(a[i]!==b[i])throw Error('Различие в пикселе ('+i%w+', '+Math.floor(i/w)+')');
   el('checks').textContent='Кадров без расхождений — '+(++checks)
  }
@@ -75,20 +98,34 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
    const sim=new Sandbox(w,h,60),q=sim.pbd,cols=n===3200?91:160;
    sim.gravity(9.81,0);
    for(let i=0;i<n;i++)q.put(sim,'sand2',w/2+(i%cols-(cols-1)/2)*6.72,15+Math.floor(i/cols)*6.78);
-   // The unchanged full-layer renderer uses the same sand2 stamps and order.
-   const baseline=Object.create(sim);
-   baseline.pbd=null;baseline.grains={items:q.items,revision:0};
+   // Both views share the same simulation. Keep independent rendering caches.
+   const baseline=Object.create(sim),current=Object.create(sim),fresh=Object.create(sim);
+   const particles={items:q.items,showParticles:true};
+   if(oldTest){
+    baseline.pbd=null;baseline.grains={items:q.items};
+    current.pbd=particles
+   }else baseline.pbd=particles;
+   fresh.pbd={items:[],revision:0};
    async function run(name,count,advance){
     const a=[],b=[];
     for(let i=0;i<count;i++){
      if(advance)advance(i);
-     baseline.grains.revision=q.revision;
-     if(i%2){b.push(measure(local,sim));a.push(measure(full,baseline))}
-     else{a.push(measure(full,baseline));b.push(measure(local,sim))}
-     if(i%24===0||i===count-1)compare();
+     particles.revision=q.revision;
+     if(oldTest)baseline.grains.revision=q.revision;
+     if(i%2){b.push(measure(after,current));a.push(measure(before,baseline))}
+     else{a.push(measure(before,baseline));b.push(measure(after,current))}
+     if(i%24===0||i===count-1){
+      if(!oldTest){
+       // Replace all identities to force reconstruction outside the timed part.
+       fresh.pbd.items=q.items.map(({x,y,r,shade})=>({kind:'sand2',x,y,r,shade}));
+       fresh.pbd.revision++;
+       Art.draw(reference,fresh)
+      }
+      compare()
+     }
      if(performance.now()-last>32||i===count-1){
       status.textContent=n+' · '+name+' · '+(i+1)+' / '+count;
-      view.clearRect(0,0,w,h);view.drawImage(local.canvas,0,0);
+      preview();
       await new Promise(requestAnimationFrame);last=performance.now()
      }
     }
