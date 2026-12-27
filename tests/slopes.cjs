@@ -47,23 +47,26 @@ function rotated(gravity,type){
  const sim=new Sandbox(side?500:900,side?900:500,60),q=sim.pbd;
  sim.gravity(9.81,gravity);
  const at=(u,v)=>side?[pos?v:500-v,u]:[u,pos?v:500-v];
+ // Leave room for the support-removal check at the foot of the bank.
+ const extra=type==='cube'?35:0;
  const slope=Math.tan((type==='cube'?25:19)*Math.PI/180);
  for(let j=0;j<65;j++)for(let i=0;i<126;i++){
   const u=27+i*6.7+(j%2)*3.35;
-  if(6.7*j<15+(420-Math.abs(u-450))*slope)q.put(sim,'sand2',...at(u,500-24-j*6.7))
+  if(6.7*j<15+extra+(420-Math.abs(u-450))*slope)q.put(sim,'sand2',...at(u,500-24-j*6.7))
  }
  for(let i=0;i<370&&!q.idle;i++)sim.tick();
- const [x,y]=at(596,289);
+ const [x,y]=at(596,289-extra);
  const b=type==='cube'?sim.add('cube',x,y):sim.shapes.create(sim,'wood',type,{x:x-30,y:y-30,w:60,h:60});
- for(let i=0;i<550;i++)sim.tick();
+ let maxTurn=0;
+ for(let i=0;i<550;i++){sim.tick();maxTurn=Math.max(maxTurn,Math.abs(b.angle))}
  const across=side?b.position.y:b.position.x;
  assert.ok(q.idle&&b.isSleeping,'object or grains still active');
  if(type==='cube'){
-  // A loaded face can lodge in the bed. The old terrain assist forced
-  // even a cube dropped from rest to travel at least 120 pixels.
+  // The face can follow a 25 degree bank. Check for tipping onto
+  // the next face throughout the run, including the stop at the wall.
   const down=()=> (side?b.position.x:b.position.y)*(pos?1:-1);
   const height=down();
-  assert.ok(Math.abs(across-596)<10&&Math.abs(b.angle)<.4,'cube rolled like a disk');
+  assert.ok(across>716&&maxTurn<Math.PI/4,'cube stuck or rolled like a disk');
   assert.ok(height>(side?x:y)*(pos?1:-1)+15,'cube did not land');
   q.clear();
   for(let f=0;f<120;f++)sim.tick();

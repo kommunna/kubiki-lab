@@ -8,6 +8,8 @@ const LEFT=1,RIGHT=2,BASE=4,PASSES=4;
 // Effective sand density for 2D contact patches, in the same mass/area
 // units as the bodies. A tuning parameter, not extra particle mass.
 const BED_DENSITY=.0016;
+// Tuned for the interface with dry sand only.
+const faceFriction={cube:.093,wood:.19,iron:.27};
 // Inactive tiles carry no work. The border supplies fixed contacts to
 // active tiles but must never lose support at the edge of the work set.
 const BORDER=1,ACTIVE=2,SOURCE=3;
@@ -1229,6 +1231,110 @@ class PBDSand extends Grains {
   track.time=sim.t;
   track.left=track.right=index;
   track.stableSteps=++track.age>8?(track.stableSteps||0)+1:0;
+  return true
+ }
+ // Resolve a flat face in the local contact frame of the load-bearing
+ // grains. No terrain map, target speed or prescribed body angle.
+ faceContact(sim,b,u,v,sign,center,pitch,lo,hi,lift,anchor,left,right){
+  const {mesh,width,height,kind}=b.art;
+  if(!b.inverseInertia||(mesh&&mesh.rects.length!==1)||
+     Math.max(width,height)>3.5*Math.min(width,height)||hi-lo<4)return false;
+  const across=b.position[u],down=sign*b.velocity[v],along=b.velocity[u];
+  const {contacts,items,bottom}=this;
+  let track=this.tracks.get(b);
+  const recent=track?.face&&track.axis===v&&track.sign===sign&&sim.t-track.time<.08;
+  // Fit only inside the lower silhouette, including gaps under the
+  // leading edge. Ignore outliers above the centre or far below the face.
+  const span=b.bounds.max[u]-b.bounds.min[u]-Math.abs(along);
+  if(span<pitch*4)return false;
+  let n=0,sx=0,sy=0,sxx=0,sxy=0,syy=0,low=Infinity,high=-Infinity;
+  let first=Infinity,last=-Infinity,count=0;
+  for(let c=lo;c<=hi;c++){
+   const p=items[contacts[c]];
+   if(!p)continue;
+   const x=p[u]-across,y=sign*(p[v]-b.position[v])-p.r;
+   const gap=y-(center-bottom[c]);
+   if(y<0||y>span*1.6||Math.abs(x)>span*.5||(Number.isFinite(gap)&&gap>span))continue;
+   n++;sx+=x;sy+=y;sxx+=x*x;sxy+=x*y;syy+=y*y;
+   low=Math.min(low,x);high=Math.max(high,x);
+   if(gap<pitch*.42){
+    first=Math.min(first,x);last=Math.max(last,x);count++
+   }
+  }
+  if(n<4||high-low<span*.4||!count)return false;
+  const fit=(n*sxy-sx*sy)/(n*sxx-sx*sx);
+  const grade=clamp(fit,-1.6,1.6);
+  // A height difference of roughly one grain is indistinguishable
+  // from bed roughness. Keep the existing impact model in that case.
+  if(!recent&&Math.abs(grade)*(high-low)<pitch*1.52)return false;
+  const scatter=syy-sy*sy/n-fit*(sxy-sx*sy/n);
+  if(scatter>n*pitch*pitch*2.25)return false;
+  const blend=recent?Math.min(.6,.012+Math.abs(across-track.x)*1.6/span):1;
+  const slope=recent?track.grade+(grade-track.grade)*blend:grade;
+  const cos=1/Math.sqrt(1+slope*slope),sin=slope*cos;
+  // Relative load per projected width, compared with one block of sand.
+  // Model the depth of the displaced wedge with pressure and indentation.
+  // Its resistance grows as depth squared, divided by load for a coefficient.
+  const pressure=b.mass/(this.bedDensity*sim.size*span*cos);
+  const surface=faceFriction[kind]??Math.min(.6,b.friction);
+  const sink=pressure*pitch*.8+Math.min(pitch,lift)*.1;
+  const plough=.18*(sink/pitch)**2/pressure;
+  const mu=surface+plough;
+  const closing=down*cos-along*sin;
+  if(closing<=0)return recent;
+  const tangent=along*cos+down*sin;
+  const moving=recent&&Math.abs(along)>pitch*.009;
+  // Static friction gives way to sliding friction and velocity-dependent
+  // resistance. Neither term can reverse the slip.
+  const limit=closing*mu*(moving ? .72 : 1)+tangent*tangent*(.35+.46*pressure)/sim.size;
+  if(!recent&&Math.abs(tangent)<=limit)return false;
+  if(sim.engine.pairs.list.some(pair=>pair.isActive&&!pair.isSensor&&
+     (pair.collision.parentA===b||pair.collision.parentB===b)))return false;
+  const drag=clamp(tangent,-limit,limit),slip=tangent-drag;
+  const sense=(u==='x'?1:-1)*sign,ratio=b.mass*b.inverseInertia;
+  // Across a broad patch the pressure centre can shift to balance
+  // friction. A corner outside the balance region remains free to tip.
+  const h=(sy-sx*slope)/n*cos,omega=b.angularVelocity*sense;
+  const arm=clamp((h*drag+omega/ratio)/closing,first/cos+h*slope-pitch*.42,last/cos+h*slope+pitch*.42);
+  const torque=(h*drag-arm*closing)*ratio;
+  const turn=(omega+torque)/(1+arm*arm*ratio);
+  if(!recent){
+   track={face:true,axis:v,sign,stableSteps:0};
+   this.tracks.set(b,track)
+  }
+  track.x=across;track.grade=slope;track.time=sim.t;
+  // At the toe a wall may keep cancelling the last fraction of a
+  // grain of travel. Do not keep waking the bed with that blocked slip.
+  const gap=slip<0?b.bounds.min[u]:(u==='x'?sim.w:sim.h)-b.bounds.max[u];
+  const braced=gap<pitch*.06&&Math.abs(along)<pitch*.03;
+  const quiet=Math.abs(slip)<pitch*(braced ? .04 : .004)&&Math.abs(turn)*span<pitch*.018&&closing<pitch*.24;
+  if(quiet&&anchor>=0){
+   track.left=left<0?anchor:left;track.right=right<0?anchor:right;
+   track.stableSteps++
+  }else track.stableSteps=0;
+  const yieldDepth=Math.min(pitch*.8,Math.max(0,closing-pitch*.07)*pressure*.5);
+  // More deeply loaded faces displace grains over the distance slid.
+  const rut=Math.min(.65,Math.max(0,pressure-.7))*.17*Math.abs(slip);
+  const rise=Math.max(0,lift-yieldDepth-rut);
+  b.sleepCounter=0;
+  Body.setPosition(b,{[u]:across,[v]:b.position[v]-sign*rise});
+  Body.setVelocity(b,{[u]:quiet?0:cos*slip,[v]:quiet?0:sign*sin*slip});
+  Body.setAngularVelocity(b,quiet?0:sense*turn*.89);
+  if(Math.abs(slip)>pitch*.08){
+   const vu=u==='x'?'vx':'vy',vv=v==='x'?'vx':'vy';
+   // Share at most the lost tangential momentum with this surface layer.
+   const budget=Math.abs(drag)*b.mass/(this.bedDensity*pitch*pitch*count);
+   const dir=Math.sign(slip),speed=Math.min(pitch*.65,Math.abs(slip)*Math.min(1,.26+.68*pressure));
+   for(let c=lo;c<=hi;c++){
+    const p=items[contacts[c]];
+    if(!p||p[u]-across<first||p[u]-across>last||
+       sign*(p[v]-b.position[v])-p.r>center-bottom[c]+rise+pitch*.42)continue;
+    const relative=speed-dir*(cos*p[vu]+sign*sin*p[vv]);
+    if(relative<=0)continue;
+    const push=dir*Math.min(budget,relative);
+    p[vu]+=cos*push;p[vv]+=sign*sin*push;p.rest=false
+   }
+  }
   return true
  }
  // Resolve a circular rim against the grains under its actual footprint.

@@ -4,9 +4,10 @@
 const fs=require('node:fs'),vm=require('node:vm');
 const read=f=>fs.readFileSync(f,'utf8');
 const scripts=v=>[...read('versions/v'+v+'/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
-// Use --landing after archive.cjs v86 to compare the next pair.
-const landing=process.argv.includes('--landing'),version=landing?86:85;
-const scene=landing?'landing':'tip';
+// Use --landing for v86 or --slide for v87 after archive.cjs.
+const landing=process.argv.includes('--landing'),slide=process.argv.includes('--slide');
+const version=slide?87:landing?86:85;
+const scene=slide?'slide':landing?'landing':'tip';
 const base=scripts(version-1),current=scripts(version);
 for(const i of [0,1,2,5,6,7,9])if(base[i]!==current[i])throw Error('Different shared script '+i);
 if(!base[3].includes('class Grains')||!base[4].includes('class PBDSand')||!base[8].includes('class Sandbox'))

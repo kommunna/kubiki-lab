@@ -667,6 +667,8 @@ class Grains{
    const coverage=Math.min(1,hits/Math.min(4,Math.max(1,(hi-lo+1)*.4)));
    let lift=(peak*.6+.4*load/hits)*coverage;
    if(radius&&this.rimContact(sim,b,u,v,sign,pitch,lo,hi,radius,lift,anchor,left,right))continue;
+   if(projectContacts&&!radius&&this.faceContact(sim,b,u,v,sign,center,pitch,lo,hi,
+      lift,anchor,left,right))continue;
    if(projectContacts&&(contactMin>across||contactMax<across)&&
       this.edgeContact(sim,b,u,v,sign,center,cols,pitch,
        {load,moment,height,hits,layer,min:contactMin,max:contactMax,anchor}))continue;
@@ -678,7 +680,7 @@ class Grains{
    // footprint width and add impact energy, without accumulating gravity
    // as a new impact on every resting frame.
    let track=this.tracks.get(b);
-   if(!track||track.floor||track.rim||track.axis!==v||track.sign!==sign||sim.t-track.time>.18||
+   if(!track||track.face||track.floor||track.rim||track.axis!==v||track.sign!==sign||sim.t-track.time>.18||
       Math.abs(track.x-across)>s*.55||center>track.start+s*.18){
     const footprint=Math.max(pitch,b.bounds.max[u]-b.bounds.min[u]-Math.abs(b.velocity[u]));
     const pressure=b.mass/(.001*s*footprint);

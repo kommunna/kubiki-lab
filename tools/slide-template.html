@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Скольжение по песку · v86 и v87</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#3f322a;background:#f4efe9;font:16px/1.45 system-ui,sans-serif}
+main{width:min(1160px,94%);margin:clamp(16px,4vh,44px) auto}
+header,nav,form,footer,h2,.results{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,h2,.results{justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:clamp(21px,3vw,32px);letter-spacing:-.04em}h2{font-size:19px}
+a{color:#943525;font-weight:650}p{color:#695a4f;margin:6px 0}
+form{margin:18px 0 14px}form label:nth-child(3),form label:last-child{min-width:178px}label{flex:1;min-width:122px;font-weight:650;font-size:13px;color:#685949}
+label:first-child{flex:1.75;min-width:224px}select{display:block;width:100%;margin-top:5px}
+button,select{background:#fffcf8;border:1px solid #d5c9b9;color:#3f322a;font:600 15px system-ui;padding:10px 12px;border-radius:12px;cursor:pointer}
+button:hover,select:hover{border-color:#ae5a44}
+#play{background:#a83629;color:white;border:1px solid #a83629;min-width:107px}
+button:disabled{opacity:.5;cursor:default}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article{border:1px solid #dfd4c8;border-radius:19px;overflow:hidden;background:#fffaf4}
+article+article{border-color:#8ab899}
+h2,.results{padding:10px 16px}
+h2 span{color:#796758;font-size:13px;font-weight:600}
+article+article h2{color:#21694d;background:#ecf5eb}
+canvas{aspect-ratio:780/520;display:block;width:100%;height:auto;background:#fffaf4}
+.results{border-top:1px solid #eee4da;font-size:14px;font-variant-numeric:tabular-nums;gap:4px}
+.results strong{font-size:18px}
+footer{margin-top:16px}output{font-variant-numeric:tabular-nums;margin-left:auto}
+progress{display:block;width:100%;accent-color:#32825d;height:10px;margin:12px 0}
+small{color:#6e5f54}
+@media(max-width:720px){
+ section{grid-template-columns:1fr;gap:9px}
+ header,nav,form,footer{gap:7px}form{margin:12px 0}
+ form label,form label:first-child,form label:nth-child(3),form label:last-child{flex:1 1 43%;min-width:0}
+ button,select{font-size:14px;padding:8px}form label:first-child{flex-basis:100%}h2,.results{padding:5px 12px;font-size:14px}
+ .results strong{font-size:16px}output{font-size:13px}
+}
+.results{padding:10px 12px;gap:12px}
+.results span{display:grid;line-height:1.35;color:#796758;font-size:12px}
+.results strong{color:#3f322a}
+article+article .results strong{color:#21694d}
+#note{display:block;max-width:90ch}
+@media(max-width:720px){.results{padding:4px 10px;gap:6px}.results span{font-size:11px}}
+</style>
+<main>
+<header><h1>Скольжение по песку</h1><nav><a href="../v86/">Играть в v86</a><a href="./">Играть в v87</a></nav></header>
+<p>Одна и та же насыпь до отпускания, без толчка вбок. Попробуйте сменить кубик на железо или выбрать спуск с пологим участком.</p>
+<form id="settings">
+<label>Профиль насыпи<select id="scene"><option value="bank">Прямой спуск</option><option value="runout">Пологий участок внизу</option><option value="lip">Крутой край</option></select></label>
+<label>Форма<select id="shape"><option value="cube">Кубик</option><option value="bar">Брусок</option></select></label>
+<label>Материал<select id="material"><option value="cube">Гладкий блок</option><option value="wood">Дерево</option><option value="iron">Железо</option><option value="rubber">Резина</option></select></label>
+<label>Уклон насыпи<select id="bank"><option value="0">0°</option><option value="8">8°</option><option value="14">14°</option><option value="17">17°</option><option value="25" selected>25°</option><option value="32">32°</option></select></label>
+<label>Поворот<select id="tilt"><option value="-10">−10°</option><option value="0" selected>0°</option><option value="25">25°</option></select></label>
+<label>Старт<select id="drop"><option value="-12">В песке</option><option value="3" selected>У поверхности</option><option value="85">С высоты</option></select></label>
+</form>
+<section>
+<article>
+<h2>v86 <span>Вертикальная опора</span></h2>
+<canvas id="before" width="780" height="520" aria-label="Скольжение в версии 86"></canvas>
+<div class="results"><span>По горизонтали<strong id="ax">—</strong></span><span>Макс. поворот<strong id="ay">—</strong></span><span>Зёрен вниз<strong id="az">—</strong></span></div>
+</article>
+<article>
+<h2>v87 <span>Трение по поверхности</span></h2>
+<canvas id="after" width="780" height="520" aria-label="Скольжение в версии 87"></canvas>
+<div class="results"><span>По горизонтали<strong id="bx">—</strong></span><span>Макс. поворот<strong id="by">—</strong></span><span>Зёрен вниз<strong id="bz">—</strong></span></div>
+</article>
+</section>
+<footer><button id="play">Пауза</button><button id="one">Шаг</button><button id="reset">Повторить</button>
+<label>Скорость <select id="speed" style="display:inline;width:auto"><option value="1">1×</option><option value=".5">½×</option><option value=".25">¼×</option></select></label>
+<output id="time">Подготовка поля…</output></footer>
+<progress id="progress" max="720" value="0"></progress>
+<small id="note">Угол задан до осыпания. На спуске с пологим участком к нему добавлен небольшой общий уклон. У крутого края форма фиксирована. Поворот отсчитывается от начального положения. В последней колонке учтены зёрна, которые сместились от исходной точки вправо более чем на 6 пикселей и вниз более чем на 2. Счётчик учитывает и осыпание соседних зёрен.</small>
+</main>
+<!-- builds -->
+<script>
+'use strict';
+(()=>{
+ const el=id=>document.getElementById(id);
+ const contexts=['before','after'].map(key=>el(key).getContext('2d'));
+ const limit=720;
+ let trials,id,prev,credit,paused,ready;
+ const decimal=v=>v.toFixed(1).replace('.',',');
+ function paint(){
+  const f=trials[0].frame;
+  for(let i=0;i<2;i++){
+   const t=trials[i],key=i?'b':'a';
+   Art.draw(contexts[i],t.sim);
+   el(key+'x').textContent=decimal(t.travel)+' пикс.';
+   el(key+'y').textContent=decimal(t.spin*180/Math.PI)+'°';
+   el(key+'z').textContent=String(t.moved)
+  }
+  el('progress').value=f;
+  el('time').textContent=decimal(f/60)+' с · '+f+' / '+limit+' · '+trials[0].count+' зёрен';
+  el('play').textContent=f===limit?'Сначала':paused?'Пуск':'Пауза';
+  el('one').disabled=f===limit
+ }
+ function animate(now){
+  if(!ready){
+   const start=performance.now();
+   do{
+    const a=trials[0].warm(),b=trials[1].warm();
+    if(!a&&!b){
+     ready=true;prev=now+400;credit=0;
+     el('play').disabled=el('one').disabled=false;
+     paint();break
+    }
+   }while(performance.now()-start<10)
+  }else if(!paused&&now>=prev){
+   credit+=Math.min(3,(now-prev)*.06*Number(el('speed').value));prev=now;
+   if(credit>=1){
+    while(credit>=1&&trials[0].frame<limit){
+     trials.forEach(t=>t.step());credit--
+    }
+    paint()
+   }
+  }
+  if(!paused&&trials[0].frame<limit)id=requestAnimationFrame(animate)
+ }
+ function reset(){
+  cancelAnimationFrame(id);
+  const mode=el('scene').value;
+  el('bank').disabled=mode==='lip';
+  const opts={mode,material:el('material').value,angle:+el('bank').value,
+   tilt:+el('tilt').value,drop:+el('drop').value,bar:el('shape').value==='bar'};
+  trials=[PreviousSandbox,Sandbox].map(S=>new SlideScene(S,Matter.Body,opts));
+  contexts.forEach((c,i)=>Art.draw(c,trials[i].sim));
+  paused=ready=false;
+  el('time').textContent='Подготовка поля…';el('progress').value=0;
+  for(const key of ['ax','ay','az','bx','by','bz'])el(key).textContent='—';
+  el('play').disabled=el('one').disabled=true;
+  id=requestAnimationFrame(animate)
+ }
+ el('play').onclick=()=>{
+  if(trials[0].frame===limit)return reset();
+  paused=!paused;cancelAnimationFrame(id);
+  if(!paused){prev=performance.now();credit=0;id=requestAnimationFrame(animate)}
+  paint()
+ };
+ el('one').onclick=()=>{paused=true;cancelAnimationFrame(id);trials.forEach(t=>t.step());paint()};
+ el('settings').onchange=el('reset').onclick=reset;
+ reset()
+})();
+</script>
+</html>
