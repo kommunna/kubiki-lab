@@ -1,5 +1,5 @@
 'use strict';
-// Time the real surface and body paths. Switching them off changes
+// Time the grain avalanche and local rim contact paths. Switching them off changes
 // trajectories, contact counts, settling times and therefore the workload.
 const assert=require('node:assert/strict');
 const S=require('../physics.js'),Trial=require('../tests/avalanche.js');
@@ -12,8 +12,8 @@ function measure(key,sim,count,advance,save){
  const q=sim.pbd;
  let surface=0,body=0,support=0,releases=0,checks=0,hits=0,triggers=0,total=0;
  const durations=[],calls=[];
- const seen=new Set(),contacts=q.slopeContact,load=q.support;
- q.slopeContact=function(...args){
+ const seen=new Set(),contacts=q.rimContact,load=q.support;
+ q.rimContact=function(...args){
   const t=performance.now(),ok=contacts.apply(this,args);
   body+=performance.now()-t;checks++;if(ok)hits++;
   return ok
@@ -37,7 +37,7 @@ function measure(key,sim,count,advance,save){
   total+=performance.now()-start;
   durations.push(surface+body-old)
  }
- delete q.slopeContact;delete q.support;
+ delete q.rimContact;delete q.support;
  for(const slopes of seen)delete slopes.release;
  const row=[count,total/count,surface/count,body/count,(support-body)/count,100*(surface+body)/total,
   pct95(durations),releases,triggers,checks,hits,calls.length?pct95(calls):0];
@@ -78,7 +78,7 @@ function series(seed,save){
   }
  }finally{Math.random=original}
 }
-// Diagnostic only. Start from the same settled bed, then disable both
+// Diagnostic only. Start from the same settled bed, then disable the avalanche and rim
 // branches for the second scene. Count changed positions as a warning
 // against interpreting total time differences as pure solver costs.
 function ab(){
@@ -114,7 +114,7 @@ function ab(){
     const seed=[52,52,21,134][rep],pair=[build(kind,seed),build(kind,seed)];
     assert.equal(differences(pair),0);
     const q=pair[1].s.pbd;
-    q.naturalSlopes=false;q.slopeContact=()=>false;
+    q.naturalSlopes=false;q.rimContact=()=>false;
     const time=[0,0];
     for(let i=0;i<count;i++)for(let j=0;j<2;j++){
      const ix=(rep+i+j)%2,start=performance.now();
@@ -129,7 +129,7 @@ function ab(){
 if(process.argv.includes('--ab')){
  ab()
 }else{
- console.log('scene steps tick_ms surface_ms body_ms support_excluding_body_ms share_% p95_combined_ms scans slides queries rides p95_per_scan_ms');
+ console.log('scene steps tick_ms surface_ms rim_ms support_excluding_rim_ms share_% p95_combined_ms scans slides rim_queries rim_hits p95_per_scan_ms');
  if(!once)series(52,false);
  for(const seed of once?[52]:[52,21,134])series(seed,true);
  for(const [key,rows] of results){

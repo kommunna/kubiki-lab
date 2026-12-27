@@ -56,9 +56,22 @@ function rotated(gravity,type){
  const [x,y]=at(596,289);
  const b=type==='cube'?sim.add('cube',x,y):sim.shapes.create(sim,'wood',type,{x:x-30,y:y-30,w:60,h:60});
  for(let i=0;i<550;i++)sim.tick();
- assert.ok((side?b.position.y:b.position.x)>716,'wrong downhill direction');
- if(type!=='cube')assert.ok(b.angle*(side===pos?-1:1)>1,'wrong spin direction');
- assert.ok(q.idle&&b.isSleeping,'object or grains still active')
+ const across=side?b.position.y:b.position.x;
+ assert.ok(q.idle&&b.isSleeping,'object or grains still active');
+ if(type==='cube'){
+  // A loaded face can lodge in the bed. The old terrain assist forced
+  // even a cube dropped from rest to travel at least 120 pixels.
+  const down=()=> (side?b.position.x:b.position.y)*(pos?1:-1);
+  const height=down();
+  assert.ok(Math.abs(across-596)<10&&Math.abs(b.angle)<.4,'cube rolled like a disk');
+  assert.ok(height>(side?x:y)*(pos?1:-1)+15,'cube did not land');
+  q.clear();
+  for(let f=0;f<120;f++)sim.tick();
+  assert.ok(down()>height+20,'cube left suspended after clearing the sand')
+ }else{
+  assert.ok(across>716,'wrong downhill direction');
+  assert.ok(b.angle*(side===pos?-1:1)>1,'wrong spin direction')
+ }
 }
 try{
  for(const seed of process.argv.includes('--all')?[52,21,134]:[52]){

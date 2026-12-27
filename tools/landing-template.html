@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Падение на песок · v85 и v86</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#3f322a;background:#f4efe9;font:16px/1.45 system-ui,sans-serif}
+main{width:min(1160px,94%);margin:clamp(16px,4vh,44px) auto}
+header,nav,form,footer,h2,.results{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,h2,.results{justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:clamp(21px,3vw,32px);letter-spacing:-.04em}h2{font-size:19px}
+a{color:#943525;font-weight:650}p{color:#695a4f;margin:6px 0}
+form{margin:18px 0 14px}label{flex:1;min-width:122px;font-weight:650;font-size:13px;color:#685949}
+label:first-child{flex:1.75}select{display:block;width:100%;margin-top:5px}
+button,select{background:#fffcf8;border:1px solid #d5c9b9;color:#3f322a;font:600 15px system-ui;padding:10px 12px;border-radius:12px;cursor:pointer}
+button:hover,select:hover{border-color:#ae5a44}
+#play{background:#a83629;color:white;border:1px solid #a83629;min-width:107px}
+button:disabled{opacity:.5;cursor:default}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article{border:1px solid #dfd4c8;border-radius:19px;overflow:hidden;background:#fffaf4}
+article+article{border-color:#8ab899}
+h2,.results{padding:10px 16px}
+h2 span{color:#796758;font-size:13px;font-weight:600}
+article+article h2{color:#21694d;background:#ecf5eb}
+canvas{aspect-ratio:1040/680;display:block;width:100%;height:auto;background:#fffaf4}
+.results{border-top:1px solid #eee4da;font-size:14px;font-variant-numeric:tabular-nums;gap:4px}
+.results strong{font-size:18px}
+footer{margin-top:16px}output{font-variant-numeric:tabular-nums;margin-left:auto}
+progress{display:block;width:100%;accent-color:#32825d;height:10px;margin:12px 0}
+small{color:#6e5f54}
+@media(max-width:720px){
+ section{grid-template-columns:1fr;gap:9px}
+ header,nav,form,footer{gap:7px}form{margin:12px 0}
+ label,label:first-child{flex:auto;min-width:42%}
+ button,select{font-size:14px;padding:8px}h2,.results{padding:5px 12px;font-size:14px}
+ .results strong{font-size:16px}output{font-size:13px}
+}
+.results{padding:10px 12px;gap:12px}
+.results span{display:grid;line-height:1.35;color:#796758;font-size:12px}
+.results strong{color:#3f322a}
+article+article .results strong{color:#21694d}
+#note{display:block;max-width:90ch}
+@media(max-width:720px){.results{padding:4px 10px;gap:6px}.results span{font-size:11px}}
+</style>
+<main>
+<header><h1>Падение на песок</h1><nav><a href="../v85/">Играть в v85</a><a href="./">Играть в v86</a></nav></header>
+<p>Один предмет, две версии физики. Обе сцены стартуют с одной и той же насыпи, без толчка в сторону.</p>
+<form id="settings">
+<label>Форма<select id="scene"><option value="bridge">П-образная деталь</option><option value="cross">Крест</option><option value="step">Ступенька</option><option value="ellipse">Шар</option><option value="ring">Кольцо</option></select></label>
+<label>Материал<select id="material"><option value="iron">Железо</option><option value="stone">Камень</option><option value="wood">Дерево</option></select></label>
+<label>Начальный уклон<select id="bank"><option value="0">0°</option><option value="8">8°</option><option value="12">12°</option><option value="18">18°</option><option value="24" selected>24°</option><option value="31">31°</option></select></label>
+<label id="tiltLabel">Поворот детали<select id="tilt"><option value="-22">−22°</option><option value="0" selected>0°</option><option value="31">31°</option></select></label>
+<label id="sizeLabel" hidden>Радиус<select id="radius"><option value="30">30 пикс.</option><option value="55" selected>55 пикс.</option></select></label>
+<label>Высота сброса<select id="drop"><option value="5">Низко</option><option value="65">Средне</option><option value="145" selected>Высоко</option></select></label>
+</form>
+<section>
+<article>
+<h2>v85 <span>С помощью на склоне</span></h2>
+<canvas id="before" width="1040" height="680" aria-label="Падение в версии 85"></canvas>
+<div class="results"><span>Смещение<strong id="ax">—</strong></span><span>Подъём<strong id="ay">—</strong></span><span>Погружение<strong id="az">—</strong></span></div>
+</article>
+<article>
+<h2>v86 <span>Опора на песчинки</span></h2>
+<canvas id="after" width="1040" height="680" aria-label="Падение в версии 86"></canvas>
+<div class="results"><span>Смещение<strong id="bx">—</strong></span><span>Подъём<strong id="by">—</strong></span><span>Погружение<strong id="bz">—</strong></span></div>
+</article>
+</section>
+<footer><button id="play">Пауза</button><button id="one">Шаг</button><button id="reset">Повторить</button>
+<label>Скорость <select id="speed" style="display:inline;width:auto"><option value="1">1×</option><option value=".5">½×</option><option value=".25">¼×</option></select></label>
+<output id="time">Подготовка поля…</output></footer>
+<progress id="progress" max="360" value="0"></progress>
+<small id="note">Смещение показывает максимальное расстояние от старта по горизонтали. Подъём учитывает любое движение центра вверх от самой низкой пройденной точки, в том числе при повороте. Погружение показывает, насколько нижний край сейчас заходит под исходную поверхность песка.</small>
+</main>
+<!-- builds -->
+<script>
+'use strict';
+(()=>{
+ const el=id=>document.getElementById(id);
+ const contexts=['before','after'].map(key=>el(key).getContext('2d'));
+ const limit=360;
+ let trials,id,prev,credit,paused,ready;
+ const decimal=v=>v.toFixed(1).replace('.',',');
+ function paint(){
+  const f=trials[0].frame;
+  for(let i=0;i<2;i++){
+   const t=trials[i],key=i?'b':'a';
+   Art.draw(contexts[i],t.sim);
+   for(const [suffix,metric] of [['x',t.travelMax],['y',t.rise],['z',t.depth]])
+    el(key+suffix).textContent=decimal(metric)+' пикс.'
+  }
+  el('progress').value=f;
+  el('time').textContent=decimal(f/60)+' с · '+f+' / '+limit+' · '+trials[0].count+' зёрен';
+  el('play').textContent=f===limit?'Сначала':paused?'Пуск':'Пауза';
+  el('one').disabled=f===limit
+ }
+ function animate(now){
+  if(!ready){
+   const start=performance.now();
+   do{
+    const a=trials[0].warm(),b=trials[1].warm();
+    if(!a&&!b){
+     ready=true;prev=now+400;credit=0;
+     el('play').disabled=el('one').disabled=false;
+     paint();break
+    }
+   }while(performance.now()-start<10)
+  }else if(!paused&&now>=prev){
+   credit+=Math.min(3,(now-prev)*.06*Number(el('speed').value));prev=now;
+   if(credit>=1){
+    while(credit>=1&&trials[0].frame<limit){
+     trials.forEach(t=>t.step());credit--
+    }
+    paint()
+   }
+  }
+  if(!paused&&trials[0].frame<limit)id=requestAnimationFrame(animate)
+ }
+ function reset(){
+  cancelAnimationFrame(id);
+  const mode=el('scene').value,round=mode==='ellipse'||mode==='ring';
+  el('tiltLabel').hidden=round;el('sizeLabel').hidden=!round;
+  const opts={mode,material:el('material').value,angle:+el('bank').value,
+   tilt:round?0:+el('tilt').value,drop:+el('drop').value,radius:+el('radius').value};
+  trials=[PreviousSandbox,Sandbox].map(S=>new LandingScene(S,Matter.Body,opts));
+  contexts.forEach((c,i)=>Art.draw(c,trials[i].sim));
+  paused=ready=false;
+  el('time').textContent='Подготовка поля…';el('progress').value=0;
+  for(const key of ['ax','ay','az','bx','by','bz'])el(key).textContent='—';
+  el('play').disabled=el('one').disabled=true;
+  id=requestAnimationFrame(animate)
+ }
+ el('play').onclick=()=>{
+  if(trials[0].frame===limit)return reset();
+  paused=!paused;cancelAnimationFrame(id);
+  if(!paused){prev=performance.now();credit=0;id=requestAnimationFrame(animate)}
+  paint()
+ };
+ el('one').onclick=()=>{paused=true;cancelAnimationFrame(id);trials.forEach(t=>t.step());paint()};
+ el('settings').onchange=el('reset').onclick=reset;
+ reset()
+})();
+</script>
+</html>

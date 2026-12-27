@@ -1042,7 +1042,7 @@ class PBDSand extends Grains {
  }
  constructor(){
   super();
-  this.revision=0;
+  this.revision=0;this.bedDensity=BED_DENSITY;
   this.poses=new Map();
   this.sleepers=new Set();this.braced=new Set();
   this.changedSupports=new Set();
@@ -1191,7 +1191,7 @@ class PBDSand extends Grains {
   const buried=n>=3?clamp(z/n-(center-y),0,sim.size):0;
   // Normal and tangential effective masses include the rotational
   // response at the contact point. The .022 factor tunes compliance.
-  const bearing=BED_DENSITY*width*depth*(1+(buried/(2*pitch))**2);
+  const bearing=this.bedDensity*width*depth*(1+(buried/(2*pitch))**2);
   const share=bearing/(bearing+.022*b.mass/den);
   const stop=closing*share/den;
   const spin=omega-x*stop*ratio;
@@ -1231,165 +1231,94 @@ class PBDSand extends Grains {
   track.stableSteps=++track.age>8?(track.stableSteps||0)+1:0;
   return true
  }
- // Heights on the two shoulders give the undisturbed surface normal.
- // Sample several grain diameters away from the contact: the small rut
- // under a rolling ball and a single protruding grain are not hills.
- shoulder(across,dir,radius,cols,pitch,id,skip=0){
-  const {bed,surface,foundation}=this;
-  const inner=Math.max(radius*.84,pitch*3)+skip*pitch;
-  const c=Math.floor((across+dir*inner)/pitch);
-  const n=clamp(Math.round(radius/pitch),8,10);
-  let count=0,x=0,z=0;
-  for(let k=c,j=0;j<n;j++,k+=dir){
-   if(k<0||k>=cols)break;
-   const i=surface[k];
-   if(i<0||foundation[i]===id)continue;
-   count++;x+=(k+.5)*pitch-across;z+=bed[k]
+ // Resolve a circular rim against the grains under its actual footprint.
+ // Weight radial normals across the compliant surface layer. The normal
+ // impulse passes through the centre. Only friction can change spin.
+ rimContact(sim,b,u,v,sign,pitch,lo,hi,radius,lift,anchor,left,right){
+  if(!b.inverseInertia)return false;
+  const across=b.position[u],sense=(u==='x'?1:-1)*sign;
+  const skin=Math.min(pitch*2.7,radius*.56);
+  let nx=0,ny=0;
+  for(let c=lo;c<=hi;c++){
+   const p=this.items[this.contacts[c]];
+   if(!p)continue;
+   const near=Math.max(-radius,across-(c+1)*pitch),far=Math.min(radius,across-c*pitch);
+   if(near>=far)continue;
+   const x=(near+far)*.5,y=sign*(p[v]-b.position[v])-p.r;
+   if(y<=0)continue;
+   // Approximate the arc by its quadratic expansion. Clip the two
+   // partial columns so the sampling grid does not bias the impulse.
+   const z=radius-x*x/(2*radius);
+   const load=Math.max(0,z+skin-y)*(far-near);
+   nx+=load*x/radius;ny+=load
   }
-  if(count<3)return null;
-  return {x:x/count,z:z/count}
- }
- blockedDownhill(sim,b,{u,v,grade,radius,depth,pitch,round,riding,left,right}){
-  const across=b.position[u],dir=Math.sign(grade);
-  // Matter has just solved contacts with other solids. Do not restart
-  // a roll through the neighbour that stopped it.
-  for(const pair of sim.engine.pairs.list){
-   if(!pair.isActive||pair.isSensor)continue;
-   const {parentA:a,parentB:c,normal}=pair.collision;
-   const other=b===a?c:b===c?a:null;
-   if(!other)continue;
-   if(normal[u]*(b===a?-1:1)*dir>.34&&
-      other.velocity[u]*dir<pitch*.05)return true
+  if(!ny)return false;
+  const inv=1/Math.sqrt(nx*nx+ny*ny),x=nx*inv,y=ny*inv;
+  const along=b.velocity[u],down=b.velocity[v]*sign;
+  const normal=down*y-along*x;
+  if(normal<=0)return true;
+  const speed=along*y+down*x,spin=sense*b.angularVelocity*radius;
+  // Convert the fourfold inertia scale of Matter and Shapes.inertia
+  // to the moment used for rolling (m*r²/2 for a solid disk).
+  const ratio=4*radius*radius*b.mass*b.inverseInertia;
+  // Share the tangential impulse according to the actual inertia.
+  // Limit rolling resistance by the compressive load.
+  const limit=normal*b.friction;
+  const rolling=Math.abs(along)+Math.abs(spin)>pitch*.004;
+  const resistance=rolling ? .02 : normal>pitch*.25 ? .06 : Math.min(.105,pitch/radius*.64);
+  const loss=normal*resistance;
+  const drive=speed-clamp(speed+spin/ratio,-loss,loss);
+  const drag=clamp((drive-spin)/(1+ratio),-limit,limit);
+  const tangent=drive-drag;
+  const turn=spin+ratio*drag;
+  let track=this.tracks.get(b);
+  if(!track?.rim||track.axis!==v||track.sign!==sign||sim.t-track.time>.08){
+   track={rim:true,axis:v,sign,stableSteps:0};this.tracks.set(b,track)
   }
-  if(round){
-   // Collision pairs chatter at a polygon edge or disappear when a
-   // neighbour sleeps. Bridge only a sub-grain gap between round rims.
-   for(const other of sim.bodies){
-    if(other===b||other.isSensor||other.pocket)continue;
-    const dx=other.position[u]-across;
-    if(dx*grade<=0||other.velocity[u]*dir>pitch*.05)continue;
+  // At a solid contact the normal impulse can be opposed by the
+  // wall or the next body. Do not accumulate residual rolling there.
+  const braced=Math.abs(along)<pitch*.035&&(
+   (tangent<0?across:(u==='x'?sim.w:sim.h)-across)<radius+pitch*.48||
+   sim.bodies.some(other=>{
+    if(other===b||other.isSensor||other.pocket)return false;
     const r=diskRadius(other);
-    if(!r)continue;
-    const dy=other.position[v]-b.position[v];
-    if(Math.abs(dx)>(r+radius)*.34&&dx*dx+dy*dy<(r+radius+pitch*.18)**2)return true
-   }
-  }else if(!riding){
-   // A narrow trough between a neighbouring block and the wall is
-   // not an exposed bank. Do not start sliding a braced stack.
-   for(const other of sim.bodies){
-    if(other===b||other.isSensor||other.pocket)continue;
-    const {min,max}=other.bounds;
-    if(min[u]<across+right.x&&max[u]>across+left.x&&
-       min[v]<b.position[v]+depth&&max[v]>b.position[v]-depth)return true
-   }
-  }
-  return false
- }
- slopeContact(sim,b,u,v,sign,center,cols,pitch,lift,hits){
-  const side=u==='y',across=b.position[u],speed=b.velocity[v]*sign;
-  const {mesh,width,height,s}=b.art;
-  const round=b.circleRadius>0||((mesh?.primitive==='ellipse'||mesh?.primitive==='ring')&&
-    Math.abs(width-height)<.12*Math.max(width,height));
-  const radius=b.circleRadius||s*(side?height:width)*.5;
-  const depth=b.circleRadius||s*(side?width:height)*.5;
-  const left=this.shoulder(across,-1,radius,cols,pitch,b.id+1);
-  if(!left)return false;
-  const right=this.shoulder(across,1,radius,cols,pitch,b.id+1);
-  if(!right)return false;
-  let grade=(left.z-right.z)/(right.x-left.x);
-  const last=this.tracks.get(b);
-  const riding=last?.slope!=null&&sim.t-last.time<.12&&last.axis===v&&last.sign===sign;
-  // Change the threshold for starting a roll, not the drag on a moving body.
-  const resistance=round ? .079 : clamp(b.friction*.54,.12,.58);
-  const onset=resistance*1.15,friction=riding?resistance:onset;
-  // On a gentle descent a rut can flatten the readings next to the
-  // wheel. Only extend a roll if there is another downhill section in
-  // front of it. Keep the local slope at rest, at a crest or a wall.
-  if(round&&riding&&Math.abs(grade)<onset&&grade*b.velocity[u]>0){
-   const skip=clamp(Math.round(radius/pitch),8,10);
-   const outerLeft=this.shoulder(across,-1,radius,cols,pitch,b.id+1,skip);
-   const outerRight=this.shoulder(across,1,radius,cols,pitch,b.id+1,skip);
-   if(outerLeft&&outerRight){
-    const span=outerRight.x-outerLeft.x,far=(outerLeft.z-outerRight.z)/span;
-    const ahead=grade>0?(right.z-outerRight.z)/(outerRight.x-right.x):
-     (left.z-outerLeft.z)/(left.x-outerLeft.x);
-    // Allow half a grain of height noise. Ignore abrupt changes such
-    // as a distant ledge. Wider contacts favour the local reading.
-    if(far*grade>0&&Math.abs(far)>onset+pitch*.5/span&&Math.abs(far)<.23&&ahead>resistance)
-     grade+=b.mass/(b.mass+BED_DENSITY*hits*pitch*sim.size)*(far-grade)
-   }
-  }
-  if(Math.abs(grade)<onset&&!(riding&&Math.abs(b.velocity[u])>pitch*.018))return false;
-  // Once the downhill shoulder is already at the bottom of the ball,
-  // sand heaped up on the uphill side alone must not propel it.
-  if(!riding&&round&&center+lift-depth-Math.min(left.z,right.z)<pitch*.42)return false;
-  const room=grade>0?(side?sim.h:sim.w)-across:across;
-  if(room<=radius+pitch*.35)return false;
-  // A buried body, or a load straddling a deep hole, has no exposed
-  // slope to travel along. Leave its compaction and sleep rules intact.
-  const clearance=center+lift-(left.z+left.x*grade);
-  if(clearance<depth*.52||clearance>depth*2.15+pitch*3||Math.abs(grade)>1.85)return false;
-  const bank={u,v,sign,grade,radius,depth,cols,pitch,round,riding,left,right};
-  if(this.blockedDownhill(sim,b,bank))return false;
-  const slope=riding?last.slope*.72+grade*.28:grade;
-  const cos=1/Math.sqrt(1+slope*slope),sin=slope*cos;
-  const lateral=b.velocity[u],normal=cos*speed-sin*lateral;
-  if(normal<=0)return riding;
-  // Resolve only the closing velocity against the bed normal. Tangential
-  // momentum survives from one tick to the next, including uphill travel.
-  let tangent=cos*lateral+sin*speed;
-  const drag=normal*friction*(riding ? .72 : 1);
-  tangent-=clamp(tangent,-drag,drag);
-  if(Math.abs(tangent)<.001)return false;
-  const sense=(side?-1:1)*sign;
-  let omega=b.angularVelocity;
-  if(round&&b.inverseInertia){
-   // Static friction exchanges spin with translation. The no-slip
-   // limit for a solid disk has I = m r²/2. Bound it for fast throws.
-   const slip=tangent-sense*omega*radius;
-   const change=clamp(slip/3,-normal*.52,normal*.52);
-   tangent-=change;omega+=sense*2*change/radius
-  }else if(b.inverseInertia){
-   // A sliding block pivots about the loaded corner until a face
-   // lies on the slope. Limit the turn by the normal impulse.
-   const face=Math.atan(slope)-sense*b.angle;
-   const limit=normal*radius*b.mass*b.inverseInertia;
-   omega=(omega+sense*clamp(Math.sin(4*face)*.025,-limit,limit))*.88
-  }
-  const track=riding?last:{axis:v,sign};
-  track.time=sim.t;track.slope=slope;
-  this.tracks.set(b,track);
-  // Spend part of a hard impact on a shallow rut without pulling
-  // the object into a fixed target as it travels down the bank.
-  const yieldDepth=Math.min(pitch*.8,normal*Math.min(.65,b.density*290));
+    if(!r)return false;
+    const du=other.position[u]-across,dv=other.position[v]-b.position[v];
+    return (du*tangent>0||du*x>0)&&du*du+dv*dv<(radius+r+pitch*.42)**2&&Math.abs(other.velocity[u])<pitch*.03
+   })||sim.engine.pairs.list.some(pair=>{
+    if(!pair.isActive||pair.isSensor)return false;
+    const {parentA:a,parentB:c,normal:n}=pair.collision;
+    const side=b===a?1:b===c?-1:0;
+    return side*n[u]*Math.sign(x)<-.35
+   }));
+  if(braced)track.braced=sim.t;
+  const slow=sim.t-track.braced<.12 ? .06 : .00015;
+  const quiet=Math.abs(tangent)<pitch*slow&&Math.abs(turn)<pitch*slow&&normal<pitch*.24;
+  track.time=sim.t;
+  if(quiet&&anchor>=0){
+   track.left=left<0?anchor:left;track.right=right<0?anchor:right;
+   track.stableSteps++
+  }else track.stableSteps=0;
+  const yieldDepth=Math.min(pitch*.8,Math.max(0,normal-pitch*.08)*Math.min(.65,b.density*290));
   const rise=Math.max(0,lift-yieldDepth);
   b.sleepCounter=0;
   Body.setPosition(b,{[u]:across,[v]:b.position[v]-sign*rise});
-  Body.setVelocity(b,{[u]:cos*tangent,[v]:sign*sin*tangent});
-  Body.setAngularVelocity(b,clamp(omega,-.24,.24));
-  this.shed(b,bank,Math.sign(slope),sin,tangent,normal);
-  return true
- }
- shed(b,{u,sign,cols,pitch,radius,grade,left},dir,sin,tangent,normal){
-  const across=b.position[u],side=u==='y';
-  // Release the exposed grains swept by the leading side. Feed only
-  // the surface, and let gravity and inter-grain contact carry the slip.
-  const shear=Math.max(0,tangent*dir);
-  const vx=side?'vy':'vx',vy=side?'vx':'vy';
-  const push=Math.min(pitch*.52,normal*.36+shear*.55);
-  if(push>pitch*.04&&across>=0&&across<cols*pitch){
-   const start=Math.floor(across/pitch);
-   const end=Math.min(cols-1,Math.max(0,start+dir*Math.ceil((radius+pitch*2)/pitch)));
-   for(let c=start;c!==end;c+=dir){
-    const i=this.surface[c];
-    if(i<0||this.foundation[i]===b.id+1)continue;
-    const p=this.items[i],along=dir*(p[u]-across);
-    const plane=left.z+(left.x+across-p[u])*grade;
-    if(along<0||Math.abs(this.bed[c]-plane)>pitch*2)continue;
-    if(dir*p[vx]>=push||dir*p[vx]<-push)continue;
-    p[vx]=dir*push;p[vy]+=sign*Math.min(.5,push*Math.abs(sin));p.rest=false
+  Body.setVelocity(b,{[u]:quiet?0:y*tangent,[v]:quiet?0:sign*x*tangent});
+  Body.setAngularVelocity(b,quiet?0:sense*turn/radius);
+  if(!quiet&&Math.abs(tangent)>pitch*.135){
+   // A loaded rolling rim displaces the loose grains it is closing on.
+   const dir=Math.sign(tangent),vu=u==='x'?'vx':'vy',vv=v==='x'?'vx':'vy';
+   const push=Math.min(pitch*.5,Math.abs(tangent)*.6+normal*.4);
+   for(let c=lo;c<=hi;c++){
+    const p=this.items[this.contacts[c]];
+    if(!p)continue;
+    const dx=(p[u]-across)*dir,dy=sign*(p[v]-b.position[v]);
+    if(dx+dir*x*radius<0||dx>radius||dy<=0||dy-p.r>radius+skin-dx*dx/(2*radius))continue;
+    if(p[vu]*dir>=push)continue;
+    p[vu]=dir*push;p[vv]+=sign*push*.1;p.rest=false
    }
   }
+  return true
  }
  // Propagate the bed reaction up rigid contacts. Otherwise an upper
  // block keeps its downward velocity after the sand stops the base and
