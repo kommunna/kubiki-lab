@@ -502,6 +502,7 @@ function sandStamp(layer,r,variant){
   values.push((tone<<16)+weight)
  }
  const disk={span,offsets:Int32Array.from(offsets),values:Int32Array.from(values)};
+ if(layer.kernel)packStamp(layer,disk);
  layer.cache.set(key,disk);return disk
 }
 function addSand(pixels,w,x,y,{span,offsets,values}){
@@ -555,6 +556,77 @@ function shadeSand(layer,regions){
    }
   }
  }
+}
+// Source: tools/sand.wat. Inline the 510-byte SIMD module for offline use.
+// The scalar implementation above is also the fallback for older browsers
+// and sites where the content security policy disallows WebAssembly.
+let sandModule;
+function acceleratedSurface(w,h){
+ if(sandModule===null)return null;
+ try{
+  if(!sandModule){
+   const code='AGFzbQEAAAABEwJgBX9/f39/AGAHf39/f39/fwACEAEEc2FuZAZtZW1vcnkCAAEDAwIAAQcRAgVzdGFtcAAABXNoYWRlAAEKtAMCSgEBfwNAIAIgBGohBQNAIAAgAP0AAgAgAv0AAgD9rgH9CwIAIABBEGohACACQRBqIgIgBUkNAAsgACABaiAEayEAIAIgA0kNAAsL5gIBBX8DQAJAIABBEGogAU8NACACKQEAQn9SDQAgAP0AAgBB//8D/RH9TkHDAP0R/Tz9owFFDQAgAiADakJ/NwEAIAAgAC4BAkECdEGAgAxqKAIANgIAIAAgAC4BBkECdEGAgAxqKAIANgIEIAAgAC4BCkECdEGAgAxqKAIANgIIIAAgAC4BDkECdEGAgAxqKAIANgIMIAJBCGohAiAAQRBqIQAMAQsgACgCACIHQf//A3EhCCACIANqIAIvAQAiCUEBdCAIQSpPcjsBAAJAIAcgCXJFDQAgCS0AACIKIAdBEHVqQQJ0QYCADGooAgAhCwJAIAhBxABPDQAgCSAEcQRAIApBGE0EQCAAIAZJBEAgACAFaigCAEH//wNxQTZPDQMFIAgNAwsLCyAIQSRNBEBBACELBSALQf///wdxIAhBJGtBG3RyIQsLCyAAIAs2AgALIAJBAmohAiAAQQRqIgAgAUkNAAsL';
+   sandModule=new WebAssembly.Module(Uint8Array.from(atob(code),c=>c.charCodeAt(0)))
+  }
+  // Fixed buffers shared by the two passes and ImageData. Never grow the
+  // memory: existing canvas views would be detached. The last eight 64 KiB
+  // pages hold padded footprints; excess variants use the scalar stamper.
+  const start=65536+4*(65536+48),history=start+w*h*4;
+  const table=(history+w*(h+1)*2+3)&~3;
+  const memory=new WebAssembly.Memory({initial:Math.ceil(table/65536)+8});
+  const kernel=new WebAssembly.Instance(sandModule,{sand:{memory}}).exports;
+  const buf=memory.buffer;
+  // Pre-clamp the ramp for every signed 16-bit pigment plus 0..48 light.
+  const lut=new Int32Array(buf,65536,65536+48);
+  lut.fill(sandRamp[0],0,32768-125);
+  lut.fill(sandRamp[255],32768+131);
+  lut.set(sandRamp,32768-125);
+  new Uint8Array(buf,0,sandLight.length).set(sandLight);
+  const pixels=new Int32Array(buf,start,w*h);
+  const depth=new Uint16Array(buf,history,w*(h+1));
+  let image;
+  if(typeof ImageData!=='undefined'){
+   try{
+    image=new ImageData(new Uint8ClampedArray(buf,start,w*h*4),w,h)
+   }catch{/* This canvas needs its own ImageData buffer. */}
+  }
+  return {pixels,depth,kernel,table,image}
+ }catch{
+  sandModule=null;
+  return null
+ }
+}
+function packStamp(layer,disk){
+ const {pixels,w}=layer,{span,offsets,values}=disk;
+ const r=span-1,cols=(2*r+4)&~3,rows=2*r+1;
+ const start=layer.table,end=start+rows*cols*4;
+ if(cols>w||end>pixels.buffer.byteLength)return;
+ const data=new Int32Array(pixels.buffer,start,cols*rows);
+ for(let i=0;i<offsets.length;i++){
+  const y=Math.round(offsets[i]/w),x=offsets[i]-y*w;
+  data[(y+r)*cols+x+r]=values[i]
+ }
+ layer.table=end;
+ disk.packed={r,cols,start,end}
+}
+function shadePacked(layer,regions){
+ const {pixels,depth,kernel,seal,w}=layer;
+ const near=(1<<seal)-1,look=seal*w*4,last=pixels.byteOffset+pixels.byteLength-look;
+ for(const {l,t,r,d} of regions){
+  for(let y=t;y<d;y++){
+   const first=y*w+l,begin=pixels.byteOffset+first*4;
+   kernel.shade(begin,begin+(r-l)*4,depth.byteOffset+first*2,w*2,near,look,last)
+  }
+ }
+}
+function uploadRegion(layer,x,y,w,h){
+ // Most browsers draw directly from linear memory. If the canvas copied
+ // the data on creation, sync only the rectangle it will read.
+ if(layer.output)for(let row=y;row<y+h;row++){
+  const start=row*layer.w+x;
+  layer.output.set(layer.pixels.subarray(start,start+w),start)
+ }
+ layer.ctx.putImageData(layer.image,0,0,x,y,w,h)
 }
 // Keep the last *drawn* state. There may be several physics steps between
 // frames, and editing a paused scene may remove grains without a step.
@@ -646,6 +718,7 @@ function repaintSand(layer,rows,grains,left,top,right,bottom){
    for(let y=t;y<end;y++)layer.pixels.fill(0,y*w+l,y*w+r)
   }
   // Draw stationary neighbours too. Only the dirty rectangles are uploaded.
+  const {pixels,kernel}=layer,origin=pixels.byteOffset;
   for(let i=0;i<grains.length;i++){
    const {x,y,disk}=grains[i],s=disk.span;
    if(!full){
@@ -653,11 +726,17 @@ function repaintSand(layer,rows,grains,left,top,right,bottom){
     // The largest Sand 2.0 disk has a diameter below one tile.
     if(!((rows[(y-s-layer.seal)>>tileShift]|rows[(y+s)>>tileShift])&mask))continue
    }
-   if(layer.depth)addSand(layer.pixels,w,x,y,disk);
-   else drawDisk(layer.pixels,w,x,y,disk)
+   // Never let a padded strip wrap around the edge of the canvas.
+   const a=disk.packed;
+   if(a&&x>=a.r&&x-a.r+a.cols<=w&&y>=a.r&&y+a.r<layer.h){
+    const dst=origin+((y-a.r)*w+x-a.r)*4;
+    kernel.stamp(dst,w*4,a.start,a.end,a.cols*4)
+   }else if(layer.depth)addSand(pixels,w,x,y,disk);
+   else drawDisk(pixels,w,x,y,disk)
   }
-  if(layer.depth)shadeSand(layer,regions);
-  if(full)layer.ctx.putImageData(layer.image,0,0,x0,y0,x1-x0,y1-y0);
+  if(kernel)shadePacked(layer,regions);
+  else if(layer.depth)shadeSand(layer,regions);
+  if(full)uploadRegion(layer,x0,y0,x1-x0,y1-y0);
   else for(const {l,t,r,d} of regions)uploadSand(layer,l,t,r-l,d-t)
  }
 }
@@ -668,7 +747,7 @@ function uploadSand(layer,x,y,w,h){
  let patch=patches.get(key);
  if(!patch){
   const budget=layer.w*layer.h/2;
-  if(w*h>budget){layer.ctx.putImageData(layer.image,0,0,x,y,w,h);return}
+  if(w*h>budget)return uploadRegion(layer,x,y,w,h);
   if(!layer.used||layer.used+w*h>budget||patches.size>=32){
    patches.clear();layer.used=0
   }
@@ -710,11 +789,12 @@ function grainCloud(c,sim,items,system){
   canvas.width=w;canvas.height=h;
   const ctx=canvas.getContext('2d');
   if(!ctx?.createImageData)return false;
-  const image=ctx.createImageData(w,h);
-  // Reuse the same image buffer for accumulation and the final RGBA.
-  const pixels=surface?new Int32Array(image.data.buffer):new Uint32Array(image.data.buffer);
-  const depth=surface?new Uint16Array(w*(h+1)):null;
-  grainLayer={canvas,w,h,ctx,image,pixels,cache:new Map(),depth,seal};
+  const fast=surface&&!system.referenceSurface&&acceleratedSurface(w,h);
+  const image=fast?.image||ctx.createImageData(w,h);
+  const pixels=fast?.pixels||(surface?new Int32Array(image.data.buffer):new Uint32Array(image.data.buffer));
+  const depth=fast?.depth||(surface?new Uint16Array(w*(h+1)):null);
+  const output=fast&&pixels.buffer!==image.data.buffer?new Int32Array(image.data.buffer):null;
+  grainLayer={canvas,w,h,ctx,image,pixels,cache:new Map(),depth,seal,kernel:fast?.kernel,table:fast?.table,output};
   grainLayers.set(system,grainLayer)
  }
  const layer=grainLayer,{pixels}=layer;
@@ -1141,5 +1221,7 @@ function draw(c,sim,preview){
  c.globalAlpha=1;
  if(preview){c.globalAlpha=.43;paint(c,preview.kind,preview.x,preview.y,['fire','wind','water','balloon','nail','powder'].includes(preview.kind)?s*.57:s);c.globalAlpha=1}
 }
-return {badge,draw,range,ink};
+// Report which renderer the comparison page actually exercised.
+function sandAccelerated(system){return !!grainLayers.get(system)?.kernel}
+return {badge,draw,range,ink,sandAccelerated};
 })();

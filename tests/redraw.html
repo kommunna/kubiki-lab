@@ -20,7 +20,7 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
 @media(max-width:500px){table{font-size:12px}}
 </style>
 <main>
-<header><h1>Песок 2.0 · Два способа отрисовки</h1><a href="../?v=75">В игру</a></header>
+<header><h1>Песок 2.0 · Два способа отрисовки</h1><a href="../?v=76">В игру</a></header>
 <p>Передвигайте ползунок, чтобы сравнить один и тот же кадр. В таблице показано медианное время отрисовки в миллисекундах без расчёта физики и сверки пикселей.</p>
 <div class="preview">
 <canvas id="view" width="1280" height="720" aria-label="Текущий опыт с песком"></canvas>
@@ -32,8 +32,9 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
 <thead><tr><th>На старте</th><th>Сцена</th><th id="a">Этап 3</th><th id="b">Этап 4</th></tr></thead>
 <tbody id="results"></tbody>
 </table>
-<small>Размер поля 1280 × 720. Оба слоя получают одни и те же координаты. В контрольных кадрах сверяем результат обновления по участкам с полной перерисовкой того же вида песка. В покое оба используют готовый слой. Короткие вызовы могут округляться до нуля. Скорость зависит от браузера и устройства.</small>
-<nav><a href="" id="repeat">Повторить опыты</a><a href="redraw.html?stage=3&v=75" id="other">Сравнить этапы 2 и 3</a></nav>
+<p id="backend"></p>
+<small>Размер поля 1280 × 720. Оба слоя получают одни и те же координаты. <span id="method">В контрольных кадрах сравниваем все пиксели двух версий, включая прозрачность.</span> В покое оба используют готовый слой. Короткие вызовы могут округляться до нуля. Скорость зависит от браузера и устройства.</small>
+<nav><a href="" id="repeat">Повторить опыты</a><a href="redraw.html?stage=3&v=76" id="third">Этапы 2 и 3</a><a href="redraw.html?stage=4&v=76" id="fourth">Этапы 3 и 4</a><a href="redraw.html?v=76" id="latest">Версии 75 и 76</a></nav>
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js?v=47"></script>
@@ -44,7 +45,7 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
 <script src="../shapes.js?v=65"></script>
 <script src="../buoyancy.js?v=55"></script>
 <script src="../physics.js?v=72"></script>
-<script src="../art.js?v=75"></script>
+<script src="../art.js?v=76"></script>
 <script>
 'use strict';
 (async()=>{
@@ -55,14 +56,20 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
   canvas.width=w;canvas.height=h;
   return canvas.getContext('2d',{willReadFrequently:read})
  }
- const oldTest=new URLSearchParams(location.search).get('stage')==='3';
+ const stage=new URLSearchParams(location.search).get('stage');
+ const oldTest=stage==='3',surfaceTest=stage==='4',latest=!oldTest&&!surfaceTest;
+ el(oldTest?'third':surfaceTest?'fourth':'latest').hidden=true;
  if(oldTest){
   el('before').textContent='Этап 2 · Весь слой';el('after').textContent='Этап 3 · По участкам';
   el('a').textContent='Этап 2';el('b').textContent='Этап 3';
-  el('other').textContent='Сравнить этапы 3 и 4';el('other').href='redraw.html?v=75'
+ }else if(surfaceTest){
+  el('method').textContent='В контрольных кадрах сверяем обновление по участкам с полной перерисовкой зернистой поверхности.'
+ }else{
+  el('before').textContent='Этап 4 · Версия 75';el('after').textContent='После оптимизации · Версия 76';
+  el('a').textContent='Версия 75';el('b').textContent='Версия 76'
  }
  el('repeat').href=location.href;
- const before=buffer(),after=buffer(),reader=buffer(true),reference=oldTest?before:buffer();
+ const before=buffer(),after=buffer(),reader=buffer(true),reference=surfaceTest?buffer():before;
  function preview(){
   const split=Math.round(w*el('split').value/100);
   view.clearRect(0,0,w,h);
@@ -104,18 +111,27 @@ td:last-child{font-weight:bold;color:#467145}output{font-weight:600}small{displa
    if(oldTest){
     baseline.pbd=null;baseline.grains={items:q.items};
     current.pbd=particles
-   }else baseline.pbd=particles;
-   fresh.pbd={items:[],revision:0};
+   }else if(surfaceTest){
+    baseline.pbd=particles;
+    current.pbd={items:q.items,referenceSurface:true};
+    fresh.pbd={items:[],revision:0,referenceSurface:true}
+   }else baseline.pbd={items:q.items,referenceSurface:true};
    async function run(name,count,advance){
     const a=[],b=[];
     for(let i=0;i<count;i++){
      if(advance)advance(i);
-     particles.revision=q.revision;
      if(oldTest)baseline.grains.revision=q.revision;
+     else baseline.pbd.revision=q.revision;
+     if(!latest)current.pbd.revision=q.revision;
      if(i%2){b.push(measure(after,current));a.push(measure(before,baseline))}
      else{a.push(measure(before,baseline));b.push(measure(after,current))}
      if(i%24===0||i===count-1){
-      if(!oldTest){
+      if(latest&&i===0){
+       el('backend').textContent=Art.sandAccelerated(current.pbd)
+        ?'Версия 76 использует WebAssembly SIMD. Изображения должны совпадать.'
+        :'Ускорение недоступно. Обе версии используют JavaScript.'
+      }
+      if(surfaceTest){
        // Replace all identities to force reconstruction outside the timed part.
        fresh.pbd.items=q.items.map(({x,y,r,shade})=>({kind:'sand2',x,y,r,shade}));
        fresh.pbd.revision++;

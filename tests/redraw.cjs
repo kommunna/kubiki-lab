@@ -8,7 +8,7 @@ class Surface{
  createImageData(w,h){return {width:w,height:h,data:new Uint8ClampedArray(w*h*4)}}
  putImageData(image,x,y,l=0,t=0,w=image.width,h=image.height){
   assert.ok(x+l>=0&&y+t>=0&&w>0&&h>0&&x+l+w<=this.width&&y+t+h<=this.height);
-  const src=new Uint32Array(image.data.buffer);
+  const src=new Uint32Array(image.data.buffer,image.data.byteOffset,image.width*image.height);
   for(let row=t;row<t+h;row++){
    const k=row*image.width+l;
    this.pixels.set(src.subarray(k,k+w),(y+row)*this.width+x+l)
@@ -16,7 +16,14 @@ class Surface{
   uploads++;area+=w*h
  }
 }
-const art=Function('OffscreenCanvas',fs.readFileSync(require.resolve('../art.js'),'utf8')+';return Art')(Surface);
+class DirectImage{
+ constructor(data,width,height){Object.assign(this,{data,width,height})}
+}
+function renderer(image,wasm){
+ const source=fs.readFileSync(require.resolve('../art.js'),'utf8');
+ return Function('OffscreenCanvas','ImageData','WebAssembly',source+';return Art')(Surface,image,wasm)
+}
+const art=renderer(DirectImage,WebAssembly);
 const sim={w:797,h:429,size:60,t:0,grains:{items:[]},pbd:{items:[],revision:1,showParticles:true},
  bodies:[],particles:[],rings:[],links:new Map,lab:{joints:[],queue:[]},balloons:[],water:{drops:[]}};
 let zoom=1,area,uploads,frame,frames=0;
@@ -34,7 +41,7 @@ function draw(){
  const partial=frame;
  // Compare the retained surface with a fresh reconstruction. Use a new
  // layer for the reference to detect stale pixels outside the crop.
- const fresh={items,revision:0};
+ const fresh={items,revision:0,referenceSurface:true};
  art.draw(ctx,showParticles?{...sim,pbd:null,grains:fresh}:{...sim,pbd:fresh});
  assert.deepEqual(partial.crop,frame.crop);
  if(!Buffer.from(partial.pixels.buffer).equals(Buffer.from(frame.pixels.buffer))){
@@ -114,6 +121,7 @@ for(let y=42;y<=174;y+=6)for(let x=14;x<=405;x+=6){
  q.items.push({kind:'sand2',x,y,r:3.1,shade:((x+y)/6|0)&3})
 }
 draw();
+assert.equal(art.sandAccelerated(q),true);
 const first=frame.pixels.slice();
 let surface=0,interior=0;
 const colors=new Set();
@@ -136,5 +144,18 @@ draw();
 for(let y=0;y<sim.h;y++){
  const start=y*sim.w;
  assert.deepEqual(frame.pixels.subarray(start,start+204),first.subarray(start,start+204))
+}
+// Test canvas implementations that need a separate pixel buffer, and
+// hosts that cannot instantiate SIMD. Exercise full and sparse uploads.
+const target=frame.pixels.slice();
+for(const [image,wasm,accelerated] of [[undefined,WebAssembly,true],[DirectImage,undefined,false]]){
+ const other=renderer(image,wasm);
+ const pbd={items:q.items.slice(0,-1),revision:1};
+ other.draw(ctx,{...sim,pbd});
+ assert.equal(other.sandAccelerated(pbd),accelerated);
+ assert.deepEqual(frame.pixels,first);
+ pbd.items.push(q.items.at(-1));pbd.revision++;
+ other.draw(ctx,{...sim,pbd});
+ assert.deepEqual(frame.pixels,target)
 }
 console.log(frames,'pixel comparisons passed. Continuous bed, stable texture and open channel.');
