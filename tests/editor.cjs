@@ -116,7 +116,11 @@ const face=firstBox.children[0].children[0];
 assert.equal(face.className,'box');
 assert.equal(face.children.map(e=>e.className).join(','),'lid,stamp,parcelTimer');
 const dialOnBox=face.children[2],firstPrize=firstBox.children[1];
-for(const k of [...collections.flat(),'coal'])assert(parcelMarks[k],k);
+for(const k of [...collections.flat(),'coal']){
+ const [,stamp,timer]=parcelBody(k).children[0].children;
+ assert(parcelMarks[k]&&stamp.innerHTML.includes(parcelMarks[k]),k+' stamp');
+ assert.equal(timer.innerHTML,dialOnBox.innerHTML,k+' delivery cube')
+}
 assert(face.children[1].innerHTML.includes(parcelMarks.cube));
 assert(dialOnBox.innerHTML.includes(parcelMarks.cube)&&dialOnBox.innerHTML.includes('progress'));
 assert.equal(firstBox.children[2].textContent,'');

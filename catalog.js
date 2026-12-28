@@ -385,8 +385,7 @@ function moveDock(id){
  holder.append(dock);
  for(const b of $('shelf').children)if(b.dataset.parcel)parcelMotion(b,b.dataset.parcel)
 }
-// Fixed 24-unit line drawings, legible at shelf size. Use the same mark on
-// the moving seal and the stamped parcel, including tools and upgrades.
+// All deliveries share the cube. The red stamp identifies the contents once ready.
 const parcelMarks={
  cube:'M12 2 21 7 21 17 12 22 3 17 3 7Z M3 7 12 12 21 7 M12 12V22',
  wood:'M2 7Q8 8 12 5T22 4 M2 14C8 14 9 5 17 12 10 18 10 12 22 11 M2 20Q11 20 15 17T22 17',
@@ -422,14 +421,15 @@ const parcelMarks={
  hole:'M22 12A10 8 0 1 1 2 12 10 8 0 1 1 22 12 M17 12A5 4 0 1 1 7 12 5 4 0 1 1 17 12',
  coal:'M2 15 5 5 15 2 22 10 18 21 6 21Z M4 12 10 9 14 14 11 20 M14 14 21 10'
 };
+const parcelIcon=path=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"><path d="'+path+'"/></svg>';
+const deliveryCube=parcelIcon(parcelMarks.cube);
 function parcelBody(k='cube'){
  const box=document.createElement('i');box.className='box';
  box.setAttribute('aria-hidden','true');
- const mark='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"><path d="'+(parcelMarks[k]||parcelMarks.cube)+'"/></svg>';
  for(const part of ['lid','stamp','parcelTimer']){
   const face=document.createElement('i');face.className=part;
-  if(part==='stamp')face.innerHTML=mark;
-  if(part==='parcelTimer')face.innerHTML=mark+'<svg class="dial" viewBox="0 0 100 100" fill="none" stroke-width="7"><circle cx="50" cy="50" r="41"/><circle class="progress" cx="50" cy="50" r="41" pathLength="100" stroke-linecap="round"/></svg>';
+  if(part==='stamp')face.innerHTML=parcelIcon(parcelMarks[k]||parcelMarks.cube);
+  if(part==='parcelTimer')face.innerHTML=deliveryCube+'<svg class="dial" viewBox="0 0 100 100" fill="none" stroke-width="7"><circle cx="50" cy="50" r="41"/><circle class="progress" cx="50" cy="50" r="41" pathLength="100" stroke-linecap="round"/></svg>';
   box.append(face)
  }
  const wrap=document.createElement('i');wrap.className='parcelBody';wrap.append(box);
