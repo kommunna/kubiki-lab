@@ -93,3 +93,9 @@ if(process.argv.includes('--stone')){
   .replace(matter,()=>matter+font);
  fs.writeFileSync(path.join(folder,'stone.html'),stone)
 }
+if(process.argv.includes('--impact')){
+ const demo=buildStudy('tests/impact.html')
+  .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
+  .replace(matter,()=>matter+font);
+ fs.writeFileSync(path.join(folder,'impact.html'),demo)
+}

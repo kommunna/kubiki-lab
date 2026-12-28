@@ -141,6 +141,34 @@ function tangent(sheet,x,y,co,si){
  }
  return slope
 }
+// Pick a single ribbon at the contact once. Read its paired edges in
+// material coordinates, including placement inherited from earlier cuts.
+// Extend faded tips parallel to the grain. Never jump between ribbons.
+function fibre(sheet,x,y,co,si){
+ const {source,xy}=sheet;
+ let best=Infinity,band;
+ for(let i=0;i<source.bands;i++){
+  const path=source.paths[i],{start,end}=path;
+  for(let j=start;j<(start+end)/2;j+=2){
+   const z=end-2-(j-start),a=(xy[j]+xy[z])*.5-x,b=(xy[j+1]+xy[z+1])*.5-y;
+   const d=(a*si-b*co)**2+.08*(a*co+b*si)**2;
+   if(d<best){best=d;band=path}
+  }
+ }
+ const {start,end}=band,points=[];
+ for(let j=start;j<(start+end)/2;j+=2){
+  const z=end-2-(j-start),a=(xy[j]+xy[z])*.5-x,b=(xy[j+1]+xy[z+1])*.5-y;
+  points.push([a*co+b*si,b*co-a*si])
+ }
+ if(points[0][0]>points.at(-1)[0])points.reverse();
+ return u=>{
+  for(let j=1;j<points.length;j++){
+   const [a,b]=points[j-1],[c,d]=points[j];
+   if(u<=c)return b+(d-b)*clamp((u-a)/max(.001,c-a),0,1)
+  }
+  return points.at(-1)[1]
+ }
+}
 const bindings=new WeakMap();
 // Use exactly the strip displacement and the compact kernel of the physical
 // skin. A binding belongs to one rest shape. No grid or renderer is involved.
@@ -304,6 +332,6 @@ function rim(sheet,x,y,reach,dx=0,dy=0,cells){
  const tangent=(dx*u+dy*v)*(dx*v-dy*u)*lines[at+4];
  return weight*(1.28*tangent+1.35*offset/reach)
 }
-const Surface={stone,nextStoneSeed,rim,wood,nextSeed,project,commit,transform,tangent};
+const Surface={fibre,stone,nextStoneSeed,rim,wood,nextSeed,project,commit,transform,tangent};
 if(typeof module!=='undefined')module.exports=Surface;else root.Surface=Surface
 })(globalThis);

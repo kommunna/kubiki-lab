@@ -1,6 +1,6 @@
 # Кубики · Лаборатория
 
-[Играть в v109](https://kommunna.github.io/kubiki-lab/versions/v109/) · [Структура камня и сравнение с v108](https://kommunna.github.io/kubiki-lab/versions/v109/stone.html) · [Волокна дерева и сравнение с v107](https://kommunna.github.io/kubiki-lab/versions/v108/timber.html) · [Материалы и доставка](https://kommunna.github.io/kubiki-lab/versions/v109/parcels.html) · [Захват и бросок в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/drag.html) · [Сравнить направление волокон](https://kommunna.github.io/kubiki-lab/versions/v103/wood.html) · [Сравнить материалы](https://kommunna.github.io/kubiki-lab/versions/v103/materials.html) · [Сравнить железо в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/deformation.html) · [Сравнить сухой и влажный песок](https://kommunna.github.io/kubiki-lab/versions/v103/contact.html) · [Измерить скорость](https://kommunna.github.io/kubiki-lab/versions/v103/test.html)
+[Играть в v110](https://kommunna.github.io/kubiki-lab/versions/v110/) · [Удар по дереву](https://kommunna.github.io/kubiki-lab/versions/v110/impact.html) · [Структура камня и сравнение с v108](https://kommunna.github.io/kubiki-lab/versions/v109/stone.html) · [Волокна дерева и сравнение с v107](https://kommunna.github.io/kubiki-lab/versions/v108/timber.html) · [Материалы и доставка](https://kommunna.github.io/kubiki-lab/versions/v110/parcels.html) · [Захват и бросок в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/drag.html) · [Сравнить направление волокон](https://kommunna.github.io/kubiki-lab/versions/v103/wood.html) · [Сравнить материалы](https://kommunna.github.io/kubiki-lab/versions/v103/materials.html) · [Сравнить железо в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/deformation.html) · [Сравнить сухой и влажный песок](https://kommunna.github.io/kubiki-lab/versions/v103/contact.html) · [Измерить скорость](https://kommunna.github.io/kubiki-lab/versions/v103/test.html)
 
 Отдельный прототип физической песочницы. Откройте index.html в современном браузере. В репозитории находятся все зависимости, сервер и установка пакетов не требуются.
 
@@ -139,6 +139,16 @@
 - Когда на поле есть сыпучие материалы, панель показывает плотность их укладки. Для оценки суммируем площади песчинок и делим на площадь участка. Если получилось 150%, песчинкам нужно в полтора раза больше места, чем есть на участке. Это признак перекрытия. Силу давления этот показатель не измеряет.
 - «Пик плотности» показывает самый плотный участок поля. Сторона ячейки примерно равна половине стандартного кубика. Для горизонтального или вертикального бруска в руке дополнительно проверяем узкие полосы вдоль двух длинных граней. Полоса заканчивается у края поля, даже если зазор уже одной ячейки. «У грани» показывает среднее по полосе с самым высоким пиком. Если брусок наклонён или выделено несколько предметов, остаётся только замер по сетке.
 - При закрытой панели игра пропускает замер по всему полю. При открытой время этого замера входит в «Интерфейс».
+
+### Удар по дереву · версия 110
+
+[Открыть игру](https://kommunna.github.io/kubiki-lab/versions/v110/) · [Сравнить удары по кадрам](https://kommunna.github.io/kubiki-lab/versions/v110/impact.html)
+
+- При ударе вдоль волокон трещина следует изгибам одной линии древесного рисунка. Если на пути есть отверстие, раскол заканчивается на его краю.
+- При ударе поперёк волокон дерево меньше проминается. Сильный удар может отделить щепку со стороны контакта. У самого угла скол возможен и при косом ударе.
+- На стенде выберите «Сильный» и переключите на «Очень сильный». В обоих опытах у пластин одинаковые размеры, а у железных кубиков одинаковая скорость. Ползунок позволяет проследить, как расходятся части.
+- У закреплённых тонких планок сохранился излом от изгиба между опорами. Инструменты «Сгиб» и «Деформация» и взрывы работают по прежним правилам.
+- Проверка командой `node tests/wood-impact.cjs` охватывает поворот, удар с обратной стороны, диагональные волокна, торцы длинных досок, отверстия, повторный удар после восстановления сцены и сохранение массы и рисунка.
 
 ### Камень · версия 109
 

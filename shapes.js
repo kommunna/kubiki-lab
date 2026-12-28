@@ -1005,11 +1005,11 @@ function conduct(b){
 function deformable(b){
  return !!(b?.art&&Object.hasOwn(Fracture.laws,b.label))
 }
-function beam(b){
+function beam(b,impactSheet=false){
  if(!deformable(b)||b.isStatic||b.pocket)return;
  const o=b.art;
  if(o.flex?.kind===b.label)return o.flex;
- const state=materialState(b);
+ const state=materialState(b,null,impactSheet);
  if(state&&o.relax)delete o.relax;
  return state
 }
@@ -1448,7 +1448,7 @@ function setGrain(b,value){
  }
  if(o.flex)orientWood(b,o.flex)
 }
-function materialState(b,rest){
+function materialState(b,rest,impactSheet=false){
  const o=b.art,id=!o.mesh&&[b.label,o.width,o.height].join('/');
  const ref=id&&restShapes.get(id);
  const m=rest||o.mesh||ref?.base||stock(b),vertical=m.bottom-m.top>m.right-m.left;
@@ -1472,13 +1472,18 @@ function materialState(b,rest){
   // Avoid treating long branches or a U with tall legs as one narrow bar.
   strip=single&&!m.fatigue&&!m.scars&&width>=2.2*m.cells.size/width&&thickest<2.5*m.cells.size/width&&!['ring','ellipse'].includes(m.primitive);
  }
+ // A strip has just one displacement across its width. End splits and
+ // surface chips need independent faces. Keep the beam for bending and
+ // simultaneous supported loads, and never discard a live damage field.
+ const promote=impactSheet&&strip&&depth>=3;
+ if(promote)strip=false;
  const r={kind:b.label,thickness:m.cells.size/width,idle:0,peak:0};
  const n=Math.max(6,Math.min(96,Math.round(width/2.5)));
  Object.assign(r,{vertical,start,width,depth,bottom,lo,hi,strip,single,n,pitch:width/n,
   q:new Float64Array(n+1),strain:new Float64Array(n+1),wear:new Float64Array(n+1),v:new Float64Array(n+1),
   offset:new Int32Array(width),flat:strip&&m.rects?.length===1&&!m.rim,base:m,painted:new Float64Array(n+1)});
  if(!r.flat){r.paths=ref?.paths||ironPaths(r);r.restArea=ref?.restArea||contourArea(r.paths)}
- if(id&&!ref){
+ if(id&&!ref&&!promote){
   if(restShapes.size>=24)restShapes.delete(restShapes.keys().next().value);
   restShapes.set(id,{base:m,lo,hi,single,strip,paths:r.paths,restArea:r.restArea})
  }
@@ -1607,7 +1612,7 @@ function onBeamImpact(sim,b,hit,blast=false){
    if(b.label==='glass'&&!blast)pressure=Math.min(.91,pressure);
    power=Math.min(power,law.limit*2.7*pressure)
   }
-  Iron.hit(r,p.x,p.y,u,normal,power,slender,pressure);
+  Iron.hit(r,p.x,p.y,u,normal,power,slender,pressure,!blast);
   if(r.strip&&(hit.heavy||blast))r.follow=3
  }else Flex.hit(r,x,Math.max(-cap,Math.min(cap,drive)));
  b.art.nextImpact=sim.t+.16;
@@ -2050,6 +2055,9 @@ function tearSheet(sim,b,r,m){
   const part=pieces[h],p=part.art,f=groups[h].size/m.cells.size;
   p.fractures=(p.fractures||0)+1;if(p.kind==='brick')p.stage=p.fractures;p.torn=true;p.ready=p.nextImpact=sim.t+.28;
   Body.setMass(part,mass*f);inertia(part);
+  // A reused parent may now be a very small flake. Matter's cached
+  // correction for the unsplit face would push it back into the cut.
+  if(r.front.guide)part.positionImpulse.x=part.positionImpulse.y=0;
   // Opposing impulses are mass-weighted. A newly opened loop gets none.
   const dv=kick*(h?-1:1)*(1-f);
   Body.setVelocity(part,{x:velocity.x-spin*(part.position.y-center.y)+(co*nx-si*ny)*dv,
@@ -2361,9 +2369,13 @@ function impact(sim,b,other,speed,pair){
  const load=speed*Math.sqrt(transfer/sim.size)*(light?.38:1);
  const threshold=law.brittle?failureSpeed[kind]*.36:kind==='cube'?1.85:law.ductile?.34:.53;
  if(!crush&&load>=threshold&&(!rebound||load>=2.1)){
-  const r=beam(b);
+  const p=strike(b,pair);
+  const wood=kind==='wood'&&!o.flex;
+  const axial=wood&&Math.abs(o.height>o.width?p.ny:p.nx)>.78;
+  const sheet=wood&&(axial||!sim.lab.nails(b).length);
+  const r=beam(b,sheet);
   if(r){
-   const p=strike(b,pair),mass=Math.min(2.5,1/(b.inverseMass+other.inverseMass)/(sim.size**2*.0028));
+   const mass=Math.min(2.5,1/(b.inverseMass+other.inverseMass)/(sim.size**2*.0028));
    constrainHit(b,{p},pair);
    const intensity=law.brittle?load*load:Math.max(load*.55,mass*speed*speed/sim.size*(light?.12:1));
    const hits=o.strikes??=new Map();

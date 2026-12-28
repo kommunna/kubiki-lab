@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Кубики · Удар по дереву</title>
+<link rel="stylesheet" href="../style.css?v=106">
+<style>
+body,body *{touch-action:pan-y}
+main{width:min(94%,990px);margin:clamp(18px,4vw,48px) auto}
+header,.controls,footer,section,.rail{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header,a{color:var(--red);font-size:14px}
+header{letter-spacing:.07em}
+a{letter-spacing:normal;text-underline-offset:4px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.13;letter-spacing:-.03em}
+h2{font-size:clamp(18px,2.4vw,25px)}
+p{font-weight:650;line-height:1.5}
+.controls{margin:22px 0 14px;flex-wrap:wrap}
+button,select{cursor:pointer;background:#fffaf4;border:1px solid #e8dac7;border-radius:12px;padding:8px 14px;color:inherit;font:inherit;box-shadow:0 2px #dfcfb9}
+button:hover,select:hover{color:var(--red)}
+#play{background:#b54236;color:white;border:1px solid #aa382c;box-shadow:0 2px #802b22;min-width:132px}
+section{align-items:stretch}
+article{width:50%;border:1px solid #e9ded1;background:#fffaf4;border-radius:24px;padding:18px 20px;box-shadow:0 4px #e9ded1}
+canvas{display:block;width:100%;margin:6px 0 12px}
+article p{color:#92572d;font-weight:800;font-variant-numeric:tabular-nums}
+.rail{flex:1}
+input{width:100%;accent-color:var(--red);touch-action:none;cursor:ew-resize}
+footer{margin:20px 0 16px}
+#step{white-space:nowrap;min-width:96px;font-variant-numeric:tabular-nums}
+label select{margin-left:5px}
+@media(max-width:680px){
+ main{margin:16px auto}body{font-size:14px}header,a{font-size:12px}
+ .controls{gap:9px;margin:12px 0}article{padding:10px;border-radius:16px;width:100%}
+ section{flex-direction:column;gap:12px}canvas{width:78%;margin:-8px auto 0}
+ footer{margin:14px 0;gap:8px}#play{min-width:102px}#step{min-width:76px}
+ button,select{padding:7px 10px}
+}
+</style>
+<main>
+<header>КУБИКИ &nbsp; / &nbsp; МАТЕРИАЛЫ <a href="../">Открыть игру ↗</a></header>
+<div class="controls"><h1>Удар по дереву</h1><button id="pattern">Другой рисунок</button></div>
+<p>Две пластины одного размера. Железные кубики ударяют сверху с одинаковой скоростью. Меняется только направление волокон.</p>
+<div class="controls">
+<label>Удар<select id="speed"><option value="10">Слабый</option><option value="19">Умеренный</option><option value="24">Сильный</option><option value="30" selected>Очень сильный</option></select></label>
+<label>Волокна<select id="angles"><option value="0">90° и 0°</option><option value="1">45° и 135°</option></select></label>
+</div>
+<section>
+<article><h2 id="leftTitle">Вдоль волокон · 90°</h2><canvas width="840" height="660" id="left" aria-labelledby="leftTitle"></canvas><p id="leftState"></p></article>
+<article><h2 id="rightTitle">Поперёк волокон · 0°</h2><canvas width="840" height="660" id="right" aria-labelledby="rightTitle"></canvas><p id="rightState"></p></article>
+</section>
+<footer><button id="play">Повторить</button><div class="rail"><input id="frame" aria-label="Кадр удара" type="range" min="0" max="12" value="10"><span id="step"></span></div></footer>
+<p>Потяните ползунок, чтобы рассмотреть трещину по кадрам. Камера следует за центром массы древесины. Процент после разлома показывает долю массы меньшего куска.</p>
+</main>
+<script src="../vendor/matter.min.js"></script>
+<script src="../flip.js"></script>
+<script src="../water.js"></script>
+<script src="../grains.js"></script>
+<script src="../pbd.js"></script>
+<script src="../lab.js"></script>
+<script src="../flex.js"></script>
+<script src="../surface.js"></script>
+<script src="../fracture.js"></script>
+<script src="../iron.js"></script>
+<script src="../shapes.js"></script>
+<script src="../buoyancy.js"></script>
+<script src="../physics.js"></script>
+<script src="../art.js"></script>
+<script>
+'use strict';
+(()=>{
+ const el=id=>document.getElementById(id);
+ const frame=el('frame'),play=el('play'),speed=el('speed'),angles=el('angles');
+ let seed=12,step=0,timer,scenes;
+ function scene(id,grain){
+  const sim=new Sandbox(1100,900,60);sim.gravity(0,0);
+  const wood=Shapes.create(sim,'wood','rectangle',{x:330,y:322.5,w:240,h:155},{seed,settings:{grain}});
+  const striker=sim.add('iron',450,290.5);
+  Matter.Body.setVelocity(striker,{x:0,y:+speed.value});
+  const label=grain===90?'Вдоль волокон':grain===0?'Поперёк волокон':'По диагонали';
+  el(id+'Title').textContent=label+' · '+grain+'°';
+  return {sim,mass:wood.mass,id,ctx:el(id).getContext('2d')}
+ }
+ function paint({sim,mass,id,ctx}){
+  const parts=sim.bodies.filter(b=>b.label==='wood');
+  let x=0,y=0;
+  for(const b of parts){x+=b.position.x*b.mass/mass;y+=b.position.y*b.mass/mass}
+  ctx.resetTransform();ctx.clearRect(0,0,840,660);
+  ctx.setTransform(2.4,0,0,2.4,420-2.4*x,389-2.4*y);
+  Art.draw(ctx,sim);
+  const f=parts[0].art.flex?.front;
+  const fraction=Math.min(...parts.map(p=>p.mass))/mass;
+  el(id+'State').textContent=parts.length>1?
+   (fraction<.09?'Откололось ':'Меньший фрагмент · ')+(fraction*100).toFixed(1).replace('.',',')+' %':
+   f?.advance?(parts[0].art.flex.pulse?'Трещина растёт':'Трещина остановилась'):step?'Без трещины':'До удара'
+ }
+ function seek(target,reset=false){
+  if(reset||!scenes||target<step){
+   const diagonal=+angles.value;
+   scenes=[scene('left',diagonal?45:90),scene('right',diagonal?135:0)];step=0
+  }
+  while(step<target){for(const s of scenes)s.sim.tick();step++}
+  scenes.forEach(paint);frame.value=step;el('step').textContent='Кадр '+step+' / '+frame.max
+ }
+ function pause(){
+  clearInterval(timer);timer=null;
+  play.textContent=step===0?'Ударить':step===+frame.max?'Повторить':'Продолжить'
+ }
+ function replay(){
+  pause();seek(0,true);resume()
+ }
+ function resume(){
+  play.textContent='Пауза';
+  timer=setInterval(()=>{seek(step+1);if(step>=+frame.max)pause()},155)
+ }
+ play.onclick=()=>{
+  if(timer){pause();return}
+  if(step>=+frame.max)return replay();
+  resume()
+ };
+ frame.oninput=()=>{seek(+frame.value);pause()};
+ el('pattern').onclick=()=>{seed=Surface.nextSeed();replay()};
+ speed.onchange=angles.onchange=replay;
+ seek(+frame.max);pause()
+})();
+</script>
+</html>

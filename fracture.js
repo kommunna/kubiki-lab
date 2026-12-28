@@ -293,7 +293,134 @@ function at(a,b,t,h){
  const x=b[0]-a[0],y=b[1]-a[1];
  return [a[0]+x*t-y*h,a[1]+y*t+x*h]
 }
+// Walk a short distance along this face without changing contours.
+function alongFace(hit,distance){
+ const {ring}=hit,step=distance>0?1:-1;
+ let i=hit.i,p=hit.p,left=abs(distance);
+ for(let k=0;k<ring.length;k++){
+  const q=ring[(i+(step>0?1:0))%ring.length],span=length(p,q);
+  if(left<span){
+   const point=at(p,q,left/span,0);
+   return {i,ring,p:point,f:length(ring[i],point)/length(ring[i],ring[(i+1)%ring.length])}
+  }
+  left-=span;p=q;i=(i+step+ring.length)%ring.length
+ }
+}
+// Convert a path in the rest body into the same signed coordinates as
+// the moving front. Growth, link weakening, rendering and tearing then
+// consume exactly the same samples. Never cut across empty space.
+function guided(r,start,end,points,mode){
+ const a=start.p,b=end.p,size=length(a,b),sign=r.vertical?-1:1;
+ if(size<1.6)return;
+ const u=(b[0]-a[0])/size,v=(b[1]-a[1])/size;
+ const guide=[[0,0]];
+ let last=a;
+ for(const p of [...points,b]){
+  const d=length(last,p);
+  if(d<1e-6)continue;
+  const mid=at(last,p,.5,0);
+  const span=chord(r.paths,...mid,(p[0]-last[0])/d,(p[1]-last[1])/d);
+  if(!span||min(-span[0].t,span[1].t)<d*.5-1e-5)return;
+  const x=p[0]-a[0],y=p[1]-a[1],t=(x*u+y*v)/size;
+  if(t<=guide.at(-1)[0]||p!==b&&t>=1)return;
+  guide.push(p===b?[1,0]:[t,sign*(y*u-x*v)/size]);last=p
+ }
+ if(guide.at(-1)[0]!==1)return;
+ const trail=r.vertical?guide.map(([t,h])=>[t,-h]):guide;
+ if(!divide(r.paths,start,end,0,laws.wood,trail))return;
+ return {from:anchor(r.paths,start),to:anchor(r.paths,end),a,b,size,mode,guide,transverse:r.focus.along<.36,
+  x:r.focus.x,y:r.focus.y,advance:0,turn:0,trail:[[0,0]],next:0,load:0}
+}
+function timberImpact(r){
+ const {x,y,dx,dy,along}=r.focus,loops=r.paths;
+ // Matter's support may have penetrated several cells. Trace back to
+ // the loaded face before choosing an entry point or measuring depth.
+ const span=chord(loops,x,y,dx,dy);
+ const face=span?.[0]||edgeAt(loops,nearest(loops,[x,y],Infinity));
+ const [cx,cy]=face.p,g=r.grain,side=r.vertical?-1:1;
+ const sign=g.x*dx+g.y*dy<0?-1:1;
+ const u=sign*g.x,v=sign*g.y;
+ const strand=(x,y)=>Surface.fibre(r.timber,r.vertical?y:x+r.start,r.vertical?x+r.start:y,
+  r.vertical?v:u,r.vertical?u:v);
+ function flake(){
+  // Cross-grain flake. Two short shoulders meet a shallow bed parallel
+  // to the face. The path exits the same surface, leaving a local notch.
+  const thickness=span?span[1].t-span[0].t:r.thickness;
+  const half=min(8,max(4,thickness*.31),r.width*.32);
+  const depth=min(thickness*.29,half*min(.52,.33+.1*r.focus.strength));
+  const curve=strand(cx+dx*depth,cy+dy*depth);
+  for(const scale of [1,.72]){
+   const a=alongFace(face,-half*scale),b=alongFace(face,half*scale);
+   if(!a||!b)continue;
+   // At a corner the second shoulder can end on an adjacent face.
+   // Push into the solid normal to the chord to avoid a folded lip.
+   const ax=b.p[0]-a.p[0],ay=b.p[1]-a.p[1],width=length(a.p,b.p);
+   if(width<2)continue;
+   const inward=Math.sign(ax*dy-ay*dx)/width;
+   const deep=depth*scale,points=[];
+   for(const t of [.14,.27,.39,.5,.62,.75,.86]){
+    const p=at(a.p,b.p,t,0),z=(p[0]-cx)*u+(p[1]-cy)*v;
+    const turn=side*(curve(z)-curve(0));
+    const offset=(u*dy-v*dx)*turn+z*(u*dx+v*dy);
+    const d=(deep+max(-.38*deep,min(.38*deep,offset)))*(1-(2*t-1)**4);
+    points.push([p[0]-ay*inward*d,p[1]+ax*inward*d])
+   }
+   const f=guided(r,a,b,points,'chip');
+   if(f)return f
+  }
+ }
+ if(along<.36)return flake();
+ const curve=strand(cx,cy),dot=dx*u+dy*v;
+ const station=p=>(p[0]-cx)*u+(p[1]-cy)*v;
+ // Locate the exit on the same ribbon, allowing its displacement at
+ // the far end to differ from the entry. Stop at the first void.
+ for(const gain of [1,.5,0]){
+  const offset=d=>gain*side*curve(d);
+  const start=max(-2.2,min(2.2,offset(0)/dot));
+  const hits=chord(loops,cx+.12*u-dy*start,cy+.12*v+dx*start,u,v);
+  if(!hits||length(hits[0].p,face.p)>3)continue;
+  const a=hits[0],first=station(a.p);
+  let b=hits[1];
+  if(gain){
+   const mid=.5*(first+station(b.p)),h=offset(station(b.p));
+   const exit=chord(loops,cx+mid*u-v*h,cy+mid*v+u*h,u,v);
+   if(exit)b=exit[1]
+  }
+  const last=station(b.p),lengthwise=last-first;
+  if(lengthwise<1.6)continue;
+  const n=min(48,max(6,Math.ceil(lengthwise/1.6))),points=[];
+  const left=offset(first),right=offset(last);
+  for(let k=1;k<n;k++){
+   const t=k/n,p=at(a.p,b.p,t,0);
+   const h=offset(first+t*lengthwise)-(1-t)*left-t*right;
+   points.push([p[0]-v*h,p[1]+u*h])
+  }
+  const f=guided(r,a,b,points,'split');
+  if(f)return f
+ }
+ // A diagonal near a corner can leave less than a viable sliver.
+ // Prefer chipping that corner to cutting through the whole board.
+ return flake()
+}
+function growGuide(f,next){
+ if(f.partial)f.trail.pop();
+ f.partial=false;
+ for(let i=f.trail.length;i<f.guide.length;i++){
+  const [t,h]=f.guide[i];
+  if(t>next){
+   const [u,v]=f.guide[i-1];
+   f.trail.push([next,v+(h-v)*(next-u)/(t-u)]);
+   f.partial=true;break
+  }
+  f.trail.push(f.guide[i]);
+  if(t===next)break
+ }
+}
 function seed(r,loops,source){
+ if(r.focus?.impact){
+  const f=timberImpact(r);
+  if(f)return f
+ }
  const c=r.cloud,law=laws[r.kind];
  let hits,x,y;
  if(r.strip){
@@ -560,6 +687,7 @@ function advance(r,loops,source,shock){
  const reach=c.step*(law.brittle&&shock?3.9:2.7);
  const near=g=>{
   if(law.timber&&!r.strip&&r.focus){
+   if(g.guide&&r.focus.impact&&g.transverse!==(r.focus.along<.36))return false;
    const radius=c.step*(shock?3.9:2.1);
    return (g.x-r.focus.x)**2+(g.y-r.focus.y)**2<radius*radius
   }
@@ -607,6 +735,13 @@ function propagate(r){
 }
 function grow(r,f,next){
  if(next<=f.advance)return f;
+ if(f.guide)growGuide(f,next);
+ else growFree(r,f,next);
+ f.advance=next;
+ if(next<1&&next>=f.next&&next>.055){weaken(r,f);f.next=next+.08}
+ return f
+}
+function growFree(r,f,next){
  // A large slab needs short enough steps to resolve a small inclusion.
  // Only sample these extra points while a stone crack is actually growing.
  const step=f.step??=1/min(r.kind==='stone'?32:14,max(6,Math.ceil(f.size*.94)));
@@ -625,9 +760,6 @@ function grow(r,f,next){
   f.trail.push([end,lateral])
  }
  extendFork(r,f,next);
- f.advance=next;
- if(next<1&&next>=f.next&&next>.055){weaken(r,f);f.next=next+.08}
- return f
 }
 function line(loops,f){
  const a=edgeAt(loops,f.from).p,b=edgeAt(loops,f.to).p;
@@ -637,7 +769,7 @@ function finish(r,loops){
  const f=r.front;
  if(!f||f.advance<1)return;
  const a=edgeAt(loops,f.from),b=edgeAt(loops,f.to);
- const gap=r.strip?0:a.ring===b.ring?min(.65,r.cloud.step*.17):min(2.35,max(1.22,r.cloud.step*.43));
+ const gap=r.strip?0:f.mode==='chip'?.09:a.ring===b.ring?min(.65,r.cloud.step*.17):min(2.35,max(1.22,r.cloud.step*.43));
  const law=laws[r.kind];
  const lips=law.timber||r.kind==='stone'?[]:undefined;
  let parts=divide(loops,a,b,gap,law,f.trail,lips);
@@ -704,7 +836,7 @@ function carry(r,loops,meshes){
   const a=edgeAt(loops,f.from).p,b=edgeAt(loops,f.to).p;
   for(const m of meshes){
    if(!m.loops||!nearest(m.loops,a)||!nearest(m.loops,b))continue;
-   m.scars??=[];m.scars.push({a,b,advance:f.advance,turn:f.turn,partial:f.partial,step:f.step,trail:f.trail,daughter:f.daughter,fork:f.fork});
+   m.scars??=[];m.scars.push({a,b,...(f.guide?{guide:f.guide,mode:f.mode,transverse:f.transverse}:{}),advance:f.advance,turn:f.turn,partial:f.partial,step:f.step,trail:f.trail,daughter:f.daughter,fork:f.fork});
    m.lines??=[];m.lines.push(line(loops,f));
    if(f.fork?.trail.length>1)m.lines.push(branchLine(loops,f));
    break

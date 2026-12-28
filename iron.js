@@ -197,11 +197,20 @@ function brush(r,x,y,radius,du,dv){
  for(let i=0;i<c.n;i++)weight[i]=Math.sqrt(weight[i]/max(.28,peak));
  return {x:r.strip?x:x-c.dx[seed],y:y-c.dy[seed],weight,baseX,baseY,ux:du/d,uy:dv/d,target:d*.56,brush:true}
 }
-function hit(r,x,y,dx,dy,power,slender=0,pressure=0){
+function hit(r,x,y,dx,dy,power,slender=0,pressure=0,collision=false){
  const c=r.cloud,k=coordinate(r,x,y);
  const u=r.strip?x:x-c.dx[k],v=y-c.dy[k];
  const radius=r.strip?max(5.8,min(14,r.thickness*.52)):c.step*1.38;
  if(slender>.42&&r.strip)c.weighted=true;
+ if(r.kind==='wood'&&collision&&!r.strip){
+  // Normal and unsigned grain axis are in the same material frame.
+  // Cross-grain impacts compress a stiffer surface. End impacts more
+  // readily open a split. The pressure term is applied only once.
+  const along=min(1,(r.grain.x*dx+r.grain.y*dy)**2);
+  power*=.58+.42*along;
+  pressure*=.97+.22*along;
+  if(!r.focus?.impact||r.focus.strength<pressure)r.focus={x:u,y:v,strength:pressure,impact:true,dx,dy,along}
+ }
  const sx=r.strip?0:dx*power,sy=dy*power;
  const around=r.strip?null:travel(c,k,radius);
  c.impact=true;
