@@ -8,7 +8,7 @@ replaceChildren(...nodes){this.children=nodes},addEventListener(k,f){this[k]=f},
 const els=Object.fromEntries([...html.matchAll(/ id="(.*?)"/g)].map(g=>[g[1],create()]));
 const store=new Map();
 const env={getComputedStyle:()=>({getPropertyValue:()=>"#fff"}),structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},assert,console,Sandbox:require(process.cwd()+'/physics.js'),Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{location:{reload(){this.calls=(this.calls||0)+1}},innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
-vm.runInNewContext(["vendor/matter.min.js","lab.js","flex.js","iron.js","shapes.js","art.js","catalog.js","journal.js","meter.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
+vm.runInNewContext(["vendor/matter.min.js","lab.js","flex.js","fracture.js","iron.js","shapes.js","art.js","catalog.js","journal.js","meter.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
 frame(last+20);
 assert.ok(!available("brick")&&materials.brick);
 assert.equal(Object.keys(materials).filter(available).length,7);
@@ -363,6 +363,16 @@ assert(sim.bodies.every(b=>b.art.torn));assert.equal(undoStack.length,1);
 undoKey();assert.equal(sim.bodies.length,1);assert(!sim.bodies[0].art.flex);
 window.keydown({code:'KeyV'});window.keydown({code:'KeyG'});assert.equal(editor,'bend');
 console.log('OK: bend tool, metal separation, shortcut and single-gesture undo');
+sim.clear();undoStack.length=redoStack.length=0;
+const hollow=Shapes.create(sim,'iron','ring',{x:250,y:180,w:200,h:200});
+dragTest(350,188,350,295);
+assert(hollow.art.torn&&hollow.art.mesh.loops.length===1);
+assert.equal(sim.bodies.length,1);assert.equal(undoStack.length,1);
+dragTest(350,370,350,249);
+assert.equal(sim.bodies.length,2);assert.equal(undoStack.length,2);
+undoKey();assert.equal(sim.bodies.length,1);assert.equal(sim.bodies[0].art.mesh.loops.length,1);
+undoKey();assert.equal(sim.bodies[0].art.mesh.primitive,'ring');
+console.log('OK: two fast gestures open a ring and separate the arcs, undo each cut');
 // A second independent brush and a frame-by-frame breakdown.
 sim.clear();tray.push('sand');mode('pointer');choose('sand');prefs.sand.moisture=60;sim.paused=false;
 world.pointerdown(pointer(400,200));frame(last+100);window.pointerup(pointer(400,200));

@@ -3,6 +3,7 @@
 // carry displacement, velocity and plastic rest offsets. No element indices,
 // grid springs or per-particle Matter bodies. q is an output for strip skins.
 (function(root){
+const Fracture=typeof require==="function"?require("./fracture.js"):root.Fracture;
 const min=Math.min,max=Math.max,clamp=(x,a,b)=>min(b,max(a,x));
 const vec=n=>new Float64Array(n);
 function kernel(d){
@@ -45,6 +46,7 @@ function dynamic(r,ref){
   dx:vec(n),dy:vec(n),vx:vec(n),vy:vec(n),px:vec(n),py:vec(n),plastic:vec(n),hot:vec(n),
   fx:vec(n),fy:vec(n),changed:0,permanent:false,res:vec(n)};
  if(!r.strip){
+  c.gauges=ref.gauges;Fracture.init(c,r.base.fatigue,r.vertical,r.start);
   const count=skin.to.length-1;
   c.wasX=vec(n);c.wasY=vec(n);c.u=vec(count);c.v=vec(count);
   c.lastX=vec(count);c.lastY=vec(count)
@@ -57,7 +59,7 @@ function create(r,inside){
  const name=r.base.primitive||(!r.base.rects?'stock':null);
  const key=name&&[name,l,H,r.bottom,r.vertical,r.strip].join('/');
  if(key&&templates.has(key))return dynamic(r,templates.get(key));
- const step=slim?max(3.2,min(6.6,l/19),l/44):max(2.6,Math.sqrt(r.base.cells.size/100),l/32);
+ const step=slim?max(3.2,min(6.6,l/19),l/44):max(r.single?2.6:min(2.6,H/14),1.05,Math.sqrt(r.base.cells.size/100),l/32);
  const points=[],centers=[];
  if(slim){
   // Stratify the two faces, staggered by different low-discrepancy offsets.
@@ -105,6 +107,7 @@ function create(r,inside){
   });
   c.skin=weights(c,mid,Math.sqrt((step*2.18)**2+(.49*t)**2));
  }else{
+  c.gauges=Fracture.gauges(c);
   const outline=r.paths.flat();
   c.skin=weights(c,outline,step*2.12,visible);
  }
@@ -123,15 +126,37 @@ function coordinate(r,x,y){
  }
  return j
 }
+// A finger near a slit must be able to move just one lip. Measure the
+// shortest path through visible neighbours once per grip or impact. Only
+// use the extra distance around a void, not the sub-sample finger offset.
+function travel(c,seed,radius){
+ const {n,x,y,groups:{id,to}}=c,dist=vec(n).fill(Infinity),seen=new Uint8Array(n);
+ dist[seed]=0;
+ for(let j=seed;j>=0;){
+  seen[j]=1;
+  for(let k=to[j];k<to[j+1];k++){
+   const i=id[k];if(seen[i])continue;
+   const d=dist[j]+Math.sqrt((x[j]-x[i])**2+(y[j]-y[i])**2);
+   if(d<dist[i])dist[i]=d
+  }
+  j=-1;let best=radius*3.8;
+  for(let i=0;i<n;i++)if(!seen[i]&&dist[i]<best){best=dist[i];j=i}
+ }
+ for(let i=0;i<n;i++){
+  const direct=Math.sqrt((x[i]-x[seed])**2+(y[i]-y[seed])**2);
+  dist[i]=max(0,dist[i]-direct*1.16)
+ }
+ return dist
+}
 function handle(r,x,y){
  const c=r.cloud,k=coordinate(r,x,y);
  const u=clamp(r.strip?x:x-c.dx[k],0,r.width),v=y-c.dy[k];
- const radius=r.strip?max(4,min(r.width*.19,max(8,r.thickness*.56))):max(c.step*2.7,r.depth*.30);
- const a=vec(c.n);
+ const radius=r.strip?max(4,min(r.width*.19,max(8,r.thickness*.56))):max(c.step*2.15,r.depth*.18);
+ const a=vec(c.n),around=r.strip?null:travel(c,k,radius);
  let peak=0;
  for(let i=0;i<c.n;i++){
   const d=((c.x[i]-u)**2+(r.strip?0:(c.y[i]-v)**2))/(radius*radius);
-  a[i]=Math.exp(-d*.5);peak=max(peak,a[i])
+  a[i]=Math.exp(-.5*(around?d+(around[i]/radius)**2:d));peak=max(peak,a[i])
  }
  for(let i=0;i<c.n;i++)a[i]/=max(peak,.00001);
  return {x:u,y:v,origin:0,target:0,weight:a,baseX:c.dx.slice(),baseY:c.dy.slice(),ux:0,uy:1}
@@ -141,10 +166,12 @@ function hit(r,x,y,dx,dy,power){
  const u=r.strip?x:x-c.dx[k],v=y-c.dy[k];
  const radius=r.strip?max(5.8,min(14,r.thickness*.52)):c.step*1.38;
  const sx=r.strip?0:dx*power,sy=dy*power;
+ const around=r.strip?null:travel(c,k,radius);
+ if(!r.strip)c.impact=true;
  for(let i=0;i<c.n;i++){
   const d=((c.x[i]-u)**2+(r.strip?0:(c.y[i]-v)**2))/(radius*radius);
   if(d>14)continue;
-  const w=Math.exp(-.5*d);
+  const w=Math.exp(-.5*(around?d+(around[i]/radius)**2:d));
   c.vx[i]+=sx*w;c.vy[i]+=sy*w
  }
  r.idle=0
@@ -244,11 +271,11 @@ function solve(r,pins,grip){
  }
  c.fx.fill(0);c.fy.fill(0);
  const stiffness=strip?min(.95,.60+t*.013):.79;
+ const amount=grip&&(strip?grip.target:min(grip.target,max(c.step*4.4,.60*r.depth)));
  for(let it=0;it<3;it++){
   if(grip)for(let i=0;i<n;i++){
    const w=grip.weight[i];
    if(w<.001)continue;
-   const amount=r.single?grip.target:Math.min(grip.target,.32*r.depth);
    dx[i]+=.72*w*(grip.baseX[i]+grip.ux*amount*w-dx[i]);
    dy[i]+=.72*w*(grip.baseY[i]+grip.uy*amount*w-dy[i])
   }
@@ -267,7 +294,7 @@ function solve(r,pins,grip){
   }
   c.release--
  }
- let change=0,peak=0,wear=0;
+ let change=0,peak=0;
  // Creep is limited to the non-rigid part of the local displacement.
  // Permanent offsets become the reference configuration of the next fit.
  for(let i=0;i<n;i++){
@@ -282,7 +309,6 @@ function solve(r,pins,grip){
   dx[i]-=memory*(dx[i]-px[i]);dy[i]-=memory*(dy[i]-py[i]);
   vx[i]=dx[i]-a[i];vy[i]=dy[i]-b[i];
   change=max(change,Math.abs(vx[i]),Math.abs(vy[i]));
-  wear=max(wear,c.plastic[i])
  }
  c.changed=change;r.idle=!c.release&&change<.006?r.idle+1:0;
  if(r.idle>=4&&!grip&&!c.permanent&&!r.loaded){dx.fill(0);dy.fill(0);vx.fill(0);vy.fill(0)}
@@ -300,21 +326,20 @@ function solve(r,pins,grip){
    start+=path.length
   }
  }
- // Failure belongs to the material cloud. Neither a contour sample nor
- // a particular lattice vertex is required to nucleate a crack. Test the
- // pre-projection residual (shock), local extension and accumulated flow.
- const candidates=[],radius=c.step,limit=strip?max(3.55,radius*.57):max(4,radius*1.35);
- for(let i=0;i<n;i++){
-  const d=Math.sqrt(dx[i]*dx[i]+dy[i]*dy[i]);
-  const ratio=max(c.res[i]/limit,c.plastic[i]/(strip?20:max(11,t*.94)),
-   d/(strip?max(18,radius*3.1):max(5,t*.54)));
-  peak=max(peak,ratio);
-  if(ratio>=1&&r.single&&x[i]>1&&x[i]<r.width-1)candidates.push({i,ratio})
- }
  if(!strip){
   let reach=0;
   for(let i=0;i<c.u.length;i++)reach=max(reach,Math.abs(c.u[i]),Math.abs(c.v[i]));
-  r.q[0]=reach
+  r.q[0]=reach;
+  r.peak=Fracture.measure(c,Fracture.laws[r.kind]);c.impact=false;
+  return r.peak>=1?[c.critical]:[]
+ }
+ // The fast path for strips supports several simultaneous transverse cuts.
+ const candidates=[],radius=c.step,limit=max(3.55,radius*.57);
+ for(let i=0;i<n;i++){
+  const d=Math.sqrt(dx[i]*dx[i]+dy[i]*dy[i]);
+  const ratio=max(c.res[i]/limit,c.plastic[i]/20,d/max(18,radius*3.1));
+  peak=max(peak,ratio);
+  if(ratio>=1&&x[i]>1&&x[i]<r.width-1)candidates.push({i,ratio})
  }
  r.peak=peak;
  const cuts=[];

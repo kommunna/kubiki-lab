@@ -702,8 +702,7 @@ function drawTip(){
    ctx.beginPath();ctx.arc(mouse.x,mouse.y,7/zoom,0,Math.PI*2);ctx.stroke();
    if(g?.mode==='bend'){
     ctx.beginPath();ctx.arc(mouse.x,mouse.y,11/zoom,-Math.PI/2,ratio*2*Math.PI-Math.PI/2);ctx.stroke();
-    const r=g.grip.r;
-    measurement(mouse,r.cloud&&!r.single?Math.round(r.q[0]*g.grip.b.art.s/Shapes.N)+' пикс.':Math.round(ratio*100)+'%')
+    measurement(mouse,Math.round(ratio*100)+'%')
    }
   }
   ctx.restore();return
@@ -1227,7 +1226,7 @@ function bendStroke(g,p,finish=false){
    h.target=Math.hypot(u,v);h.ux=h.target?u/h.target:0;h.uy=h.target?v/h.target:1;
    const count=sim.bodies.length;
    if(Shapes.stepBeam(sim,h.b,h.r,h,i<steps)){
-    g.done=true;toast('Частей после разрыва — '+(1+sim.bodies.length-count),1500);break
+    g.done=true;toast(sim.bodies.length===count?'Стенка разорвана. Можно продолжить сгиб.':'Частей после разрыва — '+(1+sim.bodies.length-count),1500);break
    }
    if(h.r.blocked){toast('Для разрыва освободите место на поле',1700);break}
   }

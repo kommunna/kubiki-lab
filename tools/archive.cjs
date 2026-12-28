@@ -33,16 +33,16 @@ function buildStudy(source){
   .replace(/<script src="([^"?]+)[^"]*"><\/script>/g,(_,src)=>inline(source,src))
 }
 const study=buildStudy(test);
-if(scripts.length!==16||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
+if(scripts.length!==17||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
 fs.mkdirSync(folder);
 fs.writeFileSync(path.join(folder,game),page);
 fs.writeFileSync(path.join(folder,'test.html'),study);
 if(process.argv.includes('--deformation')){
  // The control specimen uses the archived solver, fracture code and
  // renderer. Only the unchanged platform dependencies are shared.
- const previous=[...read('versions/v92/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
- if(!previous[7].includes('function stepBeam')||!previous[9].includes('class Sandbox')||!previous[10].includes('const Art='))throw Error('Missing v92 reference');
- const reference='const classic92=((globalThis)=>{\n'+previous[7]+'\nconst Shapes=globalThis.Shapes;\n'+previous[9]+'\n'+previous[10]+
+ const previous=[...read('versions/v93/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ if(!previous[7].includes('const Iron=')||!previous[8].includes('function stepBeam')||!previous[10].includes('class Sandbox')||!previous[11].includes('const Art='))throw Error('Missing v93 reference');
+ const reference='const classic93=((globalThis)=>{\n'+previous[7]+'\n'+previous[8]+'\nconst Shapes=globalThis.Shapes;\n'+previous[10]+'\n'+previous[11]+
   '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Flex,Water,Grains,PBDSand,Lab,Buoyancy});';
  new vm.Script(reference);
  const demo=buildStudy('tests/deformation.html').replace('<!-- archived iron -->',()=>'<script>'+reference+'</script>');

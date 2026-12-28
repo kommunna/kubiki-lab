@@ -4,7 +4,7 @@
 const path=require('node:path');
 const {Canvas,Path2D}=require('@napi-rs/canvas');
 global.Path2D=Path2D;
-if(!process.argv[2])throw Error('Supply a v92 checkout');
+if(!process.argv[2])throw Error('Supply a previous checkout');
 const canvas=new Canvas(8,1600),c=canvas.getContext('2d');
 const p=(x,y)=>({x,y});
 for(const dir of [path.resolve(process.argv[2]),path.resolve(__dirname,'..')]){
@@ -35,5 +35,5 @@ for(const dir of [path.resolve(process.argv[2]),path.resolve(__dirname,'..')]){
   if(change<.05)stalls++;
   worst=Math.max(worst,change);prev=v
  }
- console.log(g.r.cloud?'v93':'v92',{stalls,worst:worst.toFixed(3),bend:(prev-start).toFixed(3)})
+ console.log(path.basename(dir),{stalls,worst:worst.toFixed(3),bend:(prev-start).toFixed(3)})
 }
