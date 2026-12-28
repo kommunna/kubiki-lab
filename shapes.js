@@ -448,6 +448,9 @@ function draw(sim,kind,points,width,solid=true,settings={}){
  for(let i=0;i<pts.length;i++)stamp(cells,pts[i-1]||pts[i],pts[i],r,false);
  if(solid&&pts.length>2&&Math.hypot(pts[0].x-pts.at(-1).x,pts[0].y-pts.at(-1).y)<r*2.35)fill(cells,pts);
  const mesh=geometry(cells);
+ // Keep the pen segment for a later resize. Any edit or fracture
+ // replaces this mask, at which point its true outline takes priority.
+ if(!extend&&pts.length<=2)mesh.segment={a:pts[0],b:pts.at(-1),r};
  if(!extend){
   if(kind==='sponge')b.art.capacity=Math.max(1,Math.round(216*cells.size/(N*N)));
   b.art.fuelArea=cells.size/(N*N);
@@ -1510,7 +1513,16 @@ function setGrain(b,value){
  o.settings={...o.settings,grain:value};delete o.grainAngle;
  if(grainAngle(b)!==previous){
   const old=o.sheet;
-  initSurface(b,old.source.seed,o.skin||o.flex?.base||o.mesh);
+  const m=o.skin||o.flex?.base||o.mesh;
+  if(old.source.resized&&m){
+   // Changing grain after an enlargement must keep the original pitch.
+   initSurface(b,old.source.seed,old.source.box);
+   o.sheet=Surface.resize(o.sheet,m,m.right-m.left,m.bottom-m.top,1,1,new Map());
+   if(m.left||m.top){
+    o.sheet=Surface.transform(o.sheet,(xy,j)=>{xy[j]+=m.left;xy[j+1]+=m.top});
+    o.sheet.source.box=old.source.box
+   }
+  }else initSurface(b,old.source.seed,m);
   if(old.cuts.length){
    const edges=old.cuts.map(({start,end})=>{
     const points=[];
@@ -3320,13 +3332,93 @@ function bounds(b){
  const w=o.width*o.s*k,h=o.height*o.s*k;
  return {x:-w/2,y:-h/2,w,h}
 }
+// Resize the material outline, never a magnified stencil. Capture a drawn
+// edge at its native resolution once, before the first pointer movement.
+function resizeFrame(b,m){
+ if(m.primitive)return m;
+ let loops=m.loops||(m.rim&&[m.rim]),convex=m.convexResize;
+ if(!b.art.mesh){
+  convex=true;
+  const w=m.right,h=m.bottom;
+  const r=Math.min(w,h)*(b.label==='brick'?.14:b.label==='glass'?.1:.196);
+  const arc=[];
+  for(let i=0;i<=8;i++)arc.push(r*(1-Math.cos(i*Math.PI/16)));
+  const loop=[];
+  for(let j=0;j<4;j++)for(let i=0;i<=8;i++){
+   const x=arc[i],y=arc[8-i];
+   loop.push([[w-y,x],[w-x,h-y],[y,h-x],[x,y]][j])
+  }
+  loops=[loop]
+ }else if(m.segment){
+  const {a,b,r}=m.segment,theta=Math.atan2(b.y-a.y,b.x-a.x)-Math.PI/2;
+  const loop=[];
+  for(const [centre,start] of [[b,theta],[a,theta+Math.PI]]){
+   for(let j=0;j<=16;j++){
+    if(a.x===b.x&&a.y===b.y&&j===16)continue;
+    const t=start+Math.PI*j/16;
+    loop.push([centre.x+r*Math.cos(t),centre.y+r*Math.sin(t)])
+   }
+  }
+  convex=true;loops=[loop]
+ }else if(!loops){
+  loops=ironPaths({base:m,start:0,vertical:false,width:m.right-m.left},.96)
+ }
+ let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+ for(const loop of loops)for(const [x,y] of loop){
+  left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x);bottom=Math.max(bottom,y)
+ }
+ return {loops,left,top,right,bottom,convex}
+}
+function resizeSkin(m,frame,w,h,ax,ay){
+ const point=([x,y])=>[(x-frame.left)*ax,(y-frame.top)*ay];
+ const paths=loops=>loops.map(loop=>loop.map(point));
+ const loops=paths(frame.loops),faces=m.faces&&paths(m.faces);
+ // A resized block or straight stroke is convex. A single contact
+ // polygon avoids dozens of narrow bodies and their internal seams.
+ const skin=frame.convex?{loops,rim:loops[0],cx:w/2,cy:h/2,convexResize:true,
+  rects:[{x:0,y:0,w,h,points:loops[0]}]}:contactSkin(faces||loops,h>w,true);
+ if(!skin)return;
+ // Sample the continuous geometry at the destination resolution for the
+ // eraser, thermal fields, fracture solver and granular contacts.
+ const cells=new Set();
+ for(const [y,row] of ironRows(faces||loops)){
+  row.sort((a,b)=>a-b);
+  for(let j=1;j<row.length;j+=2){
+   for(let x=Math.ceil(row[j-1]-.5);x<row[j]-.5;x++)cells.add(key(x,y))
+  }
+ }
+ if(!cells.size)return;
+ if(faces)setSkin(skin,loops,faces);
+ if(m.sheetCut)skin.sheetCut=true;
+ const lines=frame.lines||m.lines,scars=frame.scars||m.scars;
+ if(lines)skin.lines=paths(lines);
+ if(scars)skin.scars=scars.map(s=>{
+  const scar={...s,a:point(s.a),b:point(s.b)};
+  if(s.tool&&s.rest)scar.rest=Surface.transform(s.rest,(xy,j)=>{
+   xy[j]=(xy[j]-frame.left)*ax;xy[j+1]=(xy[j+1]-frame.top)*ay
+  });
+  return scar
+ });
+ return Object.assign(skin,{cells,left:0,top:0,right:w,bottom:h})
+}
 function startResize(sim,b,sx,sy){
  const box=bounds(b),o=b.art;
  const fixed={x:box.x+(sx<0?box.w:0),y:box.y+(sy<0?box.h:0)};
  const anchor=world(b,fixed.x*N/o.s,fixed.y*N/o.s);
  const pins=sim.lab.nails(b).map(j=>({j,p:local(b,j.pointA)}));
+ const mask=o.mesh||stock(b);
+ const frame=(pens.has(b.label)||['soil','mud'].includes(b.label))?resizeFrame(b,mask):null;
+ if(o.flex?.fronts?.length&&o.mesh?.loops&&frame?.loops){
+  // Keep the live crack anchors when freezing a flexed body.
+  const snapshot={loops:frame.loops};
+  // carry normally drops the through-cut. Resizing keeps every partial front.
+  const fronts=o.flex.fronts.map(f=>f.tool&&f.rest?
+   {...f,fixed:{xy:Surface.project(f.rest,o.flex,Iron,Flex,f).slice()}}:f);
+  Fracture.carry({fronts},frame.loops,[snapshot]);
+  if(snapshot.scars)Object.assign(frame,{scars:snapshot.scars,lines:snapshot.lines})
+ }
  return {b,sx,sy,box,anchor,fixed,pins,angle:b.angle,
-  art:{...o},mask:o.mesh||stock(b),
+  art:{...o},mask,frame,patches:new Map(),
   surface:o.sheet&&Surface.commit(o.sheet,o.flex,Iron,Flex)}
 }
 function resize(sim,session,p,locked){
@@ -3339,36 +3431,22 @@ function resize(sim,session,p,locked){
   const f=Math.min(Math.max(w/box.w,h/box.h),sim.w/box.w,sim.h/box.h);
   w=box.w*f;h=box.h*f
  }
- const kx=w/box.w,ky=h/box.h;
+ let kx=w/box.w,ky=h/box.h;
  const at=(x,y)=>({x:anchor.x+x*co-y*si,y:anchor.y+x*si+y*co});
  const o=b.art;
- if(pens.has(b.label)||['soil','mud'].includes(b.label)){
-  const nx=Math.max(3,Math.round(w*N/o.s)),ny=Math.max(3,Math.round(h*N/o.s));
-  let mesh;
-  if(mask.primitive)mesh=primitive(mask.primitive,nx,ny);
-  else{
-   const x0=mask.left,y0=mask.top;
-   const cols=mask.right-x0;
-   const rows=mask.bottom-y0;
-   const cells=new Set();
-   for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
-    const source=key(x0+Math.floor((i+.5)*cols/nx),y0+Math.floor((j+.5)*rows/ny));
-    if(mask.cells.has(source))cells.add(key(i,j))
-   }
-   if(!cells.size)return;
-   mesh=geometry(cells)
-  }
+ if(session.frame){
+  const {frame}=session,limit=mask.primitive==='ring'?9:3;
+  const nx=Math.max(limit,Math.round(w*N/o.s)),ny=Math.max(limit,Math.round(h*N/o.s));
+  if(nx===session.nx&&ny===session.ny)return;
+  const ax=nx/(frame.right-frame.left),ay=ny/(frame.bottom-frame.top);
+  const mesh=mask.primitive?primitive(mask.primitive,nx,ny):resizeSkin(mask,frame,nx,ny,ax,ay);
+  if(!mesh)return;
+  session.nx=nx;session.ny=ny;
+  kx=nx*o.s/(N*box.w);ky=ny*o.s/(N*box.h);
   const pos=at((mesh.cx-(sx<0?nx:0))*o.s/N,(mesh.cy-(sy<0?ny:0))*o.s/N);
   if(session.surface){
-   const ax=nx/(mask.right-mask.left),ay=ny/(mask.bottom-mask.top);
-   o.sheet=Surface.transform(session.surface,(xy,i)=>{
-    xy[i]=(xy[i]-mask.left)*ax;xy[i+1]=(xy[i+1]-mask.top)*ay
-   });
-   if(b.label==='wood'){
-    const grain=art.grainAngle;
-    o.grainAngle=Math.atan2(Math.sin(grain)*ay,Math.cos(grain)*ax)
-   }
-  }
+   o.sheet=Surface.resize(session.surface,frame,nx,ny,sx,sy,session.patches)
+  }else o.patternSize=art.patternSize||[mask.right-mask.left,mask.bottom-mask.top];
   o.custom=true;o.relax=o.impact=null;o.skin=o.embers=null;
   if(art.damp||art.embers||art.temper){
    for(const field of ['damp','embers','front','temper']){

@@ -93,12 +93,23 @@ for(const type of ['rectangle','ring','ellipse']){
   const [a,z]=s.bodies,peer=z.art.sheet,copy=peer.xy.slice();
   const resize=A.startResize(s,a,1,1);
   A.resize(s,resize,p(resize.anchor.x+130,resize.anchor.y+240),false);
-  const {sheet,mesh}=a.art,m=resize.mask;
-  assert.equal(sheet.source,peer.source);assert.notEqual(sheet.xy,peer.xy);
+  const {sheet,mesh}=a.art,m=resize.frame;
+  assert.equal(sheet.source.seed,peer.source.seed);assert.notEqual(sheet.xy,peer.xy);
   assert.deepEqual(z.art.sheet.xy,copy);
-  for(let i=0;i<copy.length;i+=2){
-   near(sheet.xy[i],(copy[i]-m.left)*mesh.right/(m.right-m.left));
-   near(sheet.xy[i+1],(copy[i+1]-m.top)*mesh.bottom/(m.bottom-m.top))
+  for(const path of peer.source.paths)if(path.radius){
+   for(let i=path.start;i<path.end;i+=2){
+    near(sheet.xy[i],copy[i]-m.left);
+    near(sheet.xy[i+1],copy[i+1]-m.top)
+   }
+  }
+  assert.equal(sheet.cuts.length,peer.cuts.length);
+  for(const [index,cut] of peer.cuts.entries()){
+   const edge=sheet.cuts[index];
+   assert.equal(edge.end-edge.start,cut.end-cut.start);
+   for(let i=cut.start,j=edge.start;i<cut.end;i+=2,j+=2){
+    near(sheet.xy[j],(copy[i]-m.left)*mesh.right/(m.right-m.left));
+    near(sheet.xy[j+1],(copy[i+1]-m.top)*mesh.bottom/(m.bottom-m.top))
+   }
   }
   assert.equal(A.bendHandle(s,a,a.position).r.minerals,sheet)
  }

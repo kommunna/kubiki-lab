@@ -57,11 +57,11 @@ function pull(s,b,at,n,dx=0){
  for(const [w,h] of [[150,275],[240,185]]){
   A.resize(s,resize,p(resize.anchor.x+w,resize.anchor.y+h),false);
   const {sheet,mesh}=b.art;
-  assert.equal(sheet.source,before.source);
-  for(let i=0;i<sheet.xy.length;i+=2){
-   near(sheet.xy[i],before.xy[i]*mesh.right/resize.mask.right);
-   near(sheet.xy[i+1],before.xy[i+1]*mesh.bottom/resize.mask.bottom)
-  }
+  assert.equal(sheet.source.seed,before.source.seed);
+  assert.equal(sheet.source.angle,before.source.angle);
+  assert(sheet.source.bands>before.source.bands);
+  assert.deepEqual(sheet.xy.subarray(0,before.xy.length),before.xy);
+  assert(mesh.right>resize.mask.right&&mesh.bottom<resize.mask.bottom)
  }
 }
 {
@@ -99,7 +99,14 @@ for(const type of ['rectangle','ring','ellipse']){
   const [a,z]=s.bodies,peer=z.art.sheet,copy=peer.xy.slice();
   const resize=A.startResize(s,a,1,1);
   A.resize(s,resize,p(resize.anchor.x+130,resize.anchor.y+140),false);
-  assert.equal(a.art.sheet.source,peer.source);assert.notEqual(a.art.sheet.xy,peer.xy);
+  assert.equal(a.art.sheet.source.seed,peer.source.seed);assert.notEqual(a.art.sheet.xy,peer.xy);
+  assert.equal(a.art.sheet.cuts.length,peer.cuts.length);
+  for(const path of peer.source.paths){
+   for(let i=path.start;i<path.end;i+=2){
+    near(a.art.sheet.xy[i],copy[i]-resize.frame.left);
+    near(a.art.sheet.xy[i+1],copy[i+1]-resize.frame.top)
+   }
+  }
   assert.deepEqual(z.art.sheet.xy,copy);
   A.setGrain(a,90);assert.equal(z.art.sheet,peer);assert.equal(a.art.sheet.cuts.length,2)
  }

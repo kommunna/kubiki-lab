@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Кубики · Масштаб рисунка</title>
+<link rel="stylesheet" href="../style.css?v=106">
+<style>
+body,body *{touch-action:pan-y}
+main{width:min(94%,1024px);margin:clamp(16px,5vh,50px) auto}
+header,nav,section,footer,label{display:flex;align-items:center;gap:14px}
+header{justify-content:space-between;font-size:14px;color:var(--red);letter-spacing:.04em}
+a{color:inherit;text-underline-offset:4px;letter-spacing:normal}
+h1{font-size:clamp(29px,4.7vw,46px);margin:14px 0 2px;letter-spacing:-.03em}
+p{margin:0;font-weight:650;line-height:1.55}
+nav{flex-wrap:wrap;gap:10px;margin:20px 0}
+button,select{cursor:pointer;background:#fffaf4;border:1px solid #e8dac7;border-radius:12px;padding:8px 14px;color:inherit;font:inherit;box-shadow:0 2px #dfcfb9}
+button:hover,select:hover{color:var(--red)}
+button[aria-pressed=true]{background:var(--red);color:white;border-color:#ab382e;box-shadow:0 2px #842a23}
+#direction{margin-left:auto}
+article{width:50%;border:1px solid #e9ded1;background:#fffaf4;border-radius:23px;padding:14px 18px;box-shadow:0 4px #e9ded1}
+h2{font-size:19px;margin:0}article:last-child h2{color:var(--red)}
+canvas{display:block;width:100%;height:auto}
+footer{margin-top:24px;flex-wrap:wrap}
+footer label{flex:1;min-width:215px;gap:9px}
+output{min-width:50px;text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;min-width:30px;cursor:ew-resize;touch-action:none;accent-color:var(--red)}
+@media(max-width:740px){
+ body{font-size:14px}nav{gap:7px;margin:12px 0}button,select{padding:7px 10px}
+ #direction{margin:0}section{gap:10px}article{padding:9px;border-radius:14px}h2{font-size:15px}
+ footer{gap:9px;margin:16px 0}footer label{flex-basis:100%}
+}
+@media(max-width:540px){
+ section{flex-direction:column}article{width:100%}canvas{width:78%;margin:-8px auto 0}
+}
+</style>
+<main>
+ <header><span>КУБИКИ / ЛАБОРАТОРИЯ</span><a href="../">Открыть игру →</a></header>
+ <h1>Масштаб рисунка</h1>
+ <p>Меняйте ширину и высоту одного и того же образца. Сравните размер деталей и скругления углов.</p>
+ <nav aria-label="Материал">
+  <button data-kind="wood" aria-pressed="true">Дерево</button>
+  <button data-kind="stone" aria-pressed="false">Камень</button>
+  <button data-kind="iron" aria-pressed="false">Железо</button>
+  <button data-kind="sponge" aria-pressed="false">Губка</button>
+  <label id="direction">Волокна <select id="grain"><option>0°</option><option>45°</option><option>90°</option><option>135°</option></select></label>
+ </nav>
+ <section>
+  <article><h2>v113</h2><canvas width="920" height="552" id="old"></canvas></article>
+  <article><h2>v114</h2><canvas width="920" height="552" id="now"></canvas></article>
+ </section>
+ <footer>
+  <label>Ширина <input id="wide" type="range" min="10" max="126" value="108"><output id="w"></output></label>
+  <label>Высота <input id="tall" type="range" min="10" max="75" value="63"><output id="h"></output></label>
+  <button id="unit">Исходный размер</button>
+ </footer>
+</main>
+<script src="../vendor/matter.min.js"></script>
+<script src="../flip.js?v=47"></script>
+<script src="../water.js?v=103"></script>
+<script src="../grains.js?v=103"></script>
+<script src="../pbd.js?v=103"></script>
+<script src="../lab.js?v=113"></script>
+<script src="../flex.js?v=113"></script>
+<script src="../surface.js?v=114"></script>
+<script src="../fracture.js?v=113"></script>
+<script src="../iron.js?v=113"></script>
+<script src="../shapes.js?v=114"></script>
+<script src="../buoyancy.js?v=55"></script>
+<script src="../physics.js?v=111"></script>
+<script src="../art.js?v=114"></script>
+<!-- archived resize -->
+<script>
+'use strict';
+(()=>{
+ const el=id=>document.getElementById(id);
+ if(typeof classic113==='undefined'){
+  location.replace('../versions/v114/resize.html');return
+ }
+ const buttons=document.querySelectorAll('button[data-kind]');
+ let kind='wood',scenes;
+ function scene(id,{S,A,Art}){
+  const sim=new S(460,276,60),ctx=el(id).getContext('2d');
+  ctx.setTransform(2,0,0,2,0,0);
+  const b=sim.add(kind,44,43,0,0,{seed:123});
+  if(kind==='wood')A.setGrain(b,parseInt(el('grain').value,10));
+  const handle=A.startResize(sim,b,1,1);
+  return (width,height)=>{
+   A.resize(sim,handle,{x:handle.anchor.x+width,y:handle.anchor.y+height},false);
+   Matter.Body.setPosition(b,{x:230,y:138});
+   Art.draw(ctx,sim,null,null)
+  }
+ }
+ function update(){
+  const scale=id=>Number(el(id).value)/18;
+  const text=x=>x.toFixed(2).replace('.',',')+'×';
+  const w=scale('wide'),h=scale('tall');
+  el('w').value=text(w);el('h').value=text(h);
+  for(const draw of scenes)draw(w*60,h*60)
+ }
+ function reset(){
+  el('direction').hidden=kind!=='wood';
+  for(const b of buttons)b.setAttribute('aria-pressed',String(kind===b.dataset.kind));
+  scenes=[scene('old',classic113),scene('now',{S:Sandbox,A:Shapes,Art})];update()
+ }
+ for(const b of buttons)b.onclick=()=>{kind=b.dataset.kind;reset()};
+ el('wide').oninput=el('tall').oninput=update;
+ el('grain').onchange=reset;
+ el('unit').onclick=()=>{el('wide').value=el('tall').value=18;update()};
+ reset()
+})();
+</script>
+</html>

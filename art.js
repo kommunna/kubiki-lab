@@ -366,23 +366,28 @@ const inks={
 };
 function ink(kind){return (inks[kind]||palette[0])[1]}
 const stockPatterns=new Map(),movingPatterns=new WeakMap(),bodyPatterns=new WeakMap();
-function pattern(k,w,h,angle){
- const short=Math.min(w,h),key=[k,w,h,angle].join('/');
+function pattern(k,w,h,size){
+ const [sw,sh]=size||[w,h],short=Math.min(sw,sh),key=[k,w,h,sw,sh,!!size].join('/');
  if(stockPatterns.has(key))return stockPatterns.get(key);
  const points=[],layers=[];
+ const long=Math.max(sw,sh)>short*2||size&&Math.max(w,h)>short*2&&['iron','glass','brick'].includes(k);
  // Coordinates in percent. Two numbers give an endpoint, four a quadratic
  // curve, three a round inclusion. Negative stroke width denotes a fill.
- const point=(x,y)=>points.push([x*w/100,y*h/100])-1;
+ // Resize moves an emblem or exposes more pores. Its control points
+ // retain the original local spacing. Physical bending still moves them.
+ let ox=0,oy=0;
+ const pin=(x,y)=>{ox=(w-sw)*x;oy=(h-sh)*y};
+ const point=(x,y)=>points.push([ox+x*sw/100,oy+y*sh/100])-1;
  function mark(color,width,...list){
   // Long diagonals and curves need intermediate anchors on bending
   // strips. Otherwise a single straight stripe cuts across the bend.
   const commands=[];
-  if(Math.max(w,h)>short*2&&list.length>1&&list[0].length===2){
+  if(long&&list.length>1&&list[0].length===2){
    const add=(x,y)=>commands.push([point(x,y),null,0]);
    let [x,y]=list[0];add(x,y);
    for(let j=1;j<list.length+(width<0?1:0);j++){
     const [a,b,u=a,v=b]=list[j%list.length],curve=list[j%list.length].length===4;
-    const steps=Math.min(48,Math.ceil(Math.hypot((u-x)*w,(v-y)*h)/Math.max(180,short*32)));
+    const steps=Math.min(48,Math.ceil(Math.hypot((u-x)*sw,(v-y)*sh)/Math.max(180,short*32)));
     for(let i=1;i<=steps;i++){
      const t=i/steps,z=1-t;
      if(curve)add(z*z*x+2*z*t*a+t*t*u,z*z*y+2*z*t*b+t*t*v);
@@ -395,31 +400,57 @@ function pattern(k,w,h,angle){
  }
  const area=(color,...p)=>mark(color,-1,...p);
  const shine=()=>mark('#ffffff96',6.2,[15,29],[15,12,32,13]);
+ const rows=(paint)=>{
+  for(let y=0;y<h;y+=Math.max(sh,8))for(let x=0;x<w;x+=Math.max(sw,8)){
+   ox=x;oy=y;paint()
+  }
+ };
+ // Parallel reflections have fixed widths and slopes. Clip their ends
+ // against the outline instead of stretching them across the entire face.
+ function glints(color,start,width){
+  const u=w/sw*100,v=h/sh*100;
+  for(let i=start;i<u+v;i+=237){
+   const x=Math.min(i,u),y=Math.min(i,v);
+   area(color,[i-y,y],[x,i-x],[x+width,i-x],[i-y,y+width])
+  }
+ }
  if(k==='plastic'){
-  area('#f3c5ffb3',[12,33],[11,8,36,11],[21,16,12,33]);
-  area('#a660c0',[14,58],[27,58,50,37],[59,29,75,25],[57,38,47,51],[23,73,14,58]);
+  pin(.07,.07);area('#f3c5ffb3',[12,33],[11,8,36,11],[21,16,12,33]);
+  pin(.5,.5);area('#a660c0',[14,58],[27,58,50,37],[59,29,75,25],[57,38,47,51],[23,73,14,58]);
   area('#efb0f786',[48,77],[59,62,84,55],[69,74,48,77])
  }else if(k==='rubber'){
-  mark('#e5b4ff9c',6,[13,25],[13,11,27,12]);
-  for(const [dy,col] of [[4,'#66338e'],[0,'#f8e6ff']])
+  pin(.07,.07);mark('#e5b4ff9c',6,[13,25],[13,11,27,12]);
+  pin(.5,.5);for(const [dy,col] of [[4,'#66338e'],[0,'#f8e6ff']])
    mark(col,8,[21,56+dy],[32,19+dy,48,46+dy],[65,79+dy,78,43+dy])
+ }else if(k==='iron'&&size){
+  glints('#e6f4f9bd',60,20);glints('#ebfaff9c',87,6);
+  for(const [y,col] of [[1.5,'#e1ebf8'],[0,'#5d6d81']]){
+   const u=w/sw*100,v=h/sh*100;
+   const a=Math.min(u*.26,15+Math.max(0,u-100)*.065);
+   const b=Math.min(v*.26,15+Math.max(0,v-100)*.065);
+   const right=u-a-1,low=v-b-8;
+   if(right-a>12&&low-b>12)area(col,[a,b+y,5.4],[right,b+y,5.4],[a,low+y,5.4],[right,low+y,5.4])
+  }
  }else if(k==='iron'){
   area('#e6f4f9bd',[-5,65],[67,-7],[87,-7],[-5,85]);
   area('#ebfaff9c',[-5,92],[94,-7],[100,-7],[-5,98]);
   for(const [y,col] of [[1.5,'#e1ebf8'],[0,'#5d6d81']])
    area(col,[15,15+y,5.4],[84,15+y,5.4],[15,77+y,5.4],[84,77+y,5.4])
  }else if(k==='slime'){
+  pin(1,0);
   area('#28ac929c',[59,-6],[65,15,84,30],[99,48,96,98],[110,105],[110,-6]);
-  area('#a4ed75b5',[-5,48],[20,20,45,58],[61,75,70,100],[-5,100]);
-  area('#dbffb2da',[34,29,8],[56,47,4.8],[26,61,3.8],[65,21,3.3],[43,38,1.8]);
-  mark('#edffbc',5,[14,70],[14,79,25,79])
+  pin(0,1);area('#a4ed75b5',[-5,48],[20,20,45,58],[61,75,70,100],[-5,100]);
+  pin(.5,.5);area('#dbffb2da',[34,29,8],[56,47,4.8],[26,61,3.8],[65,21,3.3],[43,38,1.8]);
+  pin(.07,.93);mark('#edffbc',5,[14,70],[14,79,25,79])
  }else if(k==='jelly'){
-  area('#db386b75',[69,-6],[55,13,72,37],[88,57,51,96],[107,96],[107,-5]);
-  shine();mark('#ffb6cddb',6.5,[71,14],[92,34,72,57],[57,74,74,80])
+  pin(1,0);
+  if(size)area('#db386b75',[69,-6],[55,13,72,37],[88,57,67,86],[83,75,107,96],[107,-5]);
+  else area('#db386b75',[69,-6],[55,13,72,37],[88,57,51,96],[107,96],[107,-5]);
+  pin(.07,.07);shine();pin(1,.5);mark('#ffb6cddb',6.5,[71,14],[92,34,72,57],[57,74,74,80])
  }else if(k==='coal'){
   area('#252334',[0,5],[16,46],[36,33],[66,38],[77,21],[59,-6],[110,-6],[105,21],[77,48],[34,42],[15,59]);
-  area('#292736',[5,85],[23,62],[52,73],[53,96],[10,96]);
-  mark('#211f2c',4,[44,36],[70,42],[106,15]);
+  pin(0,1);area('#292736',[5,85],[23,62],[52,73],[53,96],[10,96]);
+  pin(0,0);mark('#211f2c',4,[44,36],[70,42],[106,15]);
   mark('#211f2c',3,[66,41],[79,64],[68,78]);
   mark('#85819388',3,[10,20],[23,12],[48,13])
  }else if(k==='sand'){
@@ -430,19 +461,39 @@ function pattern(k,w,h,angle){
   }
  }else if(k==='sponge'){
   const dots=[[17,21,7],[41,14,4],[67,24,10],[84,44,4],[47,41,7],[20,57,9],[64,69,6],[85,65,5],[38,72,3]];
-  area('#ffeda2',...dots.map(([x,y,d])=>[x,y+2,d]));area('#d7893c',...dots)
+  const pores=[],dx=Math.max(sw,9),dy=Math.max(sh*.9,8);
+  const rows=size?Math.max(1,Math.ceil((h-.1*sh)/dy)):1;
+  for(let j=0;j<rows;j++)for(let i=0;i*dx<w;i++){
+   for(const [x,y,d] of dots){
+    const shift=(i||j)?(x*17+y*11+i*23+j*7)%11-5:0;
+    pores.push([100*i*dx/sw+((i+j)%2?100-x:x)+shift,100*j*dy/sh+y-shift,d])
+   }
+  }
+  for(let i=0;i<pores.length;i+=512){
+   const group=pores.slice(i,i+512);
+   area('#ffeda2',...group.map(([x,y,d])=>[x,y+2,d]));area('#d7893c',...group)
+  }
  }else if(k==='ice'){
-  mark('#ebfbfe',10,[17,33],[36,14]);mark('#d7f7fb',8,[31,44],[56,20])
+  pin(.07,.07);mark('#ebfbfe',10,[17,33],[36,14]);mark('#d7f7fb',8,[31,44],[56,20])
+ }else if(k==='glass'&&size){
+  glints('#ffffffad',57,22);glints('#ffffffbe',114,10);
+  pin(.045,.045);mark('#fff',3.3,[12,38],[12,12],[38,12]);pin(.955,.955);
+  mark('#fff',3.3,[66,83],[88,83],[88,61]);pin(1,.5);
+  mark('#70a5bb',3.3,[76,42],[76,60]);mark('#70a5bb',3.3,[67,51],[85,51])
  }else if(k==='glass'){
   area('#ffffffad',[0,57],[57,0],[79,0],[0,79]);area('#ffffffbe',[21,93],[100,14],[100,24],[31,93]);
   mark('#fff',3.3,[12,38],[12,12],[38,12]);mark('#fff',3.3,[66,83],[88,83],[88,61]);
   mark('#70a5bb',3.3,[76,42],[76,60]);mark('#70a5bb',3.3,[67,51],[85,51])
  }else if(k==='brick'){
-  mark('#ffa986',4,[10,8],[90,8]);
-  for(const dx of [0,30,60])area('#a53f2c',[13+dx,22],[27+dx,22],[27+dx,63],[13+dx,63])
+  mark('#ffa986',4,[10,8],[100*w/sw-10,8]);
+  rows(()=>{
+   for(const dx of [0,30,60])area('#a53f2c',[13+dx,22],[27+dx,22],[27+dx,63],[13+dx,63])
+  })
  }else if(k==='soil'||k==='mud'){
-  mark('#fff2cb69',7,[14,39],[27,26,54,37],[75,46,88,36]);
-  area('#65362466',[22,67,4],[40,79,4],[75,58,4],[67,74,4])
+  rows(()=>{
+   mark('#fff2cb69',7,[14,39],[27,26,54,37],[75,46,88,36]);
+   area('#65362466',[22,67,4],[40,79,4],[75,58,4],[67,74,4])
+  })
  }
  const spec={points,layers};
  spec.rest=projectMarks(spec,points);
@@ -705,9 +756,9 @@ function tile(c,k,variant,b,m){
  const w=frame?frame.right-frame.left:100*(k==='brick'?1.25:o?.width||1);
  const h=frame?frame.bottom-frame.top:100*(k==='brick'?.68:o?.height||1);
  const x=m?frame.left-m.cx:50-w/2,y=m?frame.top-m.cy:50-h/2;
- const angle=0;
+ const size=m&&o.patternSize;
  const colors=inks[k]||palette[variant]||palette[0],edge=colors[2]||['#a34343','#5b9541','#3d5ba0','#be8f2d'][variant]||'#a34343';
- const short=Math.min(w,h),lift=short*(k==='brick'?.16:.073);
+ const short=Math.min(w,h),lift=(size?Math.min(short,...size):short)*(k==='brick'?.16:.073);
  const path=m?Shapes.outline(m):null;
  c.save();
  function contour(){
@@ -719,8 +770,8 @@ function tile(c,k,variant,b,m){
  g.addColorStop(0,colors[0]);g.addColorStop(1,colors[1]);
  c.fillStyle=g;c.translate(0,-lift);contour();c.translate(x,y+lift);
  let base=b&&bodyPatterns.get(b);
- if(!base||base.k!==k||base.w!==w||base.h!==h||base.angle!==angle){
-  base={k,w,h,angle,spec:pattern(k,w,h,angle)};
+ if(!base||base.k!==k||base.w!==w||base.h!==h||base.size!==size){
+  base={k,w,h,size,spec:pattern(k,w,h,size)};
   if(b)bodyPatterns.set(b,base)
  }
  const spec=base.spec;

@@ -21,12 +21,12 @@ function noise(seed,u,v){
  const a=mix(k),b=mix(k+1031);
  return (a+(mix(k+619)-a)*t)*(1-s)/2147483648+(b+(mix(k+1650)-b)*t)*s/2147483648-1
 }
-function wood(seed,box,angle){
+function wood(seed,box,angle,scale){
  const rng=random(seed),co=cos(angle),si=sin(angle);
  const w=box.right-box.left,h=box.bottom-box.top;
  const x=box.left+w*.5,y=box.top+h*.5;
  const length=w*abs(co)+h*abs(si),span=w*abs(si)+h*abs(co);
- const unit=min(34,min(w,h)),contrast=.87+rng()*.26,tint=rng()*13-6;
+ const unit=scale??min(34,min(w,h)),contrast=.87+rng()*.26,tint=rng()*13-6;
  const tone=(r,g,b,d)=>'#'+[r+tint+d,g+tint*1.35+d,b+tint*.8+d*.72]
   .map(z=>clamp(Math.round(z),0,255).toString(16).padStart(2,'0')).join('');
  const tones=[tone(235,162,85,0),tone(218,134,61,0),tone(173,88,37,35*(1-contrast)),
@@ -41,6 +41,7 @@ function wood(seed,box,angle){
  const thin=unit<8;
  const count=min(thin?2:4,1+Math.floor(length/(unit*3.1))+(rng()<.28?1:0));
  for(let k=0;k<count;k++){
+  if(scale&&rng()<.35)continue;
   const radius=min(span*.12,unit*(.056+rng()*.03)),wide=min(length*.18,radius*(1.72+rng()*.55));
   for(let trial=0;trial<32;trial++){
    const u=length*(rng()-.5)*(trial<5?.64:.93),v=span*(rng()-.5)*(trial<5?.49:.9);
@@ -73,7 +74,7 @@ function wood(seed,box,angle){
   return y
  }
  const n=clamp(Math.round(span/max(pitch,1.9)),thin?3:4,24);
- const samples=thin?clamp(Math.ceil(length/5),12,38):clamp(Math.ceil(length/3),18,56);
+ const samples=scale?clamp(Math.ceil(length/scale*6),8,22):thin?clamp(Math.ceil(length/5),12,38):clamp(Math.ceil(length/3),18,56);
  // Don't miss a narrow knot between two samples on a very long board.
  const extra=[];
  for(const k of knots)if(length/samples>k.w){
@@ -82,7 +83,8 @@ function wood(seed,box,angle){
  for(let i=0;i<n;i++){
   const v=((i+.5+(rng()-.5)*.39)/n-.5)*span;
   const t=unit*(.012+rng()*.013)*(.86+.14*contrast);
-  const a=-length*(.55-rng()*.18),b=length*(.55-rng()*.17);
+  const a=-length*(scale?.62-rng()*.23:.55-rng()*.18);
+  const b=length*(scale?.62-rng()*.23:.55-rng()*.17);
   const first=start(),phase=rng()*PI*2;
   const stations=[];
   for(let j=0;j<=samples;j++)stations.push(j/samples);
@@ -260,9 +262,9 @@ function commit(sheet,r,Iron,Flex,lips=[]){
 // Stone has its own sequence. Adding a stone cannot change the next board.
 let stoneSerial=0;
 function nextStoneSeed(){return mix(++stoneSerial^0x51e9b38d)}
-function stone(seed,box){
+function stone(seed,box,scale){
  const rng=random(seed),{left,top,right,bottom,cells}=box;
- const w=right-left,h=bottom-top,unit=min(38,w,h),long=max(w,h);
+ const w=right-left,h=bottom-top,unit=scale??min(38,w,h),long=max(w,h);
  const light=rng()*12-6,warm=rng()*9-4;
  const tone=(r,g,b)=>'#'+[r+light+warm,g+light,b+light-warm].map(x=>Math.round(x).toString(16).padStart(2,'0')).join('');
  const tones=[tone(166,164,170),tone(144,142,154),tone(107,105,120),tone(202,199,196),tone(94,91,108)];
@@ -320,6 +322,121 @@ function stone(seed,box){
  const source={seed,tones,unit,paths,stone:true,box:{left,top,right,bottom}};
  return {source,xy:Float32Array.from(points),cuts:[]}
 }
+// The resize handles reveal material past the original sheet. Its original
+// rectangle remains the origin of a deterministic field, even on a shard.
+// Lay out additional patches in grain space so their ribbons, knots and
+// crack tangents all have the same direction. Cache only for this gesture.
+function resize(sheet,frame,w,h,sx,sy,cache){
+ const s=sheet.source,{box,seed,unit}=s;
+ const dx=sx<0?w-frame.right:-frame.left,dy=sy<0?h-frame.bottom:-frame.top;
+ const left=box.left+dx,top=box.top+dy,right=box.right+dx,bottom=box.bottom+dy;
+ const cx=(left+right)/2,cy=(top+bottom)/2;
+ const co=cos(s.angle||0),si=sin(s.angle||0),a=abs(co),b=abs(si);
+ const length=(right-left)*a+(bottom-top)*b,span=(right-left)*b+(bottom-top)*a;
+ const u=(w/2-cx)*co+(h/2-cy)*si,v=(h/2-cy)*co-(w/2-cx)*si;
+ const spacing=max(unit,11),du=spacing*(s.stone?1.55:2.4),dv=spacing*(s.stone?1.55:1);
+ // Split unusually long sides. The index of a patch depends only on
+ // the original blank, never on the pointer position or camera scale.
+ function axis(size,step,centre,reach,shift=0){
+  const n=size?Math.max(1,Math.round(size/step)):0,out=[];
+  centre-=shift;
+  const low=centre-reach+size/2,high=centre+reach+size/2;
+  for(let i=min(0,Math.floor(low/step));i<n+max(0,Math.ceil((high-size)/step));i++){
+   const base=i<0?i*step:i>=n?size+(i-n)*step:i*size/n;
+   const d=i<0||i>=n?step:size/n;
+   if(base<high-1e-6&&base+d>low+1e-6)out.push({i,mid:base+d/2-size/2+shift,d,inside:i>=0&&i<n})
+  }
+  return out
+ }
+ const pad=s.stone?0:du*.2,ys=axis(span,dv,v,(w*b+h*a)/2+unit*.12);
+ const visible=new Map();
+ for(const y of ys){
+  // Offset neighbouring courses so the tapered ends do not line up.
+  const shift=s.stone||y.inside?0:du*noise(seed+31,0,y.i);
+  const xs=axis(y.inside||s.stone?length:0,du,u,(w*a+h*b)/2+pad,shift);
+  for(const x of xs){
+   if(x.inside&&y.inside)continue;
+   const px=cx+co*x.mid-si*y.mid,py=cy+si*x.mid+co*y.mid;
+   if(abs(px-w/2)>=(w+a*x.d+b*y.d)/2+pad||abs(py-h/2)>=(h+a*y.d+b*x.d)/2+pad)continue;
+   const id=x.i+','+y.i;
+   visible.set(id,{x,y,px,py})
+  }
+ }
+ // Many pointer events only move the clip edge. Reuse an entire
+ // packed sheet (and its cached Path2D) until another patch is needed.
+ const last=cache.get(null);
+ if(last&&last.visible.size===visible.size){
+  let same=true;
+  for(const id of visible.keys())if(!last.visible.has(id)){same=false;break}
+  if(same){
+   if(!s.stone&&last.dx===dx&&last.dy===dy)return last.sheet;
+   // Translate from the original placement, never from the previous
+   // preview. Repeated back-and-forth motion cannot accumulate drift.
+   const {source,xy:ref}=last.sheet,xy=new Float32Array(ref.length);
+   for(let j=0;j<ref.length;j+=2){
+    xy[j]=ref[j]+(dx-last.dx);xy[j+1]=ref[j+1]+(dy-last.dy)
+   }
+   if(s.stone)for(const path of s.paths){
+    if(path.radius)break;
+    const x=path.style===3?-frame.left:w-frame.right,y=path.style===3?-frame.top:h-frame.bottom;
+    for(let i=path.start;i<path.end;i+=2){xy[i]=sheet.xy[i]+x;xy[i+1]=sheet.xy[i+1]+y}
+   }
+   return {source:{...source,box:{left,top,right,bottom}},xy,cuts:[]}
+  }
+ }
+ // Keep warped points from existing patches. Drop hidden extensions so
+ // repeated changes of direction cannot accumulate an unbounded sheet.
+ const bands=[],marks=[],points=[],knots=[],cuts=[];
+ function copy(src,tx,ty,c,d,id){
+  for(let j=0;j<src.source.paths.length;j++){
+   const path=src.source.paths[j];
+   if(id&&s.stone&&!path.radius)continue;
+   if(path.tile){
+    if(!visible.has(path.tile))continue;
+    visible.set(path.tile,null)
+   }
+   // The stone's two corner highlights follow their respective edges.
+   const corner=s.stone&&!path.radius;
+   const ox=corner?(path.style===3?-frame.left:w-frame.right):tx;
+   const oy=corner?(path.style===3?-frame.top:h-frame.bottom):ty;
+   const start=points.length;
+   for(let i=path.start;i<path.end;i+=2){
+    const x=src.xy[i],y=src.xy[i+1];
+    points.push(ox+c*x-d*y,oy+d*x+c*y)
+   }
+   const group=j<src.source.bands?bands:marks;
+   group.push({...path,start,end:points.length,tile:id||path.tile})
+  }
+ }
+ copy(sheet,dx,dy,1,0);
+ if(!s.stone)for(const k of s.knots)if(!k.tile||visible.has(k.tile))knots.push(k);
+ for(const [id,t] of visible){
+  if(!t)continue;
+  const {x,y,px,py}=t;
+  let tile=cache.get(id);
+  if(!tile){
+   const code=mix(seed^Math.imul(x.i,73856093)^Math.imul(y.i,19349663));
+   const rect={left:-x.d/2,right:x.d/2,top:-y.d/2,bottom:y.d/2};
+   tile=s.stone?stone(code,rect,unit):wood(code,rect,0,unit);
+   cache.set(id,tile)
+  }
+  copy(tile,px,py,co,si,id);
+  if(!s.stone)for(const k of tile.source.knots)knots.push({...k,u:k.u+x.mid,v:k.v+y.mid,tile:id})
+ }
+ // Fracture lips belong to the contour, not to the underlying pattern.
+ const ax=w/(frame.right-frame.left),ay=h/(frame.bottom-frame.top);
+ for(const edge of sheet.cuts){
+  const start=points.length;
+  for(let i=edge.start;i<edge.end;i+=2)
+   points.push((sheet.xy[i]-frame.left)*ax,(sheet.xy[i+1]-frame.top)*ay);
+  cuts.push({start,end:points.length})
+ }
+ const source={...s,box:{left,top,right,bottom},paths:bands.concat(marks),resized:true};
+ if(!s.stone)Object.assign(source,{bands:bands.length,knots});
+ const result={source,xy:Float32Array.from(points),cuts};
+ if(!cuts.length)cache.set(null,{dx,dy,visible,sheet:result});
+ return result
+}
 // A compact list of bounding boxes and edges for the same polygons the
 // painter fills. Shared by fragments, rebuilt lazily on a new placement.
 // Keep caches outside snapshots and outside the shared solver templates.
@@ -363,6 +480,6 @@ function rim(sheet,x,y,reach,dx=0,dy=0,cells){
  const tangent=(dx*u+dy*v)*(dx*v-dy*u)*lines[at+4];
  return weight*(1.28*tangent+1.35*offset/reach)
 }
-const Surface={fibre,stone,nextStoneSeed,rim,wood,nextSeed,project,commit,transform,tangent};
+const Surface={resize,fibre,stone,nextStoneSeed,rim,wood,nextSeed,project,commit,transform,tangent};
 if(typeof module!=='undefined')module.exports=Surface;else root.Surface=Surface
 })(globalThis);

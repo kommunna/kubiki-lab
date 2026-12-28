@@ -123,3 +123,17 @@ if(process.argv.includes('--tools')){
   .replace(matter,()=>matter+font);
  fs.writeFileSync(path.join(folder,'wood-tools.html'),demo)
 }
+if(process.argv.includes('--resize')){
+ // Only the unchanged runtime libraries are shared between the two views.
+ const old=[...read('versions/v113/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ if(!old[7].includes('const Surface=')||!old[10].includes('function startResize')||!old[13].includes('const Art='))throw Error('Missing v113 reference');
+ const reference='const classic113=((globalThis)=>{\n'+[...old.slice(5,11),old[12],
+  'const {Lab,Flex,Shapes,Fracture,Iron,Surface}=globalThis;',old[13]].join('\n;\n')+
+  '\nreturn {S:globalThis.Sandbox,A:Shapes,Art}\n})({Matter,Water,Grains,PBDSand,Buoyancy});';
+ new vm.Script(reference);
+ const demo=buildStudy('tests/resize.html').replace('<!-- archived resize -->',()=>'<script>'+reference+'</script>')
+  .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
+  .replace(matter,()=>matter+font);
+ if(/<script [^>]*src=/.test(demo))throw Error('Unresolved resize script');
+ fs.writeFileSync(path.join(folder,'resize.html'),demo)
+}
