@@ -994,10 +994,10 @@ function contactSkin(loops,vertical){
  const [cx,cy]=point(sx/size,sy/size);
  return {cx,cy,rects,loops,rim:loops[0]}
 }
-// Span fill the deformed loops, including holes. Resolve the last partial
-// boundary cells by coverage instead of creating or deleting iron.
-function sampleMask(loops,total){
- const rows=new Map(),cells=new Set(),edge=[],extra=[];
+// Compute the intersections once per scanline, including hole boundaries.
+// Used for both coverage and assigning iron to either side of a new seam.
+function ironRows(loops){
+ const rows=new Map();
  for(const path of loops)for(let i=0;i<path.length;i++){
   let [x,y]=path[i],[u,v]=path[(i+1)%path.length];
   if(v<y){[v,y]=[y,v];[x,u]=[u,x]}
@@ -1006,7 +1006,12 @@ function sampleMask(loops,total){
    rows.get(j).push(x+(u-x)*(j+.5-y)/(v-y))
   }
  }
- for(const [j,row] of rows){
+ return rows
+}
+// Resolve the last partial boundary cells by coverage to conserve material.
+function sampleMask(loops,total){
+ const cells=new Set(),edge=[],extra=[];
+ for(const [j,row] of ironRows(loops)){
   row.sort((a,b)=>a-b);
   for(let i=1;i<row.length;i+=2){
    const a=row[i-1],b=row[i],l=Math.ceil(a-.5),h=Math.ceil(b-.5);
@@ -1027,16 +1032,16 @@ function sampleMask(loops,total){
  if(cells.size!==total)return;
  return cells
 }
-function moveIron(sim,b,r,cutting){
+function moveIron(sim,b,r,cutting,surface){
  const c=r.cloud,o=b.art,old=o.mesh||r.base;
  let change=0;
  if(r.strip){
   for(let i=0;i<r.q.length;i++)change=Math.max(change,Math.abs(r.q[i]-r.painted[i]))
  }else for(let i=0;i<c.u.length;i++)change=Math.max(change,Math.abs(c.u[i]-c.lastX[i]),Math.abs(c.v[i]-c.lastY[i]));
  if(!cutting&&change<(r.cloud?.18:.105)&&!(r.idle===4&&change>.012)){
-  if(change>.002&&o.mesh?.loops)setSkin(o.mesh,materialSkin(r));return
+  if(change>.002&&o.mesh?.loops)setSkin(o.mesh,surface||materialSkin(r));return
  }
- const loops=materialSkin(r);
+ const loops=surface||materialSkin(r);
  // A failed sheet goes straight to the new contours. Avoid building a
  // full set of temporary collision parts for an already cracked object.
  const tearing=cutting&&!r.strip;
@@ -1126,7 +1131,7 @@ function ironState(b){
  }
  single=single&&count===m.cells.size;
  // Avoid treating long branches or a U with tall legs as one narrow bar.
- const strip=single&&!m.fatigue&&width>=2.2*m.cells.size/width&&thickest<2.5*m.cells.size/width&&!['ring','ellipse'].includes(m.primitive);
+ const strip=single&&!m.fatigue&&!m.scars&&width>=2.2*m.cells.size/width&&thickest<2.5*m.cells.size/width&&!['ring','ellipse'].includes(m.primitive);
  const r={kind:'iron',thickness:m.cells.size/width,idle:0,peak:0};
  const n=Math.max(6,Math.min(96,Math.round(width/2.5)));
  Object.assign(r,{vertical,start,width,depth,bottom,lo,hi,strip,single,n,pitch:width/n,
@@ -1134,7 +1139,9 @@ function ironState(b){
   offset:new Int32Array(width),flat:strip&&m.rects?.length===1&&!m.rim,base:m,painted:new Float64Array(n+1)});
  if(!r.flat){r.paths=ironPaths(r);r.restArea=contourArea(r.paths)}
  const inside=(x,y)=>m.cells.has(vertical?key(Math.floor(y),Math.floor(x)+start):key(Math.floor(x)+start,Math.floor(y)));
- return b.art.flex=Iron.create(r,inside)
+ const flex=Iron.create(r,inside);
+ if(flex&&m.scars)Fracture.reattach(r);
+ return b.art.flex=flex
 }
 function ironPoint(b,r,p){
  const m=b.art.mesh||r.base;
@@ -1323,13 +1330,25 @@ function tear(sim,b,r,cuts){
  const mean=speed.reduce((n,p,i)=>n+p.y*groups[i].size/m.cells.size,0);
  const along=speed.reduce((n,p,i)=>n+p.x*groups[i].size/m.cells.size,0);
  const edges=[0,...cuts,r.width];
- let contours=r.flat?groups.map((cells,i)=>{
+ let contours;
+ if(r.cloud&&r.front&&cuts.length===1&&groups.length===2&&m.loops){
+  const cut=Fracture.finish(r,m.loops);
+  if(cut?.parts.length===2){
+   const skins=cut.parts.map(p=>contactSkin(p,r.vertical));
+   if(skins.every(Boolean)){
+    const axis=r.vertical?'cy':'cx';
+    skins.sort((a,b)=>a[axis]-b[axis]);
+    contours=groups.map((cells,i)=>Object.assign(geometry(cells),skins[i]))
+   }
+  }
+ }
+ if(!contours&&r.flat)contours=groups.map((cells,i)=>{
   const start=edges[i],width=edges[i+1]-start;
   const n=Math.max(1,Math.round(width/r.pitch)),pitch=width/n;
   const q=Float64Array.from({length:n+1},(_,k)=>Flex.at(r,start+k*pitch));
   return stripMesh({...r,start:r.start+start,width,n,pitch,q},cells)
- }):null;
- if(r.cloud&&!r.flat&&groups.length===bins.length&&m.loops?.length===1){
+ });
+ if(!contours&&r.cloud&&!r.flat&&groups.length===bins.length&&m.loops?.length===1){
   const axis=r.vertical?1:0;
   const clip=(poly,x,side)=>{
    const out=[];
@@ -1350,6 +1369,7 @@ function tear(sim,b,r,cuts){
    return Object.assign(geometry(cells),contactSkin([poly],r.vertical))
   })
  }
+ if(r.fronts?.length>1&&contours)Fracture.carry(r,m.loops,contours);
  delete o.flex;o.cracked=false;o.fissure=null;o.impact=null;
  const parts=replace(sim,b,m,groups,'edit',contours);
  for(let i=0;i<parts.length;i++){
@@ -1382,22 +1402,7 @@ function fractureSite(r,i){
 }
 function tearSheet(sim,b,r,m){
  const o=b.art,c=r.cloud;
- const i=c.gauges.a[c.critical],j=c.gauges.b[c.critical];
- const [x,y]=fractureSite(r,i),[u,v]=fractureSite(r,j);
- const law=Fracture.laws[r.kind];
- // The skin is smoothed, so a surface site can lie just outside it.
- // Use the nearest point of the same visible neighbourhood in that case.
- let cut=Fracture.locate(m.loops,(x+u)*.5,(y+v)*.5,x-u,y-v,c.step,law);
- if(!cut){
-  for(const k of [i,j]){
-   const {id,to}=c.groups;
-   for(let h=to[k];h<to[k+1]&&!cut;h++){
-    const [a,d]=fractureSite(r,id[h]);
-    cut=Fracture.locate(m.loops,a,d,x-u,y-v,c.step,law)
-   }
-   if(cut)break
-  }
- }
+ const law=Fracture.laws[r.kind],cut=Fracture.finish(r,m.loops);
  if(!cut)return;
  const {parts,from,to}=cut;
  if(sim.bodies.length+parts.length-1>300){
@@ -1410,10 +1415,11 @@ function tearSheet(sim,b,r,m){
   groups[0]=sampleMask(parts[0],m.cells.size);
   if(!groups[0])return
  }else{
+  const rows=ironRows(parts[0]);
   for(const k of m.cells){
-   const x=X(k)+.5,y=Y(k)+.5;
+   const x=X(k)+.5,row=rows.get(Y(k));
    let first=false;
-   for(const p of parts[0])if(Fracture.inside(p,x,y))first=!first;
+   if(row)for(const edge of row)if(x<edge)first=!first;
    groups[first?0:1].add(k)
   }
   if(groups.some(g=>g.size<law.minArea))return
@@ -1439,6 +1445,7 @@ function tearSheet(sim,b,r,m){
   }
   o.temper=field
  }
+ if(r.fronts?.length>1)Fracture.carry(r,m.loops,contours);
  delete o.flex;o.cracked=false;o.fissure=null;o.impact=null;
  const pieces=replace(sim,b,m,groups,'edit',contours);
  let kick=0;
@@ -1460,7 +1467,7 @@ function tearSheet(sim,b,r,m){
 }
 function stepIron(sim,b,r,handle,defer){
  const o=b.art,c=r.cloud,loaded=c.fy.some(Boolean);
- if(!handle&&r.idle>=4&&loaded===r.loaded){
+ if(!handle&&!r.pulse&&r.idle>=4&&loaded===r.loaded){
   if(!loaded)return;
   if(r.quiet&&c.fy.every((x,i)=>Math.abs(x-r.quiet[i])<.009)){c.fy.fill(0);return}
   r.idle=0
@@ -1480,14 +1487,32 @@ function stepIron(sim,b,r,handle,defer){
   }
  }
  const cuts=Iron.solve(r,pins,handle);
+ const shock=c.impact,driven=handle||loaded||shock;
+ c.impact=false;
+ let surface;
+ if(r.pulse){
+  Fracture.propagate(r)
+ }else if(driven&&(r.strip?r.station!=null&&(!cuts.length||r.fronts):r.peak>Fracture.laws[r.kind].onset)){
+  if(r.strip)surface=r.flat?stripSkin(r):materialSkin(r);
+  const source=r.strip?{station:r.station,offset:Flex.at(r,r.station)}:null;
+  const front=Fracture.advance(r,surface,source,shock);
+  if(r.strip&&front&&cuts.length===1)cuts[0]=front.x
+ }
+ if(!r.strip){
+  // The actual front must reach the far face before opening the contour.
+  cuts.length=r.front?.advance===1?1:0
+ }else if(!driven&&r.front&&r.front.advance<1)cuts.length=0;
  if(!defer||cuts.length){
   if(r.flat){
    moveBeam(sim,b,r,cuts.length);
-   if(o.mesh&&o.mesh!==r.base)setSkin(o.mesh,stripSkin(r))
+   if(o.mesh&&o.mesh!==r.base)setSkin(o.mesh,surface||stripSkin(r))
   }
   else if(handle||o.mesh||c.permanent||cuts.length){
-   if(moveIron(sim,b,r,cuts.length))return true
+   if(moveIron(sim,b,r,cuts.length,surface))return true
   }
+ }
+ if(r.fronts&&o.mesh?.loops&&!defer){
+  r.lines=r.fronts.map(f=>Fracture.line(o.mesh.loops,f))
  }
  if(cuts.length&&r.strip)return tear(sim,b,r,cuts)
 }

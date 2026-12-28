@@ -2,7 +2,7 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Кубики · Как рвётся железо</title>
+<title>Кубики · Как растёт трещина</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;color:#43382f;background:#f4efe7;font:16px/1.45 system-ui,sans-serif}
@@ -31,8 +31,8 @@ article p{margin:0;padding:13px 18px;font-size:14px;min-height:46px;font-variant
 footer{align-items:flex-start;margin:20px 4px;font-size:14px;color:#685949}
 kbd{font:inherit;font-weight:bold;background:#fffcf7;padding:2px 8px;border-radius:6px;border-bottom:2px solid #d6c6b6}
 @media(max-width:730px){main{max-width:530px}.grid{grid-template-columns:1fr;gap:10px;margin:10px 0}article div,article p,section{padding:9px 12px}article p{min-height:0}section{font-size:14px;gap:9px}header{gap:8px}h2{font-size:18px}p{font-size:14px;margin:6px 0 12px}#play{min-width:112px}#time{order:1;min-width:100%}footer{margin-top:12px}}
-#modes{gap:7px;justify-content:space-between}
-#modes button{flex:auto}
+#modes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+#modes button{padding:10px 4px}
 article h2{display:flex;align-items:center;gap:12px}
 h2 strong{font-size:14px;letter-spacing:0;border-radius:8px;padding:4px 8px;color:#fff;background:#705f50}
 article+article h2 strong{background:#237963}
@@ -47,7 +47,7 @@ article canvas{background-position:center}
 #hint{margin:12px 0;max-width:950px}
 #notes{margin:0;color:#796957;font-size:13px}
 footer{margin-bottom:10px}
-@media(max-width:730px){#modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+@media(max-width:730px){#modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
 #modes button{font-size:13px;padding:10px 1px}#sites{font-size:14px}
 article div{padding:10px 12px}article span{font-size:13px}
 article h2{font-size:16px;gap:7px}article p{font-size:13px}
@@ -55,23 +55,24 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
 </style>
 <main>
 <header>
- <div><small>КУБИКИ &nbsp; / &nbsp; ЛАБОРАТОРИЯ МАТЕРИАЛОВ</small><h1>Как рвётся железо</h1></div>
+ <div><small>КУБИКИ &nbsp; / &nbsp; ЛАБОРАТОРИЯ МАТЕРИАЛОВ</small><h1>Как растёт трещина</h1></div>
  <a href="../">Открыть игру ↗</a>
 </header>
 <p id="hint">Потяните ползунок или нажмите «Повторить». В обеих версиях на железо действует одинаковая нагрузка.</p>
 <section id="modes" aria-label="Выбор опыта">
  <button id="ring">Кольцо</button><button id="frameTest">Рамка</button><button id="windows">Два окна</button>
- <button id="cycle">Усталость</button><button id="line">Штрих</button><button id="two">Два груза</button>
+ <button id="resume">Повторный сгиб</button>
+ <button id="cycle">Усталость</button><button id="line">Штрих</button><button id="two">Два груза</button><button id="hit">Удар по кольцу</button>
 </section>
 <section id="settings" hidden aria-label="Скорость удара">
  <div class="row"><label for="speed">Скорость</label><input id="speed" type="range" min="5" max="30" value="17"><output id="velocity" for="speed"></output></div>
  <div class="switch"><button id="low">Слабый</button><button id="mid">Средний</button><button id="high">Сильный</button></div>
 </section>
 <div class="grid">
- <article><div><h2><strong>v93</strong> Прежняя модель</h2><span id="oldState"></span></div>
- <canvas id="old" width="1000" height="600" aria-label="Железо в версии 93"></canvas><p id="oldData"></p></article>
- <article><div><h2><strong>v94</strong> Локальный разрыв</h2><span id="newState"></span></div>
- <canvas id="new" width="1000" height="600" aria-label="Железо в версии 94"></canvas><p id="newData"></p></article>
+ <article><div><h2><strong>v94</strong> Мгновенный разрыв</h2><span id="oldState"></span></div>
+ <canvas id="old" width="1000" height="600" aria-label="Железо в версии 94"></canvas><p id="oldData"></p></article>
+ <article><div><h2><strong>v95</strong> Рост трещины</h2><span id="newState"></span></div>
+ <canvas id="new" width="1000" height="600" aria-label="Железо в версии 95"></canvas><p id="newData"></p></article>
 </div>
 <section aria-label="Ход опыта">
  <button id="play">Повторить</button>
@@ -80,7 +81,7 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
  <label id="sites"><input id="dots" type="checkbox">Показать точки</label>
 </section>
 <footer><span>В игре выберите «Сгиб» в меню курсора или нажмите <kbd>G</kbd> и потяните за деталь.</span>
-<a href="https://kommunna.github.io/kubiki-lab/versions/v93/deformation.html">Изгиб в v92 и v93 ↗</a></footer>
+<a href="https://kommunna.github.io/kubiki-lab/versions/v94/deformation.html">Разрыв в v93 и v94 ↗</a></footer>
 <p id="notes"></p>
 </main>
 <script src="../vendor/matter.min.js"></script>
@@ -99,13 +100,16 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
 <!-- archived iron -->
 <script>
 (()=>{
- if(typeof classic93==='undefined'){
-  location.replace('../versions/v94/deformation.html');return
+ if(typeof classic94==='undefined'){
+  location.replace('../versions/v95/deformation.html');return
  }
  const el=id=>document.getElementById(id);
- const pair=[{...classic93,key:'old'},{S:Sandbox,Art,key:'new'}];
+ const pair=[{...classic94,key:'old'},{S:Sandbox,Art,key:'new'}];
  for(const p of pair)p.ctx=el(p.key).getContext('2d');
- const presets={low:11,mid:17,high:26},modes=['ring','frameTest','windows','cycle','line','two'];
+ const beams={low:11,mid:17,high:26},ring={low:17,mid:41,high:46};
+ const initial={ring:55,frameTest:41,windows:41,cycle:35,line:65,two:7,resume:74,hit:3};
+ const modes=Object.keys(initial);
+ let presets=beams;
  const pt=(x,y)=>({x,y});
  const turn=84;
  let mode='ring',step=0,limit=85,impact=false,dual=true,timer,resume=false;
@@ -114,13 +118,16 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
    const sim=sample.sim=new sample.S(900,620,60),A=sim.shapes;
    sim.gravity(0,0);
    let b,anchor=pt(450,300);
-   if(impact){
+   if(mode==='hit'){
+    b=A.create(sim,'iron','ring',{x:350,y:260,w:200,h:200});
+    Matter.Body.setVelocity(sim.add('iron',450,226),pt(0,+el('speed').value))
+   }else if(impact){
     b=A.create(sim,'iron','rectangle',{x:250,y:300,w:400,h:14});
     sim.nail(b,pt(265,307));sim.nail(b,pt(635,307));
-    for(const x of mode==='two'?[362,538]:[450])Matter.Body.setVelocity(sim.add('iron',x,269),pt(0,+el('speed').value))
+    for(const x of [362,538])Matter.Body.setVelocity(sim.add('iron',x,269),pt(0,+el('speed').value))
    }else if(mode==='ring'||mode==='cycle'){
     b=A.create(sim,'iron','ring',{x:350,y:200,w:200,h:200});anchor=pt(450,207)
-   }else if(mode==='frameTest'||mode==='windows'){
+   }else if(mode==='frameTest'||mode==='windows'||mode==='resume'){
     b=A.draw(sim,'iron',[pt(320,220),pt(580,220),pt(580,380),pt(320,380),pt(320,220)],28,false);
     if(mode==='windows')b=A.draw(sim,'iron',[pt(450,220),pt(450,380)],28,false);
     anchor=pt(mode==='windows'?385:450,220)
@@ -135,6 +142,13 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
  function move(sample){
   const {sim,b}=sample;
   if(impact){sim.tick();return}
+  if(mode==='resume'&&step>39){
+   if(step<=99){sample.hand=null;sim.tick();return}
+   if(step===100){
+    sample.anchor=pt(450,249);
+    sample.handle=sim.shapes.bendHandle(sim,b,sample.anchor)
+   }
+  }
   if(dual&&step===turn+1&&sim.bodies.length===1){
    sample.anchor=pt(sample.anchor.x,mode==='ring'?390:380);
    sample.handle=sim.shapes.bendHandle(sim,b,sample.anchor);
@@ -142,7 +156,7 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
   }
   const {anchor,handle:g}=sample;
   if(!g||sample.split)return;
-  const stroke=mode==='cycle'?28*Math.sin(.23*step):dual&&step>turn?turn-step:step;
+  const stroke=mode==='cycle'?28*Math.sin(.23*step):dual&&step>turn?turn-step:mode==='resume'&&step>99?step-99:step;
   const p=sample.hand=pt(anchor.x,anchor.y+stroke);
   if(!sim.shapes.pullHandle(sim,g,p))return;
   sample.split=!!sim.shapes.stepBeam(sim,g.b,g.r,g);
@@ -151,13 +165,16 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
  function paint(sample){
   const {key,sim,ctx:c,Art:render,b}=sample,r=b.art.flex;
   const parts=sim.bodies.filter(b=>b.art.sample),n=parts.length;
-  c.setTransform(2,0,0,2,-400,-322);
+  const zoom=mode==='resume'?3.7:mode==='hit'?3:2;
+  const center=mode==='resume'?250:mode==='hit'?305:311;
+  c.setTransform(zoom,0,0,zoom,500-450*zoom,300-center*zoom);
   render.draw(c,sim);
   c.save();
   c.globalCompositeOperation='destination-over';c.strokeStyle='#83624396';c.lineWidth=1.5;
   c.setLineDash([6,5]);c.beginPath();
   if(mode==='ring'||mode==='cycle')c.arc(450,300,100,0,2*Math.PI);
-  else if(dual)c.rect(320,220,260,160);
+  else if(mode==='hit')c.arc(450,360,100,0,2*Math.PI);
+  else if(dual||mode==='resume')c.rect(320,220,260,160);
   else{c.moveTo(225,impact?307:300);c.lineTo(675,impact?307:300)}
   c.stroke();c.restore();
   if(sample.hand){
@@ -182,42 +199,56 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
   }
   const state=el(key+'State'),info=el(key+'Data');
   const open=!!b.art.torn;
-  state.dataset.torn=open;
-  state.textContent=n>1?n+(n<5?' части':' частей'):open?'Стенка разорвана':!step?'До нагрузки':r?.peak>.004?'Изгиб':'Без изменений';
+  const progress=r?.front?.advance||0;
+  state.dataset.torn=open||progress>0;
+  state.textContent=n>1?n+(n<5?' части':' частей'):progress?'Надрыв':open?'Стенка разорвана':!step?'До нагрузки':r?.peak>.004?'Изгиб':'Без изменений';
   const holes=parts.reduce((s,p)=>s+(p.art.mesh.loops?.length??(p.art.mesh.inner?2:1))-1,0);
+  const detail=progress?'Пройдено '+Math.min(99,Math.max(1,Math.round(progress*100)))+'% толщины':
+   r?Math.min(100,Math.round(r.peak*100))+'% от порога разрыва':open?'Одна связная деталь':'Нет трещины';
   if(n>1)info.textContent='Материал в частях · '+parts.map(p=>p.art.mesh.cells.size).join(' + ')+ (holes?'   /   Отверстий · '+holes:'');
-  else if(dual||mode==='cycle'){
+  else if(mode==='line'||mode==='two')info.textContent=r?'Расчётных точек · '+r.cloud.n+'   /   '+detail:mode==='two'?'Планка закреплена по краям':'Один штрих';
+  else{
    const count=step?holes:(mode==='windows'?2:1);
-   const detail=key==='old'?'Разрыв отключён':r?Math.min(100,Math.round(r.peak*100))+'% от порога разрыва':'Одна связная деталь';
    info.textContent='Замкнутых отверстий · '+count+'   /   '+detail
-  }else info.textContent=r?'Расчётных точек · '+r.cloud.n+'   /   '+Math.round(r.peak*100)+'% от порога разрыва':'Планка закреплена по краям'
+  }
  }
  function show(target){
   if(target<step)reset();
   while(step<target){step++;pair.forEach(move)}
   pair.forEach(paint);el('frame').value=step;
-  el('tick').textContent=dual||impact||mode==='cycle'?step+' / '+limit:step+' пикс.';
+  el('tick').textContent=mode!=='line'?step+' / '+limit:step+' пикс.';
+  if(mode==='resume')el('label').textContent=step<=39?'Сгиб':step<=99?'Без нагрузки':'Снова сгиб';
   if(dual)el('label').textContent=step<=turn?'Сверху':'Снизу'
  }
  function pause(){
   clearInterval(timer);timer=null;resume=false;el('play').textContent='Повторить'
  }
  function change(){
-  pause();impact=mode==='two';dual=['ring','frameTest','windows'].includes(mode);
+  pause();impact=mode==='two'||mode==='hit';dual=['ring','frameTest','windows'].includes(mode);
   el('settings').hidden=!impact;
-  limit=impact?12:dual?2*turn:mode==='cycle'?100:85;
+  limit=impact?12:mode==='resume'?122:dual?2*turn:mode==='cycle'?100:85;
   el('frame').max=limit;el('label').textContent=impact||mode==='cycle'?'Шаг':'Сгиб';
   el('velocity').textContent=el('speed').value+' пикс./шаг';
   for(const name of modes)el(name).setAttribute('aria-pressed',mode===name);
   for(const [id,v] of Object.entries(presets))el(id).setAttribute('aria-pressed',v===+el('speed').value);
-  el('notes').textContent=impact?'Одинаковые грузы, нулевая гравитация. Один шаг равен 1/60 секунды. Пунктир отмечает высоту планки до удара.':
+  el('notes').textContent=mode==='hit'?'Сравните шаги 1–3. При скорости 41 пиксель за шаг трещина останавливается внутри стенки. При 46 она проходит насквозь. Вид увеличен.':
+   mode==='resume'?'Верх рамки крупным планом. На шагах 40–99 деталь свободна. Со 100-го шага снова тянем вниз за тот же участок.':
+   impact?'Одинаковые грузы, нулевая гравитация. Один шаг равен 1/60 секунды. Пунктир отмечает высоту планки до удара.':
    dual?'Сначала вдавливаем верхнюю стенку, с 85-го шага — нижнюю. Красная точка отмечает положение руки. Пунктир показывает исходный контур.':
    mode==='cycle'?'Поочерёдно вдавливаем и вытягиваем верх кольца. Амплитуда каждого сгиба составляет 28 пикселей.':'Сгибаем середину штриха. Пунктир показывает исходную высоту.';
-  reset();show(impact?7:dual?turn:mode==='cycle'?65:49)
+  reset();show(initial[mode])
  }
- for(const name of modes)el(name).onclick=()=>{mode=name;change()};
+ for(const name of modes)el(name).onclick=()=>{
+  mode=name;
+  if(mode==='two'||mode==='hit'){
+   presets=mode==='two'?beams:ring;
+   el('speed').max=mode==='two'?30:50;
+   el('speed').value=presets.mid
+  }
+  change()
+ };
  el('speed').oninput=change;
- for(const [id,v] of Object.entries(presets))el(id).onclick=()=>{el('speed').value=v;change()};
+ for(const id of Object.keys(presets))el(id).onclick=()=>{el('speed').value=presets[id];change()};
  el('frame').oninput=()=>{pause();show(+el('frame').value)};
  el('dots').onchange=()=>pair.forEach(paint);
  el('before').onclick=()=>{pause();show(0)};

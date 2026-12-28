@@ -1350,6 +1350,18 @@ function shaped(c,b,t){
   }
  }
 
+ const cracks=k==='iron'&&(o.flex?.lines||m.lines);
+ if(cracks){
+  for(const trail of cracks){
+   if(trail.length<2)continue;
+   c.save();c.translate(-m.cx,-m.cy);
+   c.translate(.16,.18);line('#fff8e4de',.88,trail);
+   c.translate(-.16,-.18);line('#374056',.6,trail);
+   // The open mouth is wider than the advancing tip.
+   if(trail.length>2)line('#26334a',.91,trail.slice(0,Math.ceil(trail.length*.42)));
+   c.restore()
+  }
+ }
  c.lineWidth=1.6;c.strokeStyle='#512d3b29';c.stroke(path);
  c.translate(0,.55);c.lineWidth=.73;c.strokeStyle='#ffffff67';c.stroke(path);c.restore()
 }

@@ -373,6 +373,19 @@ assert.equal(sim.bodies.length,2);assert.equal(undoStack.length,2);
 undoKey();assert.equal(sim.bodies.length,1);assert.equal(sim.bodies[0].art.mesh.loops.length,1);
 undoKey();assert.equal(sim.bodies[0].art.mesh.primitive,'ring');
 console.log('OK: two fast gestures open a ring and separate the arcs, undo each cut');
+// A partial tear must survive an undo/redo cycle with its mutable
+// material records still connected to the active tip.
+sim.clear();undoStack.length=redoStack.length=0;
+const notched=Shapes.create(sim,'iron','ring',{x:250,y:180,w:200,h:200});
+dragTest(350,187,350,240);
+const partial=notched.art.flex.front.advance;
+assert(partial>0&&partial<1&&!notched.art.torn);
+undoKey();assert(!sim.bodies[0].art.flex);
+window.keydown({ctrlKey:true,shiftKey:true,code:'KeyZ',preventDefault(){}});frame(last+20);
+const restored=sim.bodies[0].art.flex;
+assert.equal(restored.front.advance,partial);
+assert(restored.fronts.includes(restored.front));
+console.log('OK: partial iron crack, undo and redo');
 // A second independent brush and a frame-by-frame breakdown.
 sim.clear();tray.push('sand');mode('pointer');choose('sand');prefs.sand.moisture=60;sim.paused=false;
 world.pointerdown(pointer(400,200));frame(last+100);window.pointerup(pointer(400,200));

@@ -167,7 +167,7 @@ function hit(r,x,y,dx,dy,power){
  const radius=r.strip?max(5.8,min(14,r.thickness*.52)):c.step*1.38;
  const sx=r.strip?0:dx*power,sy=dy*power;
  const around=r.strip?null:travel(c,k,radius);
- if(!r.strip)c.impact=true;
+ c.impact=true;
  for(let i=0;i<c.n;i++){
   const d=((c.x[i]-u)**2+(r.strip?0:(c.y[i]-v)**2))/(radius*radius);
   if(d>14)continue;
@@ -294,7 +294,7 @@ function solve(r,pins,grip){
   }
   c.release--
  }
- let change=0,peak=0;
+ let change=0,peak=0,site=0;
  // Creep is limited to the non-rigid part of the local displacement.
  // Permanent offsets become the reference configuration of the next fit.
  for(let i=0;i<n;i++){
@@ -330,7 +330,7 @@ function solve(r,pins,grip){
   let reach=0;
   for(let i=0;i<c.u.length;i++)reach=max(reach,Math.abs(c.u[i]),Math.abs(c.v[i]));
   r.q[0]=reach;
-  r.peak=Fracture.measure(c,Fracture.laws[r.kind]);c.impact=false;
+  r.peak=Fracture.measure(c,Fracture.laws[r.kind]);
   return r.peak>=1?[c.critical]:[]
  }
  // The fast path for strips supports several simultaneous transverse cuts.
@@ -338,10 +338,12 @@ function solve(r,pins,grip){
  for(let i=0;i<n;i++){
   const d=Math.sqrt(dx[i]*dx[i]+dy[i]*dy[i]);
   const ratio=max(c.res[i]/limit,c.plastic[i]/20,d/max(18,radius*3.1));
-  peak=max(peak,ratio);
+  if(ratio>peak){peak=ratio;site=i}
   if(ratio>=1&&x[i]>1&&x[i]<r.width-1)candidates.push({i,ratio})
  }
  r.peak=peak;
+ r.station=null;
+ if(peak>Fracture.laws[r.kind].stripOnset&&peak<1)candidates.push({i:site,ratio:peak});
  const cuts=[];
  candidates.sort((a,b)=>b.ratio-a.ratio);
  for(const {i} of candidates){
@@ -354,6 +356,8 @@ function solve(r,pins,grip){
    total+=w;local+=x[j]*w
   }
   const pos=clamp(Math.round(total>1e-5?local/total:x[i]),1,r.width-1);
+  if(!cuts.length)r.station=pos;
+  if(peak<1)break;
   if(!cuts.some(k=>Math.abs(k-pos)<max(3*radius,t)))cuts.push(pos);
   if(cuts.length===5)break
  }

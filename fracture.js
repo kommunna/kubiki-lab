@@ -4,7 +4,7 @@
 // depend on the material. Loops are in body coordinates, outer first by area.
 (function(root){
 const {abs,sqrt,min,max}=Math;
-const laws={iron:{yield:.095,tension:.54,compression:.78,shock:.40,work:1.75,heat:.28,minArea:6}};
+const laws={iron:{onset:.60,stripOnset:.72,yield:.095,tension:.54,compression:.78,shock:.40,work:1.75,heat:.28,minArea:6}};
 function gauges(c){
  const {id,to}=c.groups,from=[],toSite=[],inv=[];
  for(let i=0;i<c.n;i++)for(let k=to[i];k<to[i+1];k++){
@@ -88,7 +88,7 @@ function chord(loops,x,y,u,v){
    const f=-d/e,t=(a+h*f)*u+(b+k*f)*v;
    if(t>0)parity=!parity;
    if(t>0?right&&right.t<t:left&&left.t>t)continue;
-   const hit={ring,i,t,p:[x+t*u,y+t*v],s:abs(e)/Math.hypot(h,k)};
+   const hit={ring,i,t,f,p:[x+t*u,y+t*v],s:abs(e)/Math.hypot(h,k)};
    if(t>0)right=hit;else left=hit
   }
  }
@@ -118,16 +118,33 @@ function trim(path,d){
  }
  return path
 }
-function divide(loops,a,b,gap,law){
+// Both sides of the break follow the stored trail in opposite order.
+function seam(left,right,trail,reverse){
+ if(!trail)return [];
+ const result=[];
+ for(let k=1;k+1<trail.length;k++){
+  const [t,h]=trail[reverse?trail.length-1-k:k];
+  result.push(reverse?at(right,left,t,h):at(left,right,t,h))
+ }
+ return result
+}
+function divide(loops,a,b,gap,law,trail){
  const rest=loops.filter(p=>p!==a.ring&&p!==b.ring);
  if(a.ring!==b.ring){
-  const joined=trim(arc(a,a),gap).concat(trim(arc(b,b),gap));
+  const p=trim(arc(a,a),gap),q=trim(arc(b,b),gap);
+  const joined=p.concat(seam(p.at(-1),q[0],trail,false),q,seam(q.at(-1),p[0],trail,true));
   return [[joined,...rest].sort((a,b)=>abs(area(b))-abs(area(a)))]
  }
  // Two arcs of the same boundary enclose two regions. Assign every other
  // hole to its enclosing region. This includes cuts starting in a hole.
  const p=trim(arc(a,b),gap),q=trim(arc(b,a),gap);
  if(p.length<3||q.length<3)return;
+ p.push(...seam(p.at(-1),p[0],trail,true));
+ q.push(...seam(q.at(-1),q[0],trail,false));
+ if(area(loops[0])<0){
+  p.reverse();q.reverse();
+  for(let i=0;i<rest.length;i++)rest[i]=rest[i].slice().reverse()
+ }
  const pieces=[];
  for(const loop of [p,q,...rest])if(area(loop)>0)pieces.push([loop]);
  if(pieces.length!==2)return;
@@ -139,7 +156,7 @@ function divide(loops,a,b,gap,law){
  if(pieces.some(part=>part.reduce((sum,p)=>sum+area(p),0)<law.minArea))return;
  return pieces
 }
-function locate(loops,x,y,ux,uy,step,law){
+function section(loops,x,y,ux,uy,step,law){
  // Favour a short cross section transverse to the failing direction.
  // Penalize grazing cuts and midpoints far from the strained material.
  const choices=[];
@@ -150,16 +167,282 @@ function locate(loops,x,y,ux,uy,step,law){
   if(!hits)continue;
   const [a,b]=hits,d=b.t-a.t;
   if(d<1.1||min(a.s,b.s)<.25)continue;
-  const cost=d*(1+.58*Math.sin(turn)**2+.36*(2-a.s-b.s))+.42*abs(b.t+a.t);
+  // A glancing surface chip competes with the actual wall section.
+  // Prefer opening a nearby void to shaving a thin slice off its rim.
+  const penalty=a.ring===b.ring&&loops.length>1?1.65:1;
+  const cost=penalty*(d*(1+.58*Math.sin(turn)**2+.56*(2-a.s-b.s))+.42*abs(b.t+a.t));
   choices.push({a,b,cost})
  }
  choices.sort((a,b)=>a.cost-b.cost);
  for(const {a,b} of choices){
   const gap=a.ring===b.ring?min(.65,step*.17):min(2.35,max(1.22,step*.43));
   const parts=divide(loops,a,b,gap,law);
-  if(parts)return {parts,from:a.p,to:b.p}
+  if(parts)return [a,b]
  }
 }
-const Fracture={laws,gauges,init,remember,measure,locate,inside,area};
+// Crack fronts are material records. The edges and interpolation factors
+// follow the skin during recovery and rotation, without keeping any live
+// references to collision parts. Coordinates along/across the ligament are
+// dimensionless, so a change of scale never advances a front.
+function anchor(loops,hit){
+ return {loop:loops.indexOf(hit.ring),i:hit.i,f:hit.f}
+}
+function edgeAt(loops,e){
+ const ring=loops[e.loop],a=ring[e.i],b=ring[(e.i+1)%ring.length];
+ return {ring,i:e.i,p:[a[0]+(b[0]-a[0])*e.f,a[1]+(b[1]-a[1])*e.f]}
+}
+function at(a,b,t,h){
+ const x=b[0]-a[0],y=b[1]-a[1];
+ return [a[0]+x*t-y*h,a[1]+y*t+x*h]
+}
+function seed(r,loops,source){
+ const c=r.cloud,law=laws[r.kind];
+ let hits,x,y;
+ if(r.strip){
+  const {station:s,offset}=source;
+  x=s;y=(r.lo[s]+r.hi[s])*.5;
+  const u=s+r.start,v=y+offset;
+  hits=r.vertical?chord(loops,v,u,1,0):chord(loops,u,v,0,1);
+  if(hits&&offset>0)hits.reverse()
+ }else{
+  const {a,b}=c.gauges,i=a[c.critical],j=b[c.critical];
+  x=(c.x[i]+c.x[j])*.5;y=(c.y[i]+c.y[j])*.5;
+  // Trace the ligament in the reference body. Even a folded wall cannot
+  // jump to the neighbouring face that now touches it in world space.
+  const p=[c.x[i],c.y[i]],q=[c.x[j],c.y[j]];
+  loops=r.paths;
+  const find=(u,v)=>section(loops,u,v,p[0]-q[0],p[1]-q[1],c.step,law);
+  hits=find((p[0]+q[0])*.5,(p[1]+q[1])*.5);
+  if(!hits){
+   const {id,to}=c.groups;
+   for(const k of [i,j])for(let n=to[k];n<to[k+1]&&!hits;n++)hits=find(c.x[id[n]],c.y[id[n]])
+  }
+  if(hits&&abs(hits[1].t)<abs(hits[0].t))hits.reverse()
+ }
+ if(!hits)return;
+ const [start,end]=hits;
+ const from=anchor(loops,start),to=anchor(loops,end);
+ let a,b;
+ if(r.flat){
+  a=[x,r.lo[x]];b=[x,r.hi[x]];
+  if(source.offset>0)[a,b]=[b,a]
+ }else{
+  a=edgeAt(r.paths,from).p;b=edgeAt(r.paths,to).p
+ }
+ const size=length(a,b);
+ if(size<.6)return;
+ return {from,to,a,b,size,x,y,advance:0,turn:0,trail:[[0,0]],next:0,load:0}
+}
+// Estimate the shear bias of the tensile field at the moving tip. Sample
+// only its local reference neighbourhood. A tensile gauge running across
+// the ligament pulls the new segment towards its normal. Compression has
+// less influence on the turn and cannot erase the existing path.
+function direction(r,f,t,h){
+ const c=r.cloud,p=at(f.a,f.b,t,r.vertical?-h:h);
+ const ax=(f.b[0]-f.a[0])/f.size,ay=(f.b[1]-f.a[1])/f.size;
+ let shear=0,total=0;
+ if(r.strip){
+  const k=min(r.n-1,max(1,Math.round(p[0]/r.pitch)));
+  const slope=(r.q[k+1]-r.q[k-1])/(2*r.pitch);
+  const dv=(r.v[k+1]-r.v[k-1])/r.pitch;
+  return max(-.43,min(.43,(slope*.52+dv*.18)*(r.vertical?-1:1)))
+ }
+ const {a,b,inv}=c.gauges,reach=1/(c.step*c.step*5.76);
+ for(let k=0;k<a.length;k++){
+  const i=a[k],j=b[k],x=c.x[i]-c.x[j],y=c.y[i]-c.y[j];
+  const d=((c.x[j]+.5*x-p[0])**2+(c.y[j]+.5*y-p[1])**2)*reach;
+  if(d>=1)continue;
+  const u=x+c.dx[i]-c.dx[j],v=y+c.dy[i]-c.dy[j];
+  const strain=sqrt(u*u+v*v)*inv[k]-1;
+  const w=(1-d)**2*(max(strain,-.25*strain)+.25*c.damage[k]);
+  shear+=w*(x*ax+y*ay)*(y*ax-x*ay)*inv[k]*inv[k];total+=w
+ }
+ return max(-.48,min(.48,-2.35*shear/(total+.0001)))*(r.vertical?-1:1)
+}
+// Reduce cross-crack support in the matching groups. Copy on first use:
+// two identical parts may share the unbroken kernel but never a crack.
+// Only groups intersecting the newly opened segment lose weight.
+function weaken(r,f){
+ const c=r.cloud;
+ if(r.flat&&!f.links){
+  // The sites of a straight strip lie below its two surfaces. Up to
+  // the first layer no segment between a site and a weighted centre
+  // can be crossed. Avoid even allocating candidate links on a nick.
+  const start=f.a[1],dy=f.b[1]-start;
+  const tip=start+dy*f.advance;
+  if(dy>0?tip<Math.min(...c.y):tip>Math.max(...c.y))return
+ }
+ if(!c.intact){
+  c.intact=c.groups;
+  c.groups={...c.groups,w:c.groups.w.slice()};
+  c.sum=c.sum.slice()
+ }
+ const {to,id,w}=c.groups;
+ const sign=r.vertical?-1:1;
+ // Collect candidate links near this ligament once. Later updates only
+ // intersect those links with the newly grown portion of the trail.
+ if(!f.links){
+  f.links=[];f.crossed=[];f.applied=0;
+  const reach=f.size*.65+3*c.step+(r.strip?r.thickness:0);
+  const mid=at(f.a,f.b,.5,0);
+  for(let g=0;g<to.length-1;g++){
+   let x=0,y=0;
+   if(r.strip){
+    for(let k=to[g];k<to[g+1];k++){
+     x+=c.intact.w[k]*c.x[id[k]];y+=c.intact.w[k]*c.y[id[k]]
+    }
+   }else{x=c.x[g];y=c.y[g]}
+   if((x-mid[0])**2+(y-mid[1])**2>reach*reach)continue;
+   for(let k=to[g];k<to[g+1];k++){
+    const j=id[k],dx=c.x[j]-x,dy=c.y[j]-y;
+    if(dx||dy)f.links.push({k,x,y,dx,dy})
+   }
+  }
+ }
+ for(let n=1;n<f.trail.length;n++){
+  const [t,h]=f.trail[n];
+  if(t<=f.applied)continue;
+  const [prev,height]=f.trail[n-1];
+  const a=at(f.a,f.b,prev,sign*height),b=at(f.a,f.b,t,sign*h);
+  const u=b[0]-a[0],v=b[1]-a[1];
+  for(let i=f.links.length-1;i>=0;i--){
+   const {k,x,y,dx,dy}=f.links[i],det=dx*v-dy*u;
+   if(abs(det)<1e-8)continue;
+   const d=((a[0]-x)*v-(a[1]-y)*u)/det;
+   const s=((a[0]-x)*dy-(a[1]-y)*dx)/det;
+   if(d<=0||d>=1||s<0||s>1)continue;
+   f.crossed.push(k);f.links[i]=f.links.at(-1);f.links.pop()
+  }
+ }
+ f.applied=f.advance;
+ // Restore the original basis before combining all active cracks. The
+ // remaining support must be independent of pointer event frequency.
+ w.set(c.intact.w);c.sum.fill(0);
+ for(const front of r.fronts)if(front.crossed){
+  for(const k of front.crossed)w[k]*=1-.78*front.advance
+ }
+ for(let g=0;g<to.length-1;g++){
+  let sum=0;
+  for(let k=to[g];k<to[g+1];k++)sum+=w[k];
+  for(let k=to[g];k<to[g+1];k++){w[k]/=sum;c.sum[id[k]]+=w[k]}
+ }
+ for(let i=0;i<c.n;i++)c.sum[i]=1/max(.0001,c.sum[i])
+}
+function advance(r,loops,source,shock){
+ const c=r.cloud,law=laws[r.kind],onset=r.strip?law.stripOnset:law.onset;
+ let f=r.front;
+ const x=r.strip?source.station:(c.x[c.gauges.a[c.critical]]+c.x[c.gauges.b[c.critical]])*.5;
+ const y=r.strip?0:(c.y[c.gauges.a[c.critical]]+c.y[c.gauges.b[c.critical]])*.5;
+ const near=g=>abs(g.x-x)<max(c.step*2.7,g.size*.65)&&(r.strip||abs(g.y-y)<max(c.step*2.7,g.size*.65));
+ if(!f||!near(f)){
+  f=r.fronts?.find(near);
+  if(!f){
+   f=seed(r,loops,source);
+   if(!f)return;
+   r.fronts??=[];
+   if(r.fronts.length>=5){
+    const least=r.fronts.reduce((a,b)=>a.advance<b.advance?a:b);
+    r.fronts.splice(r.fronts.indexOf(least),1)
+   }
+   r.fronts.push(f)
+  }
+  r.front=f
+ }
+ // Irreversible cohesive softening. Use the high-water mark of available
+ // energy (squared normalized load, including accumulated plastic work).
+ // Holding, unloading and repeat calls at the same load add no length.
+ const driving=r.peak;
+ f.load=driving;
+ const target=min(1,max(0,(driving*driving-onset*onset)/(1-onset*onset)));
+ // A short impulse can deposit the fracture work in a single step.
+ // Consume only the distance the tip can travel through this wall per
+ // physics step. The stored work is spent even after contact is lost.
+ if(shock&&!r.strip&&target>f.advance){
+  r.pulse={target,rate:min(.62,max(.16,.88*c.step*driving/f.size))};
+  return propagate(r)
+ }
+ return grow(r,f,target)
+}
+function propagate(r){
+ const {target,rate}=r.pulse;
+ const next=min(target,r.front.advance+rate);
+ if(next>=target)r.pulse=null;
+ return grow(r,r.front,next)
+}
+function grow(r,f,next){
+ if(next<=f.advance)return f;
+ const step=f.step??=1/min(14,max(6,Math.ceil(f.size*.94)));
+ if(f.partial)f.trail.pop();
+ while(f.trail.at(-1)[0]<next-1e-7){
+  const [t,h]=f.trail.at(-1);
+  if(!f.partial){
+   const turn=direction(r,f,t,h);
+   f.turn=.33*f.turn+.67*turn;
+  }
+  const end=min(t+step,next);
+  // Aim back towards the free face smoothly as the ligament narrows.
+  const lateral=(h+(end-t)*f.turn*(1-t*t))*(1-end)/(1-t);
+  f.partial=end<t+step-1e-7;
+  f.trail.push([end,lateral])
+ }
+ f.advance=next;
+ if(next<1&&next>=f.next&&next>.055){weaken(r,f);f.next=next+.08}
+ return f
+}
+function line(loops,f){
+ const a=edgeAt(loops,f.from).p,b=edgeAt(loops,f.to).p;
+ return f.trail.map(([t,h])=>at(a,b,t,h))
+}
+function finish(r,loops){
+ const f=r.front;
+ if(!f||f.advance<1)return;
+ const a=edgeAt(loops,f.from),b=edgeAt(loops,f.to);
+ const gap=r.strip?0:a.ring===b.ring?min(.65,r.cloud.step*.17):min(2.35,max(1.22,r.cloud.step*.43));
+ const parts=divide(loops,a,b,gap,laws[r.kind],f.trail);
+ if(parts)return {parts,from:a.p,to:b.p}
+}
+
+// A different cut can open a loop or detach a whole fragment. Reattach
+// unfinished fronts only when both of their edge anchors survived on the
+// same piece. No particle indices or parent references cross the break.
+function nearest(loops,p){
+ let best=.16,anchor;
+ for(let loop=0;loop<loops.length;loop++){
+  const path=loops[loop];
+  for(let i=0;i<path.length;i++){
+   const a=path[i],b=path[(i+1)%path.length];
+   const u=b[0]-a[0],v=b[1]-a[1],x=p[0]-a[0],y=p[1]-a[1];
+   const f=max(0,min(1,(x*u+y*v)/max(1e-10,u*u+v*v)));
+   const d=(x-u*f)**2+(y-v*f)**2;
+   if(d<best){best=d;anchor={loop,i,f}}
+  }
+ }
+ return anchor
+}
+function carry(r,loops,meshes){
+ for(const f of r.fronts){
+  if(f===r.front||f.advance<.055||f.advance>=1)continue;
+  const a=edgeAt(loops,f.from).p,b=edgeAt(loops,f.to).p;
+  for(const m of meshes){
+   if(!m.loops||!nearest(m.loops,a)||!nearest(m.loops,b))continue;
+   m.scars??=[];m.scars.push({a,b,advance:f.advance,turn:f.turn,partial:f.partial,step:f.step,trail:f.trail});
+   m.lines??=[];m.lines.push(line(loops,f));
+   break
+  }
+ }
+}
+function reattach(r){
+ const local=p=>r.vertical?[p[1]-r.start,p[0]]:[p[0]-r.start,p[1]];
+ for(const old of r.base.scars){
+  const a=local(old.a),b=local(old.b),from=nearest(r.paths,a),to=nearest(r.paths,b);
+  if(!from||!to)continue;
+  const size=length(a,b);
+  if(size<.6)continue;
+  const [x,y]=at(a,b,.5,0);
+  const f={...old,a,b,x,y,from,to,size,next:old.advance+.08,trail:old.trail.slice()};
+  r.fronts??=[];r.fronts.push(f);weaken(r,f)
+ }
+}
+const Fracture={propagate,carry,reattach,laws,gauges,init,remember,measure,advance,line,finish,inside,area};
 if(typeof module!=='undefined')module.exports=Fracture;else root.Fracture=Fracture
 })(globalThis);
