@@ -106,5 +106,5 @@ assert(outcomes[8].cut);
  }
  assert.notEqual(...profile);
  assert.deepEqual(r,saved);
- console.log('OK: internal displacement, separate read-only fields, constant mass, iron only')
+ console.log('OK: internal displacement, separate read-only fields, constant mass, brush outside wood untouched')
 }

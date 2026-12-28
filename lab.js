@@ -142,6 +142,7 @@ class Lab{
   if(hot||b.speed>s*.002||Math.abs(b.angularVelocity)>.01||sim.grab?.parts.some(p=>p.b===b))o.rest=0;
   else o.rest++;
   if(o.kind==='mud'&&o.rest>=420){
+   delete o.flex;delete o.strikes;
    o.kind=b.label='soil';o.bloom=0;return
   }
   if(!hot)return;

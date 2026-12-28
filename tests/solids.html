@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Сравнение материалов</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#43382f;background:#f4efe7;font:16px/1.45 system-ui,sans-serif}
+main{width:min(1120px,96%);margin:28px auto 40px}
+a{color:#a73530;text-underline-offset:4px;font-weight:650}
+h1{font-size:clamp(25px,4vw,36px);letter-spacing:-.04em;margin:4px 0}
+small{font-size:12px;letter-spacing:.11em;font-weight:800;color:#9e4935}
+p{margin:4px 0 16px;color:#746352}
+header,footer,.row,.actions,.selects,.options{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
+.options,.actions{justify-content:flex-start;gap:6px}
+button,select{cursor:pointer;border:none;border-radius:12px;font:inherit;font-weight:660;color:inherit;background:#efe8de;padding:10px 14px}
+button:hover,select:hover{background:#e8ddce}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #287b72;outline-offset:2px}
+button[aria-pressed=true]{color:white;background:#504239}
+#go{background:#b94034;color:white}
+#release{background:#237963;color:white}
+button:disabled{opacity:.5;cursor:default}
+section,article{background:#fffcf7;border-radius:20px;box-shadow:0 2px 3px #71492016;overflow:hidden}
+section{padding:14px 18px;font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0}
+.selects{padding:14px 18px}
+select{font-size:20px;letter-spacing:-.02em;background:#f3ede4;min-width:145px}
+.state{color:#237963;font-weight:700;font-size:15px}
+.state[data-broken=true]{color:#a13629}
+canvas{display:block;width:100%;height:auto;background-color:#fdf8ee;background-image:linear-gradient(#ad86571c 1px,transparent 1px),linear-gradient(90deg,#ad86571c 1px,transparent 1px);background-size:5% 10%}
+.reading{display:flex;align-items:center;gap:6px;justify-content:space-between;padding:15px 19px;font-size:15px;font-variant-numeric:tabular-nums}
+.reading b{font-size:19px}
+.desc{min-height:54px;font-size:14px;margin:0 19px;color:#746352}
+#slider{display:flex;align-items:center;gap:12px;flex:1;min-width:240px;font-weight:650}
+input{flex:1;min-width:58px;cursor:pointer;accent-color:#b94034}
+output{min-width:62px;text-align:right;font-variant-numeric:tabular-nums}
+footer{margin:18px 4px;font-size:14px;color:#6b594a}
+#key{display:inline-block;width:110px;height:7px;border-radius:6px;background:linear-gradient(to right,#1a4c99,#1fb6b5,#f2df56,#fb8334,#c32248);margin:0 6px}
+#key[hidden]{display:none}
+@media(max-width:750px){
+ main{max-width:530px;margin-top:12px}.grid{grid-template-columns:1fr;gap:10px;margin:10px 0}
+ section,.reading,.selects{padding:9px 12px}.reading,section,.state{font-size:14px}
+ .desc{min-height:0;margin:0 12px 12px}select{font-size:17px}
+ button,select{padding:9px 11px}.actions{width:100%}.actions>*{flex:1}
+ canvas{max-height:210px;object-fit:contain}
+ #slider{min-width:100%}header{gap:4px}p{font-size:14px;margin:8px 0 12px}
+}
+</style>
+<main>
+<header>
+ <div><small>КУБИКИ &nbsp; / &nbsp; ЛАБОРАТОРИЯ МАТЕРИАЛОВ</small><h1>Как гнутся материалы</h1></div>
+ <a href="../">Открыть игру ↗</a>
+</header>
+<p>Выберите два материала и потяните ползунок. Отпустите детали, чтобы увидеть, какие из них сохранят изгиб.</p>
+<section class="row" aria-label="Условия опыта">
+ <div class="options" id="shapes" role="group" aria-label="Форма">
+  <button id="bar" aria-pressed="true">Планка</button><button id="plate" aria-pressed="false">Пластина</button><button id="ring" aria-pressed="false">Кольцо</button>
+ </div>
+ <div class="options" id="maps" role="group" aria-label="Карты деформации">
+  <button id="normal" aria-pressed="true">Цвет</button><button id="stress" aria-pressed="false">Напряжение</button><button id="fatigue" aria-pressed="false">Усталость</button>
+ </div>
+</section>
+<div class="grid">
+ <article><div class="selects"><select id="left" aria-label="Первый материал"></select><span class="state" id="leftState"></span></div>
+ <canvas id="leftView" width="1080" height="520" aria-label="Первая деталь"></canvas>
+ <div class="reading"><span id="leftValue"></span><b id="leftMeasure"></b></div><p class="desc" id="leftInfo"></p></article>
+ <article><div class="selects"><select id="right" aria-label="Второй материал"></select><span class="state" id="rightState"></span></div>
+ <canvas id="rightView" width="1080" height="520" aria-label="Вторая деталь"></canvas>
+ <div class="reading"><span id="rightValue"></span><b id="rightMeasure"></b></div><p class="desc" id="rightInfo"></p></article>
+</div>
+<section class="row" aria-label="Нагрузка">
+ <label id="slider" for="pull">Ход вниз <input id="pull" type="range" min="0" max="120" value="52"><output id="distance" for="pull"></output></label>
+ <div class="actions"><button id="go">Согнуть</button><button id="release">Отпустить</button><button id="reset">Сброс</button></div>
+</section>
+<footer><span id="caption" aria-live="polite"></span><span id="legend" hidden>0% <i id="key"></i> 100%</span><a href="deformation.html">Опыты с железом ↗</a></footer>
+</main>
+<script src="../vendor/matter.min.js"></script>
+<script src="../flip.js"></script>
+<script src="../water.js"></script>
+<script src="../grains.js"></script>
+<script src="../pbd.js"></script>
+<script src="../lab.js"></script>
+<script src="../flex.js"></script>
+<script src="../fracture.js"></script>
+<script src="../iron.js"></script>
+<script src="../shapes.js"></script>
+<script src="../buoyancy.js"></script>
+<script src="../physics.js"></script>
+<script src="../art.js"></script>
+<script>
+(()=>{
+ const by=id=>document.getElementById(id);
+ const catalog={
+  wood:['Дерево','После небольшого изгиба появляется трещина. Повторный удар рядом с ней может расколоть деталь.'],
+  iron:['Железо','Под нагрузкой остаётся изгиб. Повторные сильные сгибы накапливают усталость.'],
+  glass:['Стекло','Даже небольшой прогиб может вызвать разрыв. В игре сильный удар разбивает стекло вдребезги.'],
+  stone:['Камень','Слабо поддаётся сгибу. В игре повторные удары превращают обломки в песок.'],
+  brick:['Кирпич','При перегрузке трескается. Осколки сохраняют историю расколов.'],
+  ice:['Лёд','Слабо гнётся и быстро трескается под нагрузкой.'],
+  coal:['Уголь','Хрупкая деталь легко раскалывается и сохраняет тлеющие участки.'],
+  rubber:['Резина','Сильно гнётся и быстро возвращается к исходной форме.'],
+  sponge:['Губка','Податливая и хорошо гасит колебания. В игре вода меняет её массу и отскок.'],
+  jelly:['Желе','После отпускания заметно колеблется перед возвратом формы.'],
+  slime:['Слизь','Легко растягивается и медленно восстанавливает форму.'],
+  plastic:['Пластилин','Течёт под кистью. После отпускания сохраняет большую часть изгиба.'],
+  cube:['Кубик','Жёсткий упругий материал. Распрямляется после снятия нагрузки.']
+ };
+ const ids=['left','right'],shapes=['bar','plate','ring'],maps=['normal','stress','fatigue'];
+ const pull=by('pull'),release=by('release'),go=by('go');
+ let shape='bar',map='normal',samples,step=0,free=0,frame=0;
+ const num=x=>x.toFixed(1).replace('.',',');
+ function sample(id){
+  const sim=new Sandbox(900,620,60),k=by(id).value;
+  sim.gravity(0,0);sim.space=true;
+  const bar=shape==='bar',box=bar?{x:250,y:300,w:400,h:14}:{x:350,y:220,w:200,h:160};
+  const b=Shapes.create(sim,k,shape==='ring'?'ring':'rectangle',box);
+  const a={x:450,y:bar?307:230},g=Shapes.bendHandle(sim,b,a);
+  by(id+'Info').textContent=catalog[k][1];
+  return {id,sim,b,a,g,base:b.art.mesh,ctx:by(id+'View').getContext('2d'),cut:0}
+ }
+ function draw(item){
+  const {id,sim,b,a,g,ctx:c,base,cut}=item;
+  const r=b.art.flex,bar=shape==='bar';
+  const scale=bar?2.36:2.56;
+  c.setTransform(scale,0,0,scale,540-450*scale,260-(bar?337:300)*scale);
+  const overlay=map==='normal'?null:{mode:map,peak:0};
+  Art.draw(c,sim,null,overlay);
+  c.save();c.lineWidth=1.2;c.strokeStyle='#62544b78';c.setLineDash([4,5]);
+  c.translate(450,bar?307:300);c.scale(60/Shapes.N,60/Shapes.N);
+  c.lineWidth=.34;c.setLineDash([1.2,1.3]);c.stroke(Shapes.outline(base));c.restore();
+  if(!free&&!cut){
+   const x=a.x+(shape==='plate'?.5*step:0),y=a.y+step;
+   c.save();c.strokeStyle='#234d51';c.fillStyle='#fffcf7';c.lineWidth=2;
+   c.setLineDash([3,5]);c.beginPath();c.moveTo(a.x,a.y);c.lineTo(x,y);c.stroke();
+   c.setLineDash([]);c.beginPath();c.arc(x,y,5,0,Math.PI*2);c.fill();c.stroke();
+   c.fillStyle='#237963';c.beginPath();c.arc(x,y,2,0,Math.PI*2);c.fill();c.restore()
+  }
+  const state=by(id+'State'),n=sim.bodies.length;
+  const bend=r?Math.max(...r.q.map(Math.abs))*b.art.s/Shapes.N:0;
+  state.dataset.broken=String(!!(cut||r?.front));
+  state.textContent=cut?(n>1?n+' части':'Разрыв стенки'):r?.front?'Трещина':!step?'Без нагрузки':
+   free?(bend<.05?'Исходная форма':free>=180?'Остаточный изгиб':'Восстановление'):'Под нагрузкой';
+  by(id+'Value').textContent=cut?'Разрыв при ходе':free?'Остаточное смещение':'Макс. смещение контура';
+  by(id+'Measure').textContent=(cut||num(bend))+' пикс.';
+ }
+ function render(){
+  by('distance').textContent=step+' пикс.';
+  release.disabled=!step||!!free||samples.every(x=>x.cut);
+  by('legend').hidden=map==='normal';
+  by('caption').textContent=free?'Без нагрузки · '+free+' из 180 шагов. Пунктир показывает исходную форму.':
+   'Кружок показывает положение захвата. При разрыве образец останавливается.';
+  samples.forEach(draw)
+ }
+ function reset(){
+  samples=ids.map(sample);step=0;free=0
+ }
+ function advance(){
+  step++;
+  for(const item of samples){
+   if(item.cut)continue;
+   const {sim,b,a,g}=item;
+   Shapes.pullHandle(sim,g,{x:a.x+(shape==='plate'?step*.5:0),y:a.y+step});
+   if(Shapes.stepBeam(sim,b,g.r,g)){
+    item.cut=step;
+    // Show the actual initial separation, then freeze this specimen.
+    if(sim.bodies.length>1)for(let f=0;f<5;f++)sim.tick()
+   }
+  }
+ }
+ function stop(){
+  if(frame)cancelAnimationFrame(frame);
+  frame=0;go.textContent='Согнуть'
+ }
+ function seek(target){
+  stop();
+  if(!samples||free||target<step)reset();
+  while(step<target)advance();
+  pull.value=step;render()
+ }
+ function animate(releasing){
+  stop();go.textContent='Пауза';
+  function tick(){
+   if(releasing){
+    for(let i=0;i<2;i++){
+     free++;
+     for(const item of samples)if(!item.cut)item.sim.tick()
+    }
+   }else{advance();pull.value=step}
+   render();
+   if(releasing?free>=180:step>=120||samples.every(x=>x.cut))stop();
+   else frame=requestAnimationFrame(tick)
+  }
+  tick()
+ }
+ for(const [i,id] of ids.entries()){
+  const menu=by(id);
+  for(const [k,[name]] of Object.entries(catalog))menu.add(new Option(name,k));
+  menu.value=i?'rubber':'wood';
+  menu.onchange=()=>{reset();seek(+pull.value)}
+ }
+ for(const name of shapes)by(name).onclick=()=>{
+  shape=name;
+  for(const id of shapes)by(id).setAttribute('aria-pressed',String(id===shape));
+  reset();seek(+pull.value)
+ };
+ for(const name of maps)by(name).onclick=()=>{
+  map=name;
+  for(const id of maps)by(id).setAttribute('aria-pressed',String(id===map));
+  render()
+ };
+ pull.oninput=()=>seek(+pull.value);
+ by('reset').onclick=()=>seek(0);
+ go.onclick=()=>{
+  if(frame){stop();return}
+  if(free||step>=120||samples.every(x=>x.cut))reset();
+  animate(false)
+ };
+ release.onclick=()=>animate(true);
+ seek(+pull.value)
+})()
+</script>
+</html>

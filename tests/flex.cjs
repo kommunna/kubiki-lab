@@ -27,13 +27,15 @@ function fixture(kind,speed,count=2,h=14){
  advance(sim,12);assert.equal(pieces(sim).length,1);
  const wood=fixture('wood',11);
  wood.sim.tick();
- assert(wood.b.art.fissure?.length>1);
+ assert(wood.b.art.flex.front.advance>0&&wood.b.art.flex.front.advance<1);
+ assert(wood.b.art.flex.lines[0].length>1);
  assert(Math.max(...wood.b.art.flex.q)<1.5);
- assert(wood.b.art.flex.rest.every(v=>v===0));
+ assert(!wood.b.art.flex.cloud.permanent);
+ assert(wood.b.art.flex.cloud.py.every(v=>v===0));
  console.log('OK: permanent bend, continuous hull, snapshot and brittle fissure')
 }
 for(const [kind,v,count,expected] of [
- ['iron',26,1,[244,236]],['iron',26,2,[132,212,136]],['wood',17,2,[144,192,144]]
+ ['iron',26,1,[244,236]],['iron',26,2,[132,212,136]],['wood',17,2,[132,212,136]]
 ]){
  const {sim,b,area,mass}=fixture(kind,v,count);
  if(kind==='iron')b.art.temper=new Map([...b.art.mesh.cells].map(i=>[i,.022]));
@@ -82,8 +84,10 @@ for(const vertical of [false,true]){
  const sim=new S(900,620,60);
  for(const [kind,type] of [['wood','ring'],['wood','ellipse'],['glass','rectangle']]){
   const b=sim.shapes.create(sim,kind,type,{x:250,y:280,w:400,h:60});
-  assert.equal(sim.shapes.bendHandle(sim,b,b.position),undefined);sim.clear()
+  assert(sim.shapes.bendHandle(sim,b,{x:450,y:282})?.r.cloud);sim.clear()
  }
+ const device=sim.add('magnet',420,310);
+ assert.equal(sim.shapes.bendHandle(sim,device,device.position),undefined);sim.clear();
  const b=sim.shapes.create(sim,'iron','rectangle',{x:250,y:300,w:400,h:14});
  const grip=sim.shapes.bendHandle(sim,b,b.position);
  while(sim.bodies.length<300)assert(sim.add('cube',51,51));

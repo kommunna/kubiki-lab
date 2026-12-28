@@ -77,7 +77,7 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
 <p id="hint">Потяните ползунок или нажмите «Повторить». В обеих версиях на железо действует одинаковая нагрузка.</p>
 <section id="batch" aria-label="Замер скорости разрушения">
  <div>30 планок · 60 грузов · 90 осколков
- <p>Измеряем время шага физики при ударе без отрисовки. Медиана 12 повторов на вашем устройстве. <a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/iron-v99.md">Замеры памяти ↗</a></p></div>
+ <p>Измеряем время шага физики при ударе без отрисовки. Медиана 12 повторов на вашем устройстве. <a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/solids-v100.md">Замеры физики ↗</a></p></div>
  <output id="results" aria-live="polite"></output>
  <button id="runBatch">Измерить на устройстве</button>
 </section>
@@ -93,10 +93,10 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
  <div class="switch"><button id="low">Слабый</button><button id="mid">Средний</button><button id="high">Сильный</button></div>
 </section>
 <div class="grid">
- <article><div><h2><strong>v98</strong> До оптимизации</h2><span id="oldState"></span></div>
- <canvas id="old" width="1000" height="600" aria-label="Железо в версии 98"></canvas><p id="oldData"></p></article>
- <article><div><h2><strong>v99</strong> После оптимизации</h2><span id="newState"></span></div>
- <canvas id="new" width="1000" height="600" aria-label="Железо в версии 99"></canvas><p id="newData"></p></article>
+ <article><div><h2><strong>v99</strong> Базовая версия</h2><span id="oldState"></span></div>
+ <canvas id="old" width="1000" height="600" aria-label="Железо в версии 99"></canvas><p id="oldData"></p></article>
+ <article><div><h2><strong>v100</strong> Общая модель</h2><span id="newState"></span></div>
+ <canvas id="new" width="1000" height="600" aria-label="Железо в версии 100"></canvas><p id="newData"></p></article>
 </div>
 <section aria-label="Ход опыта">
  <button id="play">Повторить</button>
@@ -109,7 +109,7 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
  <div id="scale" hidden>0%<i id="ramp"></i>100%</div>
 </section>
 <footer><span>В игре нажмите <kbd>G</kbd> для сгиба или <kbd>D</kbd> для сдвига материала внутри железа.</span>
-<a href="https://kommunna.github.io/kubiki-lab/versions/v98/deformation.html">Разрушение железа в v97 и v98 ↗</a></footer>
+<a href="materials.html">Сравнить материалы ↗</a></footer>
 <p id="notes"></p>
 </main>
 <script src="../vendor/matter.min.js"></script>
@@ -128,11 +128,11 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
 <!-- archived iron -->
 <script>
 (()=>{
- if(typeof classic98==='undefined'){
-  location.replace('../versions/v99/deformation.html');return
+ if(typeof classic99==='undefined'){
+  location.replace('../versions/v100/deformation.html');return
  }
  const el=id=>document.getElementById(id);
- const pair=[{...classic98,key:'old'},{S:Sandbox,Art,key:'new'}];
+ const pair=[{...classic99,key:'old'},{S:Sandbox,Art,key:'new'}];
  for(const p of pair)p.ctx=el(p.key).getContext('2d');
  const block={low:10,mid:14,high:22},beams={low:11,mid:17,high:26},ring={low:17,mid:41,high:46};
  const initial={fork:31,brush:90,ring:55,frameTest:41,windows:41,cycle:35,line:65,two:7,resume:39,hit:3,branch:3,blast:3};
@@ -383,7 +383,7 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
    for(const [k,t] of times.entries()){
     t.sort((a,b)=>a-b);
     const line=document.createElement(k?'strong':'span');
-    line.textContent='v'+(98+k)+' · '+t[t.length>>1].toFixed(2).replace('.',',')+' мс';
+    line.textContent='v'+(99+k)+' · '+t[t.length>>1].toFixed(2).replace('.',',')+' мс';
     results.appendChild(line)
    }
   }catch(e){results.textContent='Замер прерван. Повторите опыт.';console.error(e)}

@@ -4,7 +4,40 @@
 // depend on the material. Loops are in body coordinates, outer first by area.
 (function(root){
 const {abs,sqrt,min,max}=Math;
-const laws={iron:{onset:.60,stripOnset:.72,yield:.095,tension:.54,compression:.78,shock:.40,work:1.75,heat:.28,minArea:6}};
+// Dimensionless game parameters. Strain and fatigue are local. A low
+// compliance limits bending before a brittle crack, independently of
+// the energy needed to start it. Only ductile solids retain a new shape.
+function brittle(compliance,tension,shock,impact,limit,onset,work){
+ return {brittle:true,compliance,tension,compression:tension*2.35,shock,impact,limit,
+  onset,stripOnset:onset,yield:tension*.48,work,heat:0,minArea:6,
+  stiffness:.96,damping:.38,returnRate:.22,flow:0,plasticity:0}
+}
+function soft(stiffness,damping,returnRate,impact,compliance){
+ return {elastic:true,stiffness,damping,returnRate,impact,compliance,flow:0,plasticity:0,
+  yield:.45,limit:8,heat:0,work:Infinity,onset:Infinity,stripOnset:Infinity}
+}
+function putty(flow,returnRate,impact){
+ return {ductile:true,flow,returnRate,impact,stiffness:.49,damping:.33,compliance:1,
+  plasticity:1,yield:.31,tension:1.55,compression:1.7,shock:1.95,work:6.5,
+  heat:0,minArea:6,limit:8,onset:.74,stripOnset:.8}
+}
+const laws={
+ iron:{onset:.60,stripOnset:.72,yield:.095,tension:.54,compression:.78,shock:.40,work:1.75,heat:.28,minArea:6},
+ wood:brittle(.37,.105,.24,.68,.56,.48,.52),
+ glass:brittle(.135,.023,.13,.43,.155,.72,.19),
+ ice:brittle(.24,.067,.165,.49,.42,.6,.28),
+ brick:brittle(.21,.081,.26,.38,.53,.58,.36),
+ coal:brittle(.26,.061,.14,.82,.39,.45,.25),
+ stone:brittle(.16,.095,.35,.29,.69,.66,.55),
+ soil:brittle(.34,.103,.18,.75,.6,.48,.38),
+ cube:soft(.94,.48,.22,.28,.46),
+ rubber:soft(.7,.82,.16,.9,1),
+ sponge:soft(.42,.27,.11,1.14,1),
+ jelly:soft(.32,.89,.075,1.02,1.08),
+ slime:soft(.25,.55,.033,1.18,1.12),
+ plastic:putty(.63,.024,1.14),
+ mud:putty(.46,.052,.96)
+};
 function gauges(c){
  const {id,to}=c.groups,from=[],toSite=[],inv=[];
  for(let i=0;i<c.n;i++)for(let k=to[i];k<to[i+1];k++){
@@ -55,7 +88,8 @@ function measure(c,law){
    rest[k]+=change>0?flow:-flow;
    damage[k]+=flow/(law.work*strength)
   }
-  const impulse=c.impact?max(c.res[i],c.res[j])/(law.shock*c.step):0;
+  const impulse=c.pressure?max(c.pressure[i],c.pressure[j]):
+   c.impact?max(c.res[i],c.res[j])/(law.shock*c.step):0;
   const ratio=damage[k]+max(impulse,abs(strain)/(strain>0?law.tension:law.compression))/strength;
   if(ratio>peak){peak=ratio;best=k}
  }
@@ -176,7 +210,9 @@ function section(loops,x,y,ux,uy,step,law){
  choices.sort((a,b)=>a.cost-b.cost);
  for(const {a,b} of choices){
   const gap=a.ring===b.ring?min(.65,step*.17):min(2.35,max(1.22,step*.43));
-  const parts=divide(loops,a,b,gap,law);
+  // A brittle edge can chip, but a full wall split should not select
+  // a nearly vanishing sliver that cannot survive rounding of its lips.
+  const parts=divide(loops,a,b,gap,law.brittle?{...law,minArea:law.minArea+2}:law);
   if(parts)return [a,b]
  }
 }
@@ -439,7 +475,8 @@ function advance(r,loops,source,shock){
  let f=r.front;
  const x=r.strip?source.station:(c.x[c.gauges.a[c.critical]]+c.x[c.gauges.b[c.critical]])*.5;
  const y=r.strip?0:(c.y[c.gauges.a[c.critical]]+c.y[c.gauges.b[c.critical]])*.5;
- const near=g=>abs(g.x-x)<max(c.step*2.7,g.size*.65)&&(r.strip||abs(g.y-y)<max(c.step*2.7,g.size*.65));
+ const reach=c.step*(law.brittle&&shock?3.9:2.7);
+ const near=g=>abs(g.x-x)<max(reach,g.size*.65)&&(r.strip||abs(g.y-y)<max(reach,g.size*.65));
  if(!f||!near(f)){
   f=r.fronts?.find(near);
   if(!f){
@@ -457,7 +494,9 @@ function advance(r,loops,source,shock){
  // Irreversible cohesive softening. Use the high-water mark of available
  // energy (squared normalized load, including accumulated plastic work).
  // Holding, unloading and repeat calls at the same load add no length.
- const driving=r.peak;
+ // A fresh blow near an existing brittle crack loads the remaining
+ // ligament. Holding the handle still never applies this multiplier.
+ const driving=law.brittle&&shock?r.peak*(1+.68*f.advance):r.peak;
  f.load=driving;
  const target=min(1,max(0,(driving*driving-onset*onset)/(1-onset*onset)));
  // A short impulse can deposit the fracture work in a single step.
@@ -505,7 +544,13 @@ function finish(r,loops){
  if(!f||f.advance<1)return;
  const a=edgeAt(loops,f.from),b=edgeAt(loops,f.to);
  const gap=r.strip?0:a.ring===b.ring?min(.65,r.cloud.step*.17):min(2.35,max(1.22,r.cloud.step*.43));
- const parts=divide(loops,a,b,gap,laws[r.kind],f.trail);
+ const law=laws[r.kind];
+ let parts=divide(loops,a,b,gap,law,f.trail);
+ if(!parts&&law.brittle&&a.ring===b.ring){
+  // Opening the lips can shave too much off a small chip. Keep the
+  // anchors and first reduce the gap, then use the intact ligament.
+  parts=divide(loops,a,b,0,law,f.trail)||divide(loops,a,b,0,law)
+ }
  if(parts)return {parts,from:a.p,to:b.p}
 }
 

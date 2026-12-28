@@ -1,6 +1,6 @@
 'use strict';
 // Material masks stay in body coordinates for editing, heat and fluids.
-// Deforming iron uses continuous outlines and independent contact proxies.
+// Deformable solids use continuous outlines and independent contact proxies.
 (function(root,M){
 const {Body,Bodies,Sleeping}=M;
 const Fracture=typeof require==="function"?require("./fracture.js"):root.Fracture;
@@ -10,6 +10,9 @@ const N=18, stride=65536, key=(x,y)=>x+y*stride;
 const Y=i=>Math.round(i/stride), X=i=>i-Y(i)*stride;
 const neighbours=[1,-1,stride,-stride];
 const sq=x=>x*x;
+// Speeds in multiples of sqrt(block size). Apply the threshold to
+// transferred normal motion, never tangential speed or cursor distance.
+const failureSpeed={wood:1.88,coal:.79,brick:1.53,ice:1.55,stone:1.85,glass:1.14,soil:1.04};
 const flexible={plastic:[.34,.33,0],mud:[.52,.23,0],
  rubber:[.31,.19,.19],jelly:[.42,.29,.45],slime:[.52,.24,.52],sponge:[.29,.24,.32],cube:[1.05,.14,.26]};
 const pens=new Set(['cube','wood','ice','iron','rubber','glass','brick','sponge','slime','coal','stone','plastic','jelly']);
@@ -163,7 +166,7 @@ function fractureParts(sim,b,first){
  for(let i=1;i<b.parts.length;i++){
   const p=b.parts[i],span=first.fatigue&&first.rects[i-1]?.points;
   if(span&&span.length===p.vertices.length)continue;
-  if(p.parent!==b||p.label!=='iron'||p.isStatic||p.isSleeping||p.events||p.art||
+  if(p.parent!==b||p.label!==b.label||p.isStatic||p.isSleeping||p.events||p.art||
      p.parts.length!==1||p.parts[0]!==p||p.vertices.length>4||held?.has(p)||hasPluginState(p.plugin))continue;
   free.push(p)
  }
@@ -192,14 +195,14 @@ function renewIron(p,opts){
 let blankSize,blankDensity;
 function spawnPiece(sim,b,p,a,o,pool){
  const options={stage:o.stage,strength:o.strength,fragment:true};
- if(pool&&blankSize===sim.size&&pool.free.length){
+ if(pool&&b.label==='iron'&&blankSize===sim.size&&pool.free.length){
   const shell=renewIron(pool.free.pop(),b);
   shell.density=blankDensity;
   shell.position.x=shell.position.y=shell.positionPrev.x=shell.positionPrev.y=0;
   shell.isSensor=false;options.ironShell=shell
  }
  const body=sim.add(b.label,p.x,p.y,o.color,a,options);
- if(pool&&body&&!options.ironShell){blankDensity=body.density;blankSize=sim.size}
+ if(pool&&b.label==='iron'&&body&&!options.ironShell){blankDensity=body.density;blankSize=sim.size}
  return body
 }
 function refitIron(part,points,mesh,d,density,fresh,recycle){
@@ -239,7 +242,7 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
  // The mask already has numeric rectangles. Skip creating and
  // parsing an SVG path per part when a dissolving edge changes.
  const reuse=flex?o.flex?.cloud:mesh.fatigue&&b.parts.length>1;
- const refit=(reuse||mesh.fatigue)&&b.label==='iron'&&mesh.rim;
+ const refit=(reuse||mesh.fatigue)&&deformable(b)&&mesh.rim;
  if(refit)resetIron(b);
  else if(reuse){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}
  // Reset the old transform before a strip donates any local vertices.
@@ -327,7 +330,7 @@ function replace(sim,b,source,groups,mode,contours){
   return {j,index}
  });
  const meshes=contours||groups.map(geometry);
- const pool=contours&&b.label==='iron'?fractureParts(sim,b,meshes[0]):null;
+ const pool=contours&&deformable(b)?fractureParts(sim,b,meshes[0]):null;
  const places=meshes.map(m=>world(b,m.cx-source.cx,m.cy-source.cy));
  const old={...o},result=[];
  for(let i=0;i<meshes.length;i++){
@@ -344,7 +347,11 @@ function replace(sim,b,source,groups,mode,contours){
     }
    }
    if(['wood','coal','stone','brick','ice'].includes(b.label)){
-    art.skin=old.skin||{stock:!old.mesh,cx:source.cx,cy:source.cy,left:source.left,top:source.top,right:source.right,bottom:source.bottom};
+    // A tear passes only the moving contour. Keep finite texture bounds
+    // from the original mesh even when it breaks on the first step.
+    const skin=contours&&old.mesh||source;
+    art.skin=old.skin||{stock:!old.mesh&&!contours,cx:skin.cx,cy:skin.cy,
+     left:skin.left??m.left,top:skin.top??m.top,right:skin.right??m.right,bottom:skin.bottom??m.bottom};
     if(m.cells.size>ratio){
      art.skin=null;
      art.edgeSources=null
@@ -982,30 +989,16 @@ function conduct(b){
 
 // Between cuts Matter owns the pose of one rigid parent. Flex owns relative
 // displacement in the material frame. A section cannot span a hole.
-function beam(b,manual=false){
+function deformable(b){
+ return !!(b?.art&&Object.hasOwn(Fracture.laws,b.label))
+}
+function beam(b){
+ if(!deformable(b)||b.isStatic||b.pocket)return;
  const o=b.art;
- if(o.flex)return o.flex;
- if(!Flex||!Flex.laws[b.label]||b.isStatic||b.pocket)return;
- if(Iron&&b.label==='iron')return ironState(b);
- if(!manual&&(!o.mesh||Math.max(o.width,o.height)<2.2*Math.min(o.width,o.height)))return;
- const m=o.mesh||stock(b),vertical=m.bottom-m.top>m.right-m.left;
- const start=vertical?m.top:m.left,width=(vertical?m.bottom:m.right)-start;
- if(width<(manual?10:21)||m.cells.size<30||m.primitive==='ring'||m.primitive==='ellipse')return;
- const lo=new Int32Array(width).fill(1e8),hi=new Int32Array(width).fill(-1e8);
- for(const id of m.cells){
-  const u=(vertical?Y(id):X(id))-start,v=vertical?X(id):Y(id);
-  lo[u]=Math.min(lo[u],v);hi[u]=Math.max(hi[u],v+1)
- }
- let count=0;
- for(let u=0;u<width;u++){
-  if(hi[u]<=lo[u]||u&&Math.min(hi[u],hi[u-1])<=Math.max(lo[u],lo[u-1]))return;
-  count+=hi[u]-lo[u]
- }
- if(count!==m.cells.size)return;
- const r=Flex.create(b.label,width,count/width);
- Object.assign(r,{vertical,start,lo,hi,offset:new Int32Array(width),flat:m.rects?.length===1&&!m.rim,
-   base:m,painted:new Float64Array(r.n+1)});
- return o.flex=r
+ if(o.flex?.kind===b.label)return o.flex;
+ const state=materialState(b);
+ if(state&&o.relax)delete o.relax;
+ return state
 }
 function ironPaths(r){
  const {base:m,start,vertical}=r;
@@ -1334,16 +1327,22 @@ function moveIron(sim,b,r,cutting,surface,faces){
    m.cells=sampleMask(loops,r.base.cells.size,m)
   }
   if(!m.cells)return;
-  if(o.temper?.size){
-   const field=new Map();
-   for(const [id,value] of o.temper){
+  if(o.temper?.size||o.damp?.size||o.embers?.size||o.front?.size||o.spots?.length){
+   const relocate=id=>{
     const u=(r.vertical?Y(id):X(id))+.5-r.start,v=(r.vertical?X(id):Y(id))+.5;
     const i=Iron.coordinate(r,u,v);
     const x=Math.floor(u+r.start+c.dx[i]-c.wasX[i]),y=Math.floor(v+c.dy[i]-c.wasY[i]);
-    const cell=nearCell(m,r.vertical?y:x,r.vertical?x:y);
-    if(cell!=null)field.set(cell,Math.max(value,field.get(cell)||0))
+    return nearCell(m,r.vertical?y:x,r.vertical?x:y)
+   };
+   for(const name of ['temper','damp','embers','front'])if(o[name]?.size){
+    const field=new Map();
+    for(const [id,value] of o[name]){
+     const cell=relocate(id);
+     if(cell!=null)field.set(cell,Math.max(value,field.get(cell)||0))
+    }
+    o[name]=field
    }
-   o.temper=field
+   if(o.spots)for(const p of o.spots)p.i=relocate(p.i)??p.i
   }
   c.wasX.set(c.dx);c.wasY.set(c.dy);c.lastX.set(c.u);c.lastY.set(c.v);
   if(tearing){
@@ -1388,10 +1387,10 @@ function stripSkin(r){
 }
 
 // Stock blocks share only their undeformed reference measurements.
-const ironStock=new Map();
-function ironState(b){
- const o=b.art,id=!o.mesh&&[o.width,o.height].join('/');
- const ref=id&&ironStock.get(id);
+const restShapes=new Map();
+function materialState(b){
+ const o=b.art,id=!o.mesh&&[b.label,o.width,o.height].join('/');
+ const ref=id&&restShapes.get(id);
  const m=o.mesh||ref?.base||stock(b),vertical=m.bottom-m.top>m.right-m.left;
  const start=vertical?m.top:m.left,width=(vertical?m.bottom:m.right)-start;
  const bottom=vertical?m.left:m.top,depth=(vertical?m.right:m.bottom)-bottom;
@@ -1413,17 +1412,24 @@ function ironState(b){
   // Avoid treating long branches or a U with tall legs as one narrow bar.
   strip=single&&!m.fatigue&&!m.scars&&width>=2.2*m.cells.size/width&&thickest<2.5*m.cells.size/width&&!['ring','ellipse'].includes(m.primitive);
  }
- const r={kind:'iron',thickness:m.cells.size/width,idle:0,peak:0};
+ const r={kind:b.label,thickness:m.cells.size/width,idle:0,peak:0};
  const n=Math.max(6,Math.min(96,Math.round(width/2.5)));
  Object.assign(r,{vertical,start,width,depth,bottom,lo,hi,strip,single,n,pitch:width/n,
   q:new Float64Array(n+1),strain:new Float64Array(n+1),wear:new Float64Array(n+1),v:new Float64Array(n+1),
   offset:new Int32Array(width),flat:strip&&m.rects?.length===1&&!m.rim,base:m,painted:new Float64Array(n+1)});
  if(!r.flat){r.paths=ref?.paths||ironPaths(r);r.restArea=ref?.restArea||contourArea(r.paths)}
  if(id&&!ref){
-  if(ironStock.size>=24)ironStock.delete(ironStock.keys().next().value);
-  ironStock.set(id,{base:m,lo,hi,single,strip,paths:r.paths,restArea:r.restArea})
+  if(restShapes.size>=24)restShapes.delete(restShapes.keys().next().value);
+  restShapes.set(id,{base:m,lo,hi,single,strip,paths:r.paths,restArea:r.restArea})
  }
  const inside=(x,y)=>m.cells.has(vertical?key(Math.floor(y),Math.floor(x)+start):key(Math.floor(x)+start,Math.floor(y)));
+ // Do not edit a saved reference shape in place on the next refit.
+ if(b.label!=='iron'){
+  previousRows.delete(m.cells);
+  if(!o.mesh){
+   r.stock={w:o.width,h:o.height,vertices:b.vertices.map(p=>local(b,p))}
+  }
+ }
  const flex=Iron.create(r,inside);
  if(flex&&m.scars)Fracture.reattach(r);
  return b.art.flex=flex
@@ -1439,10 +1445,10 @@ function station(b,r,p){
 // Keep one undo record per gesture and refit the collider only on the
 // last sample (or fracture). Coordinates and the brush radius are in px.
 function displace(sim,b,from,to,radius){
- if(!b||b.label!=='iron'||b.isStatic||b.pocket||!sim.bodies.includes(b))return;
+ if(!deformable(b)||b.isStatic||b.pocket||!sim.bodies.includes(b))return;
  const dist=Math.hypot(to.x-from.x,to.y-from.y);
  if(dist<.01)return;
- const existed=b.art.flex,r=beam(b,true);
+ const existed=b.art.flex,r=beam(b);
  if(!r?.cloud)return;
  const a=ironPoint(b,r,local(b,from)),z=ironPoint(b,r,local(b,to));
  const size=radius*N/b.art.s,steps=Math.min(48,Math.ceil(dist/Math.max(1,radius*.068)));
@@ -1466,7 +1472,7 @@ function displace(sim,b,from,to,radius){
  return 'moved'
 }
 function bendHandle(sim,b,point){
- const existed=!!b.art.flex,r=beam(b,true);
+ const existed=!!b.art.flex,r=beam(b);
  if(!r)return;
  if(r.cloud){
   const p=ironPoint(b,r,local(b,point));
@@ -1522,11 +1528,24 @@ function onBeamImpact(sim,b,hit,blast=false){
  const slender=Math.max(0,1-t/r.thickness);
  const force=hit.intensity*(blast?1.26:1)+(hit.spinLoss||0)*slender*.26;
  const drive=force*(b.label==='iron'?4.8:3.3)*normal*(1+.78*heat)/(1+(t/8)**1.6);
- const cap=b.label==='wood'?7:42;
+ const cap=42;
  if(r.cloud){
   const p=ironPoint(b,r,hit.p),u=r.vertical?hit.y:hit.x;
-  const power=r.strip?Math.min(42,1.18*Math.abs(drive/normal)):Math.min(r.cloud.step*(blast?5:2.7),force*(blast?3.5:1.14)*(1+heat)/(1+t/18));
-  Iron.hit(r,p.x,p.y,u,normal,power,slender);
+  let power=r.strip?Math.min(42,1.18*Math.abs(drive/normal)):Math.min(r.cloud.step*(blast?5:2.7),force*(blast?3.5:1.14)*(1+heat)/(1+t/18));
+  const law=Fracture.laws[b.label];
+  if(b.label!=='iron'){
+   if(!r.strip&&!law.brittle)power*=law.ductile?5:3;
+   power=Math.min(power*law.impact,law.elastic?Math.min(r.width*.19,8):law.brittle?law.limit*5.2:10)
+  }
+  let pressure=0;
+  if(law.brittle){
+   const section=Math.max(.82,Math.min(1.35,.86+(t-4)*.013));
+   const speed=blast?Math.sqrt(force*.52):hit.speed;
+   pressure=speed/(failureSpeed[b.label]*section);
+   if(b.label==='glass'&&!blast)pressure=Math.min(.91,pressure);
+   power=Math.min(power,law.limit*2.7*pressure)
+  }
+  Iron.hit(r,p.x,p.y,u,normal,power,slender,pressure);
   if(r.strip&&(hit.heavy||blast))r.follow=3
  }else Flex.hit(r,x,Math.max(-cap,Math.min(cap,drive)));
  b.art.nextImpact=sim.t+.16;
@@ -1541,7 +1560,7 @@ function pressBeams(sim){
  const supported=new Set(),seen=new Set();
  for(const j of sim.lab.joints){
   const b=j.bodyB;
-  if(j.bodyA||!b||!Flex?.laws[b.label]||!b.art.mesh||b.isStatic)continue;
+  if(j.bodyA||!deformable(b)||!b.art.mesh||b.isStatic)continue;
   if(seen.has(b))supported.add(b);
   seen.add(b)
  }
@@ -1559,7 +1578,8 @@ function pressBeams(sim){
    for(let i=0;i<pair.contactCount;i++){
     const p=pair.contacts[i],impulse=Math.abs(p.normalImpulse);
     if(!(impulse>.001))continue;
-    const drive=v*Math.min(.58,impulse*.024*(60/sim.size)**3)*Math.min(2,6/r.thickness);
+    let drive=v*Math.min(.58,impulse*.024*(60/sim.size)**3)*Math.min(2,6/r.thickness);
+    if(body.label!=='iron')drive*=Fracture.laws[body.label].compliance;
     if(r.cloud){
      const at=ironPoint(body,r,local(body,p.vertex));Iron.load(r,at.x,at.y,0,drive)
     }else Flex.load(r,station(body,r,local(body,p.vertex)),drive)
@@ -1568,6 +1588,10 @@ function pressBeams(sim){
  }
 }
 function rekeyFields(o,r,delta){
+ if(o.spots)for(const p of o.spots){
+  const u=(r.vertical?Y(p.i):X(p.i))-r.start;
+  if(u>=0&&u<r.width)p.i+=delta[u]*(r.vertical?1:stride)
+ }
  for(const prop of ['temper','damp','embers','front']){
   const field=o[prop];if(!field?.size)continue;
   const copy=new Map();
@@ -1783,7 +1807,7 @@ function tear(sim,b,r,cuts){
  const parts=replace(sim,b,m,groups,'edit',contours);
  for(let i=0;i<parts.length;i++){
   const part=parts[i],p=part.art;
-  p.fractures=(p.fractures||0)+1;p.torn=true;p.ready=p.nextImpact=sim.t+.28;
+  p.fractures=(p.fractures||0)+1;if(p.kind==='brick')p.stage=p.fractures;p.torn=true;p.ready=p.nextImpact=sim.t+.28;
   if(p.kind==='iron'&&!o.temper)p.heat=o.heat;
   Body.setMass(part,mass*groups[i].size/m.cells.size);inertia(part);
   const out=((speed[i].x-along)/r.width)*b.art.s*.08;
@@ -1843,14 +1867,14 @@ function tearSheet(sim,b,r,m){
  const center={...b.position},velocity={...b.velocity},spin=b.angularVelocity;
  const mid=world(b,(from[0]+to[0])*.5-m.cx,(from[1]+to[1])*.5-m.cy);
  const nx=to[1]-from[1],ny=from[0]-to[0],d=Math.hypot(nx,ny);
- if(parts.length===1&&o.temper?.size){
+ if(parts.length===1)for(const name of ['temper','damp','embers','front'])if(o[name]?.size){
   // Move heat from the opening only to the nearest surviving lip.
   const field=new Map(),newMask=contours[0];
-  for(const [id,value] of o.temper){
+  for(const [id,value] of o[name]){
    const target=groups[0].has(id)?id:nearCell(newMask,X(id)+.5,Y(id)+.5);
    if(target!=null)field.set(target,Math.max(value,field.get(target)||0))
   }
-  o.temper=field
+  o[name]=field
  }
  if(r.fronts?.length>1||r.front?.fork)Fracture.carry(r,m.loops,contours);
  delete o.flex;o.cracked=false;o.fissure=null;o.impact=null;
@@ -1862,15 +1886,35 @@ function tearSheet(sim,b,r,m){
  }
  for(let h=0;h<pieces.length;h++){
   const part=pieces[h],p=part.art,f=groups[h].size/m.cells.size;
-  p.fractures=(p.fractures||0)+1;p.torn=true;p.ready=p.nextImpact=sim.t+.28;
+  p.fractures=(p.fractures||0)+1;if(p.kind==='brick')p.stage=p.fractures;p.torn=true;p.ready=p.nextImpact=sim.t+.28;
   Body.setMass(part,mass*f);inertia(part);
   // Opposing impulses are mass-weighted. A newly opened loop gets none.
   const dv=kick*(h?-1:1)*(1-f);
   Body.setVelocity(part,{x:velocity.x-spin*(part.position.y-center.y)+(co*nx-si*ny)*dv,
    y:velocity.y+spin*(part.position.x-center.x)+(si*nx+co*ny)*dv})
  }
- for(let k=-2;k<=2;k++)sim.particle(mid.x,mid.y,k*o.s*.7,-o.s*1.35,o.s*.034,.21,'dust');
+ for(let k=-2;k<=2;k++)sim.particle(mid.x,mid.y,k*o.s*.7,-o.s*1.35,o.s*.034,.21,b.label==='wood'?'splinter':'dust');
  return true
+}
+// Releasing a reversible material restores its actual collision shape,
+// including a stock block's chamfer and the holes of a drawn object.
+// Keep the original rigid parent so pins, pockets and bonds stay attached.
+function recover(sim,b,r){
+ const o=b.art,m=o.mesh;
+ delete o.flex;
+ if(!m||m===r.base)return;
+ const mass=b.mass,pins=sim.lab.nails(b),pos=world(b,r.base.cx-m.cx,r.base.cy-m.cy);
+ if(r.stock){
+  const angle=b.angle,d=o.s/N,velocity={...b.velocity},spin=b.angularVelocity;
+  Body.setParts(b,[]);Body.setAngle(b,0);
+  Body.setVertices(b,r.stock.vertices.map(v=>({x:d*v.x,y:d*v.y})));
+  Body.setAngle(b,angle);Body.setPosition(b,pos);
+  Body.setVelocity(b,velocity);Body.setAngularVelocity(b,spin);
+  o.width=r.stock.w;o.height=r.stock.h;delete o.mesh;
+  sim.contain(b)
+ }else rebuild(sim,b,r.base,pos,b.angle,{...b.velocity},b.angularVelocity);
+ Body.setMass(b,mass);inertia(b);
+ for(const j of pins)sim.lab.bind(j,b)
 }
 function stepIron(sim,b,r,handle,defer){
  const o=b.art,c=r.cloud,loaded=c.fy.some(Boolean);
@@ -1894,6 +1938,11 @@ function stepIron(sim,b,r,handle,defer){
   }
  }
  const cuts=Iron.solve(r,pins,handle);
+ if(c.pressure)c.pressure.fill(0);
+ if(r.kind!=='iron'&&!handle&&!loaded&&r.idle>=4&&!c.permanent&&!r.fronts?.length&&!r.pulse&&
+    !c.wear?.some(Boolean)&&!c.damage?.some(Boolean)){
+  recover(sim,b,r);return
+ }
  const shock=c.impact,driven=handle||loaded||shock||r.follow;
  if(r.follow)r.follow--;
  c.impact=false;
@@ -1906,10 +1955,12 @@ function stepIron(sim,b,r,handle,defer){
   const front=Fracture.advance(r,surface,source,shock);
   if(r.strip&&front&&cuts.length===1)cuts[0]=front.x
  }
+ if(r.kind==='wood'&&r.front?.advance>0)o.cracked=true;
  if(!r.strip){
   // The actual front must reach the far face before opening the contour.
   cuts.length=r.front?.advance===1?1:0
  }else if(!driven&&r.front&&r.front.advance<1)cuts.length=0;
+ else if(!cuts.length&&r.front?.advance===1&&Fracture.laws[r.kind].brittle)cuts.push(r.front.x);
  return fitIron(sim,b,r,cuts,defer,driven,surface)
 }
 function fitIron(sim,b,r,cuts,defer,driven,surface){
@@ -1926,7 +1977,7 @@ function fitIron(sim,b,r,cuts,defer,driven,surface){
    moveBeam(sim,b,r,cuts.length,faces);
    if(o.mesh&&o.mesh!==r.base)setSkin(o.mesh,surface||stripSkin(r),faces)
   }
-  else if(driven?.weight||o.mesh||r.cloud.permanent||cuts.length){
+  else if(driven?.weight||o.mesh||r.cloud.permanent||cuts.length||r.kind!=='iron'){
    if(moveIron(sim,b,r,cuts.length,surface,faces))return true
   }
  }
@@ -1978,6 +2029,23 @@ function stepBeam(sim,b,r,handle,defer=false){
 
 // A collision may touch several sections in one tick. Keep one peak per
 // striker, so two simultaneous blows can tear different parts of the beam.
+function constrainHit(b,hit,pair){
+  const {parentA}=pair.collision;
+  // With deep penetration SAT can return a fallback support at the remote
+  // end of the beam. A load must stay inside the other part's projection.
+  const r=b.art.flex,axis=r.vertical?'y':'x';
+  const otherPart=parentA===b?pair.collision.bodyB:pair.collision.bodyA;
+  let min=Infinity,max=-Infinity;
+  for(const v of otherPart.vertices){
+   const u=local(b,v)[axis];min=Math.min(min,u);max=Math.max(max,u)
+  }
+  if(r.cloud&&!r.strip){
+   const m=b.art.mesh||r.base;
+   const offset=(r.vertical?m.cy:m.cx)-r.start;
+   const a=Math.max(min,-offset),z=Math.min(max,r.width-offset);
+   if(hit.p[axis]<a-.05||hit.p[axis]>z+.05)hit.p[axis]=(a+z)/2;
+  }else if(hit.p[axis]<min-.05||hit.p[axis]>max+.05)hit.p[axis]=(min+max)/2;
+}
 function loadImpact(sim,b,other,pair){
  const {normal:n,parentA,supports,supportCount}=pair.collision;
  const dir=parentA===b?1:-1,nx=dir*n.x,ny=dir*n.y;
@@ -2008,20 +2076,7 @@ function loadImpact(sim,b,other,pair){
  const co=Math.cos(b.angle),si=Math.sin(b.angle);
  const hit={p:local(b,point),x:co*nx+si*ny,y:co*ny-si*nx,intensity};
  if(beam(b)){
-  // With deep penetration SAT can return a fallback support at the remote
-  // end of the beam. A load must stay inside the other part's projection.
-  const r=b.art.flex,axis=r.vertical?'y':'x';
-  const otherPart=parentA===b?pair.collision.bodyB:pair.collision.bodyA;
-  let min=Infinity,max=-Infinity;
-  for(const v of otherPart.vertices){
-   const u=local(b,v)[axis];min=Math.min(min,u);max=Math.max(max,u)
-  }
-  if(r.cloud&&!r.strip){
-   const m=b.art.mesh||r.base;
-   const offset=(r.vertical?m.cy:m.cx)-r.start;
-   const a=Math.max(min,-offset),z=Math.min(max,r.width-offset);
-   if(hit.p[axis]<a-.05||hit.p[axis]>z+.05)hit.p[axis]=(a+z)/2;
-  }else if(hit.p[axis]<min-.05||hit.p[axis]>max+.05)hit.p[axis]=(min+max)/2;
+  constrainHit(b,hit,pair);
   // A free beam turns when struck off-centre. Include its rotational
   // inverse mass at contact. Matter scales polygon inertia by four.
   if(!sim.lab.nails(b).length){
@@ -2116,7 +2171,33 @@ function bendMetal(sim,b,m,force){
 function impact(sim,b,other,speed,pair){
  const o=b.art;
  if(!o||b.isStatic||o.nextImpact>sim.t||o.relax||other.label==='balloon'||sim.grab?.parts.some(p=>p.b===b))return;
- if(b.label==='iron'||b.label==='wood'&&speed>Math.sqrt(sim.size)*.4&&beam(b))return loadImpact(sim,b,other,pair);
+ if(b.label==='iron')return loadImpact(sim,b,other,pair);
+ if(!deformable(b)||o.broken)return;
+ if((b.label==='brick'||b.label==='wood')&&(other.label==='glass'||other.label==='spring'))return;
+ const law=Fracture.laws[b.label],kind=b.label;
+ const crush=(kind==='stone'||kind==='brick')&&(o.fractures||0)>=2;
+ // Keep the terminal glass shatter, mineral pulverisation and small
+ // fragments on their existing paths. A normal rebound on a stock
+ // rubber block or sponge does not need a new collision hull.
+ const rebound=(kind==='rubber'||kind==='sponge')&&!o.mesh&&!o.flex;
+ const light=['slime','jelly','sponge','rubber'].includes(other.label);
+ const transfer=other.isStatic?1:Math.min(1,2*other.mass/(b.mass+other.mass));
+ const load=speed*Math.sqrt(transfer/sim.size)*(light?.38:1);
+ const threshold=law.brittle?failureSpeed[kind]*.36:kind==='cube'?1.85:law.ductile?.34:.53;
+ if(!crush&&load>=threshold&&(!rebound||load>=2.1)){
+  const r=beam(b);
+  if(r){
+   const p=strike(b,pair),mass=Math.min(2.5,1/(b.inverseMass+other.inverseMass)/(sim.size**2*.0028));
+   constrainHit(b,{p},pair);
+   const intensity=law.brittle?load*load:Math.max(load*.55,mass*speed*speed/sim.size*(light?.12:1));
+   const hits=o.strikes??=new Map();
+   if(!(hits.get(other.id)?.intensity>=intensity)){
+    hits.set(other.id,{p,x:p.nx,y:p.ny,intensity,speed:load,heavy:mass>1.3})
+   }
+   return true
+  }
+ }
+ if(!rebound&&(o.flex||load<threshold||crush))return;
  const profile=flexible[b.label];
  const hard=b.label==='ice'&&o.custom;
  if(!profile&&!hard)return;
@@ -2553,7 +2634,9 @@ function scorch(c,b){
 }
 function step(sim,b){
  const o=b.art;
- if(o.fracturing){const hit=o.fracturing;o.fracturing=null;fracture(sim,b,hit)}
+ if(o.broken)return;
+ if(o.flex&&o.flex.kind!==b.label){delete o.flex;delete o.strikes}
+ if(o.fracturing){const hit=o.fracturing;o.fracturing=null;fracture(sim,b,hit);if(!sim.bodies.includes(b))return}
  if(o.relax?.elastic){
   if(sim.t>=o.relax.at)o.relax=null;
   return
@@ -2876,11 +2959,19 @@ function blastDamage(sim,b,center,small){
  const distance=Math.sqrt(min)*s/N,range=sim.size*(small?1.12:2.55);
  if(distance>range)return false;
  const power=1-distance/range;
- if(b.label==='iron'){
+ if(deformable(b)&&!b.isStatic&&power>0){
   const pressure={p:{x:hit.x-m.cx,y:hit.y-m.cy},x:hit.nx,y:hit.ny,intensity:(small?4.7:11)*power};
-  if(!onBeamImpact(sim,b,pressure,true))bendMetal(sim,b,m,pressure);
-  return false
+  const n=sim.bodies.length;
+  if(onBeamImpact(sim,b,pressure,true)){
+   if(b.label==='wood'&&power>.36){
+    const q=world(b,pressure.p.x,pressure.p.y);
+    for(let i=0;i<5;i++)sim.particle(q.x,q.y,(Math.random()-.5)*s*3,-s*(1+Math.random()),s*.07,.45,'splinter')
+   }
+   return sim.bodies.length>n
+  }
+  if(b.label==='iron'){bendMetal(sim,b,m,pressure);return false}
  }
+ if(b.label!=='wood')return false;
  const radius=.76*N*(.68+power)*(small?.78:1);
  const result=new Set(),debris=[];
  for(const i of m.cells){
@@ -2979,7 +3070,7 @@ function consume(sim,b,hole){
 // Read-only diagnostics. Return the maximum elastic load or fatigue at
 // each material site. Never create an iron solver just to display a map.
 function ironField(b,kind,visit){
- if(b.label!=='iron')return 0;
+ if(!deformable(b))return 0;
  const r=b.art.flex,c=r?.cloud,fatigue=kind==='fatigue';
  let peak=0;
  if(!c){
@@ -2988,11 +3079,12 @@ function ironField(b,kind,visit){
   }
   return peak
  }
- const law=Fracture.laws.iron,values=new Float32Array(c.n);
+ const law=Fracture.laws[r.kind],values=new Float32Array(c.n);
  if(r.strip){
   for(let i=0;i<c.n;i++){
    const elastic=Math.hypot(c.dx[i]-c.px[i],c.dy[i]-c.py[i]);
-   values[i]=fatigue?c.wear[i]/20:elastic/(1.38*(1-.68*c.hot[i]))
+   values[i]=r.kind==='iron'?(fatigue?c.wear[i]/20:elastic/(1.38*(1-.68*c.hot[i]))):
+    fatigue?c.wear[i]/(law.work*12):Math.max(c.res[i]/law.limit,elastic/(law.limit*Math.max(4.5,c.step*.95)))
   }
  }else{
   const {a,b:other,inv}=c.gauges;
@@ -3002,11 +3094,17 @@ function ironField(b,kind,visit){
    if(!fatigue){
     const u=c.x[i]+c.dx[i]-c.x[j]-c.dx[j],v=c.y[i]+c.dy[i]-c.y[j]-c.dy[j];
     const yieldAt=law.yield*(1-law.heat*.5*(c.hot[i]+c.hot[j]));
-    value=Math.abs(Math.sqrt(u*u+v*v)*inv[k]-1-c.rest[k])/yieldAt
+    value=Math.abs(Math.sqrt(u*u+v*v)*inv[k]-1-(law.brittle?0:c.rest[k]))/yieldAt
    }
    if(value>values[i])values[i]=value;
    if(value>values[j])values[j]=value
   }
+ }
+ // A brittle crack remains damaged even after elastic springback.
+ if(fatigue&&law.brittle&&r.fronts)for(const f of r.fronts){
+  const u=r.start+f.x,v=f.y;
+  visit(r.vertical?v:u,r.vertical?u:v,c.step*1.6,f.advance);
+  peak=Math.max(peak,f.advance)
  }
  const m=r.base,scale=r.scale||1;
  for(let i=0;i<c.n;i++){
@@ -3019,6 +3117,6 @@ function ironField(b,kind,visit){
  }
  return peak
 }
-const Shapes={ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

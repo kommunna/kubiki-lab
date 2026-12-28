@@ -22,7 +22,7 @@ class FrameMeter{
    this.metal=this.metal?.mode===kind?null:{mode:kind,peak:0};
    for(const name of ['stress','fatigue'])$(name+'Map').setAttribute('aria-pressed',String(this.metal?.mode===name));
    $('metalKey').hidden=!this.metal;
-   $('metalHint').textContent=kind==='stress'?'Доля предела текучести':'Накопленное повреждение';
+   $('metalHint').textContent=kind==='stress'?'Относительная нагрузка':'Накопленное повреждение';
    const box=this.panel.getBoundingClientRect();
    if(box.bottom>window.innerHeight)this.move(box.left,box.top)
   };

@@ -402,6 +402,18 @@ $('fatigueMap').onclick();assert(!meter.metal&&$('metalKey').hidden);
 $('debugTool').onclick();undoKey();assert(!sim.bodies[0].art.flex);
 window.keydown({code:'KeyV'});window.keydown({code:'KeyD'});assert.equal(editor,'deform');
 console.log('OK: deformation brush, diameter, D, undo, stress and fatigue layers');
+sim.clear();undoStack.length=redoStack.length=0;
+const putty=Shapes.create(sim,'plastic','rectangle',{x:350,y:220,w:200,h:160});
+dragTest(450,300,480,300);
+assert(putty.art.flex.cloud.permanent);assert.equal(undoStack.length,1);
+undoKey();assert(!sim.bodies[0].art.flex);
+sim.clear();undoStack.length=redoStack.length=0;
+window.keydown({code:'KeyG'});
+const elasticBar=Shapes.create(sim,'rubber','rectangle',{x:150,y:270,w:400,h:20});
+dragTest(350,280,350,330);
+assert(elasticBar.art.flex.cloud.dy.some(y=>y>0));assert.equal(undoStack.length,1);
+undoKey();assert(!sim.bodies[0].art.flex);
+console.log('OK: D on putty, G on rubber, single-gesture undo');
 // A second independent brush and a frame-by-frame breakdown.
 sim.clear();tray.push('sand');mode('pointer');choose('sand');prefs.sand.moisture=60;sim.paused=false;
 world.pointerdown(pointer(400,200));frame(last+100);window.pointerup(pointer(400,200));

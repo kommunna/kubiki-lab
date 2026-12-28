@@ -1305,7 +1305,7 @@ function shaped(c,b,t){
  const o=b.art,k=b.label,m=o.mesh,d=o.s/Shapes.N;
  const path=Shapes.outline(m),skin=o.skin||m,x=skin.left-m.cx,y=skin.top-m.cy,w=skin.right-skin.left,h=skin.bottom-skin.top;
  c.save();c.scale(d,d);c.clip(path,'evenodd');
- if(skin.stock){
+ if(skin.stock&&!m.loops&&!m.rim){
   c.translate(skin.cx-m.cx,skin.cy-m.cy);
   if(k!=='brick')c.scale(w/Shapes.N,h/Shapes.N);
   paint(c,k,0,0,Shapes.N,o.color,t);c.restore();return
@@ -1350,7 +1350,7 @@ function shaped(c,b,t){
   }
  }
 
- const cracks=k==='iron'&&(o.flex?.lines||m.lines);
+ const cracks=o.flex?.lines||m.lines;
  if(cracks){
   for(const trail of cracks){
    if(trail.length<2)continue;
@@ -1488,7 +1488,7 @@ function draw(c,sim,preview,metal){
    }
    c.restore()
   }
-  if(metal&&b.label==='iron')metalMap(c,b,metal);
+  if(metal&&Shapes.deformable(b))metalMap(c,b,metal);
   if(!o.mesh||o.jet||o.bubble||o.motor||b.label==='soil')detail(c,b,sim);
   if(filled.has(b)){
    c.globalAlpha=1;c.lineWidth=2;c.strokeStyle='#c8306cab';

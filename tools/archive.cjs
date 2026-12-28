@@ -40,12 +40,15 @@ fs.writeFileSync(path.join(folder,'test.html'),study);
 if(process.argv.includes('--deformation')){
  // The control specimen uses the archived solver, fracture code and
  // renderer. Only the unchanged platform dependencies are shared.
- const previous=[...read('versions/v98/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
- if(!previous[7].includes('const Fracture=')||!previous[8].includes('const Iron=')||!previous[9].includes('function stepBeam')||!previous[11].includes('class Sandbox')||!previous[12].includes('const Art='))throw Error('Missing v98 reference');
- const reference='const classic98=((globalThis)=>{\n'+previous[7]+'\n'+previous[8]+'\n'+previous[9]+'\nconst Shapes=globalThis.Shapes;\n'+previous[11]+'\n'+previous[12]+
-  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Flex,Water,Grains,PBDSand,Lab,Buoyancy});';
+ const previous=[...read('versions/v99/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ if(!previous[7].includes('const Fracture=')||!previous[8].includes('const Iron=')||!previous[9].includes('function stepBeam')||!previous[11].includes('class Sandbox')||!previous[12].includes('const Art='))throw Error('Missing v99 reference');
+ const reference='const classic99=((globalThis)=>{\n'+previous[5]+'\nconst Lab=globalThis.Lab;\n'+previous[7]+'\n'+previous[8]+'\n'+previous[9]+'\nconst Shapes=globalThis.Shapes;\n'+previous[11]+'\n'+previous[12]+
+  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Flex,Water,Grains,PBDSand,Buoyancy});';
  new vm.Script(reference);
  const demo=buildStudy('tests/deformation.html').replace('<!-- archived iron -->',()=>'<script>'+reference+'</script>');
  if(/<script [^>]*src=/.test(demo))throw Error('Unresolved script');
- fs.writeFileSync(path.join(folder,'deformation.html'),demo)
+ fs.writeFileSync(path.join(folder,'deformation.html'),demo);
+ const materials=buildStudy('tests/solids.html');
+ if(/<script [^>]*src=/.test(materials))throw Error('Unresolved materials script');
+ fs.writeFileSync(path.join(folder,'materials.html'),materials)
 }

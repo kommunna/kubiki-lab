@@ -490,6 +490,7 @@ class Sandbox{
   if(o.charring){
    // Keep the original rigid body, pins, strings and momentum.
    o.skin=o.fissure=o.embers=o.front=o.focus=o.spots=null;o.heat=0;
+   delete o.flex;delete o.strikes;
    b.label=o.kind='coal';o.life=9;o.fire=o.charring=o.cracked=false;
    o.wetUntil=this.t+1.15;
    if(!this.space){this.space=true;this.notify('space')}
@@ -644,7 +645,9 @@ class Sandbox{
      this.rebounds.set(obj,{nx,ny,incoming,out:incoming*obj.restitution})
     }
    }
-   if(obj.label==='coal'&&obj.art&&!['sponge','rubber','slime','balloon','jelly'].includes(other.label)){
+   const shatters=obj.label==='glass'&&!obj.art.broken&&glassBreaks(obj,other,speed,this.size);
+   const deforming=!shatters&&Shapes.impact(this,obj,other,speed,pair);
+   if(!deforming&&obj.label==='coal'&&obj.art&&!['sponge','rubber','slime','balloon','jelly'].includes(other.label)){
     const factor=other.isStatic?1:Math.min(1,Math.sqrt(2*other.mass/(obj.mass+other.mass)));
     if(speed*factor>Math.sqrt(this.size)*.79)obj.art.fracturing=Shapes.strike(obj,pair)
    }
@@ -653,9 +656,8 @@ class Sandbox{
     rock.drops=(rock.drops||0)+1;if(rock.drops>=10)this.earn('sisyphus')
    }
    if(this.lab.joints.length)this.leverHit(obj,other,speed);
-   Shapes.impact(this,obj,other,speed,pair);
    this.lab.contact(obj,other,speed);
-   if(obj.label==='stone'&&speed>1.5*Math.sqrt(this.size))obj.art.fracturing=Shapes.strike(obj,pair);
+   if(!deforming&&obj.label==='stone'&&speed>1.5*Math.sqrt(this.size))obj.art.fracturing=Shapes.strike(obj,pair);
    if(other===this.walls[1]&&obj.art?.tossUntil>this.t&&!this.grab?.parts.some(p=>p.b===obj)){
     obj.art.tossUntil=0;this.experiment?.('ceiling')
    }
@@ -672,15 +674,14 @@ class Sandbox{
    }
    // Normal impact only. Soft targets absorb the blow and loose light
    // objects yield more easily than a wall or a nailed-down slab.
-   if(obj.label==='brick'&&this.t>=obj.art.ready&&
+   if(!deforming&&obj.label==='brick'&&this.t>=obj.art.ready&&
       !['glass','rubber','spring','balloon','sponge','slime','ash'].includes(other.label)){
     const factor=other.isStatic?1:obj.isStatic?Math.min(1,Math.sqrt(other.mass/(this.size**2*.001))):
      Math.min(1,Math.sqrt(1.65*other.mass/(obj.mass+other.mass)));
     if(speed*factor>1.53*Math.sqrt(this.size))obj.art.fracturing=Shapes.strike(obj,pair)
    }
-   if(obj.label!=='glass'||obj.art.broken)continue;
+   if(!shatters)continue;
    const brick=other.label==='brick';
-   if(!glassBreaks(obj,other,speed,this.size))continue;
    pair.isSensor=true;
    obj.art.broken=true;obj.art.hit=Shapes.strike(obj,pair);
    const flight=other.art?.flight;
@@ -1467,13 +1468,15 @@ class Sandbox{
   this.pbd.blast(this,x,y,reach,airborne);
   for(const a of [...this.bodies]){
    const dx=a.position.x-x,dy=a.position.y-y,d=Math.hypot(dx,dy),o=a.art;
-   if(o.kind==='iron'||o.kind==='wood'){
+   if(Shapes.deformable(a)&&o.kind!=='glass'&&o.kind!=='coal'&&
+      (o.kind==='iron'||o.kind==='wood'||d<=s*(small?1.12:2.55)+Math.hypot(o.width,o.height)*o.s)){
     if(Shapes.blastDamage(this,a,{x,y},small)&&airborne)this.awardHouston();
     if(!this.bodies.includes(a))continue
    }
    if(o.kind==='coal'&&d<s*(small?1.6:2.7)){
     const p=Shapes.local(a,{x,y}),scale=Math.max(1,Math.abs(p.x)/(o.width*9),Math.abs(p.y)/(o.height*9));
-    o.fracturing={x:p.x/scale,y:p.y/scale,nx:-p.x,ny:-p.y}
+    if(o.custom&&o.mesh)Shapes.blastDamage(this,a,{x,y},small);
+    else o.fracturing={x:p.x/scale,y:p.y/scale,nx:-p.x,ny:-p.y}
    }
    if(o.kind==='glass'&&!o.broken&&(d<s*(small?1.6:2.7)||
       (o.mesh&&Shapes.reaches(a,{x,y},s*(small?1.6:2.7))))){

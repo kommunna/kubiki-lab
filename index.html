@@ -5,24 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=99">
+<link rel="stylesheet" href="style.css?v=100">
 <script defer src="vendor/matter.min.js"></script>
 <script defer src="flip.js?v=47"></script>
-<script defer src="water.js?v=99"></script>
-<script defer src="grains.js?v=99"></script>
-<script defer src="pbd.js?v=99"></script>
-<script defer src="lab.js?v=99"></script>
-<script defer src="flex.js?v=99"></script>
-<script defer src="fracture.js?v=99"></script>
-<script defer src="iron.js?v=99"></script>
-<script defer src="shapes.js?v=99"></script>
+<script defer src="water.js?v=100"></script>
+<script defer src="grains.js?v=100"></script>
+<script defer src="pbd.js?v=100"></script>
+<script defer src="lab.js?v=100"></script>
+<script defer src="flex.js?v=100"></script>
+<script defer src="fracture.js?v=100"></script>
+<script defer src="iron.js?v=100"></script>
+<script defer src="shapes.js?v=100"></script>
 <script defer src="buoyancy.js?v=55"></script>
-<script defer src="physics.js?v=99"></script>
-<script defer src="art.js?v=99"></script>
-<script defer src="catalog.js?v=99"></script>
+<script defer src="physics.js?v=100"></script>
+<script defer src="art.js?v=100"></script>
+<script defer src="catalog.js?v=100"></script>
 <script defer src="journal.js?v=34"></script>
-<script defer src="meter.js?v=99"></script>
-<script defer src="game.js?v=99"></script>
+<script defer src="meter.js?v=100"></script>
+<script defer src="game.js?v=100"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -106,7 +106,7 @@
     <button id="cursorMode" role="menuitemradio" aria-checked="true"><svg viewBox="0 0 24 24"><use href="#cursorIcon"/></svg>Курсор<kbd>V</kbd></button>
     <button id="finger" role="menuitemradio" aria-checked="false"><svg viewBox="0 0 24 24"><use href="#fingerIcon"/></svg>Палец<kbd>F</kbd></button>
     <button id="bend" role="menuitemradio" aria-checked="false"><svg viewBox="0 0 24 24"><use href="#bendIcon"/></svg>Сгиб<kbd>G</kbd></button>
-    <button id="deform" role="menuitemradio" aria-checked="false" title="Сдвигать металл под кистью"><svg viewBox="0 0 24 24"><use href="#deformIcon"/></svg>Деформация<kbd>D</kbd></button>
+    <button id="deform" role="menuitemradio" aria-checked="false" title="Сдвигать материал под кистью"><svg viewBox="0 0 24 24"><use href="#deformIcon"/></svg>Деформация<kbd>D</kbd></button>
    </div>
   </div>
   <button id="eraser" title="Ластик (E)" aria-label="Ластик" aria-pressed="false">
@@ -157,10 +157,10 @@
    Карта плотности <span>Сыпучие</span><i aria-hidden="true"></i>
   </button>
   <div id="mapKey" hidden><span>до 85%</span><span>85–100%</span><span>свыше 100%</span><b>→ Направление вытеснения</b></div>
-  <div id="metalMaps" role="group" aria-label="Карты железа">
-   <strong>Железо</strong>
-   <button id="stressMap" aria-pressed="false" aria-controls="world metalKey" title="Текущая нагрузка на железо">Напряжение</button>
-   <button id="fatigueMap" aria-pressed="false" aria-controls="world metalKey" title="Накопленные повреждения железа">Усталость</button>
+  <div id="metalMaps" role="group" aria-label="Карты деформации">
+   <strong>Детали</strong>
+   <button id="stressMap" aria-pressed="false" aria-controls="world metalKey" title="Текущая нагрузка на материал">Напряжение</button>
+   <button id="fatigueMap" aria-pressed="false" aria-controls="world metalKey" title="Накопленные повреждения материала">Усталость</button>
   </div>
   <div id="metalKey" hidden>
    <div><span>0%</span><i></i><span>100%</span></div>

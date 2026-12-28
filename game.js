@@ -634,7 +634,7 @@ function syncTools(){
  for(const k of tools)$(k).setAttribute('aria-pressed',editor===k);
  const deform=activePointer==='deform',finger=activePointer==='finger',bend=activePointer==='bend';
  $('pointerGlyph').setAttribute('href',deform?'#deformIcon':bend?'#bendIcon':finger?'#fingerIcon':'#cursorIcon');
- $('pointer').title=deform?'Деформация (D) · Сдвигать железо под кистью':bend?'Сгиб (G) · Потяните за железную деталь или деревянную планку':finger?'Палец (F) · Проведите по предметам, жидкости или песку':cursorTitle;
+ $('pointer').title=deform?'Деформация (D) · Сдвигать материал под кистью':bend?'Сгиб (G) · Потяните за край детали или поперёк планки':finger?'Палец (F) · Проведите по предметам, жидкости или песку':cursorTitle;
  $('pointer').setAttribute('aria-label',deform?'Деформация':bend?'Сгиб':finger?'Палец':'Курсор');
  $('pointer').setAttribute('aria-pressed',editor===activePointer&&!tool);
  $('cursorMode').setAttribute('aria-checked',!finger&&!bend&&!deform);
@@ -770,9 +770,9 @@ function choose(next,keep=false){
  tool=next;mouse=null;dialog();if(tool)selection.clear();
  const action=notes[tool]?tool:['powder','slime','nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
  if(editor==='bend'&&!shown.has('bend')){
-  shown.add('bend');toast('Потяните за край железной детали или поперёк планки. Сильный сгиб может разорвать планку.',4300)
+  shown.add('bend');toast('Потяните за край детали или поперёк планки. Дерево треснет, резина распрямится, а пластилин сохранит изгиб.',4300)
  }else if(editor==='deform'&&!shown.has('deform')){
-  shown.add('deform');toast('Ведите кисть внутри железа. Диаметр меняется ползунком. В графике доступны карты напряжения и усталости.',4700)
+  shown.add('deform');toast('Ведите кисть внутри детали. Диаметр меняется ползунком. В графике доступны карты напряжения и усталости.',4700)
  }else if(editor==='finger'&&!shown.has('finger')){
   shown.add('finger');toast('Проведите по полю, чтобы толкнуть предметы, воду или песок. Ползунок меняет диаметр пальца.',3400)
  }else if(shapeMode(editor)&&!shown.has('shapes')){
@@ -1256,7 +1256,7 @@ function deformStroke(g,p,final=false){
  if(!result)return;
  if(g.before){checkpoint(g.before);g.before=null}
  if(result!=='moved'){
-  g.done=true;toast(result==='blocked'?'Для разрыва освободите место на поле':'Железо разорвано',1600)
+  g.done=true;toast(result==='blocked'?'Для разрыва освободите место на поле':'Материал разорван',1600)
  }
 }
 function fingerStroke(g,p,time,final=false){
@@ -1289,12 +1289,12 @@ world.addEventListener('pointerdown',e=>{
   gesture={id,mode:'pan',focus:p};world.style.cursor='grabbing';return
  }
  if(editor==='deform'){
-  if(b?.label!=='iron'||b.isStatic||b.pocket){toast('Начните движение на железной детали.',1800);return}
+  if(!Shapes.deformable(b)||b.isStatic||b.pocket){toast('Начните движение внутри твёрдой детали.',1800);return}
   gesture={id,mode:'deform',b,last:p,width:penWidth(),before:captureStep()};return
  }
  if(editor==='bend'){
   const before=b&&captureStep(),grip=b&&Shapes.bendHandle(sim,b,p);
-  if(!grip){toast('Выберите железную деталь или деревянную планку.',1800);return}
+  if(!grip){toast('Выберите деталь покрупнее. Устройства и частицы не сгибаются.',1800);return}
   gesture={id,mode:'bend',grip,before};return
  }
  if(editor==='finger'){
