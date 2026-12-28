@@ -1,5 +1,5 @@
 'use strict';
-// Run with an optional trusted v97 checkout for exact post-cut comparison.
+// Run with an optional trusted v98 checkout for exact post-cut comparison.
 const assert=require('node:assert/strict'),path=require('node:path');
 const sources=[path.resolve(__dirname,'..')];
 if(process.argv[2])sources.unshift(path.resolve(process.argv[2]));
@@ -10,7 +10,9 @@ function state(sim){
   pos:b.position,ang:b.angle,vel:b.velocity,spin:b.angularVelocity,mass:b.mass,I:b.inertia,
   cells:Array.from(b.art.mesh?.cells||[]),loops:b.art.mesh?.loops,scars:b.art.mesh?.scars,
   fatigue:b.art.mesh?.fatigue,heat:b.art.temper,nails:sim.lab.nails(b).map(j=>j.pointA),
-  parts:b.parts.map(p=>({p:p.position,area:p.area,m:p.mass,I:p.inertia,
+  parts:b.parts.map(p=>({p:p.position,area:p.area,m:p.mass,I:p.inertia,density:p.density,
+   force:p.force,filter:p.collisionFilter,sleep:p.sleepCounter,dt:p.deltaTime,contacts:p.totalContacts,
+   positionImpulse:p.positionImpulse,constraintImpulse:p.constraintImpulse,
    vertices:p.vertices.map(v=>[v.x,v.y]),axes:p.axes}))
  }))
 }
@@ -34,17 +36,17 @@ function check(sim,n,cells,mass){
   }
  }
 }
-function hit([S,M],n,v){
- const sim=new S(900,620*n,60);sim.gravity(0,0);
+function hit([S,M],n,v,size=60){
+ const sim=new S(900,620*n,size);sim.gravity(0,0);
  let mass=0;
  for(let i=0;i<n;i++){
   const y=300+i*620,b=sim.shapes.create(sim,'iron','rectangle',{x:250,y,w:400,h:14});
   mass+=b.mass;
   sim.nail(b,point(265,y+7));sim.nail(b,point(635,y+7));
-  for(const x of [362,538])M.Body.setVelocity(sim.add('iron',x,y-31),point(0,v))
+  for(const x of [362,538])M.Body.setVelocity(sim.add('iron',x,y-size/2-1),point(0,v))
  }
  sim.tick();
- if(v===26){
+ if(v===26&&size===60){
   check(sim,3*n,480*n,mass);
   assert.equal(sim.lab.joints.length,n*2)
  }
@@ -60,11 +62,13 @@ function hit([S,M],n,v){
  compare(sims);
  console.log('OK: 90 independent pieces, 60 pins, snapshot, next world step')
 }
-for(const v of [26,35,41]){
- const sims=versions.map(source=>hit(source,2,v));
+// Switch between box sizes and return to 60 to exercise density rounding.
+// The same input can produce different fragment counts at different sizes.
+for(const size of versions.length>1?[60,42,78,51,60]:[60])for(const v of [26,35,41]){
+ const sims=versions.map(source=>hit(source,2,v,size));
  compare(sims);
  for(let f=0;f<20;f++){for(const s of sims)s.tick();compare(sims)}
- console.log('OK: impact and 20 following steps at',v)
+ console.log('OK: impact and 20 following steps at',v,'size',size)
 }
 function plate([S],count){
  const sim=new S(900,620*count,60),A=sim.shapes;sim.gravity(0,0);

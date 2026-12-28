@@ -1,10 +1,10 @@
 'use strict';
 // Differential test of the private scanline rasterizers. Use a trusted
-// local v97 checkout. Compare exact membership and bounds after each edit,
+// local v98 checkout. Compare exact membership and bounds after each edit,
 // including near-empty spans and the case where both reject the contour.
 const fs=require('node:fs'),assert=require('node:assert/strict');
 const path=require('node:path');
-if(!process.argv[2])throw Error('Supply a v97 checkout');
+if(!process.argv[2])throw Error('Supply a v98 checkout');
 const src=fs.readFileSync(path.join(__dirname,'../shapes.js'),'utf8');
 const ref=fs.readFileSync(path.resolve(process.argv[2],'shapes.js'),'utf8');
 const lib=s=>Function('const stride=65536,key=(x,y)=>x+y*stride,Y=id=>Math.round(id/stride);'+

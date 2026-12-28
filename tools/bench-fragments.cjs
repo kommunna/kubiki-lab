@@ -2,7 +2,7 @@
 // Time an actual world step with two impacts per strip, including contacts,
 // new bodies and constraints. The next step is timed separately.
 const path=require('node:path');
-if(!process.argv[2])throw Error('Supply a v97 checkout');
+if(!process.argv[2])throw Error('Supply a v98 checkout');
 const versions=[path.resolve(process.argv[2]),path.resolve(__dirname,'..')].map(base=>
  [require(base+'/physics'),require(base+'/vendor/matter.min')]);
 function make([S,M],n){

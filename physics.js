@@ -8,6 +8,7 @@ const {Bodies,Body,Composite,Engine,Query,Sleeping}=M;
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const rand=(a,b)=>a+(b-a)*Math.random();
 const dt=1/60;
+const matterFills=['#f19648','#f5d259','#f55a3c','#063e7b','#ececd1'];
 // Sweep one convex part along a translation. Each separating axis gives a
 // time interval of overlap. Intersect them to catch even a thin moving edge.
 // The offset is virtual so that testing a group never mutates its members.
@@ -140,7 +141,18 @@ class Sandbox{
   const density=({sponge:.00042,slime:.00114,stone:.004,mud:.0015,coal:.0007,wood:.0007,iron:.0028,brick:.0032,glass:.00085,spring:.002,rubber:.0008,magnet:.006})[kind]||.001;
   const opt={label:kind,density,friction:kind==='ice'?.025:kind==='slime'?.98:.51,frictionStatic:kind==='ice'?.07:.8,
    restitution:kind==='bomb'?.36:kind==='slime'?.015:.18,frictionAir:kind==='rubber'?.002:.012};
-  const b=kind==='bomb'?Bodies.circle(x,y,s*.445,opt):Bodies.rectangle(x,y,s*width,s*height,{...opt,chamfer:{radius:s*Math.min(height*.45,kind==='brick'||kind==='glass'?.09:.196),quality:4}});
+  // A donated iron collision part gets its final hull and transform in
+  // Shapes.replace, synchronously. Skip the disposable chamfered square.
+  const shell=kind==='iron'&&options.fragment&&options.ironShell;
+  let b;
+  if(shell){
+   b=shell;
+   b.friction=opt.friction;b.frictionStatic=opt.frictionStatic;
+   b.restitution=opt.restitution;b.frictionAir=opt.frictionAir;
+   // Match the random draw used for Matter's default dynamic fill.
+   b.render.fillStyle=M.Common.choose(matterFills);
+   b.render.sprite.xOffset=b.render.sprite.yOffset=.5
+  }else b=kind==='bomb'?Bodies.circle(x,y,s*.445,opt):Bodies.rectangle(x,y,s*width,s*height,{...opt,chamfer:{radius:s*Math.min(height*.45,kind==='brick'||kind==='glass'?.09:.196),quality:4}});
   b.art={kind,s,color,width,height,life:4.7,fire:false,heat:0,smoke:0};
   if(kind==='sponge')Object.assign(b.art,{water:0,capacity:216,dryUntil:0,drip:0,evaporation:0,warming:0});
   if(kind==='slime'){b.art.squash=0;this.configure(b,{strength:options.strength??50})}
@@ -151,7 +163,7 @@ class Sandbox{
   if(kind==='bomb')this.configure(b,{seconds:options.seconds??3});
   if(kind==='magnet')this.configure(b,{targets:options.targets??['iron'],radius:options.radius??6.5});
   if(kind==='spring'){b.art.ready=0;Body.setInertia(b,Infinity)}
-  Body.setAngle(b,rotation);this.contain(b);
+  if(!shell){Body.setAngle(b,rotation);this.contain(b)}
   Composite.add(this.engine.world,b);this.bodies.push(b);
   this.lab.init(b,options);
   if(kind==='rubber'&&!options.fragment)this.countRubber();

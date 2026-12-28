@@ -149,14 +149,69 @@ function freshIron(opts){
  part.parts.push(part);
  return part
 }
-function refitIron(part,points,mesh,d,density,fresh){
- // Do not recycle live support vertices retained by the old contact pair.
- const vertices=[];
+// A fracture is synchronous. Borrow only the old parent's surplus
+// collision parts, never a body from another break, frame or world.
+// A live (including sleeping) pair or a pending collisionEnd still owns
+// its supports. Reserve the matching first-piece slots used by v98 too.
+function fractureParts(sim,b,first){
+ const free=[],pairs=sim.engine.pairs;
+ let held;
+ for(const list of [pairs.list,pairs.collisionEnd])for(const pair of list){
+  if(pair.bodyA.parent===b)(held??=new Set()).add(pair.bodyA);
+  if(pair.bodyB.parent===b)(held??=new Set()).add(pair.bodyB)
+ }
+ for(let i=1;i<b.parts.length;i++){
+  const p=b.parts[i],span=first.fatigue&&first.rects[i-1]?.points;
+  if(span&&span.length===p.vertices.length)continue;
+  if(p.parent!==b||p.label!=='iron'||p.isStatic||p.isSleeping||p.events||p.art||
+     p.parts.length!==1||p.parts[0]!==p||p.vertices.length>4||held?.has(p)||hasPluginState(p.plugin))continue;
+  free.push(p)
+ }
+ return {free,held,points:[]}
+}
+function hasPluginState(plugin){
+ for(const key in plugin)return true;
+ return false
+}
+// Only passive compound children qualify. Matter integrates their parent.
+// Preserve the allocated vectors, reset contact state and mint a new id.
+function renewIron(p,opts){
+ p.id=M.Common.nextId();p.parent=p;
+ p.angle=p.anglePrev=p.angularVelocity=p.angularSpeed=p.speed=p.motion=0;
+ p.positionImpulse.x=p.positionImpulse.y=p.force.x=p.force.y=p.torque=0;
+ p.constraintImpulse.x=p.constraintImpulse.y=p.constraintImpulse.angle=0;
+ p.velocity.x=p.velocity.y=p.totalContacts=p.sleepCounter=0;
+ p.isSensor=opts.isSensor;p.friction=opts.friction;p.restitution=opts.restitution;
+ p.density=opts.density;p.frictionStatic=.5;p.frictionAir=.01;
+ p.collisionFilter.category=1;p.collisionFilter.mask=0xffffffff;p.collisionFilter.group=0;
+ p.timeScale=1;p.deltaTime=1000/60;p.slop=.05;p.sleepThreshold=60;
+ return p
+}
+// Retain the density measured by Matter for the current stock size,
+// including its area/mass rounding. No rigid body survives in this cache.
+let blankSize,blankDensity;
+function spawnPiece(sim,b,p,a,o,pool){
+ const options={stage:o.stage,strength:o.strength,fragment:true};
+ if(pool&&blankSize===sim.size&&pool.free.length){
+  const shell=renewIron(pool.free.pop(),b);
+  shell.density=blankDensity;
+  shell.position.x=shell.position.y=shell.positionPrev.x=shell.positionPrev.y=0;
+  shell.isSensor=false;options.ironShell=shell
+ }
+ const body=sim.add(b.label,p.x,p.y,o.color,a,options);
+ if(pool&&body&&!options.ironShell){blankDensity=body.density;blankSize=sim.size}
+ return body
+}
+function refitIron(part,points,mesh,d,density,fresh,recycle){
+ // Keep the previous vertex objects intact while the solver owns them.
+ const vertices=recycle?part.vertices:[];
  let cx=0,cy=0;
  for(let i=0;i<points.length;i++){
   const p=points[i];
-  vertices.push({x:(p[0]-mesh.cx)*d,y:(p[1]-mesh.cy)*d,index:i,body:part,isInternal:false})
+  const v=vertices[i]??={x:0,y:0,index:i,body:part,isInternal:false};
+  v.x=(p[0]-mesh.cx)*d;v.y=(p[1]-mesh.cy)*d;v.isInternal=false
  }
+ vertices.length=points.length;
  const area=M.Vertices.area(vertices,true);
  for(let i=0;i<vertices.length;i++){
   const a=vertices[i],b=vertices[(i+1)%vertices.length],cross=a.x*b.y-a.y*b.x;
@@ -176,7 +231,7 @@ function refitIron(part,points,mesh,d,density,fresh){
 }
 // Rebuild outside the solver. Keep the parent identity for constraints,
 // object selection, magnets, timers and existing achievements.
-function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,ironFragment=false){
+function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
  if(!flex){delete b.art.flex;delete b.art.strikes}
  const pin=b.isStatic,o=b.art,d=o.s/N;
  if(pin)Body.setStatic(b,false);
@@ -187,14 +242,19 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,ironFragment=fals
  const refit=(reuse||mesh.fatigue)&&b.label==='iron'&&mesh.rim;
  if(refit)resetIron(b);
  else if(reuse){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}
+ // Reset the old transform before a strip donates any local vertices.
+ if(pool&&!reuse&&!refit){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}
  let parts=mesh.rects.map((r,index)=>{
   if(r.points){
    const prior=refit&&b.parts[index+1];
    // Strips used to construct every child trapezoid through Body.create.
    // They need fresh ids, even if the old parent had matching spans.
-   if((refit||ironFragment)&&r.points.length<=4){
+   if((refit||pool)&&r.points.length<=4){
     const fresh=!prior||prior.vertices.length!==r.points.length;
-    return refitIron(fresh?freshIron(opts):prior,r.points,mesh,d,opts.density,fresh)
+    const donor=fresh&&pool?.free.pop();
+    const part=donor?renewIron(donor,opts):fresh?freshIron(opts):prior;
+    const recycle=donor||(!fresh&&pool&&!pool.held?.has(part));
+    return refitIron(part,r.points,mesh,d,opts.density,fresh,recycle)
    }
    const vertices=r.points.map(([x,y])=>({x:(x-mesh.cx)*d,y:(y-mesh.cy)*d}));
    const center=M.Vertices.centre(vertices);
@@ -217,12 +277,12 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,ironFragment=fals
   const oval=Bodies.polygon(0,0,40,(mesh.right-mesh.left)*d/2,opts);
   Body.scale(oval,1,(mesh.bottom-mesh.top)/(mesh.right-mesh.left));parts=[oval]
  }
- if(!reuse&&!refit){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}b.circleRadius=0;
+ if(!pool&&!reuse&&!refit){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}b.circleRadius=0;
  const continuous=(reuse||mesh.fatigue)&&mesh.rim;
- if(continuous||ironFragment){
+ if(continuous||pool){
   // Use the same extrema as before. Matter normally concatenates every
   // part and angle-sorts the array before hull() sorts it by x/y again.
-  const points=[];
+  const points=pool?pool.points:[];points.length=0;
   if(!continuous){
    for(const part of parts)for(const vertex of part.vertices)points.push(vertex)
   }else if(mesh.loops){
@@ -267,11 +327,12 @@ function replace(sim,b,source,groups,mode,contours){
   return {j,index}
  });
  const meshes=contours||groups.map(geometry);
+ const pool=contours&&b.label==='iron'?fractureParts(sim,b,meshes[0]):null;
  const places=meshes.map(m=>world(b,m.cx-source.cx,m.cy-source.cy));
  const old={...o},result=[];
  for(let i=0;i<meshes.length;i++){
   const m=meshes[i],p=places[i];
-  const body=i?sim.add(b.label,p.x,p.y,o.color,a,{stage:o.stage,strength:o.strength,fragment:true}):b;
+  const body=i?spawnPiece(sim,b,p,a,o,pool):b;
   if(!body)continue;
   if(i)Object.assign(body.art,old,{pin:null,jet:null,bubble:false,motor:0,targets:old.targets&&new Set(old.targets)});
   const art=body.art;
@@ -316,7 +377,7 @@ function replace(sim,b,source,groups,mode,contours){
    if(old.capacity)art.capacity=Math.max(1,Math.round(old.capacity*f));
    if(['wood','coal'].includes(art.kind))art.fuelArea=m.cells.size/(N*N);
   }
-  rebuild(sim,body,m,p,a,v,spin,false,!!contours&&b.label==='iron');result.push(body)
+  rebuild(sim,body,m,p,a,v,spin,false,pool);result.push(body)
  }
  for(const {j,index} of anchors){
   if(result[index])sim.lab.bind(j,result[index]);else sim.lab.unhook(j)
@@ -1048,18 +1109,19 @@ function contactSkin(loops,vertical){
  for(const p of loops){
   const ring=contactLoop(p);
   for(let i=0;i<ring.length;i++){
-   let [a,b]=point(...ring[i]),[x,y]=point(...ring[(i+1)%ring.length]);
+   const left=ring[i],right=ring[(i+1)%ring.length];
+   let a=left[vertical?1:0],b=left[vertical?0:1],x=right[vertical?1:0],y=right[vertical?0:1];
    if(x===a)continue;
    if(a>x){[x,a]=[a,x];[y,b]=[b,y]}
    xs.add(x);xs.add(a);edges.push({a,b,x,k:(y-b)/(x-a)})
   }
  }
- const sorted=[...xs].sort((a,b)=>a-b);
+ const sorted=[...xs].sort((a,b)=>a-b),walls=[];
  let size=0,sx=0,sy=0;
  for(let i=1;i<sorted.length;i++){
   const l=sorted[i-1],z=sorted[i],w=z-l,mid=(l+z)/2;
   if(w<1e-6)continue;
-  const walls=[];
+  walls.length=0;
   for(const e of edges)if(e.a<mid&&e.x>mid){
    e.at=e.b+(mid-e.a)*e.k;walls.push(e)
   }
@@ -1074,8 +1136,8 @@ function contactSkin(loops,vertical){
    if(H>1e-6)p.push(point(z,c));
    if(h>1e-6)p.push(point(l,f));
    if(vertical)p.reverse();
-   const [x,y]=point(l,Math.min(a,b)),[X,Y]=point(z,Math.max(c,f));
-   rects.push({x,y,w:X-x,h:Y-y,points:p});
+   const low=Math.min(a,b),high=Math.max(c,f);
+   rects.push(vertical?{x:low,y:l,w:high-low,h:w,points:p}:{x:l,y:low,w,h:high-low,points:p});
    const t=(h+2*H)/(3*(h+H));
    sx+=area*(l+t*w);sy+=area*((1-t)*(a+f)+t*(b+c))*.5;size+=area
   }
@@ -1102,7 +1164,7 @@ function ironRows(loops){
 // previous runs are transient: undo, cutting or cloning can start cold.
 const previousRows=new WeakMap();
 function coverageRows(loops,total){
- const rows=ironRows(loops),edge=[],extra=[];
+ const rows=ironRows(loops),changes=[];
  let count=0;
  for(const row of rows.values()){
   row.sort((a,b)=>a-b);
@@ -1110,17 +1172,17 @@ function coverageRows(loops,total){
   for(let i=1;i<row.length;i+=2){
    const a=row[i-1],b=row[i],l=Math.ceil(a-.5),h=Math.ceil(b-.5);
    if(l>=h)continue;
-   edge.push([l+.5-a,row,n],[b-h+.5,row,n+1]);
-   extra.push([a-l+.5,row,n],[h+.5-b,row,n+1]);
+   // One record per boundary, with both possible rounding costs.
+   changes.push([l+.5-a,a-l+.5,row,n],[b-h+.5,h+.5-b,row,n+1]);
    row[n++]=l;row[n++]=h;
    count+=h-l
   }
   row.length=n
  }
  if(count!==total){
-  const grow=count<total,changes=grow?extra:edge;
-  changes.sort((a,b)=>a[0]-b[0]);
-  for(const [,row,k] of changes){
+  const grow=count<total,cost=grow?1:0;
+  changes.sort((a,b)=>a[cost]-b[cost]);
+  for(const [,,row,k] of changes){
    // Contiguous spans must not add the same boundary cell twice.
    const dir=k%2?1:-1;
    if(grow?row[k]===row[k+dir]:row[k]===row[k-dir])continue;
@@ -1569,6 +1631,17 @@ function stripMesh(r,cells,opened=false){
  const [cx,cy]=pt(u+w/2,mid),[left,top]=pt(u,Math.floor(lo+.5)),[right,bottom]=pt(u+w,Math.ceil(hi-.5));
  return {cells,rects,left,top,right,bottom,cx,cy,rim:rim.concat(far.reverse())}
 }
+// A first-stroke break in flat iron has ordered, solid columns.
+// They remain readable through the split (notably for pin ownership),
+// without building a temporary Set just to enumerate it again.
+function breakingColumns(r){
+ return {columns:true,size:r.base.cells.size,has(id){
+  const u=(r.vertical?Y(id):X(id))-r.start;
+  if(u<0||u>=r.width)return false;
+  const y=(r.vertical?X(id):Y(id))-r.offset[u];
+  return y>=r.lo[u]&&y<r.hi[u]
+ }}
+}
 function moveBeam(sim,b,r,cutting,faces){
  const o=b.art,old=o.mesh||r.base;
  let changed=false,change=0;
@@ -1596,6 +1669,8 @@ function moveBeam(sim,b,r,cutting,faces){
      cells.add(r.vertical?key(y+move,x):key(x,y+move))
     }
    }
+  }else if(cutting&&r.cloud&&r.flat&&sim.bodies.length+cutting<=300){
+   cells=breakingColumns(r)
   }else{
    cells=new Set();
    for(let u=0;u<r.width;u++){
@@ -1630,7 +1705,17 @@ function tear(sim,b,r,cuts){
  // For a flat iron strip each bin already is a connected fragment.
  // Accumulate the kick in original cell order, without a second scan.
  const sums=r.cloud&&r.flat?bins.map(()=>({x:0,y:0})):null;
- for(const id of m.cells){
+ if(m.cells.columns){
+  let i=0;
+  for(let u=0;u<r.width;u++){
+   while(i<cuts.length&&u>=cuts[i])i++;
+   const x=r.start+u,off=r.offset[u],v=r.v[Math.round((u+.5)/r.pitch)]||0;
+   for(let y=r.lo[u];y<r.hi[u];y++){
+    bins[i].add(r.vertical?key(y+off,x):key(x,y+off));
+    sums[i].x+=u+.5;sums[i].y+=v
+   }
+  }
+ }else for(const id of m.cells){
   const u=(r.vertical?Y(id):X(id))-r.start;
   let i=0;while(i<cuts.length&&u>=cuts[i])i++;
   bins[i].add(id);
