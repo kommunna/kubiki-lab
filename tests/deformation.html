@@ -2,7 +2,7 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Кубики · Как ветвятся трещины в железе</title>
+<title>Кубики · Как разрушается железо</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;color:#43382f;background:#f4efe7;font:16px/1.45 system-ui,sans-serif}
@@ -58,13 +58,29 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
 #scale{display:flex;align-items:center;gap:8px;flex:1;font-size:13px;font-weight:600}
 #scale[hidden]{display:none}
 @media(max-width:730px){#metal{gap:6px}#metal button{padding:7px 9px;font-size:13px}#metal>span{width:100%}}
+#batch{margin:0 0 14px;padding-block:12px;gap:10px 18px;background:#fffaf1;border:1px solid #e6d9c6}
+#batch>div{flex:1;min-width:220px}
+#batch p{font-size:13px;font-weight:450;margin:3px 0 0}
+#runBatch{background:#237963;color:white;min-width:168px}
+#runBatch:hover{background:#1b6655}
+#runBatch:disabled{opacity:.7;cursor:progress}
+#results{display:flex;flex-flow:column;gap:2px;font-size:14px;color:#564638}
+#results strong{color:#237963}
+#results:empty{display:none}
+@media(max-width:730px){#runBatch{width:100%}#results{flex:1 0 100%}}
 </style>
 <main>
 <header>
- <div><small>КУБИКИ &nbsp; / &nbsp; ЛАБОРАТОРИЯ МАТЕРИАЛОВ</small><h1>Как ветвятся трещины в железе</h1></div>
+ <div><small>КУБИКИ &nbsp; / &nbsp; ЛАБОРАТОРИЯ МАТЕРИАЛОВ</small><h1>Как разрушается железо</h1></div>
  <a href="../">Открыть игру ↗</a>
 </header>
 <p id="hint">Потяните ползунок или нажмите «Повторить». В обеих версиях на железо действует одинаковая нагрузка.</p>
+<section id="batch" aria-label="Замер скорости разрушения">
+ <div>30 планок · 60 грузов · 90 осколков
+ <p>Измеряем время шага физики при ударе без отрисовки. Медиана 12 повторов на вашем устройстве.</p></div>
+ <output id="results" aria-live="polite"></output>
+ <button id="runBatch">Измерить на устройстве</button>
+</section>
 <section id="modes" aria-label="Выбор опыта">
  <button id="fork">Ветвление</button><button id="brush">Широкая кисть</button>
  <button id="ring">Кольцо</button><button id="frameTest">Рамка</button><button id="windows">Два окна</button>
@@ -77,10 +93,10 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
  <div class="switch"><button id="low">Слабый</button><button id="mid">Средний</button><button id="high">Сильный</button></div>
 </section>
 <div class="grid">
- <article><div><h2><strong>v96</strong> Раскрытие</h2><span id="oldState"></span></div>
- <canvas id="old" width="1000" height="600" aria-label="Железо в версии 96"></canvas><p id="oldData"></p></article>
- <article><div><h2><strong>v97</strong> Ветвление</h2><span id="newState"></span></div>
- <canvas id="new" width="1000" height="600" aria-label="Железо в версии 97"></canvas><p id="newData"></p></article>
+ <article><div><h2><strong>v97</strong> До оптимизации</h2><span id="oldState"></span></div>
+ <canvas id="old" width="1000" height="600" aria-label="Железо в версии 97"></canvas><p id="oldData"></p></article>
+ <article><div><h2><strong>v98</strong> После оптимизации</h2><span id="newState"></span></div>
+ <canvas id="new" width="1000" height="600" aria-label="Железо в версии 98"></canvas><p id="newData"></p></article>
 </div>
 <section aria-label="Ход опыта">
  <button id="play">Повторить</button>
@@ -93,7 +109,7 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
  <div id="scale" hidden>0%<i id="ramp"></i>100%</div>
 </section>
 <footer><span>В игре нажмите <kbd>G</kbd> для сгиба или <kbd>D</kbd> для сдвига материала внутри железа.</span>
-<a href="https://kommunna.github.io/kubiki-lab/versions/v96/deformation.html">Раскрытие трещин в v95 и v96 ↗</a></footer>
+<a href="https://kommunna.github.io/kubiki-lab/versions/v97/deformation.html">Ветвление трещин в v96 и v97 ↗</a></footer>
 <p id="notes"></p>
 </main>
 <script src="../vendor/matter.min.js"></script>
@@ -112,14 +128,14 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
 <!-- archived iron -->
 <script>
 (()=>{
- if(typeof classic96==='undefined'){
-  location.replace('../versions/v97/deformation.html');return
+ if(typeof classic97==='undefined'){
+  location.replace('../versions/v98/deformation.html');return
  }
  const el=id=>document.getElementById(id);
- const pair=[{...classic96,key:'old'},{S:Sandbox,Art,key:'new'}];
+ const pair=[{...classic97,key:'old'},{S:Sandbox,Art,key:'new'}];
  for(const p of pair)p.ctx=el(p.key).getContext('2d');
  const block={low:10,mid:14,high:22},beams={low:11,mid:17,high:26},ring={low:17,mid:41,high:46};
- const initial={fork:30,brush:90,ring:55,frameTest:41,windows:41,cycle:35,line:65,two:7,resume:39,hit:3,branch:3,blast:3};
+ const initial={fork:31,brush:90,ring:55,frameTest:41,windows:41,cycle:35,line:65,two:7,resume:39,hit:3,branch:3,blast:3};
  const modes=Object.keys(initial);
  let presets=beams,map='plain',tongue=false;
  const pt=(x,y)=>({x,y});
@@ -300,7 +316,7 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
   el('velocity').textContent=el('speed').value+' пикс./шаг';
   for(const name of modes)el(name).setAttribute('aria-pressed',mode===name);
   for(const [id,v] of Object.entries(presets))el(id).setAttribute('aria-pressed',v===+el('speed').value);
-  el('notes').textContent=mode==='fork'?'Сгибаем пластину вниз и вправо. На шагах 26–30 в v97 появляется боковая трещина. С 41-го шага тянем левый фрагмент вниз у места развилки. Сравните форму третьего куска.':
+  el('notes').textContent=mode==='fork'?'Сгибаем пластину вниз и вправо. С 26-го шага в обеих версиях растёт боковая трещина. С 41-го шага тянем левый фрагмент вниз у места развилки. Проверьте, совпадает ли форма третьего куска.':
    mode==='brush'?'Планка 60 × 14 пикселей, кисть диаметром 120. Двигаем её вверх и вниз. Включите «Усталость» и сравните середину планки с местами изгиба у концов.':
    mode==='branch'?'На выступ толщиной 14 пикселей падает железный блок 380 × 225. Прогиб измеряется по смещению точек у конца выступа относительно самой детали.':
    mode==='blast'?'Давление большого взрыва в 42 пикселях от оси выступа. Для сравнения изгиба исключены общий разлёт и вращение от взрыва.':
@@ -339,6 +355,41 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
   el('play').textContent='Пауза';
   timer=setInterval(()=>{show(step+1);if(step>=limit)pause()},impact?155:mode==='fork'?90:32)
  };
+ // Dedicated worlds. Keep both displayed specimens and the game intact.
+ const batch=el('runBatch'),results=el('results');
+ async function compareBatch(){
+  pause();batch.disabled=true;results.textContent='';
+  const times=[[],[]],n=30;
+  try{
+   for(let i=0;i<16;i++){
+    batch.textContent=i<4?'Прогрев…':'Замер '+(i-3)+' / 12';
+    for(let j=0;j<2;j++){
+     await new Promise(resolve=>requestAnimationFrame(resolve));
+     const k=(i+j)%2,sim=new pair[k].S(900,620*n,60);
+     sim.gravity(0,0);
+     for(let q=0;q<n;q++){
+      const y=300+620*q;
+      const b=sim.shapes.create(sim,'iron','rectangle',{x:250,y,w:400,h:14});
+      sim.nail(b,pt(265,y+7));sim.nail(b,pt(635,y+7));
+      for(const x of [362,538])Matter.Body.setVelocity(sim.add('iron',x,y-31),pt(0,26))
+     }
+     const start=performance.now();sim.tick();const elapsed=performance.now()-start;
+     const shards=sim.bodies.filter(b=>b.art.torn);
+     if(shards.length!==90||shards.reduce((a,b)=>a+b.art.mesh.cells.size,0)!==14400)
+      throw Error('Некорректное разделение');
+     if(i>=4)times[k].push(elapsed)
+    }
+   }
+   for(const [k,t] of times.entries()){
+    t.sort((a,b)=>a-b);
+    const line=document.createElement(k?'strong':'span');
+    line.textContent='v'+(97+k)+' · '+t[t.length>>1].toFixed(2).replace('.',',')+' мс';
+    results.appendChild(line)
+   }
+  }catch(e){results.textContent='Замер прерван. Повторите опыт.';console.error(e)}
+  finally{batch.disabled=false;batch.textContent='Измерить снова'}
+ }
+ batch.onclick=compareBatch;
  document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
  change()
 })();

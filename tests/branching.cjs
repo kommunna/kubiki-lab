@@ -140,8 +140,8 @@ for(const brush of [true,false]){
  assert.deepEqual(stats,wear(S,brush,true));
  if(process.argv[2]){
   const old=wear(require(path.resolve(process.argv[2])+'/physics'),brush);
-  console.log('v96',old);
-  if(brush)assert(old.median>.8)
+  console.log('base',old);
+  assert.deepEqual(stats,old)
  }
  console.log('OK: local wear',brush?'D':'G',stats)
 }

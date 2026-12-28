@@ -1,5 +1,5 @@
 'use strict';
-// Run with node tools/bench-flex.cjs ../v96 from a current checkout.
+// Run with node tools/bench-flex.cjs ../v97 from a current checkout.
 // Interleave fixed steps. Leave construction, drawing and the impact step
 // out of the steady-state statistics. All numbers are milliseconds.
 const path=require('node:path');

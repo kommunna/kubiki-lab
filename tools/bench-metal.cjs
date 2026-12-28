@@ -1,6 +1,6 @@
 'use strict';
 // Time the extra diagnostic layer over identical rendered poses. Use
-// node tools/bench-metal.cjs [../base96] with @napi-rs/canvas. Includes a readback
+// node tools/bench-metal.cjs [../base97] with @napi-rs/canvas. Includes a readback
 // to finish drawing. No UI, simulation time or browser FPS in the result.
 const fs=require('node:fs'),path=require('node:path');
 const assert=require('node:assert/strict');

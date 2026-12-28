@@ -176,7 +176,7 @@ function refitIron(part,points,mesh,d,density,fresh){
 }
 // Rebuild outside the solver. Keep the parent identity for constraints,
 // object selection, magnets, timers and existing achievements.
-function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false){
+function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,ironFragment=false){
  if(!flex){delete b.art.flex;delete b.art.strikes}
  const pin=b.isStatic,o=b.art,d=o.s/N;
  if(pin)Body.setStatic(b,false);
@@ -190,7 +190,9 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false){
  let parts=mesh.rects.map((r,index)=>{
   if(r.points){
    const prior=refit&&b.parts[index+1];
-   if(refit&&r.points.length<=4){
+   // Strips used to construct every child trapezoid through Body.create.
+   // They need fresh ids, even if the old parent had matching spans.
+   if((refit||ironFragment)&&r.points.length<=4){
     const fresh=!prior||prior.vertices.length!==r.points.length;
     return refitIron(fresh?freshIron(opts):prior,r.points,mesh,d,opts.density,fresh)
    }
@@ -216,11 +218,17 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false){
   Body.scale(oval,1,(mesh.bottom-mesh.top)/(mesh.right-mesh.left));parts=[oval]
  }
  if(!reuse&&!refit){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}b.circleRadius=0;
- if((reuse||mesh.fatigue)&&mesh.rim){
-  // Matter normally concatenates and angle-sorts every vertex (including
-  // duplicate internal edges). The original outline already has all extrema.
-  const source=mesh.loops?mesh.loops.flat():mesh.rim;
-  const hull=M.Vertices.hull(source.map(([x,y])=>({x:(x-mesh.cx)*d,y:(y-mesh.cy)*d})));
+ const continuous=(reuse||mesh.fatigue)&&mesh.rim;
+ if(continuous||ironFragment){
+  // Use the same extrema as before. Matter normally concatenates every
+  // part and angle-sorts the array before hull() sorts it by x/y again.
+  const points=[];
+  if(!continuous){
+   for(const part of parts)for(const vertex of part.vertices)points.push(vertex)
+  }else if(mesh.loops){
+   for(const path of mesh.loops)for(const p of path)points.push({x:(p[0]-mesh.cx)*d,y:(p[1]-mesh.cy)*d})
+  }else for(const p of mesh.rim)points.push({x:(p[0]-mesh.cx)*d,y:(p[1]-mesh.cy)*d});
+  const hull=M.Vertices.hull(points);
   Body.setVertices(b,hull);M.Vertices.translate(b.vertices,M.Vertices.centre(hull));
   Body.setParts(b,parts,false)
  }else Body.setParts(b,parts);
@@ -308,7 +316,7 @@ function replace(sim,b,source,groups,mode,contours){
    if(old.capacity)art.capacity=Math.max(1,Math.round(old.capacity*f));
    if(['wood','coal'].includes(art.kind))art.fuelArea=m.cells.size/(N*N);
   }
-  rebuild(sim,body,m,p,a,v,spin);result.push(body)
+  rebuild(sim,body,m,p,a,v,spin,false,!!contours&&b.label==='iron');result.push(body)
  }
  for(const {j,index} of anchors){
   if(result[index])sim.lab.bind(j,result[index]);else sim.lab.unhook(j)
@@ -1093,7 +1101,7 @@ function ironRows(loops){
 // Resolve partial boundary cells on the scanline spans themselves. The
 // previous runs are transient: undo, cutting or cloning can start cold.
 const previousRows=new WeakMap();
-function sampleMask(loops,total,target){
+function coverageRows(loops,total){
  const rows=ironRows(loops),edge=[],extra=[];
  let count=0;
  for(const row of rows.values()){
@@ -1122,6 +1130,13 @@ function sampleMask(loops,total,target){
   }
   if(count!==total)return
  }
+ return rows
+}
+function sampleMask(loops,total,target){
+ const rows=coverageRows(loops,total);
+ return rows&&fillMask(rows,target)
+}
+function fillMask(rows,target){
  const prev=target&&previousRows.get(target.cells),cells=prev?target.cells:new Set();
  if(prev)for(const [y,old] of prev){
   const next=rows.get(y);
@@ -1152,6 +1167,52 @@ function sampleMask(loops,total,target){
   Object.assign(target,{left,top,right,bottom})
  }
  return cells
+}
+// A cut needs only membership for transferring heat, pins and fatigue.
+// Never store this transient view on a body. A blocked or rejected cut
+// materialises the original mask, successful pieces get independent Sets.
+function cutMask(loops,size){
+ const rows=coverageRows(loops,size);
+ if(!rows)return;
+ return {rows,size,has(id){
+  const y=Y(id),row=rows.get(y),x=id-y*stride;
+  if(row)for(let i=1;i<row.length;i+=2)if(x>=row[i-1]&&x<row[i])return true;
+  return false
+ }}
+}
+// Walk the parent spans and sorted seam crossings together, in the same
+// order as the material mask. Equal crossings cancel (even-odd rule).
+function splitMask(mask,first){
+ const edges=ironRows(first);
+ const out=[0,1].map(()=>({cells:new Set(),left:Infinity,right:-Infinity,top:Infinity,bottom:-Infinity}));
+ for(const [y,row] of mask.rows){
+  const cut=edges.get(y);
+  if(cut){
+   // First integer x for which x + .5 >= edge, including negative
+   // coordinates within one rounding unit of a half-cell boundary.
+   for(let j=0;j<cut.length;j++){
+    const base=Math.floor(cut[j]);
+    cut[j]=cut[j]>base+.5?base+1:base
+   }
+   cut.sort((a,b)=>a-b)
+  }
+  const n=cut?cut.length:0;
+  let j=0;
+  for(let i=1;i<row.length;i+=2){
+   let x=row[i-1];
+   while(x<row[i]){
+    while(j<n&&cut[j]<=x)j++;
+    const limit=j<n?Math.min(row[i],cut[j]):row[i];
+    const part=out[(n-j)%2?0:1];
+    // Match maskBounds even at the origin (Y rounds small negatives to -0).
+    const id=key(x,y),low=Y(id);
+    part.left=Math.min(part.left,id-low*stride);part.right=Math.max(part.right,limit+0);
+    part.top=Math.min(part.top,low);part.bottom=Math.max(part.bottom,y+1);
+    for(;x<limit;x++)part.cells.add(key(x,y))
+   }
+  }
+ }
+ return out
 }
 function crackMotion(r,commit=false){
  let change=0;
@@ -1205,8 +1266,11 @@ function moveIron(sim,b,r,cutting,surface,faces){
   }
   rekeyFields(o,r,delta);r.painted.set(r.q)
  }else{
-  m.cells=old.cells;
-  m.cells=sampleMask(loops,r.base.cells.size,tearing?null:m);
+  if(tearing)m.cells=cutMask(loops,r.base.cells.size);
+  else{
+   m.cells=old.cells;
+   m.cells=sampleMask(loops,r.base.cells.size,m)
+  }
   if(!m.cells)return;
   if(o.temper?.size){
    const field=new Map();
@@ -1224,6 +1288,7 @@ function moveIron(sim,b,r,cutting,surface,faces){
    if(tearSheet(sim,b,r,m))return true;
    const intact=contactSkin(loops,r.vertical);
    if(!intact)return;
+   m.cells=fillMask(m.cells.rows);
    Object.assign(m,intact)
   }
  }
@@ -1562,10 +1627,14 @@ function moveBeam(sim,b,r,cutting,faces){
 function tear(sim,b,r,cuts){
  const o=b.art,m=o.mesh||r.base;
  const bins=Array.from({length:cuts.length+1},()=>new Set());
+ // For a flat iron strip each bin already is a connected fragment.
+ // Accumulate the kick in original cell order, without a second scan.
+ const sums=r.cloud&&r.flat?bins.map(()=>({x:0,y:0})):null;
  for(const id of m.cells){
   const u=(r.vertical?Y(id):X(id))-r.start;
   let i=0;while(i<cuts.length&&u>=cuts[i])i++;
-  bins[i].add(id)
+  bins[i].add(id);
+  if(sums){sums[i].x+=u+.5;sums[i].y+=r.v[Math.round((u+.5)/r.pitch)]||0}
  }
  // Rectangular stock remains continuous between section boundaries.
  // Retain its smooth collision surfaces on each side of the break.
@@ -1575,9 +1644,10 @@ function tear(sim,b,r,cuts){
  }
  const a=b.angle,c=Math.cos(a),s=Math.sin(a),mass=b.mass;
  const center={...b.position},vel={...b.velocity},spin=b.angularVelocity;
- const speed=groups.map(g=>{
+ const speed=groups.map((g,i)=>{
   let u=0,v=0;
-  for(const k of g){const x=(r.vertical?Y(k):X(k))-r.start;u+=x+.5;v+=r.v[Math.round((x+.5)/r.pitch)]||0}
+  if(sums){u=sums[i].x;v=sums[i].y}
+  else for(const k of g){const x=(r.vertical?Y(k):X(k))-r.start;u+=x+.5;v+=r.v[Math.round((x+.5)/r.pitch)]||0}
   return {x:u/g.size,y:Math.max(-5,Math.min(5,v/g.size))}
  });
  const mean=speed.reduce((n,p,i)=>n+p.y*groups[i].size/m.cells.size,0);
@@ -1591,7 +1661,7 @@ function tear(sim,b,r,cuts){
    if(skins.every(Boolean)){
     const axis=r.vertical?'cy':'cx';
     skins.sort((a,b)=>a[axis]-b[axis]);
-    contours=groups.map((cells,i)=>Object.assign(geometry(cells),skins[i]))
+    contours=groups.map((cells,i)=>maskBounds(skins[i],cells))
    }
   }
  }
@@ -1619,7 +1689,8 @@ function tear(sim,b,r,cuts){
    let poly=m.loops[0];
    if(i)poly=clip(poly,r.start+edges[i],1);
    if(i<cuts.length)poly=clip(poly,r.start+edges[i+1],-1);
-   return Object.assign(geometry(cells),contactSkin([poly],r.vertical))
+   const skin=contactSkin([poly],r.vertical);
+   return skin?maskBounds(skin,cells):geometry(cells)
   })
  }
  if((r.fronts?.length>1||r.front?.fork)&&contours)Fracture.carry(r,m.loops,contours);
@@ -1661,29 +1732,27 @@ function tearSheet(sim,b,r,m){
  if(sim.bodies.length+parts.length-1>300){
   r.blocked=true;r.need=parts.length-1;return false
  }
- const groups=parts.map(()=>new Set());
+ let masks;
  if(parts.length===1){
-  // The cut opens a cycle. Keep the parent and all its material, but
-  // re-sample the gap so that picking, erasing and the next grip see it.
-  groups[0]=sampleMask(parts[0],m.cells.size);
-  if(!groups[0])return
+  // Opening a cycle changes the outline but keeps all the material.
+  const cells=sampleMask(parts[0],m.cells.size);
+  if(!cells)return;
+  masks=[maskBounds({},cells)]
  }else{
-  const rows=ironRows(parts[0]);
-  for(const k of m.cells){
-   const x=X(k)+.5,row=rows.get(Y(k));
-   let first=false;
-   if(row)for(const edge of row)if(x<edge)first=!first;
-   groups[first?0:1].add(k)
-  }
-  if(groups.some(g=>g.size<law.minArea))return
+  masks=splitMask(m.cells,parts[0]);
+  if(masks.some(g=>g.cells.size<law.minArea))return
  }
- const contours=[],history=Fracture.remember(c,k=>fractureSite(r,k));
+ const groups=masks.map(g=>g.cells),contours=[];
  for(let h=0;h<parts.length;h++){
   const skin=contactSkin(parts[h],r.vertical);
   if(!skin)return;
-  const mesh=maskBounds(skin,groups[h]);
-  mesh.fatigue=parts.length===1?history:history.filter(([x,y])=>groups[h].has(nearCell(m,x,y)));
-  contours.push(mesh)
+  contours.push(Object.assign(skin,masks[h],{fatigue:[]}))
+ }
+ const history=Fracture.remember(c,k=>fractureSite(r,k));
+ if(parts.length===1)contours[0].fatigue=history;
+ else for(const entry of history){
+  const cell=nearCell(m,entry[0],entry[1]);
+  if(cell!=null)contours[groups[0].has(cell)?0:1].fatigue.push(entry)
  }
  const a=b.angle,co=Math.cos(a),si=Math.sin(a),mass=b.mass;
  const center={...b.position},velocity={...b.velocity},spin=b.angularVelocity;
