@@ -77,3 +77,19 @@ if(process.argv.includes('--timber')){
   .replace(matter,()=>matter+font);
  fs.writeFileSync(path.join(folder,'timber.html'),timber)
 }
+if(process.argv.includes('--stone')){
+ // Pin all code specific to the control stone, including its material
+ // template. Both canvases use the same unmodified v108 FrameMeter.
+ const old=[...read('versions/v108/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ if(!old[7].includes('const Surface=')||!old[8].includes('const Fracture=')||
+    !old[10].includes('function stepBeam')||!old[12].includes('class Sandbox')||
+    !old[13].includes('const Art='))throw Error('Missing v108 reference');
+ const reference='const classic108=((globalThis)=>{\n'+[old[7],old[8],old[9],old[10],old[12],
+  'const {Shapes,Fracture,Iron,Surface}=globalThis;',old[13]].join('\n;\n')+
+  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Flex,Lab,Water,Grains,PBDSand,Buoyancy});';
+ new vm.Script(reference);
+ const stone=buildStudy('tests/stone.html').replace('<!-- archived stone -->',()=>'<script>'+reference+'</script>')
+  .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
+  .replace(matter,()=>matter+font);
+ fs.writeFileSync(path.join(folder,'stone.html'),stone)
+}

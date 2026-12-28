@@ -173,7 +173,7 @@ class Sandbox{
   if(!shell){Body.setAngle(b,rotation);this.contain(b)}
   Composite.add(this.engine.world,b);this.bodies.push(b);
   this.lab.init(b,options);
-  if(kind==='wood'&&!options.fragment&&!options.drawing)Shapes.initWood(b,options.seed);
+  if((kind==='wood'||kind==='stone')&&!options.fragment&&!options.drawing)Shapes.initSurface(b,options.seed);
   if(kind==='rubber'&&!options.fragment)this.countRubber();
   if(kind==='rubber'||kind==='sponge')this.elasticity(b,kind==='rubber'?90:50);
   if(kind==='jelly')b.collisionFilter.category=2;

@@ -2,7 +2,7 @@
 // Alternating A/B pairs. Advance both scenes outside the paint timer.
 // The draw sample comes from the same FrameMeter as in the main game.
 class SurfaceScene{
- constructor(S,artist,ctx,kind){
+ constructor(S,artist,ctx,kind,material='wood'){
   const sim=this.sim=new S(1280,720,kind==='pile'?47:kind==='cubes'?55:60);
   this.c=ctx;this.art=artist;this.kind=kind;this.bars=[];
   sim.gravity(0,0);
@@ -10,13 +10,13 @@ class SurfaceScene{
   if(kind==='cubes'||kind==='pile'){
    const cols=kind==='pile'?20:15,rows=kind==='pile'?12:8;
    for(let i=0;i<rows*cols;i++){
-    sim.add('wood',(i%cols+.5)*1280/cols,(Math.floor(i/cols)+.5)*720/rows,0,.1*Math.cos(i),{seed:i})
+    sim.add(material,(i%cols+.5)*1280/cols,(Math.floor(i/cols)+.5)*720/rows,0,.1*Math.cos(i),{seed:i})
    }
   }else{
    const A=sim.shapes;
    for(let i=0;i<16;i++){
     const x=160+i%4*320,y=79+Math.floor(i/4)*162;
-    const b=A.create(sim,'wood','rectangle',{x:x-134,y:y-9,w:268,h:18},{seed:53+i});
+    const b=A.create(sim,material,'rectangle',{x:x-134,y:y-9,w:268,h:18},{seed:53+i});
     const g=A.bendHandle(sim,b,{x,y});
     if(kind==='broken'){
      for(let j=1;j<=100;j++){

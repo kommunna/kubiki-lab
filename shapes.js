@@ -333,10 +333,10 @@ function replace(sim,b,source,groups,mode,contours){
  const meshes=contours||groups.map(geometry);
  const pool=contours&&deformable(b)?fractureParts(sim,b,meshes[0]):null;
  const places=meshes.map(m=>world(b,m.cx-source.cx,m.cy-source.cy));
- if(b.label==='wood'){
-  grainAngle(b);
+ if(o.sheet){
+  if(b.label==='wood')grainAngle(b);
   // Erasing or burning a still bent part also retires its solver.
-  if(o.flex&&o.sheet)o.sheet=Surface.commit(o.sheet,o.flex,Iron,Flex)
+  if(o.flex)o.sheet=Surface.commit(o.sheet,o.flex,Iron,Flex)
  }
  const old={...o},result=[];
  for(let i=0;i<meshes.length;i++){
@@ -359,7 +359,7 @@ function replace(sim,b,source,groups,mode,contours){
     const skin=contours&&old.mesh||source;
     art.skin=old.skin||{stock:!old.mesh&&!contours,cx:skin.cx,cy:skin.cy,
      left:skin.left??m.left,top:skin.top??m.top,right:skin.right??m.right,bottom:skin.bottom??m.bottom};
-    if(m.cells.size>ratio&&(!contours||b.label!=='wood')){
+    if(m.cells.size>ratio&&(!contours||!old.sheet)){
      art.skin=null;
      if(b.label==='wood'&&!art.torn)delete art.grainAngle;
      art.edgeSources=null
@@ -395,7 +395,7 @@ function replace(sim,b,source,groups,mode,contours){
    if(['wood','coal'].includes(art.kind))art.fuelArea=m.cells.size/(N*N);
   }
   rebuild(sim,body,m,p,a,v,spin,false,pool);
-  if(b.label==='wood'&&!contours&&m.cells.size>ratio&&!art.torn)initWood(body,old.sheet?.source.seed);
+  if(old.sheet&&!contours&&m.cells.size>ratio&&!art.torn)initSurface(body,old.sheet.source.seed);
   result.push(body)
  }
  for(const {j,index} of anchors){
@@ -420,7 +420,7 @@ function draw(sim,kind,points,width,solid=true,settings={}){
   b.art.fuelArea=cells.size/(N*N);
   b.art.custom=true;
   rebuild(sim,b,mesh,world(b,mesh.cx,mesh.cy),0,{x:0,y:0},0);
-  if(kind==='wood')initWood(b,settings.seed)
+  if(kind==='wood'||kind==='stone')initSurface(b,settings.seed)
  }else replace(sim,b,m,[cells],'edit');
  if((cells.size-(extend?m.cells.size:0))*(b.art.s/N)**2>sim.w*sim.h*.5)sim.earn('artist');
  return overlap(sim,b)
@@ -1419,10 +1419,11 @@ function grainAngle(b){
  }
  return o.grainAngle=angle
 }
-function initWood(b,seed=Surface.nextSeed(),frame){
+function initSurface(b,seed,frame){
  const o=b.art;
  frame??=o.mesh||{left:0,top:0,right:o.width*N,bottom:o.height*N};
- o.sheet=Surface.wood(seed,frame,grainAngle(b))
+ o.sheet=b.label==='stone'?Surface.stone(seed??Surface.nextStoneSeed(),frame):
+  Surface.wood(seed??Surface.nextSeed(),frame,grainAngle(b))
 }
 function orientWood(b,r){
  const a=grainAngle(b),x=Math.cos(a),y=Math.sin(a);
@@ -1435,7 +1436,7 @@ function setGrain(b,value){
  o.settings={...o.settings,grain:value};delete o.grainAngle;
  if(grainAngle(b)!==previous){
   const old=o.sheet;
-  initWood(b,old.source.seed,o.skin||o.flex?.base||o.mesh);
+  initSurface(b,old.source.seed,o.skin||o.flex?.base||o.mesh);
   if(old.cuts.length){
    const edges=old.cuts.map(({start,end})=>{
     const points=[];
@@ -1491,7 +1492,7 @@ function materialState(b,rest){
  }
  if(b.label==='wood')orientWood(b,r);
  const flex=Iron.create(r,inside);
- if(flex&&b.label==='stone')Fracture.stoneSites(r,o.skin||r.base);
+ if(flex&&b.label==='stone')Fracture.stoneSites(r,o.sheet);
  if(flex&&m.scars)Fracture.reattach(r);
  return b.art.flex=flex
 }
@@ -1836,7 +1837,7 @@ function springBack(part,parent){
 // Retain the same material frame on all fragments, without keeping the
 // old solver, sample arrays or collision paths alive.
 function detachSkin(o,r,lips){
- if(o.kind==='wood')o.sheet=Surface.commit(o.sheet,r,Iron,Flex,lips);
+ if(o.sheet)o.sheet=Surface.commit(o.sheet,r,Iron,Flex,lips);
  const {left,right,top,bottom,cx,cy}=r.base;
  o.skin??={left,right,top,bottom,cx,cy};
  delete o.flex;o.impact=null
@@ -1922,7 +1923,7 @@ function tear(sim,b,r,cuts){
   })
  }
  if((r.fronts?.length>1||r.front?.fork)&&contours)Fracture.carry(r,m.loops,contours);
- if(r.kind==='wood'&&!lips)lips=cuts.map(u=>{
+ if(o.sheet&&!lips)lips=cuts.map(u=>{
   const x=r.start+u,y=Flex.at(r,u),i=Math.min(r.width-1,u);
   return [r.lo[i]+y,r.hi[i]+y].map(v=>r.vertical?[v,x]:[x,v])
  });
@@ -1963,7 +1964,7 @@ function fractureSite(r,i){
  const x=r.vertical?v:u,y=r.vertical?u:v;
  return [m.cx+(x-m.cx)*r.scale,m.cy+(y-m.cy)*r.scale]
 }
-// A curved wooden chip can pass the continuous area test in divide(),
+// A curved wood or stone chip can pass the continuous area test in divide(),
 // then lose one or two cells when centres are rounded. Transfer the
 // most covered adjacent cells without changing either physical outline,
 // total mass, or the minimum size of a viable piece.
@@ -2008,7 +2009,7 @@ function tearSheet(sim,b,r,m){
  }else{
   masks=splitMask(m.cells,parts[0]);
   if(masks.some(g=>g.cells.size<law.minArea)){
-   if(law.timber)roundChip(masks,parts,law.minArea);
+   if(law.timber||r.kind==='stone')roundChip(masks,parts,law.minArea);
    if(masks.some(g=>g.cells.size<law.minArea))return
   }
  }
@@ -2402,7 +2403,7 @@ function strike(b,pair){
  const co=Math.cos(b.angle),si=Math.sin(b.angle);
  return {...local(b,point),nx:dir*(co*c.normal.x+si*c.normal.y),ny:dir*(co*c.normal.y-si*c.normal.x)}
 }
-function crack(b,hit){
+function crack(b,hit,sheet){
  const m=b.art.mesh||stock(b),p={x:hit.x+m.cx,y:hit.y+m.cy};
  const vertical=Math.abs(hit.ny)>=Math.abs(hit.nx);
  const start=vertical?p.x:p.y,depth=vertical?p.y:p.x;
@@ -2412,8 +2413,15 @@ function crack(b,hit){
  const center=vertical?m.cx:m.cy;
  const lean=(center-start)*.48+(Math.random()-.5)*Math.min(width*.32,length*.5);
  const points=[];
+ let bias=0;
  for(let i=0;i<length+3;i++){
-  const across=start+lean*i/length+(i?Math.sin(i*1.6)*.6+(Math.random()-.5)*1.45:0);
+  let across=start+lean*i/length+(i?Math.sin(i*1.6)*.6+(Math.random()-.5)*1.45:0);
+  if(sheet&&i){
+   const last=points[i-1];
+   const bend=Surface.rim(sheet,last.x,last.y,1.3,vertical?0:direction,vertical?direction:0,m.cells);
+   bias=.62*bias+(vertical?-direction:direction)*bend;
+   across+=bias
+  }
   points.push(vertical?{x:across,y:depth+i*direction}:{x:depth+i*direction,y:across})
  }
  return {points,vertical,depth,direction}
@@ -2443,7 +2451,8 @@ function fracture(sim,b,hit){
  if(mineral&&((o.fractures||0)>=2||m.cells.size<minArea))return crumble(sim,b,m);
  if(m.cells.size<minArea)return;
  const q=world(b,hit.x,hit.y),s=sim.size;
- const cut=crack(b,hit),{points,vertical,depth,direction}=cut;
+ const rock=k==='stone'&&o.sheet&&Surface.commit(o.sheet,o.flex,Iron,Flex);
+ const cut=crack(b,hit,rock),{points,vertical,depth,direction}=cut;
  const halves=[new Set(),new Set()];
  for(const i of m.cells){
   const u=X(i)+.5,v=Y(i)+.5;
@@ -2473,8 +2482,13 @@ function fracture(sim,b,hit){
  }
  if(groups.length+sim.bodies.length>301)return;
  const axis=b.angle+(vertical?0:Math.PI/2),vx=Math.cos(axis),vy=Math.sin(axis);
+ if(rock){
+  const edge=points.map(p=>[p.x,p.y]);
+  o.sheet=Surface.commit(rock,null,Iron,Flex,[edge]);delete o.flex
+ }
  for(const part of replace(sim,b,m,groups,'edit')){
   const art=part.art;
+  if(rock)art.torn=true;
   art.fractures=(art.fractures||0)+1;art.nextImpact=art.ready=sim.t+.25;
   if(k!=='coal')art.stage=stage+1;
   if(sim.lab.nails(part).length)continue;
@@ -2900,7 +2914,7 @@ function create(sim,kind,type,box,settings={}){
  Object.assign(b.art,{custom:true,fuelArea:area});
  if(kind==='sponge')b.art.capacity=Math.max(1,Math.round(area*216));
  rebuild(sim,b,m,{x:x+w/2,y:y+h/2},0,{x:0,y:0},0);
- if(kind==='wood')initWood(b,settings.seed);
+ if(kind==='wood'||kind==='stone')initSurface(b,settings.seed);
  return overlap(sim,b)
 }
 function project(m,b,a,base,contact,sim,fields){
@@ -3040,8 +3054,10 @@ function resize(sim,session,p,locked){
    o.sheet=Surface.transform(session.surface,(xy,i)=>{
     xy[i]=(xy[i]-mask.left)*ax;xy[i+1]=(xy[i+1]-mask.top)*ay
    });
-   const grain=art.grainAngle;
-   o.grainAngle=Math.atan2(Math.sin(grain)*ay,Math.cos(grain)*ax)
+   if(b.label==='wood'){
+    const grain=art.grainAngle;
+    o.grainAngle=Math.atan2(Math.sin(grain)*ay,Math.cos(grain)*ax)
+   }
   }
   o.custom=true;o.relax=o.impact=null;o.skin=o.embers=null;
   if(art.damp||art.embers||art.temper){
@@ -3250,7 +3266,7 @@ function ironField(b,kind,visit){
   for(let i=0;i<c.n;i++){
    const elastic=Math.hypot(c.dx[i]-c.px[i],c.dy[i]-c.py[i]);
    values[i]=r.kind==='iron'?(fatigue?c.wear[i]/20:elastic/(1.38*(1-.68*c.hot[i]))):
-    fatigue?c.wear[i]/(law.work*12):Math.max(c.res[i]/law.limit,elastic/(law.limit*Math.max(4.5,c.step*.95)))
+    fatigue?c.wear[i]/(law.work*12):Math.max(c.res[i]/law.limit,elastic/(law.limit*Math.max(4.5,c.step*.95)))/(c.rims?c.rims[i]:1)
   }
  }else{
   const {a,b:other,inv}=c.gauges;
@@ -3259,7 +3275,7 @@ function ironField(b,kind,visit){
    let value=c.damage[k];
    if(!fatigue){
     const u=c.x[i]+c.dx[i]-c.x[j]-c.dx[j],v=c.y[i]+c.dy[i]-c.y[j]-c.dy[j];
-    const yieldAt=law.yield*(1-law.heat*.5*(c.hot[i]+c.hot[j]));
+    const yieldAt=law.yield*(c.rims?c.rims[k]:1)*(1-law.heat*.5*(c.hot[i]+c.hot[j]));
     value=Math.abs(Math.sqrt(u*u+v*v)*inv[k]-1-(law.brittle?0:c.rest[k]))/yieldAt
    }
    if(value>values[i])values[i]=value;
@@ -3283,6 +3299,6 @@ function ironField(b,kind,visit){
  }
  return peak
 }
-const Shapes={initWood,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

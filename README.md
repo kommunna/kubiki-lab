@@ -1,6 +1,6 @@
 # Кубики · Лаборатория
 
-[Играть в v108](https://kommunna.github.io/kubiki-lab/versions/v108/) · [Волокна дерева и сравнение с v107](https://kommunna.github.io/kubiki-lab/versions/v108/timber.html) · [Материалы и доставка](https://kommunna.github.io/kubiki-lab/versions/v108/parcels.html) · [Захват и бросок в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/drag.html) · [Сравнить направление волокон](https://kommunna.github.io/kubiki-lab/versions/v103/wood.html) · [Сравнить материалы](https://kommunna.github.io/kubiki-lab/versions/v103/materials.html) · [Сравнить железо в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/deformation.html) · [Сравнить сухой и влажный песок](https://kommunna.github.io/kubiki-lab/versions/v103/contact.html) · [Измерить скорость](https://kommunna.github.io/kubiki-lab/versions/v103/test.html)
+[Играть в v109](https://kommunna.github.io/kubiki-lab/versions/v109/) · [Структура камня и сравнение с v108](https://kommunna.github.io/kubiki-lab/versions/v109/stone.html) · [Волокна дерева и сравнение с v107](https://kommunna.github.io/kubiki-lab/versions/v108/timber.html) · [Материалы и доставка](https://kommunna.github.io/kubiki-lab/versions/v109/parcels.html) · [Захват и бросок в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/drag.html) · [Сравнить направление волокон](https://kommunna.github.io/kubiki-lab/versions/v103/wood.html) · [Сравнить материалы](https://kommunna.github.io/kubiki-lab/versions/v103/materials.html) · [Сравнить железо в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/deformation.html) · [Сравнить сухой и влажный песок](https://kommunna.github.io/kubiki-lab/versions/v103/contact.html) · [Измерить скорость](https://kommunna.github.io/kubiki-lab/versions/v103/test.html)
 
 Отдельный прототип физической песочницы. Откройте index.html в современном браузере. В репозитории находятся все зависимости, сервер и установка пакетов не требуются.
 
@@ -139,6 +139,14 @@
 - Когда на поле есть сыпучие материалы, панель показывает плотность их укладки. Для оценки суммируем площади песчинок и делим на площадь участка. Если получилось 150%, песчинкам нужно в полтора раза больше места, чем есть на участке. Это признак перекрытия. Силу давления этот показатель не измеряет.
 - «Пик плотности» показывает самый плотный участок поля. Сторона ячейки примерно равна половине стандартного кубика. Для горизонтального или вертикального бруска в руке дополнительно проверяем узкие полосы вдоль двух длинных граней. Полоса заканчивается у края поля, даже если зазор уже одной ячейки. «У грани» показывает среднее по полосе с самым высоким пиком. Если брусок наклонён или выделено несколько предметов, остаётся только замер по сетке.
 - При закрытой панели игра пропускает замер по всему полю. При открытой время этого замера входит в «Интерфейс».
+
+### Камень · версия 109
+
+[Открыть игру](https://kommunna.github.io/kubiki-lab/versions/v109/) · [Сломать образец и сравнить версии](https://kommunna.github.io/kubiki-lab/versions/v109/stone.html) · [Прочность и результаты опытов](tests/stone-v109.md)
+
+- У каждого нового камня свой рисунок. Его светлые и тёмные вкрапления меняют форму вместе с камнем. Осколки сохраняют соответствующие части рисунка, в том числе после повторного раскола.
+- Прочность у границ минералов ниже максимум на 12%. Под нагрузкой трещина может пройти вдоль вкрапления или пересечь его. Светлое пятно показывает напряжение, тёмное — накопленное повреждение.
+- На стенде выберите пластину и нажмите «Границы вкраплений». Увеличивайте нагрузку до появления трещины. Кнопка «Новый рисунок» позволяет повторить то же движение на другом образце. Кнопка сравнения запускает четыре парных опыта по отрисовке.
 
 ### Древесина · версия 108
 

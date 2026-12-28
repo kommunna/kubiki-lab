@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Кубики · Камень</title>
+<link rel="stylesheet" href="../style.css?v=106">
+<style>
+body,body *{touch-action:pan-y}
+body{padding:clamp(16px,3vw,40px) 4vw 50px}
+main{max-width:1000px;margin:auto}
+header,.row,.readout,.group{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row,.readout{justify-content:space-between}
+header,a{color:var(--red)}
+header{letter-spacing:.07em;font-size:14px}
+a{text-underline-offset:4px;letter-spacing:normal}
+h1,h2{letter-spacing:-.03em;line-height:1.12}
+h1{font-size:clamp(29px,4vw,43px);margin:18px 0}
+h2{font-size:clamp(21px,3vw,27px);margin:0}
+p,small{font-weight:650;line-height:1.45;margin:10px 0}
+button,select{background:#fffaf1;border:1px solid #e8dac7;border-radius:12px;padding:8px 13px;color:inherit;font:inherit;box-shadow:0 2px #dfcfb9;cursor:pointer}
+button:hover,select:hover{color:var(--red)}
+button[aria-pressed=true],#run{color:#fffaf1;background:#ae4238;border-color:#ae4238;box-shadow:0 2px #85342e}
+button:disabled{opacity:.6;cursor:default}
+#stoneSamples{display:block;width:100%;margin:16px 0 24px}
+.boxView{background:#282524;padding:18px 22px 16px;border-radius:21px;color:#fff4db}
+#view{display:block;width:100%;height:auto}
+.readout{padding:0 3px;color:#f6cb90;font-size:15px}
+#bend{width:100%;accent-color:#ffc56b;touch-action:none;margin:17px 0 8px;cursor:ew-resize}
+.group{gap:7px}
+#rockKey{color:#6b5142;font-size:15px}
+#test{padding-top:22px;border-top:1px solid #dbcebd;margin-top:22px}
+#canvases{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#canvases figure{margin:0;min-width:0}
+#canvases figcaption{font-size:14px;text-align:center;padding:2px 0 6px}
+#canvases canvas{display:block;width:100%;background:#fffaf4;border-radius:14px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{text-align:right;font-size:15px;padding:9px 5px;border-bottom:1px solid #ddcfbd}
+td:first-child,th:first-child{text-align:left}
+@media(max-width:680px){
+ body{font-size:14px}
+ .boxView{padding:12px}
+ .readout{font-size:12px;gap:4px}
+ button,select{padding:7px 10px}
+ td,th{font-size:12px}
+}
+</style>
+<main>
+<header>КУБИКИ &nbsp; / &nbsp; МАТЕРИАЛЫ <a href="../">Открыть игру ↗</a></header>
+<div class="row"><h1>Структура камня</h1><button id="shuffle">Новый рисунок</button></div>
+<canvas id="stoneSamples" width="2000" height="254" aria-label="Восемь камней с разными вкраплениями"></canvas>
+<div class="row" style="margin-bottom:14px">
+<div class="group" id="specimen"><button data-piece="strip" aria-pressed="false">Брусок</button><button data-piece="plate" aria-pressed="true">Пластина</button><button data-piece="ring" aria-pressed="false">Кольцо</button></div>
+<button id="rockRims" aria-pressed="false">Границы вкраплений</button>
+</div>
+<div class="boxView">
+<div class="readout"><span id="state" aria-live="polite">Без нагрузки</span><span id="distance"></span></div>
+<canvas id="view" width="1800" height="510" aria-label="Изгиб, развитие трещины и разлом дерева"></canvas>
+<input type="range" min="0" max="120" value="0" id="bend" aria-label="Ход захвата">
+<div class="readout"><span>Без нагрузки</span><span>Изгиб</span><span>Разлом</span></div>
+</div>
+<p>Перемещайте ползунок в обе стороны. Светлый участок показывает напряжение, тёмный — усталость. Попробуйте сменить рисунок при одинаковой нагрузке и сравните, куда пойдёт трещина.</p>
+<p id="rockKey" hidden>Золотые контуры отмечают границы минералов. У самой границы прочность может быть ниже на 12%. Направление нагрузки и форма камня тоже влияют на путь трещины.</p>
+<div class="row" id="test"><h2>Время отрисовки</h2><button id="run">Сравнить v108 и v109</button></div>
+<p id="stoneProgress" aria-live="polite">Четыре сцены с камнем в двух версиях. Чем меньше время, тем лучше.</p>
+<div id="canvases" hidden>
+<figure><figcaption>v108</figcaption><canvas width="1280" height="720" id="control"></canvas></figure>
+<figure><figcaption>v109</figcaption><canvas width="1280" height="720" id="current"></canvas></figure>
+</div>
+<table hidden id="results"><thead><tr><th>Сцена</th><th>v108, мс</th><th>v109, мс</th><th>Разница</th></tr></thead><tbody id="rows"></tbody></table>
+<small>Медиана и 95-й процентиль за 90 кадров после 18 кадров прогрева. Игровой монитор замеряет вызовы рисования на основном потоке. Физика и ожидание вывода на экран в замер не входят.</small>
+</main>
+<script src="../vendor/matter.min.js"></script>
+<script src="../flip.js"></script>
+<script src="../water.js"></script>
+<script src="../grains.js"></script>
+<script src="../pbd.js"></script>
+<script src="../lab.js"></script>
+<script src="../flex.js"></script>
+<script src="../surface.js"></script>
+<script src="../fracture.js"></script>
+<script src="../iron.js"></script>
+<script src="../shapes.js"></script>
+<script src="../buoyancy.js"></script>
+<script src="../physics.js"></script>
+<script src="../art.js"></script>
+<script src="../meter.js"></script>
+<script src="surface-scene.js"></script>
+<!-- archived stone -->
+<script>
+'use strict';
+(()=>{
+ const el=id=>document.getElementById(id);
+ const area=el('view'),ctx=area.getContext('2d'),slider=el('bend');
+ const kinds=[...el('specimen').children];
+ let seed=12,piece='plate',sim,b,g,at,step,broken,highlight=false;
+ function samples(){
+  const scene=new Sandbox(1000,127,105);scene.gravity(0,0);
+  for(let i=0;i<8;i++)scene.add('stone',62.5+i*125,63,0,0,{seed:seed+i});
+  const c=el('stoneSamples').getContext('2d');c.setTransform(2,0,0,2,0,0);Art.draw(c,scene)
+ }
+ // Test-only overlay. The same paths, physical displacement and clipping
+ // as the live stone face. No new mineral sites are generated here.
+ function rims(body){
+  const {mesh:m,sheet,flex,s}=body.art;
+  const xy=Surface.project(sheet,flex,Iron,Flex);
+  ctx.save();ctx.translate(body.position.x,body.position.y);ctx.rotate(body.angle);
+  ctx.scale(s/Shapes.N,s/Shapes.N);ctx.clip(Shapes.outline(m),'evenodd');
+  ctx.translate(-m.cx,-m.cy);
+  ctx.lineWidth=.34;ctx.lineJoin='round';ctx.strokeStyle='#ffce61';
+  ctx.beginPath();
+  for(const {start,end,radius} of sheet.source.paths){
+   if(!radius)continue;
+   ctx.moveTo(xy[start],xy[start+1]);
+   for(let j=start+2;j<end;j+=2)ctx.lineTo(xy[j],xy[j+1]);
+   ctx.closePath()
+  }
+  ctx.stroke();ctx.restore()
+ }
+ function reset(){
+  sim=new Sandbox(900,620,60);sim.gravity(0,0);step=broken=0;
+  const strip=piece==='strip';
+  const w=strip?400:200,h=strip?32:160;
+  const box={x:450-w/2,y:300-h/2,w,h};
+  b=Shapes.create(sim,'stone',piece==='ring'?'ring':'rectangle',box,{seed});
+  at={x:450,y:strip?300:230};g=Shapes.bendHandle(sim,b,at)
+ }
+ function draw(){
+  const scale=piece==='strip'?3.76:2.68;
+  ctx.setTransform(scale,0,0,scale,900-450*scale,255-300*scale);
+  Art.draw(ctx,sim);
+  if(highlight)for(const part of sim.bodies)rims(part);
+  const front=b.art.flex?.front;
+  el('state').textContent=broken?(sim.bodies.length>1?'Разлом · '+sim.bodies.length+' части':'Разрыв стенки кольца'):
+   front?'Трещина · '+Math.round(front.advance*100)+'%':step?'Под нагрузкой':'Без нагрузки';
+  el('distance').textContent='Ход захвата · '+step+' пикс.'
+ }
+ function seek(){
+  const target=Number(slider.value);
+  if(!sim||target<step)reset();
+  while(!broken&&step<target){
+   step++;
+   Shapes.pullHandle(sim,g,{x:at.x+(piece==='plate'?step*.5:0),y:at.y+step});
+   if(Shapes.stepBeam(sim,b,g.r,g)){
+    broken=step;
+    for(let i=0;i<8;i++)sim.tick()
+   }
+  }
+  draw()
+ }
+ function redraw(){reset();samples();seek()}
+ slider.oninput=seek;
+ el('shuffle').onclick=()=>{seed+=8;redraw()};
+ for(const button of kinds)button.onclick=()=>{
+  piece=button.dataset.piece;
+  for(const other of kinds)other.setAttribute('aria-pressed',other===button);
+  redraw()
+ };
+ el('rockRims').onclick=()=>{
+  highlight=!highlight;
+  el('rockRims').setAttribute('aria-pressed',highlight);
+  el('rockKey').hidden=!highlight;draw()
+ };
+ redraw();
+ const run=el('run'),info=el('stoneProgress');
+ if(typeof classic108==='undefined'){run.hidden=true;info.textContent='Сравнение доступно в сборке v109.';return}
+ run.onclick=()=>{
+  run.disabled=true;el('rows').replaceChildren();el('results').hidden=el('canvases').hidden=false;
+  const cases=[['cubes','120 кубиков'],['pile','240 кубиков'],['bars','16 гнущихся брусков'],['broken','32 осколка']];
+  const format=n=>n.toFixed(2).replace('.',',');
+  function next(){
+   if(!cases.length){
+    run.disabled=false;el('canvases').hidden=true;info.textContent='Готово. В каждой ячейке указаны медиана и 95-й процентиль.';return
+   }
+   const [key,name]=cases.shift();
+   const pair=[new SurfaceScene(classic108.S,classic108.Art,el('control').getContext('2d'),key,'stone'),
+    new SurfaceScene(Sandbox,Art,el('current').getContext('2d'),key,'stone')];
+   const expected={cubes:120,pile:240,bars:16,broken:32}[key];
+   if(pair.some(item=>item.sim.bodies.length!==expected)){
+    info.textContent='Разное число деталей. Сравнение остановлено.';run.disabled=false;return
+   }
+   const data=[[],[]];let i=0;
+   function frame(){
+    for(let j=0;j<2;j++){
+     const side=(i+j)%2,value=pair[side].sample(i);
+     if(i>=18)data[side].push(value)
+    }
+    if(i%6===0)info.textContent=name+' · '+(i<18?'Прогрев':i-18+' из 90 кадров');
+    if(++i<108){requestAnimationFrame(frame);return}
+    const [a,z]=data.map(SurfaceScene.stats),row=document.createElement('tr');
+    const diff=Math.round((z.median/Math.max(.001,a.median)-1)*100);
+    for(const text of [name,...[a,z].map(v=>format(v.median)+' / '+format(v.p95)),(diff>0?'+':'')+diff+'%']){
+     const td=document.createElement('td');td.textContent=text;row.append(td)
+    }
+    el('rows').append(row);requestAnimationFrame(next)
+   }
+   requestAnimationFrame(frame)
+  }
+  next()
+ }
+})();
+</script>
+</html>

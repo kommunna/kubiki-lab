@@ -37,7 +37,14 @@ for(const k of Shapes.pens){
   const c=g.r.cloud;
   assert(c.rims.some(x=>x<.95)&&c.rims.some(x=>x===1));
   assert(c.rims.every(x=>x>=.87999&&x<=1));
-  assert.deepEqual(g.r.minerals,F.minerals(18,18));
+  assert.equal(g.r.minerals,b.art.sheet);
+  const {source,xy}=g.r.minerals;
+  for(const path of source.paths.filter(p=>p.radius)){
+   const drawn=paths.find(p=>p.points.some((x,i)=>!(i%2)&&x===xy[path.start]&&p.points[i+1]===xy[path.start+1]));
+   assert(drawn,'Missing mineral');
+   const start=drawn.points.indexOf(xy[path.start]);
+   assert.deepEqual(drawn.points.slice(start,start+path.end-path.start),Array.from(xy.subarray(path.start,path.end)))
+  }
   assert(!c.gauges.rims)
  }else assert(!g.r.cloud.rims);
  for(let i=1;i<=16&&!b.art.mesh;i++){
@@ -69,8 +76,10 @@ for(const k of Shapes.pens){
  assert.deepEqual(draw(1),full)
 }
 // Compare gauges at a visible rim and in the surrounding matrix.
-const [x,y,d]=F.minerals(100,100)[0];
-const c={step:2,n:4,x:[x+d-1,x+d+1,1,3],y:[y,y,1,1],gauges:{a:[0,2],b:[1,3]}};
-F.stoneSites({cloud:c,start:0},{left:0,top:0,right:100,bottom:100});
+const sheet=F.Surface.stone(12,{left:0,top:0,right:100,bottom:100});
+const {start}=sheet.source.paths.find(p=>p.radius);
+const x=(sheet.xy[start]+sheet.xy[start+2])/2,y=(sheet.xy[start+1]+sheet.xy[start+3])/2;
+const c={step:2,n:4,x:[x-1,x+1,1,3],y:[y,y,1,1],gauges:{a:[0,2],b:[1,3],inv:[.5,.5]}};
+F.stoneSites({cloud:c,start:0,base:{}},sheet);
 assert(Math.abs(c.rims[0]-.88)<1e-5&&c.rims[1]===1);
 console.log('OK: 13 materials, same badge and first bend layers, cached paths and local stone strength');

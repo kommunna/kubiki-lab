@@ -76,24 +76,29 @@ function remember(c,site){
  for(let i=0;i<c.n;i++)if(wear[i]>.01)out.push([...site(i),wear[i],(1.45*c.step)**2]);
  return out
 }
-// Fixed in the undeformed piece. The painter and the solver read the same
-// inclusions. Keep their radii circular even on an elongated slab.
-const flecks=[[66,27,4.7],[77,35,2.4],[26,68,3.8],[36,74,1.8],[46,46,2.2],[15,26,1.7],[80,77,2.7]];
-function minerals(w,h){
- return flecks.map(([x,y,d])=>[x*w/100,y*h/100,d*min(w,h)/100])
+// The actual polygon boundaries live in material coordinates. The solver
+// uses major/minor axes and a shifted origin even after a second fracture.
+function stoneRim(r,x,y,reach,u=0,v=0){
+ return r.vertical?Surface.rim(r.minerals,y,x+r.start,reach,v,u,r.base.cells):
+  Surface.rim(r.minerals,x+r.start,y,reach,u,v,r.base.cells)
 }
-function stoneSites(r,box){
+function stoneSites(r,sheet){
  const c=r.cloud,{a,b}=c.gauges||{};
- r.minerals=minerals(box.right-box.left,box.bottom-box.top).map(([x,y,d])=>
-  r.vertical?[y+box.top-r.start,x+box.left,d]:[x+box.left-r.start,y+box.top,d]);
- // Sample once per strain gauge (or per strip site). Never mutate the
- // shared gauge template. A rim reduces local strength by at most 12%.
+ r.minerals=sheet;
+ // Private weights for this load history, independent of the shared
+ // templates. Sample only once per rest shape, never per frame.
+ const reach=r.rimReach=max(.33,min(c.step*.31,sheet.source.unit*.135));
  c.rims=new Float32Array(a?a.length:c.n);
  for(let k=0;k<c.rims.length;k++){
   const x=a?(c.x[a[k]]+c.x[b[k]])*.5:c.x[k],y=a?(c.y[a[k]]+c.y[b[k]])*.5:c.y[k];
-  let edge=1;
-  for(const [u,v,d] of r.minerals)edge=min(edge,abs(Math.hypot(u-x,v-y)-d)/max(d*.72,c.step*.25));
-  c.rims[k]=1-.12*(1-edge)**2
+  let edge=stoneRim(r,x,y,reach);
+  // A long gauge can intersect a small grain away from its midpoint.
+  // Quarter samples have less leverage than the centre of the gauge.
+  if(a&&edge<.68&&c.gauges.inv[k]*reach<.42){
+   const u=(c.x[a[k]]-x)*.5,v=(c.y[a[k]]-y)*.5;
+   edge=max(edge,.68*stoneRim(r,x-u,y-v,reach),.68*stoneRim(r,x+u,y+v,reach))
+  }
+  c.rims[k]=1-.12*edge*edge
  }
 }
 function textureTurn(r,f,t,h){
@@ -106,14 +111,9 @@ function textureTurn(r,f,t,h){
    r.vertical?g.y:g.x,r.vertical?g.x:g.y);
   a=g.x-slope*g.y;b=g.y+slope*g.x;weight=1.12/(1+slope*slope)
  }else{
-  // Bias a passing tip toward the tangent of the closest mineral rim.
-  // Outside a narrow neighbourhood the stress direction wins outright.
-  for(const [i,j,d] of r.minerals){
-   const dist=Math.hypot(x-i,y-j);
-   const influence=1-abs(dist-d)/max(d*1.35,r.cloud.step*.49);
-   if(influence>weight&&dist>.001){a=(j-y)/dist;b=(x-i)/dist;weight=influence}
-  }
-  if(!weight)return 0
+  // Preserve the direction of loading outside a narrow halo. The
+  // cross product already includes the vertical frame's handedness.
+  return stoneRim(r,x,y,r.rimReach*1.72,u,v)
  }
  return weight*(u*a+v*b)*(u*b-v*a)*(r.vertical?-1:1)
 }
@@ -425,7 +425,10 @@ function extendFork(r,f,next){
  while(fork.trail.at(-1)[0]<target-1e-7){
   const [t,h]=fork.trail.at(-1);
   const end=min(target,t+inc);
-  if(!fork.partial)fork.slope=fork.side*(1.15-.36*(t-base))+.35*f.turn;
+  if(!fork.partial){
+   fork.slope=fork.side*(1.15-.36*(t-base))+.35*f.turn;
+   if(r.minerals)fork.slope+=.42*textureTurn(r,f,t,h)
+  }
   const lateral=h+(end-t)*fork.slope;
   const p=at(f.a,f.b,t,sign*h),q=at(f.a,f.b,end,sign*lateral);
   if(r.flat){
@@ -604,7 +607,9 @@ function propagate(r){
 }
 function grow(r,f,next){
  if(next<=f.advance)return f;
- const step=f.step??=1/min(14,max(6,Math.ceil(f.size*.94)));
+ // A large slab needs short enough steps to resolve a small inclusion.
+ // Only sample these extra points while a stone crack is actually growing.
+ const step=f.step??=1/min(r.kind==='stone'?32:14,max(6,Math.ceil(f.size*.94)));
  if(f.partial)f.trail.pop();
  while(f.trail.at(-1)[0]<next-1e-7){
   const [t,h]=f.trail.at(-1);
@@ -634,7 +639,7 @@ function finish(r,loops){
  const a=edgeAt(loops,f.from),b=edgeAt(loops,f.to);
  const gap=r.strip?0:a.ring===b.ring?min(.65,r.cloud.step*.17):min(2.35,max(1.22,r.cloud.step*.43));
  const law=laws[r.kind];
- const lips=law.timber?[]:undefined;
+ const lips=law.timber||r.kind==='stone'?[]:undefined;
  let parts=divide(loops,a,b,gap,law,f.trail,lips);
  if(!parts&&law.brittle&&a.ring===b.ring){
   // Opening the lips can shave too much off a small chip. Keep the
@@ -832,6 +837,6 @@ function open(r,loops,driven){
  if(branches)r.lines.push(...branches);
  return faces
 }
-const Fracture={minerals,stoneSites,Surface,open,propagate,carry,reattach,laws,gauges,init,remember,measure,advance,line,finish,inside,area};
+const Fracture={stoneSites,Surface,open,propagate,carry,reattach,laws,gauges,init,remember,measure,advance,line,finish,inside,area};
 if(typeof module!=='undefined')module.exports=Fracture;else root.Fracture=Fracture
 })(globalThis);

@@ -395,13 +395,7 @@ function pattern(k,w,h,angle){
  }
  const area=(color,...p)=>mark(color,-1,...p);
  const shine=()=>mark('#ffffff96',6.2,[15,29],[15,12,32,13]);
- if(k==='stone'){
-  area('#c0bcbb',[-5,-5],[53,-5],[40,14],[29,21],[16,34],[-5,29]);
-  area('#777480',[49,99],[73,69],[87,62],[105,51],[105,101]);
-  const spots=Fracture.minerals(w,h).map(([x,y,d])=>[100*x/w,100*y/h,100*d/short]);
-  area('#f5e5d831',...spots.map(([x,y,d])=>[x,y+1.25,d]));
-  area('#696674ac',...spots)
- }else if(k==='plastic'){
+ if(k==='plastic'){
   area('#f3c5ffb3',[12,33],[11,8,36,11],[21,16,12,33]);
   area('#a660c0',[14,58],[27,58,50,37],[59,29,75,25],[57,38,47,51],[23,73,14,58]);
   area('#efb0f786',[48,77],[59,62,84,55],[69,74,48,77])
@@ -498,16 +492,21 @@ function movingMarks(r,frame,spec,path){
 // Vector sheets stay in local material units (18 per standard block).
 // The two caches are deliberately outside the serializable simulation.
 const sheetPaths=new WeakMap(),surfaceLoads=new WeakMap();
-let sampleWood,pixelScale=1;
-function woodPaths(sheet,r,outline){
+let sampleWood,sampleStone,pixelScale=1;
+function surfacePaths(sheet,r,outline){
  const key=r||sheet;
  let saved=sheetPaths.get(key);
  if(saved&&saved.sheet===sheet&&(!r||saved.outline===outline))return saved;
  const {source,cuts}=sheet,xy=r?Fracture.Surface.project(sheet,r,Iron,Flex):sheet.xy;
  const layers=[];
- for(const {start,end,style,detail} of source.paths){
-  const index=detail?5:style;
+ for(const {start,end,style,detail,radius} of source.paths){
+  const index=source.stone&&!radius?style+4:detail?5:style;
   const path=layers[index]??=new Path2D();
+  if(source.stone){
+   path.moveTo(xy[start],xy[start+1]);
+   for(let i=start+2;i<end;i+=2)path.lineTo(xy[i],xy[i+1]);
+   path.closePath();continue
+  }
   let j=end-2;
   path.moveTo((xy[j]+xy[start])*.5,(xy[j+1]+xy[start+1])*.5);
   for(let i=start;i<end;i+=2){
@@ -524,6 +523,7 @@ function woodPaths(sheet,r,outline){
    for(let i=start+2;i<end;i+=2){
     const x=xy[i],y=xy[i+1],u=x-xy[i-2],v=y-xy[i-1];
     edge.lineTo(x,y);
+    if(source.stone)continue;
     const n=Math.min(48,Math.ceil(Math.hypot(u,v)/.76));
     const co=Math.cos(source.angle),si=Math.sin(source.angle);
     for(let k=0;k<n;k++){
@@ -537,7 +537,7 @@ function woodPaths(sheet,r,outline){
 }
 // Stress is a reversible sheen. Fatigue is a darker stain. Only a
 // propagated fracture front may produce an actual drawn fissure.
-function woodLoad(c,b){
+function surfaceLoad(c,b){
  const r=b.art.flex,m=b.art.mesh;
  if(!r&&!m?.fatigue?.length)return;
  let state=surfaceLoads.get(b);
@@ -553,15 +553,16 @@ function woodLoad(c,b){
  }
  function tint(p,col,opacity){
   if(!p)return;
-  c.save();c.translate(p.x,p.y);c.rotate(Shapes.grainAngle(b));c.scale(1.45,.64);
+  c.save();c.translate(p.x,p.y);if(b.label==='wood'){c.rotate(Shapes.grainAngle(b));c.scale(1.45,.64)}
   const reach=Math.max(1.1,p.radius*1.35);
   const g=c.createRadialGradient(0,0,0,0,0,reach);
   g.addColorStop(0,col);g.addColorStop(1,col+'00');
   c.globalAlpha*=Math.min(1,p.value)*opacity;
   c.fillStyle=g;c.fillRect(-reach,-reach,2*reach,2*reach);c.restore()
  }
- tint(state.stress,'#fff2bb',.33);
- tint(state.fatigue,'#853715',.39)
+ const stone=b.label==='stone';
+ tint(state.stress,stone?'#fffbef':'#fff2bb',.33);
+ tint(state.fatigue,stone?'#38364d':'#853715',.39)
 }
 // Bounded pools of 1024² atlases. At most five pages for square blocks
 // and one for narrow boards. No body references survive in the pools.
@@ -605,7 +606,7 @@ function stamped(c,b,m,path,detail,w,h,cx,cy){
   g.setTransform(1,0,0,1,0,0);g.clearRect(x,y,side,height);
   g.save();g.beginPath();g.rect(x,y,side,height);g.clip();
   g.setTransform(f,0,0,f,x+2-f*left,y+2-f*top);
-  woodFace(g,b,m,path,detail,w,h,cx,cy);
+  surfaceFace(g,b,m,path,detail,w,h,cx,cy,o.sheet);
   g.restore();
   owners[slot]=ticket;
   item={atlas,ticket,slot,path,sheet:o.sheet,detail,r,revision:r?.revision,canvas,x,y,
@@ -615,23 +616,27 @@ function stamped(c,b,m,path,detail,w,h,cx,cy){
  c.drawImage(item.canvas,item.x,item.y,item.sw,item.sh,item.u,item.v,item.dw,item.dh);
  return true
 }
-function timberTile(c,b,m){
+function surfaceTile(c,k,b,m){
  const o=b?.art,path=m&&Shapes.outline(m);
  const width=m?m.right-m.left:18*(o?.width||1),height=m?m.bottom-m.top:18*(o?.height||1);
  const cx=m?m.cx:width/2,cy=m?m.cy:height/2;
  const pixels=b?pixelScale*o.s/18*Math.min(width,height):100;
- const detail=Math.min(1,Math.max(0,(pixels-15)/17));
+ const detail=Math.min(1,Math.max(0,k==='stone'?(pixels-19)/16:(pixels-15)/17));
  c.save();
  if(!m){c.translate(50,50);c.scale(100/18,100/18)}
- if(!stamped(c,b,m,path,detail,width,height,cx,cy))woodFace(c,b,m,path,detail,width,height,cx,cy);
+ if(!stamped(c,b,m,path,detail,width,height,cx,cy)){
+  const sheet=o?.sheet||(k==='stone'?
+   sampleStone??=Fracture.Surface.stone(12,{left:0,top:0,right:18,bottom:18}):
+   sampleWood??=Fracture.Surface.wood(12,{left:0,top:0,right:18,bottom:18},0));
+  surfaceFace(c,b,m,path,detail,width,height,cx,cy,sheet)
+ }
  c.restore()
 }
-function woodFace(c,b,m,path,detail,width,height,cx,cy){
+function surfaceFace(c,b,m,path,detail,width,height,cx,cy,sheet){
  const o=b?.art,r=m&&o.flex;
- const sheet=o?.sheet||(sampleWood??=(typeof Surface!=='undefined'?Surface:Fracture.Surface).wood(12,{left:0,top:0,right:18,bottom:18},0));
  const {source}=sheet,{tones,unit}=source;
  const size=Math.min(width,height),lift=Math.min(unit*.067,size*.095);
- const {layers,edge,teeth}=woodPaths(sheet,r,path);
+ const {layers,edge,teeth}=surfacePaths(sheet,r,path);
  c.save();
  function face(){
   if(path){c.fill(path,'evenodd');c.clip(path,'evenodd')}
@@ -643,21 +648,40 @@ function woodFace(c,b,m,path,detail,width,height,cx,cy){
  const g=c.createLinearGradient(0,top+lift,0,top+height);
  g.addColorStop(0,tones[3]);g.addColorStop(.05,tones[0]);g.addColorStop(.95,tones[1]);g.addColorStop(1,tones[2]);
  c.translate(0,-lift);c.fillStyle=g;face();c.translate(-cx,lift-cy);
- c.fillStyle=tones[2];c.fill(layers[2]);
- if(detail&&layers[5]){
-  const alpha=c.globalAlpha;c.globalAlpha=alpha*detail;c.fill(layers[5]);c.globalAlpha=alpha
+ if(source.stone){
+  const alpha=c.globalAlpha;
+  c.globalAlpha=alpha*.57;c.fillStyle=tones[3];c.fill(layers[7]);
+  c.globalAlpha=alpha*.52;c.fillStyle=tones[2];c.fill(layers[6]);
+  // The minerals always remain visible. Only their tiny bevel fades
+  // with distance. Each fill follows exactly the edges used by rim().
+  if(detail){
+   const depth=Math.min(unit*.014,.46);
+   c.translate(0,depth);c.globalAlpha=alpha*.68*detail;
+   c.fillStyle=tones[3];
+   if(layers[4])c.fill(layers[4]);
+   if(layers[2])c.fill(layers[2]);
+   c.translate(0,-depth)
+  }
+  c.globalAlpha=alpha*.85;
+  for(let i=2;i<=4;i++)if(layers[i]){c.fillStyle=tones[i];c.fill(layers[i])}
+  c.globalAlpha=alpha
+ }else{
+  c.fillStyle=tones[2];c.fill(layers[2]);
+  if(detail&&layers[5]){
+   const alpha=c.globalAlpha;c.globalAlpha=alpha*detail;c.fill(layers[5]);c.globalAlpha=alpha
+  }
+  if(layers[4]){c.fillStyle=tones[4];c.fill(layers[4])}
+  c.fillStyle=tones[3];c.fill(layers[3]);
  }
- if(layers[4]){c.fillStyle=tones[4];c.fill(layers[4])}
- c.fillStyle=tones[3];c.fill(layers[3]);
- if(b)woodLoad(c,b);
+ if(b)surfaceLoad(c,b);
  c.restore();
  if(edge){
   // The cut, including slits opening into a hole, is drawn through
   // the bevel. The current fragment clips away the opposite side.
   c.translate(-cx,-cy);c.lineJoin='round';
   c.strokeStyle=tones[4];c.lineWidth=1.48;c.stroke(edge);
-  c.strokeStyle='#ffda91';c.lineWidth=1.07;c.stroke(edge);
-  if(detail){c.globalAlpha*=detail*.78;c.lineWidth=.21;c.stroke(teeth)}
+  c.strokeStyle=source.stone?'#dedce1':'#ffda91';c.lineWidth=source.stone?.87:1.07;c.stroke(edge);
+  if(!source.stone&&detail){c.globalAlpha*=detail*.78;c.lineWidth=.21;c.stroke(teeth)}
  }
  c.restore()
 }
@@ -668,7 +692,7 @@ function contactShade(c,sim){
  for(const pair of pairs){
   if(!pair.isActive||pair.isSensor)continue;
   const {parentA:a,parentB:b,normal,supports,supportCount}=pair.collision;
-  if((a.label!=='wood'&&b.label!=='wood')||!a.art||!b.art||!supportCount||a===lastA&&b===lastB)continue;
+  if((a.label!=='wood'&&b.label!=='wood'&&a.label!=='stone'&&b.label!=='stone')||!a.art||!b.art||!supportCount||a===lastA&&b===lastB)continue;
   lastA=a;lastB=b;
   const p=supports[0],q=supports[supportCount-1],s=Math.min(a.art.s,b.art.s);
   c.save();c.translate((p.x+q.x)/2,(p.y+q.y)/2);
@@ -680,7 +704,7 @@ function contactShade(c,sim){
  }
 }
 function tile(c,k,variant,b,m){
- if(k==='wood')return timberTile(c,b,m);
+ if(k==='stone'||k==='wood')return surfaceTile(c,k,b,m);
  const o=b?.art,r=o?.flex,frame=m&&(o?.skin||r?.base||m);
  const w=frame?frame.right-frame.left:100*(k==='brick'?1.25:o?.width||1);
  const h=frame?frame.bottom-frame.top:100*(k==='brick'?.68:o?.height||1);
@@ -1584,15 +1608,15 @@ function shaped(c,b,t){
    const trail=cracks[i];
    if(trail.length<2)continue;
    c.save();c.translate(-m.cx,-m.cy);
-   if(k==='wood'){
-    const f=o.flex?.fronts?.[i];
+   if(k==='wood'||k==='stone'){
+    const stone=k==='stone',f=o.flex?.fronts?.[i];
     const advance=Math.min(1,f?.advance??.43),width=.14+.46*advance+Math.min(.45,(f?.opening||0)*.36);
     c.globalAlpha*=.55+.45*advance;
-    c.translate(.08,.11);line('#ffe0a2',width+.24,trail);c.translate(-.08,-.11);
-    line('#793617',width,trail);
+    c.translate(.08,.11);line(stone?'#eeeaf1':'#ffe0a2',width+.24,trail);c.translate(-.08,-.11);
+    line(stone?'#3a394a':'#793617',width,trail);
     if(advance>.44&&trail.length>2){
      const n=Math.ceil(trail.length*.45);
-     c.strokeStyle='#552611';c.lineWidth=width*1.42;c.beginPath();c.moveTo(...trail[0]);
+     c.strokeStyle=stone?'#2a2838':'#552611';c.lineWidth=width*1.42;c.beginPath();c.moveTo(...trail[0]);
      for(let j=1;j<n;j++)c.lineTo(...trail[j]);c.stroke()
     }
     c.restore();continue

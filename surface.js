@@ -198,6 +198,112 @@ function commit(sheet,r,Iron,Flex,lips=[]){
  }
  return {source:sheet.source,xy,cuts}
 }
-const Surface={wood,nextSeed,project,commit,transform,tangent};
+// Stone has its own sequence. Adding a stone cannot change the next board.
+let stoneSerial=0;
+function nextStoneSeed(){return mix(++stoneSerial^0x51e9b38d)}
+function stone(seed,box){
+ const rng=random(seed),{left,top,right,bottom,cells}=box;
+ const w=right-left,h=bottom-top,unit=min(38,w,h),long=max(w,h);
+ const light=rng()*12-6,warm=rng()*9-4;
+ const tone=(r,g,b)=>'#'+[r+light+warm,g+light,b+light-warm].map(x=>Math.round(x).toString(16).padStart(2,'0')).join('');
+ const tones=[tone(166,164,170),tone(144,142,154),tone(107,105,120),tone(202,199,196),tone(94,91,108)];
+ const points=[],paths=[],sites=[];
+ // The two broad planes are shading only. The solver reads just the
+ // closed mineral polygons, including the small bevels at their corners.
+ function add(poly,style,radius=0){
+  const start=points.length;
+  for(const [x,y] of poly)points.push(x,y);
+  paths.push({start,end:points.length,style,radius})
+ }
+ for(const flip of [false,true]){
+  const extent=.38+.25*rng(),height=.24+.28*rng(),poly=[];
+  const point=(u,v)=>poly.push([flip?right-w*u:left+w*u,flip?bottom-h*v:top+h*v]);
+  point(-.04,-.04);point(extent,-.04);
+  const steps=clamp(Math.ceil(long/6),4,36);
+  for(let i=1;i<=steps;i++){
+   const f=i/steps;
+   point(extent*(1-f),height*(f+.22*sin(f*PI)+(rng()-.5)*.24))
+  }
+  point(-.04,height*.96);add(poly,flip?2:3)
+ }
+ // Stratified blue-noise-like spacing with a guard band around each stone.
+ // Reject sites in a hole and use more attempts on sparse silhouettes.
+ const area=cells?cells.size:w*h;
+ const count=clamp(Math.round(area/(unit*unit)*(6+rng()*2)),3,unit<8?9:32);
+ const occupied=(x,y)=>!cells||cells.has(Math.floor(x)+65536*Math.floor(y));
+ for(let k=0;k<count;k++){
+  const radius=unit*(k<Math.ceil(count*.38)?.069+rng()*.045:.023+rng()*.033);
+  for(let attempt=0;attempt<36;attempt++){
+   const x=left+w*(.09+.82*rng()),y=top+h*(.09+.82*rng());
+   if(!occupied(x,y)||!occupied(x-radius,y)||!occupied(x+radius,y)||
+      !occupied(x,y-radius)||!occupied(x,y+radius))continue;
+   if(sites.some(p=>(x-p.x)**2+(y-p.y)**2<(radius+p.radius+unit*.064)**2))continue;
+   sites.push({x,y,radius});break
+  }
+ }
+ for(let k=0;k<sites.length;k++){
+  const {x,y,radius}=sites[k],n=5+Math.floor(3*rng()),phase=rng()*PI;
+  const squash=.72+.3*rng(),poly=[],corners=[];
+  for(let i=0;i<n;i++){
+   const a=phase+(i+.36*rng())*PI*2/n,d=radius*(.79+.3*rng());
+   corners.push([x+d*cos(a),y+d*sin(a)*squash])
+  }
+  for(let i=0;i<n;i++){
+   const [u,v]=corners[i];
+   if(radius<.7){poly.push([u,v]);continue}
+   for(const j of [i+n-1,i+1]){
+    const [a,b]=corners[j%n];
+    poly.push([u+(a-u)*.17,v+(b-v)*.17])
+   }
+  }
+  add(poly,k%3===1?3:k%4===0?4:2,radius)
+ }
+ const source={seed,tones,unit,paths,stone:true,box:{left,top,right,bottom}};
+ return {source,xy:Float32Array.from(points),cuts:[]}
+}
+// A compact list of bounding boxes and edges for the same polygons the
+// painter fills. Shared by fragments, rebuilt lazily on a new placement.
+// Keep caches outside snapshots and outside the shared solver templates.
+const mineralIndex=new WeakMap();
+function indexStone(sheet){
+ const bounds=[],edges=[],{xy,source}=sheet;
+ for(const {start,end,radius} of source.paths){
+  if(!radius)continue;
+  const from=edges.length;
+  let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity;
+  for(let i=start,j=end-2;i<end;j=i,i+=2){
+   const x=xy[j],y=xy[j+1],u=xy[i]-x,v=xy[i+1]-y,d=u*u+v*v;
+   l=min(l,x);r=max(r,x);t=min(t,y);b=max(b,y);
+   if(d>1e-10)edges.push(x,y,u,v,1/d)
+  }
+  bounds.push(l,t,r,b,from,edges.length)
+ }
+ const index={boxes:Float64Array.from(bounds),lines:Float64Array.from(edges)};
+ mineralIndex.set(sheet,index);return index
+}
+// Sample in material coordinates. With no heading, return proximity for
+// the strength field. With a heading, bias the tip along the closest edge
+// and very slightly towards it. Never attract a tip over a slit or hole.
+function rim(sheet,x,y,reach,dx=0,dy=0,cells){
+ const {boxes,lines}=mineralIndex.get(sheet)||indexStone(sheet);
+ let best=reach*reach,at=-1,offset=0;
+ for(let j=0;j<boxes.length;j+=6){
+  if(x+reach<boxes[j]||x-reach>boxes[j+2]||y+reach<boxes[j+1]||y-reach>boxes[j+3])continue;
+  for(let i=boxes[j+4];i<boxes[j+5];i+=5){
+   const a=lines[i]-x,b=lines[i+1]-y,u=lines[i+2],v=lines[i+3];
+   const t=clamp(-(a*u+b*v)*lines[i+4],0,1),p=a+t*u,q=b+t*v,d=p*p+q*q;
+   if(d>=best)continue;
+   if(cells&&!cells.has(Math.floor(x+p)+65536*Math.floor(y+q)))continue;
+   best=d;at=i;offset=dx*q-dy*p
+  }
+ }
+ if(at<0)return 0;
+ const weight=1-Math.sqrt(best)/reach;
+ if(!dx&&!dy)return weight;
+ const u=lines[at+2],v=lines[at+3];
+ const tangent=(dx*u+dy*v)*(dx*v-dy*u)*lines[at+4];
+ return weight*(1.28*tangent+1.35*offset/reach)
+}
+const Surface={stone,nextStoneSeed,rim,wood,nextSeed,project,commit,transform,tangent};
 if(typeof module!=='undefined')module.exports=Surface;else root.Surface=Surface
 })(globalThis);
