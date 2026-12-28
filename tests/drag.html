@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Захват и бросок</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#43382f;background:#f4efe7;font:16px/1.45 system-ui,sans-serif}
+main{width:min(920px,95%);margin:22px auto 36px}
+header,section,article div,footer{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+a{color:#a73530;text-underline-offset:4px;font-weight:650}
+small{font-size:12px;letter-spacing:.11em;font-weight:800;color:#9e4935}
+h1{font-size:clamp(25px,4vw,36px);letter-spacing:-.04em;margin:4px 0}
+p,footer{margin:4px 0 16px;color:#746352;font-size:15px}
+section,article{background:#fffcf7;border-radius:18px;box-shadow:0 2px 3px #71492016;overflow:hidden}
+section{padding:10px;gap:8px;justify-content:flex-start}
+button,select{cursor:pointer;border:none;border-radius:12px;font:inherit;font-weight:660;color:inherit;background:#efe8de;padding:10px 14px}
+button:hover,select:hover{background:#e8ddce}
+button:focus-visible,select:focus-visible{outline:3px solid #287b72;outline-offset:2px}
+#play{background:#b94034;color:white;margin-left:auto;min-width:120px}
+button:disabled,select:disabled{opacity:.55;cursor:default}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:14px auto;max-width:min(100%,98vh)}
+.grid.throw{grid-template-columns:1fr;max-width:100%}
+article div{padding:10px 15px;font-variant-numeric:tabular-nums;font-weight:640}
+article:last-child b{color:#237963}
+canvas{display:block;width:100%;height:auto;background-color:#fdf8ee;background-image:linear-gradient(#ad86571c 1px,transparent 1px),linear-gradient(90deg,#ad86571c 1px,transparent 1px);background-size:9.091% 7.5%;border-top:1px solid #d5c4ad}
+.throw canvas{background-size:5% 25%}
+footer{font-size:14px;margin-top:8px}
+@media(max-width:670px){main{margin-top:14px}button,select{padding:9px;font-size:14px}section>*{flex:1}
+ article div{padding:8px;font-size:13px;gap:4px}article div span{width:100%}.grid{gap:7px}article{border-radius:11px}}
+</style>
+<main>
+<header><small>КУБИКИ &nbsp; / &nbsp; ЛАБОРАТОРИЯ ДВИЖЕНИЯ</small><a href="../">Открыть игру ↗</a></header>
+<h1>Захват и бросок</h1>
+<p id="intro"></p>
+<section aria-label="Условия опыта">
+<select id="scene" aria-label="Опыт">
+<option value="grid">Зажатая стопка</option>
+<option value="fast">Резкий рывок</option>
+<option value="throw">Бросок</option>
+</select>
+<select id="distance" aria-label="Замах за 16 мс" hidden>
+<option value="32">32 пикс. за 16 мс</option>
+<option value="64">64 пикс. за 16 мс</option>
+<option value="128" selected>128 пикс. за 16 мс</option>
+<option value="256">256 пикс. за 16 мс</option>
+</select>
+<button id="play">Повторить</button><button id="advance">Шаг</button>
+</section>
+<div class="grid" id="grid">
+<article><div><b>v102</b><span id="oldData"></span></div><canvas id="old" aria-label="Сцена v102"></canvas></article>
+<article><div><b>v103</b><span id="newData"></span></div><canvas id="new" aria-label="Сцена v103"></canvas></article>
+</div>
+<footer><span id="state" role="status">Укладка кубиков…</span><a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/changes-v103.md">Условия и замеры ↗</a></footer>
+</main>
+<script src="../vendor/matter.min.js"></script>
+<script src="../flip.js"></script>
+<script src="../water.js"></script>
+<script src="../grains.js"></script>
+<script src="../pbd.js"></script>
+<script src="../lab.js"></script>
+<script src="../flex.js"></script>
+<script src="../fracture.js"></script>
+<script src="../iron.js"></script>
+<script src="../shapes.js"></script>
+<script src="../buoyancy.js"></script>
+<script src="../physics.js"></script>
+<script src="../art.js"></script>
+<!-- archived drag -->
+<script>
+(()=>{
+ if(typeof classic102==='undefined'){location.replace('../versions/v103/drag.html');return}
+ const el=id=>document.getElementById(id);
+ const scene=el('scene'),distance=el('distance'),play=el('play'),advance=el('advance');
+ let pair,frame,step,limit,dragSteps,fly,playing;
+ const fmt=v=>v.toFixed(1).replace('.',',');
+ function sample(id,Engine,artist){
+  const sim=new Engine(fly?5400:660,800,60);
+  sim.gravity(fly?0:9.81,0);
+  const b=sim.add('cube',fly?300:150,fly?450:770,0);
+  if(!fly)for(let i=0;i<8;i++)for(let j=0;j<11;j++){
+   if(i||j!==2)sim.add('cube',30+60*j,770-60*i,2)
+  }
+  const canvas=el(id);
+  canvas.width=fly?1250:660;canvas.height=fly?240:800;
+  return {sim,b,artist,ctx:canvas.getContext('2d'),data:el(id+'Data')}
+ }
+ function render(){
+  for(const item of pair){
+   const {ctx:c,sim,artist,b,start,target,data}=item;
+   c.setTransform(1,0,0,1,fly?-200:0,fly?-330:0);
+   artist.draw(c,sim);
+   if(!start)continue;
+   c.save();
+   c.strokeStyle='#205847';c.lineWidth=3;c.setLineDash([6,6]);
+   c.beginPath();c.moveTo(start.x,start.y);c.lineTo(target.x,target.y);c.stroke();
+   c.setLineDash([]);c.beginPath();c.arc(target.x,target.y,10,0,2*Math.PI);
+   c.fillStyle='#fffcf7';c.fill();c.stroke();c.restore();
+   data.textContent=fly?'Пройдено '+fmt(b.position.x-target.x)+' пикс.':
+    'До курсора '+fmt(Math.hypot(target.x-b.position.x,target.y-b.position.y))+' пикс.'
+  }
+  el('state').textContent='Шаг '+step+' из '+limit+' · '+(fly?'После отпускания':'Красный кубик в захвате')
+ }
+ function tick(){
+  if(step>=limit)return;
+  step++;
+  for(const q of pair){
+   if(!fly&&step<=dragSteps){
+    q.target={x:q.start.x+340*step/dragSteps,y:Math.min(770,q.start.y)};
+    q.sim.move(q.target,16*step)
+   }
+   q.sim.tick()
+  }
+  render();
+  if(step===limit){playing=false;play.textContent='Повторить';advance.disabled=true}
+ }
+ function animate(previous){
+  frame=requestAnimationFrame(now=>{
+   if(now-previous>=(fly?185:38)){tick();previous=now}
+   if(playing)animate(previous)
+  })
+ }
+ function run(){
+  playing=true;play.textContent='Пауза';animate(0)
+ }
+ function reset(){
+  cancelAnimationFrame(frame);playing=false;
+  fly=scene.value==='throw';distance.hidden=!fly;
+  el('grid').classList.toggle('throw',fly);
+  dragSteps=scene.value==='fast'?9:40;limit=fly?6:dragSteps+10;step=0;
+  el('intro').textContent=fly?'Замах занимает 16 мс. Сравните путь за шесть шагов без гравитации. Кружок отмечает место отпускания.':
+   'Тянем нижний кубик вправо на 340 пикселей за '+(dragSteps===9?'9 шагов':'40 шагов')+'. Кружок показывает курсор. Ещё 10 шагов держим его на месте.';
+  play.disabled=advance.disabled=true;play.textContent='Подготовка';
+  pair=[sample('old',classic102.S,classic102.Art),sample('new',Sandbox,Art)];
+  let left=fly?0:210;
+  function warm(){
+   const count=Math.min(18,left);
+   for(const q of pair)for(let i=0;i<count;i++)q.sim.tick();
+   left-=count;
+   if(left){
+    render();el('state').textContent='Укладка кубиков…';
+    frame=requestAnimationFrame(warm);return
+   }
+   for(const q of pair){
+    const {sim,b}=q;
+    q.target=q.start={...b.position};
+    sim.hold(b,q.start,[b],0);
+    if(fly){
+     q.target={x:q.start.x+Number(distance.value),y:q.start.y};
+     sim.move(q.target,16);sim.tick();sim.release(17)
+    }
+   }
+   play.disabled=advance.disabled=false;render();run()
+  }
+  warm()
+ }
+ scene.onchange=distance.onchange=reset;
+ play.onclick=()=>{
+  if(playing){cancelAnimationFrame(frame);playing=false;play.textContent='Продолжить'}
+  else if(step===limit)reset();
+  else run()
+ };
+ advance.onclick=()=>{cancelAnimationFrame(frame);playing=false;play.textContent='Продолжить';tick()};
+ reset()
+})()
+</script>
+</html>

@@ -102,8 +102,15 @@ class Sandbox{
   M.Events.on(this.engine,'afterUpdate',()=>{
    // Compound shapes have several contacts per face. Resolve the requested
    // outgoing normal velocity once per impact, preserving tangential motion.
-   for(const [b,{nx,ny,out}] of this.rebounds){
+   for(const [b,{nx,ny,out,guard}] of this.rebounds){
     const v=b.velocity,d=out-v.x*nx-v.y*ny;
+    if(guard){
+     // A deep, high-speed contact can leave the centre moving into the
+     // wall and spin the far tip through it on the next step.
+     const maxSpin=.7*Math.min(b.art.width,b.art.height)/Math.max(b.art.width,b.art.height);
+     if(Math.abs(b.angularVelocity)>maxSpin)Body.setAngularVelocity(b,Math.sign(b.angularVelocity)*maxSpin);
+     if(v.x*nx+v.y*ny>=0)continue
+    }
     Body.setVelocity(b,{x:v.x+nx*d,y:v.y+ny*d})
    }
    this.rebounds.clear()
@@ -454,7 +461,7 @@ class Sandbox{
     if(k>0){
      Sleeping.set(b,false);
      Body.setVelocity(b,{x:b.velocity.x+k*dx,y:b.velocity.y+k*dy});
-     if(b.speed>s*.38)Body.setSpeed(b,s*.38)
+     if(!b.art.thrown&&b.speed>s*.38)Body.setSpeed(b,s*.38)
     }
    }
    for(const p of this.pbd.items){
@@ -642,8 +649,15 @@ class Sandbox{
     const incoming=-obj.velocity.x*nx-obj.velocity.y*ny;
     if(incoming>this.size*.024)this.rebound(obj,this.walls.indexOf(other));
     if(incoming>(this.rebounds.get(obj)?.incoming||0)){
-     this.rebounds.set(obj,{nx,ny,incoming,out:incoming*obj.restitution})
+     const rate=obj.art.thrown?(this.flightRate||1):1;
+     this.rebounds.set(obj,{nx,ny,incoming,out:incoming*rate*obj.restitution})
     }
+   }
+   if(obj.art?.thrown&&other.isStatic&&obj.label!=='rubber'&&obj.label!=='sponge'){
+    const sign=obj===a?1:-1,nx=sign*n.x,ny=sign*n.y;
+    const incoming=-(obj.velocity.x*nx+obj.velocity.y*ny)*(this.flightRate||1);
+    if(incoming>(this.rebounds.get(obj)?.incoming||0))
+     this.rebounds.set(obj,{nx,ny,incoming,out:incoming*obj.restitution,guard:true})
    }
    const shatters=obj.label==='glass'&&!obj.art.broken&&glassBreaks(obj,other,speed,this.size);
    const deforming=!shatters&&Shapes.impact(this,obj,other,speed,pair);
@@ -1023,6 +1037,7 @@ class Sandbox{
    Body.setAngularVelocity(b,0);
    Body.setVelocity(b,{x:0,y:0});
    const o=b.art;
+   o.thrown=false;
    o.laps=o.rocketUntil=0;o.liftTest=o.orbitTrack=null;
    if(b.label==='stone'){o.grabY=b.position.y;o.dropped=false}
    o.grabs=(o.grabs||0)+1;if(o.grabs>=30)this.earn('hands');
@@ -1048,12 +1063,13 @@ class Sandbox{
  }
  // Plan a local, simultaneous displacement. A row can move as a unit,
  // but no part of it is teleported if the far end is blocked.
- pushChain(g,first,sx,sy,parallel=false,probe=false){
+ pushChain(g,first,sx,sy,mode='normal'){
+  const lift=mode==='lift',parallel=mode==='slide'||lift;
   const moves=new Map(),queue=[],hit={t:1},slop=this.size*.002;
   const limit=Math.hypot(sx,sy)*1.5+slop;
   const schedule=(b,x,y)=>{
    // Bound revisits even if the contact graph contains a closed loop.
-   if(b.isStatic||this.lab.nails(b).length||queue.length>=80)return false;
+   if(b.isStatic||this.lab.nails(b).length||queue.length>=(lift?180:80))return false;
    let m=moves.get(b);
    if(!m){m={x:0,y:0,queued:false};moves.set(b,m)}
    x+=m.x;y+=m.y;
@@ -1082,10 +1098,17 @@ class Sandbox{
   };
   if(!schedule(first,sx,sy))return false;
   for(let k=0;k<queue.length;k++){
+   // Largest lift first. The remaining displacement can only decrease
+   // along an upward path, so a settled neighbour needs no second visit.
+   if(lift){
+    for(let i=k+1;i<queue.length;i++)if(moves.get(queue[i]).y<moves.get(queue[k]).y){
+     const x=queue[k];queue[k]=queue[i];queue[i]=x
+    }
+   }
    const a=queue[k],m=moves.get(a);
    m.queued=false;
    for(const b of this.bodies){
-    if(b===a||b.isSensor||b.pocket||b.art.broken||g.members.has(b))continue;
+    if(b===a||b.isSensor||b.pocket||b.art.broken||(!lift&&g.members.has(b)))continue;
     const dest=moves.get(b),dx=m.x-(dest?.x||0),dy=m.y-(dest?.y||0);
     if(b.bounds.max.x<a.bounds.min.x+Math.min(0,dx)||b.bounds.min.x>a.bounds.max.x+Math.max(0,dx)||
        b.bounds.max.y<a.bounds.min.y+Math.min(0,dy)||b.bounds.min.y>a.bounds.max.y+Math.max(0,dy))continue;
@@ -1099,7 +1122,11 @@ class Sandbox{
     }
     if(hit.t>=1)continue;
     const d=-(dx*hit.x+dy*hit.y)*(1-hit.t);
-    if(d<=slop)continue;
+    if(d<=(lift?this.size*.011:slop))continue;
+    if(lift&&g.members.has(b)){
+     if(d>this.size*.05)return false;
+     continue
+    }
     // Where a wedge bears on the floor, sliding the contacting row
     // together can free it without driving its bottom neighbour down.
     if(parallel){
@@ -1110,7 +1137,7 @@ class Sandbox{
     if(!schedule(b,-hit.x*shift,-hit.y*shift))return false
    }
   }
-  if(probe)return true;
+  if(mode==='probe')return true;
   for(const [b,move] of moves){
    if(b.isSleeping)Sleeping.set(b,false);
    Body.translate(b,move)
@@ -1149,7 +1176,9 @@ class Sandbox{
      if(!M.Detector.canCollide(a.collisionFilter,b.collisionFilter))continue;
      for(let i=a.parts.length>1?1:0;i<a.parts.length;i++){
       for(let j=b.parts.length>1?1:0;j<b.parts.length;j++){
-       sweepPart(a.parts[i],b.parts[j],x,y,dx,dy,hit)
+       const before=hit.t;
+       sweepPart(a.parts[i],b.parts[j],x,y,dx,dy,hit);
+       if(hit.t<before)hit.source=a
       }
      }
     }
@@ -1164,9 +1193,26 @@ class Sandbox{
      const sx=m*hit.x,sy=m*hit.y;
      if(this.pushChain(g,b,sx,sy))continue;
      const along=-(dx*hit.x+dy*hit.y);
-     if(along>.001){
+     if(along>.001&&!(g.spilling&&hit.y>.64)){
       const f=1-hit.t+Math.min(.16,(hit.overlap+.002)/along);
-      if(this.pushChain(g,b,dx*f,dy*f,true))continue
+      if(this.pushChain(g,b,dx*f,dy*f,'slide'))continue
+     }
+     // If the row cannot slide, make room above the contact. Lift at
+     // most twice on a fast flick. Let gravity settle the stack behind it.
+     if(g.lifts>0&&hit.y>-.24&&Math.abs(dx)>Math.abs(dy)*1.5){
+      const amount=hit.y>.72?Math.min(this.size*.34,Math.abs(sy)+this.size*.08):
+       clamp(Math.abs(dx)*2.65,this.size*.15,this.size*.40);
+      if(this.pushChain(g,b,0,-amount,'lift')){
+       g.lifts--;g.spilling=5;
+       const item=hit.source;
+       // Once the leading block clears the shoulder, let it fall back
+       // into the opening rather than riding the handle across the row.
+       if(b.position.y<item.position.y-.75*item.art.height*this.size){
+        const dir=Math.sign(dx),slide=Math.min(this.size*.07,Math.abs(dx)*.58);
+        if(b.velocity.x*dir>-slide)Body.setVelocity(b,{x:-dir*slide,y:b.velocity.y})
+       }
+       continue
+      }
      }
      // A pinned-in target has nowhere to rebound along this normal.
      const closing=b.velocity.x*hit.x+b.velocity.y*hit.y;
@@ -1209,12 +1255,17 @@ class Sandbox{
   }
   // Only free flight uses a filtered velocity. Pointer tracking is one-to-one.
   const elapsed=Math.max(1,time-(g.last??time-16));
-  const mix=g.last==null?1:1-Math.exp(-elapsed/12);
   // Lag behind a blocked pointer is not a throw, including on reversal.
   const ux=clamp(x-(g.aimX??g.x),Math.min(0,x-g.x),Math.max(0,x-g.x));
   const uy=clamp(y-(g.aimY??g.y),Math.min(0,y-g.y),Math.max(0,y-g.y));
-  g.vx+=(1000*dt*ux/elapsed-g.vx)*mix;
-  g.vy+=(1000*dt*uy/elapsed-g.vy)*mix;
+  // Measure the first stroke directly and discard momentum from the
+  // backswing on reversal. Smooth short, irregular pointer samples.
+  const fresh=!g.sample||elapsed>=60||g.vx*ux+g.vy*uy<0;
+  const mix=fresh?1:1-Math.exp(-elapsed/10);
+  const rate=1000*dt/(fresh?Math.max(4,elapsed):elapsed);
+  g.vx+=(rate*ux-g.vx)*mix;
+  g.vy+=(rate*uy-g.vy)*mix;
+  g.sample=true;
   if(g.blocked)for(const n of g.blocked){
    const into=Math.min(0,g.vx*n.x+g.vy*n.y);
    g.vx-=n.x*into;g.vy-=n.y*into
@@ -1238,14 +1289,25 @@ class Sandbox{
    const span=a.art.s*Math.min(a.art.width,a.art.height);
    const v=a.velocity;
    const speed=Math.max(Math.abs(v.x),Math.abs(v.y));
-   if(span>this.size*.4||speed<span*.48||speed<this.size*.03)continue;
+   if((!a.art.thrown&&span>this.size*.4)||speed<span*.48||speed<this.size*.03)continue;
    for(const b of this.bodies){
     if(a===b||b.isSensor||b.pocket)continue;
     const dx=v.x-b.velocity.x,dy=v.y-b.velocity.y;
     if(a.bounds.max.x+Math.max(0,dx)<b.bounds.min.x||a.bounds.min.x+Math.min(0,dx)>b.bounds.max.x||
        a.bounds.max.y+Math.max(0,dy)<b.bounds.min.y||a.bounds.min.y+Math.min(0,dy)>b.bounds.max.y)continue;
-    steps=Math.max(steps,Math.ceil(Math.hypot(dx,dy)/(.55*span)));
-    if(steps>=10)return 10
+    if(a.art.thrown){
+     // A fast throw can cross even a full block. Verify the actual
+     // swept parts before splitting time for the rest of the world.
+     if(!M.Detector.canCollide(a.collisionFilter,b.collisionFilter))continue;
+     const hit={t:1};
+     for(let i=a.parts.length>1?1:0;i<a.parts.length&&hit.t===1;i++)
+      for(let j=b.parts.length>1?1:0;j<b.parts.length&&hit.t===1;j++)
+       sweepPart(a.parts[i],b.parts[j],0,0,dx,dy,hit);
+     if(hit.t===1)continue
+    }
+    const n=Math.ceil(Math.hypot(dx,dy)/((a.art.thrown?.44:.55)*span));
+    steps=Math.max(steps,Math.min(a.art.thrown?16:10,n));
+    if(steps>=16)return 16
    }
   }
   return steps
@@ -1261,6 +1323,7 @@ class Sandbox{
    this.flightRate=1;
    return
   }
+  if(g.spilling)g.spilling--;
   // Replay the pointer displacement in one tick. Short steps preserve contacts
   // even when a whole row was crossed between two animation frames.
   // A contact can clear just after the final pointer event. Catch up
@@ -1271,6 +1334,8 @@ class Sandbox{
   if(this.barriers.list.length)this.barriers.limit(this,g);
   if(g.retries){g.aimX=g.x;g.aimY=g.y}
   const dx=g.x-g.fromX,dy=g.y-g.fromY;
+  const gravity=this.engine.gravity;
+  g.lifts=gravity.y>Math.abs(gravity.x)?(Math.abs(dx)>this.size*.52?2:1):0;
   if(this.water.drops.length){
    const k=Math.min(1,this.size*.32/(Math.hypot(dx,dy)||1));
    for(const {b} of g.parts)this.water.motion.set(b,{x:dx*k,y:dy*k})
@@ -1313,7 +1378,7 @@ class Sandbox{
    if(hit?.t<1&&hit.body){
     const into=Math.min(0,mx*hit.x+my*hit.y);
     const push=into*Math.min(1,length*(1-hit.t)/stride);
-    if(push<0&&!this.pushChain(g,hit.body,hit.x*push,hit.y*push,false,true)){
+    if(push<0&&!this.pushChain(g,hit.body,hit.x*push,hit.y*push,'probe')){
      mx-=into*hit.x;my-=into*hit.y
     }
    }
@@ -1359,13 +1424,21 @@ class Sandbox{
   for(const {b} of g.parts){
    if(b.isStatic||b.pocket)continue;
    Body.setAngularVelocity(b,0);
-   Body.setVelocity(b,{x:g.vx*k,y:g.vy*k})
+   Body.setVelocity(b,{x:g.vx*k,y:g.vy*k});
+   b.art.thrown=b.speed>this.size*.38
   }
  }
  release(time=Infinity){
   const g=this.grab;if(!g)return;
   const speed=Math.hypot(g.vx,g.vy);
-  const k=this.paused||time-g.last>85?0:Math.min(1,this.size*.46/(speed||1));
+  // Keep the measured speed for normal throws. Soften extreme flicks,
+  // keeping thin blades within the collision step budget.
+  let limit=this.size*3.25;
+  for(const {b} of g.parts)limit=Math.min(limit,7*b.art.s*Math.min(b.art.width,b.art.height));
+  const knee=Math.min(this.size,limit*.5),extra=Math.max(0,speed-knee);
+  const launch=extra?knee+extra/(1+extra/(limit-knee)):speed;
+  const age=time-(g.last??time);
+  const k=this.paused||!Number.isFinite(time)||!speed?0:launch/speed*clamp((85-age)/53,0,1);
   for(const {b} of g.parts){
    if(this.experiment&&g.vy*k<-this.size*.05)b.art.tossUntil=this.t+2;
    if(b.label==='stone'&&b.art.grabY-b.position.y>this.size*.65)b.art.dropped=true;
@@ -1684,7 +1757,11 @@ class Sandbox{
     }else Shapes.burn(this,b);
     if(!this.bodies.includes(b))continue
    }
-   if(b.speed>s*.38)Body.setSpeed(b,s*.38);
+   // The ordinary cap for solver impulses must not clip a player throw
+   // on its first free tick. Return to it once the body slows down.
+   if(o.thrown&&b.speed<=s*.38)o.thrown=false;
+   const limit=o.thrown?s*3.25:s*.38;
+   if(b.speed>limit)Body.setSpeed(b,limit);
    this.contain(b)
   }
   this.carry();this.wakeMeltingStacks();

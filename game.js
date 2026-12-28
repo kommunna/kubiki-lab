@@ -1427,7 +1427,7 @@ function end(e){
   }
  }
  if(g.batch)sim.checkMotor();
- sim.release(e?.timeStamp);sim.carry();sim.pack();mouse=null;
+ sim.release(e?.type==='pointerup'?e.timeStamp:Infinity);sim.carry();sim.pack();mouse=null;
  syncTools()
 }
 window.addEventListener('pointerup',end);

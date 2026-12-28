@@ -37,7 +37,7 @@ const riddles={
 };
 // Old saves use "1" for ownership. A delivery timestamp in the same slot
 // commits the charge and the parcel together. Opening converts it to "1".
-const parcels=new Map(),opening=new Map(),deliveryDelay=3000;
+const parcels=new Map(),opening=new Map(),deliveryDelay=1000;
 let sandboxMode=false,tray=[],clockId;
 function ownedItem(k){
  if(sandboxMode)return k==='gravity'||Object.hasOwn(materials,k);
@@ -364,6 +364,7 @@ function parcelMotion(b,k){
  const age=Math.max(0,now-arrival);
  b.dataset.arriving=age<460;
  b.style.setProperty('--arrival-offset',-age+'ms');
+ b.style.setProperty('--delivery-duration',deliveryDelay+'ms');
  const start=opening.get(k)?.start;
  b.style.setProperty('--unpack-offset',start==null?'0ms':Math.min(0,start-now)+'ms')
 }
@@ -381,7 +382,8 @@ function parcelSlot(k){
  }
  const prize=productIcon(k);prize.className=k==='gravity'?'orbitIcon prize':'prize';
  const text=document.createElement('span');text.className='countdown';
- b.append(box,prize,text);
+ const wrap=document.createElement('i');wrap.className='parcelBody';wrap.append(box);
+ b.append(wrap,prize,text);
  parcelMotion(b,k);
  b.onpointerdown=e=>startShelfDrag(e,k,b,false);
  b.onclick=e=>{if(!e?.detail)unpack([k])};b.title=productName(k);
@@ -392,15 +394,22 @@ function tickDeliveries(){
  const now=Date.now();
  for(const b of $('shelf').children){
   const k=b.dataset.parcel;if(!k)continue;
-  const seconds=Math.max(0,Math.ceil((parcels.get(k)-now)/1000));
-  b.disabled=opening.has(k);b.setAttribute('aria-disabled',seconds>0||opening.has(k));
-  b.dataset.state=opening.has(k)?'opening':seconds?'waiting':'ready';
-  const label=opening.has(k)?productName(k):seconds?seconds+' с':'Открыть';
-  b.children[2].textContent=label;b.setAttribute('aria-label',productName(k)+' · '+label)
+  const waiting=parcels.get(k)>now,started=opening.has(k);
+  b.disabled=started;b.setAttribute('aria-disabled',waiting||started);
+  b.dataset.state=started?'opening':waiting?'waiting':'ready';
+  const label=started?productName(k):waiting?'':'Открыть';
+  b.children[2].textContent=label;
+  b.setAttribute('aria-label',productName(k)+' · '+(waiting?'Доставка':started?'Открывается':label))
  }
- const ready=[...parcels].filter(([k,at])=>at<=now&&!opening.has(k)).length;
+ // The sector fills in CSS. Wake only at the next actual deadline,
+ // including for boxes off the current shelf page.
+ let ready=0,next=Infinity;
+ for(const [k,at] of parcels){
+  if(at>now)next=Math.min(next,at);
+  else if(!opening.has(k))ready++
+ }
  $('openAll').hidden=ready<2;$('openAll').textContent='Открыть все · '+ready;
- if([...parcels.values()].some(t=>t>now))clockId=setTimeout(tickDeliveries,180)
+ if(next<Infinity)clockId=setTimeout(tickDeliveries,next-now)
 }
 function unpack(kinds){
  const batch=kinds.filter(k=>parcels.has(k)&&!opening.has(k)&&parcels.get(k)<=Date.now());

@@ -86,18 +86,34 @@ for(let index=0;index<=1;index++){
   assert.equal($('productTitle').textContent,productName(i.dataset.kind))
  }
 }
+const realNow=Date.now;
+let parcelClock=realNow();
+Date.now=()=>parcelClock;
 openShop(0,'cube');buyProduct();
 assert(!available('cube')&&parcels.has('cube'));assert.equal(funds(),28);
 const firstBox=$('shelf').children[0];
+assert.equal(parcels.get('cube'),parcelClock+1000);
+assert.equal(firstBox.dataset.state,'waiting');
+assert.equal(firstBox.children[2].textContent,'');
+assert.equal(firstBox['aria-label'],'Кубик · Доставка');
+parcelClock+=400;
 parcels.clear();restoreAwards();assert(parcels.has('cube'));
 previewBook(0,'wood');buyProduct();assert(parcels.has('wood'));
 assert.equal($('shelf').children[0],firstBox);
 const secondBox=$('shelf').children[1];
-parcels.set('cube',Date.now()-1);unpack(['cube']);
+parcelClock+=599;tickDeliveries();unpack(['cube']);
+assert.equal(firstBox.dataset.state,'waiting');assert(!opening.has('cube'));
+parcelClock++;tickDeliveries();
+assert.equal(firstBox.dataset.state,'ready');
+assert.equal(firstBox.children[2].textContent,'Открыть');
+assert.equal(secondBox.dataset.state,'waiting');
+unpack(['cube']);
 assert.equal(firstBox.dataset.state,'opening');assert.equal(secondBox.dataset.state,'waiting');
 finishUnpacking(['cube']);assert.equal($('shelf').children[1],secondBox);
 assert.equal(secondBox.dataset.state,'waiting');
 deliverReady();assert(available('cube')&&available('wood'));
+Date.now=realNow;
+console.log('OK: parcel ready at 1000 ms, no digits, separate clocks and restore');
 openShop(0);
 const shownAt=sim.t;
 frame(last+100);assert.equal(sim.t,shownAt);

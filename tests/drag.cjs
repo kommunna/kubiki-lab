@@ -1,5 +1,5 @@
 'use strict';
-// Pass a v101 checkout as the first argument to replay both engines.
+// Pass a v102 checkout as the first argument to replay both engines.
 const assert=require('node:assert/strict'),path=require('node:path');
 const cases=[
  // columns, rows, requested movement, pointer frames, loose pile
