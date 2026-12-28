@@ -1,8 +1,9 @@
 'use strict';
-// A mask lives in body coordinates. Geometry, picking, fluids, and the painted
-// contour all use the same cells. Interior cells never become individual bodies.
+// Material masks stay in body coordinates for editing, heat and fluids.
+// Deforming iron uses continuous outlines and independent contact proxies.
 (function(root,M){
 const {Body,Bodies,Sleeping}=M;
+const Iron=typeof require==="function"?require("./iron.js"):root.Iron;
 const Flex=typeof require==="function"?require("./flex.js"):root.Flex;
 const N=18, stride=65536, key=(x,y)=>x+y*stride;
 const Y=i=>Math.round(i/stride), X=i=>i-Y(i)*stride;
@@ -106,10 +107,22 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false){
  const opts={density:b.density,friction:b.friction,restitution:b.restitution,label:b.label,isSensor:b.isSensor};
  // The mask already has numeric rectangles. Skip creating and
  // parsing an SVG path per part when a dissolving edge changes.
- let parts=mesh.rects.map(r=>{
+ const reuse=flex&&o.flex?.cloud;
+ if(reuse){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}
+ let parts=mesh.rects.map((r,index)=>{
   if(r.points){
    const vertices=r.points.map(([x,y])=>({x:(x-mesh.cx)*d,y:(y-mesh.cy)*d}));
-   return Body.create({...opts,position:M.Vertices.centre(vertices),vertices})
+   const center=M.Vertices.centre(vertices);
+   const part=reuse&&b.parts[index+1];
+   if(part&&part.vertices.length===vertices.length){
+    // Refit an existing hull. Never carry cached contact impulses across
+    // unrelated pieces after the adaptive spans have moved far apart.
+    if(sq(part.position.x-center.x)+sq(part.position.y-center.y)>d*d*16)part.id=M.Common.nextId();
+    part.position.x=part.positionPrev.x=center.x;part.position.y=part.positionPrev.y=center.y;
+    part.angle=part.anglePrev=0;part.density=opts.density;
+    Body.setVertices(part,vertices);return part
+   }
+   return Body.create({...opts,position:center,vertices})
   }
   const w=r.w*d,h=r.h*d;
   return Body.create({...opts,position:{x:(r.x+r.w/2-mesh.cx)*d,y:(r.y+r.h/2-mesh.cy)*d},
@@ -119,10 +132,17 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false){
   const oval=Bodies.polygon(0,0,40,(mesh.right-mesh.left)*d/2,opts);
   Body.scale(oval,1,(mesh.bottom-mesh.top)/(mesh.right-mesh.left));parts=[oval]
  }
- Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0});b.circleRadius=0;
- Body.setParts(b,parts);
+ if(!reuse){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}b.circleRadius=0;
+ if(reuse&&mesh.rim){
+  // Matter normally concatenates and angle-sorts every vertex (including
+  // duplicate internal edges). The original outline already has all extrema.
+  const source=mesh.loops?mesh.loops.flat():mesh.rim;
+  const hull=M.Vertices.hull(source.map(([x,y])=>({x:(x-mesh.cx)*d,y:(y-mesh.cy)*d})));
+  Body.setVertices(b,hull);M.Vertices.translate(b.vertices,M.Vertices.centre(hull));
+  Body.setParts(b,parts,false)
+ }else Body.setParts(b,parts);
  o.mesh=mesh;o.width=(mesh.right-mesh.left)/N;o.height=(mesh.bottom-mesh.top)/N;
- inertia(b);
+ if(!reuse)inertia(b);
  Body.setAngle(b,angle);Body.setPosition(b,pos);
  Sleeping.set(b,false);
  Body.setVelocity(b,velocity);Body.setAngularVelocity(b,spin);
@@ -662,19 +682,37 @@ function simplify(points){
 function outline(m){
  if(m.path)return m.path;
  const edges=new Map(),path=new Path2D();
+ if(m.loops){
+  for(const loop of m.loops){
+   // Join the skin samples tangentially. Keep the corners of a cut
+   // and the ends of a sheet sharp.
+   const last=loop.at(-1),first=loop[0];
+   path.moveTo((last[0]+first[0])/2-m.cx,(last[1]+first[1])/2-m.cy);
+   for(let i=0;i<loop.length;i++){
+    const a=loop[i?i-1:loop.length-1],p=loop[i],z=loop[(i+1)%loop.length];
+    const x=(p[0]+z[0])/2-m.cx,y=(p[1]+z[1])/2-m.cy;
+    const u=p[0]-m.cx,v=p[1]-m.cy;
+    if((p[0]-a[0])*(z[0]-p[0])+(p[1]-a[1])*(z[1]-p[1])<=0){
+     path.lineTo(u,v);path.lineTo(x,y)
+    }else path.quadraticCurveTo(u,v,x,y)
+   }
+   path.closePath()
+  }
+  Object.defineProperty(m,'path',{value:path,configurable:true});return path
+ }
  if(m.rim){
   path.moveTo(m.rim[0][0]-m.cx,m.rim[0][1]-m.cy);
   for(const [x,y] of m.rim.slice(1))path.lineTo(x-m.cx,y-m.cy);
-  path.closePath();Object.defineProperty(m,'path',{value:path});return path
+  path.closePath();Object.defineProperty(m,'path',{value:path,configurable:true});return path
  }
  if(m.primitive==='ring'){
   const rx=(m.right-m.left)/2,ry=(m.bottom-m.top)/2;
   path.ellipse(0,0,rx,ry,0,0,Math.PI*2);
   path.moveTo(rx*m.inner,0);path.ellipse(0,0,rx*m.inner,ry*m.inner,0,0,Math.PI*2,true);
-  Object.defineProperty(m,'path',{value:path});return path
+  Object.defineProperty(m,'path',{value:path,configurable:true});return path
  }
  if(m.primitive==='ellipse'){
-  path.ellipse(0,0,(m.right-m.left)/2,(m.bottom-m.top)/2,0,0,Math.PI*2);Object.defineProperty(m,'path',{value:path});return path
+  path.ellipse(0,0,(m.right-m.left)/2,(m.bottom-m.top)/2,0,0,Math.PI*2);Object.defineProperty(m,'path',{value:path,configurable:true});return path
  }
  for(const [x,y,u,v] of boundary(m)){
   const k=key(x,y);if(!edges.has(k))edges.set(k,[]);edges.get(k).push(key(u,v))
@@ -695,7 +733,7 @@ function outline(m){
   }
   path.closePath()
  }
- Object.defineProperty(m,'path',{value:path});return path
+ Object.defineProperty(m,'path',{value:path,configurable:true});return path
 }
 // The stencil is immutable for a given mask and stays out of undo snapshots.
 // Missing neighbours reflect heat, including along slots cut by the eraser.
@@ -796,6 +834,7 @@ function beam(b,manual=false){
  const o=b.art;
  if(o.flex)return o.flex;
  if(!Flex||!Flex.laws[b.label]||b.isStatic||b.pocket)return;
+ if(Iron&&b.label==='iron')return ironState(b);
  if(!manual&&(!o.mesh||Math.max(o.width,o.height)<2.2*Math.min(o.width,o.height)))return;
  const m=o.mesh||stock(b),vertical=m.bottom-m.top>m.right-m.left;
  const start=vertical?m.top:m.left,width=(vertical?m.bottom:m.right)-start;
@@ -816,6 +855,269 @@ function beam(b,manual=false){
    base:m,painted:new Float64Array(r.n+1)});
  return o.flex=r
 }
+function ironPaths(r){
+ const {base:m,start,vertical}=r;
+ const point=(x,y)=>vertical?[y-start,x]:[x-start,y];
+ const loops=[];
+ if(m.primitive==='ring'||m.primitive==='ellipse'){
+  const n=Math.max(28,Math.min(88,Math.ceil(r.width*.93)));
+  for(const k of m.inner?[1,m.inner]:[1]){
+   const loop=[];
+   for(let i=0;i<n;i++){
+    const a=2*Math.PI*i/n;
+    loop.push(point(m.cx+Math.cos(a)*(m.right-m.left)*k*.5,m.cy+Math.sin(a)*(m.bottom-m.top)*k*.5))
+   }
+   loops.push(k===1?loop:loop.reverse())
+  }
+  return loops
+ }
+ if(m.rim||m.loops){
+  for(const loop of m.loops||[m.rim])loops.push(loop.map(([x,y])=>point(x,y)))
+ }else{
+  const edges=new Map();
+  for(const [x,y,u,v] of boundary(m)){
+   const k=key(x,y);if(!edges.has(k))edges.set(k,[]);edges.get(k).push(key(u,v))
+  }
+  for(const [first,stack] of edges)while(stack.length){
+   const points=[];let i=first;
+   do{points.push(point(X(i),Y(i)));i=edges.get(i).pop()}while(i!==first);
+   const p=simplify(points);
+   if(p.length>2)loops.push(p)
+  }
+ }
+ return loops.map(loop=>{
+  const out=[];
+  if(!m.primitive&&!m.rim){
+   const curve=[];
+   for(let j=0;j<loop.length;j++){
+    const a=loop[(j+loop.length-1)%loop.length],b=loop[j],c=loop[(j+1)%loop.length];
+    const to=p=>{
+     const h=Math.min(.48,1.3/(Math.hypot(p[0]-b[0],p[1]-b[1])||1));
+     return [b[0]+h*(p[0]-b[0]),b[1]+h*(p[1]-b[1])]
+    };
+    const f=to(a),t=to(c);
+    curve.push(f,[(f[0]+t[0]+2*b[0])*.25,(f[1]+t[1]+2*b[1])*.25],t)
+   }
+   loop=curve
+  }
+  for(let j=0;j<loop.length;j++){
+   const a=loop[j],b=loop[(j+1)%loop.length];
+   const k=Math.ceil(Math.hypot(a[0]-b[0],a[1]-b[1])/Math.max(1.7,r.width/56));
+   for(let i=0;i<k;i++)out.push([a[0]+(b[0]-a[0])*i/k,a[1]+(b[1]-a[1])*i/k])
+  }
+  return out
+ })
+}
+// Display and contact geometry are two samplings of the same continuous
+// displacement field. Only heat, sand and editing need a cell mask.
+function contourArea(loops){
+ let total=0;
+ for(const path of loops)for(let i=0;i<path.length;i++){
+  const a=path[i],b=path[(i+1)%path.length];total+=a[0]*b[1]-a[1]*b[0]
+ }
+ return Math.abs(total)*.5
+}
+function materialSkin(r){
+ const {cloud:c,vertical:v,start}=r;
+ let k=0;
+ const loops=r.paths.map(path=>path.map(([x,y])=>{
+  const u=x+start+(r.strip?0:c.u[k]),a=y+(r.strip?Flex.at(r,x):c.v[k++]);
+  return v?[a,u]:[u,a]
+ }));
+ if(!r.strip){
+  // Correct uniform dilation after skinning. The inner contour of a
+  // hole has the opposite winding. Do not fill the hole to keep mass.
+  const area=contourArea(loops);
+  const scale=Math.min(1.3,Math.max(.78,Math.sqrt(r.restArea/Math.max(.01,area))));
+  for(const path of loops)for(const p of path){
+   p[0]=r.base.cx+(p[0]-r.base.cx)*scale;
+   p[1]=r.base.cy+(p[1]-r.base.cy)*scale
+  }
+ }
+ return loops
+}
+// Reduce the collision outline to a subpixel tolerance independently of
+// the painted silhouette. Trapezoids are only a Matter collision proxy.
+function contactLoop(points){
+ const out=[];
+ for(const p of points){
+  while(out.length>1){
+   const a=out.at(-2),b=out.at(-1),x=p[0]-a[0],y=p[1]-a[1];
+   const u=b[0]-a[0],v=b[1]-a[1];
+   if(u*x+v*y<0||u*x+v*y>x*x+y*y||sq(x*v-y*u)>.0144*(x*x+y*y))break;
+   out.pop()
+  }
+  out.push(p)
+ }
+ return out.length<3?points:out
+}
+function contactSkin(loops,vertical){
+ const edges=[],xs=new Set(),rects=[];
+ const point=(x,y)=>vertical?[y,x]:[x,y];
+ for(const p of loops){
+  const ring=contactLoop(p);
+  for(let i=0;i<ring.length;i++){
+   let [a,b]=point(...ring[i]),[x,y]=point(...ring[(i+1)%ring.length]);
+   if(x===a)continue;
+   if(a>x){[x,a]=[a,x];[y,b]=[b,y]}
+   xs.add(x);xs.add(a);edges.push({a,b,x,k:(y-b)/(x-a)})
+  }
+ }
+ const sorted=[...xs].sort((a,b)=>a-b);
+ let size=0,sx=0,sy=0;
+ for(let i=1;i<sorted.length;i++){
+  const l=sorted[i-1],z=sorted[i],w=z-l,mid=(l+z)/2;
+  if(w<1e-6)continue;
+  const walls=[];
+  for(const e of edges)if(e.a<mid&&e.x>mid){
+   e.at=e.b+(mid-e.a)*e.k;walls.push(e)
+  }
+  walls.sort((a,b)=>a.at-b.at);
+  for(let j=1;j<walls.length;j+=2){
+   const u=walls[j-1],d=walls[j];
+   let a=u.at-w*.5*u.k,b=u.at+w*.5*u.k,c=d.at+w*.5*d.k,f=d.at-w*.5*d.k;
+   if(f<a)f=a;if(c<b)c=b;
+   const h=f-a,H=c-b,area=w*(h+H)*.5;
+   if(area<1e-6)continue;
+   const p=[point(l,a),point(z,b)];
+   if(H>1e-6)p.push(point(z,c));
+   if(h>1e-6)p.push(point(l,f));
+   if(vertical)p.reverse();
+   const [x,y]=point(l,Math.min(a,b)),[X,Y]=point(z,Math.max(c,f));
+   rects.push({x,y,w:X-x,h:Y-y,points:p});
+   const t=(h+2*H)/(3*(h+H));
+   sx+=area*(l+t*w);sy+=area*((1-t)*(a+f)+t*(b+c))*.5;size+=area
+  }
+ }
+ if(!size)return;
+ const [cx,cy]=point(sx/size,sy/size);
+ return {cx,cy,rects,loops,rim:loops[0]}
+}
+// Span fill the deformed loops, including holes. Resolve the last partial
+// boundary cells by coverage instead of creating or deleting iron.
+function sampleMask(loops,total){
+ const rows=new Map(),cells=new Set(),edge=[],extra=[];
+ for(const path of loops)for(let i=0;i<path.length;i++){
+  let [x,y]=path[i],[u,v]=path[(i+1)%path.length];
+  if(v<y){[v,y]=[y,v];[x,u]=[u,x]}
+  for(let j=Math.ceil(y-.5);j<v-.5;j++){
+   if(!rows.has(j))rows.set(j,[]);
+   rows.get(j).push(x+(u-x)*(j+.5-y)/(v-y))
+  }
+ }
+ for(const [j,row] of rows){
+  row.sort((a,b)=>a-b);
+  for(let i=1;i<row.length;i+=2){
+   const a=row[i-1],b=row[i],l=Math.ceil(a-.5),h=Math.ceil(b-.5);
+   for(let x=l;x<h;x++)cells.add(key(x,j));
+   if(l<h){
+    edge.push([l+.5-a,key(l,j)],[b-h+.5,key(h-1,j)]);
+    extra.push([a-l+.5,key(l-1,j)],[h+.5-b,key(h,j)])
+   }
+  }
+ }
+ if(cells.size>total){
+  edge.sort((a,b)=>a[0]-b[0]);
+  for(const [,id] of edge){if(cells.size<=total)break;cells.delete(id)}
+ }else if(cells.size<total){
+  extra.sort((a,b)=>a[0]-b[0]);
+  for(const [,id] of extra){if(cells.size>=total)break;cells.add(id)}
+ }
+ if(cells.size!==total)return;
+ return cells
+}
+function moveIron(sim,b,r,cutting){
+ const c=r.cloud,o=b.art,old=o.mesh||r.base;
+ let change=0;
+ if(r.strip){
+  for(let i=0;i<r.q.length;i++)change=Math.max(change,Math.abs(r.q[i]-r.painted[i]))
+ }else for(let i=0;i<c.u.length;i++)change=Math.max(change,Math.abs(c.u[i]-c.lastX[i]),Math.abs(c.v[i]-c.lastY[i]));
+ if(!cutting&&change<(r.cloud?.18:.105)&&!(r.idle===4&&change>.012)){
+  if(change>.002&&o.mesh?.loops)setSkin(o.mesh,materialSkin(r));return
+ }
+ const loops=materialSkin(r),m=contactSkin(loops,r.vertical);
+ if(!m)return;
+ if(r.strip){
+  const delta=new Int32Array(r.width);
+  m.cells=new Set();
+  for(let u=0;u<r.width;u++){
+   const off=Math.round(Flex.at(r,u+.5)),x=u+r.start;
+   delta[u]=off-r.offset[u];r.offset[u]=off;
+   for(let y=r.lo[u];y<r.hi[u];y++)m.cells.add(r.vertical?key(y+off,x):key(x,y+off))
+  }
+  rekeyFields(o,r,delta);r.painted.set(r.q)
+ }else{
+  m.cells=sampleMask(loops,r.base.cells.size);
+  if(!m.cells)return;
+  if(o.temper?.size){
+   const field=new Map();
+   for(const [id,value] of o.temper){
+    const u=(r.vertical?Y(id):X(id))+.5-r.start,v=(r.vertical?X(id):Y(id))+.5;
+    const i=Iron.coordinate(r,u,v);
+    const x=Math.floor(u+r.start+c.dx[i]-c.wasX[i]),y=Math.floor(v+c.dy[i]-c.wasY[i]);
+    const cell=nearCell(m,r.vertical?y:x,r.vertical?x:y);
+    if(cell!=null)field.set(cell,Math.max(value,field.get(cell)||0))
+   }
+   o.temper=field
+  }
+  c.wasX.set(c.dx);c.wasY.set(c.dy);c.lastX.set(c.u);c.lastY.set(c.v)
+ }
+ let l=Infinity,t=Infinity,h=-Infinity,z=-Infinity;
+ for(const id of m.cells){
+  const x=X(id),y=Y(id);
+  l=Math.min(l,x);t=Math.min(t,y);h=Math.max(h,x);z=Math.max(z,y)
+ }
+ Object.assign(m,{left:l,top:t,right:h+1,bottom:z+1});
+ const pins=sim.lab.nails(b),mass=b.mass,pos=world(b,m.cx-old.cx,m.cy-old.cy);
+ rebuild(sim,b,m,pos,b.angle,{...b.velocity},b.angularVelocity,true);
+ Body.setMass(b,mass);inertia(b);
+ for(const j of pins)sim.lab.bind(j,b);
+ if(change>.15)wakeNearby(sim,[b])
+}
+function setSkin(m,loops){
+ m.loops=loops;m.rim=loops[0];
+ delete m.path
+}
+function stripSkin(r){
+ const near=[],far=[],a=r.lo[0],pt=(x,y)=>r.vertical?[y,x]:[x,y];
+ for(let i=0;i<=r.n;i++){
+  const x=r.start+i*r.pitch,y=a+r.q[i];
+  near.push(pt(x,y));far.push(pt(x,y+r.thickness))
+ }
+ return [near.concat(far.reverse())]
+}
+
+
+function ironState(b){
+ const m=b.art.mesh||stock(b),vertical=m.bottom-m.top>m.right-m.left;
+ const start=vertical?m.top:m.left,width=(vertical?m.bottom:m.right)-start;
+ const bottom=vertical?m.left:m.top,depth=(vertical?m.right:m.bottom)-bottom;
+ if(width<8||m.cells.size<24)return;
+ const lo=new Int32Array(width).fill(1e8),hi=new Int32Array(width).fill(-1e8);
+ for(const id of m.cells){
+  const u=(vertical?Y(id):X(id))-start,v=vertical?X(id):Y(id);
+  lo[u]=Math.min(lo[u],v);hi[u]=Math.max(hi[u],v+1)
+ }
+ let count=0,single=true;
+ for(let u=0;u<width;u++){
+  if(hi[u]<=lo[u]||u&&Math.min(hi[u],hi[u-1])<=Math.max(lo[u],lo[u-1]))single=false;
+  count+=hi[u]-lo[u]
+ }
+ single=single&&count===m.cells.size;
+ const strip=single&&width>=2.2*m.cells.size/width&&!['ring','ellipse'].includes(m.primitive);
+ const r={kind:'iron',thickness:m.cells.size/width,idle:0,peak:0};
+ const n=Math.max(6,Math.min(96,Math.round(width/2.5)));
+ Object.assign(r,{vertical,start,width,depth,bottom,lo,hi,strip,single,n,pitch:width/n,
+  q:new Float64Array(n+1),strain:new Float64Array(n+1),wear:new Float64Array(n+1),v:new Float64Array(n+1),
+  offset:new Int32Array(width),flat:strip&&m.rects?.length===1&&!m.rim,base:m,painted:new Float64Array(n+1)});
+ if(!r.flat){r.paths=ironPaths(r);r.restArea=contourArea(r.paths)}
+ const inside=(x,y)=>m.cells.has(vertical?key(Math.floor(y),Math.floor(x)+start):key(Math.floor(x)+start,Math.floor(y)));
+ return b.art.flex=Iron.create(r,inside)
+}
+function ironPoint(b,r,p){
+ const m=b.art.mesh||r.base;
+ return {x:station(b,r,p),y:r.vertical?p.x+m.cx:p.y+m.cy}
+}
 function station(b,r,p){
  const m=b.art.mesh||r.base;
  return (r.vertical?p.y+m.cy:p.x+m.cx)-r.start
@@ -823,6 +1125,10 @@ function station(b,r,p){
 function bendHandle(sim,b,point){
  const existed=!!b.art.flex,r=beam(b,true);
  if(!r)return;
+ if(r.cloud){
+  const p=ironPoint(b,r,local(b,point));
+  return {b,r,existed,start:{...point},...Iron.handle(r,p.x,p.y)}
+ }
  const x=station(b,r,local(b,point)),i=Math.max(1,Math.min(r.n-1,Math.round(x/r.pitch)));
  return {b,r,existed,x:i*r.pitch,origin:r.q[i],start:{...point},target:r.q[i]}
 }
@@ -830,6 +1136,13 @@ function pullHandle(sim,g,p){
  if(!g||g.b.art.flex!==g.r||!sim.bodies.includes(g.b))return false;
  const {r,b}=g;
  const a=local(b,g.start),z=local(b,p);
+ if(r.cloud&&!r.strip){
+  const u=r.vertical?z.y-a.y:z.x-a.x,v=r.vertical?z.x-a.x:z.y-a.y;
+  g.target=Math.hypot(u,v);
+  if(g.target){g.ux=u/g.target;g.uy=v/g.target}
+  return true
+ }
+ if(r.cloud){g.ux=0;g.uy=1}
  g.target=g.origin+(r.vertical?z.x-a.x:z.y-a.y);
  return true
 }
@@ -837,12 +1150,16 @@ function onBeamImpact(sim,b,hit,blast=false){
  const r=beam(b);
  if(!r)return false;
  const x=station(b,r,hit.p),normal=r.vertical?hit.x:hit.y;
- if(Math.abs(normal)<.22)return true;
+ if((!r.cloud||r.strip)&&Math.abs(normal)<.22)return true;
  const heat=b.label==='iron'?metalAt(b,world(b,hit.p.x,hit.p.y)):0;
  const t=r.thickness;
  const drive=hit.intensity*(b.label==='iron'?4.8:3.3)*normal*(1+.78*heat)/(1+(t/8)**1.6);
  const cap=b.label==='wood'?7:42;
- Flex.hit(r,x,Math.max(-cap,Math.min(cap,drive)));
+ if(r.cloud){
+  const p=ironPoint(b,r,hit.p),u=r.vertical?hit.y:hit.x;
+  const power=r.strip?Math.min(42,1.18*Math.abs(drive/normal)):Math.min(r.cloud.step*(blast?5:2.7),hit.intensity*(blast?3.5:1.14)*(1+heat)/(1+t/18));
+  Iron.hit(r,p.x,p.y,u,normal,power)
+ }else Flex.hit(r,x,Math.max(-cap,Math.min(cap,drive)));
  b.art.nextImpact=sim.t+.16;
  if(heat>=.7)b.art.forged=true;
  if(blast)stepBeam(sim,b,r);
@@ -874,7 +1191,9 @@ function pressBeams(sim){
     const p=pair.contacts[i],impulse=Math.abs(p.normalImpulse);
     if(!(impulse>.001))continue;
     const drive=v*Math.min(.58,impulse*.024*(60/sim.size)**3)*Math.min(2,6/r.thickness);
-    Flex.load(r,station(body,r,local(body,p.vertex)),drive)
+    if(r.cloud){
+     const at=ironPoint(body,r,local(body,p.vertex));Iron.load(r,at.x,at.y,0,drive)
+    }else Flex.load(r,station(body,r,local(body,p.vertex)),drive)
    }
   }
  }
@@ -903,7 +1222,7 @@ function stripMesh(r,cells){
    let ok=true;
    for(let k=i+1;k<=j;k++){
     const y=q[i]+(q[j+1]-q[i])*(k-i)/(j+1-i);
-    if(Math.abs(y-q[k])>.07){ok=false;break}
+    if(Math.abs(y-q[k])>(r.cloud?.205:.07)){ok=false;break}
    }
    if(!ok)break
   }
@@ -928,7 +1247,7 @@ function moveBeam(sim,b,r,cutting){
  const o=b.art,old=o.mesh||r.base,delta=new Int32Array(r.width);
  let changed=false,change=0;
  for(let i=0;i<=r.n;i++)change=Math.max(change,Math.abs(r.q[i]-r.painted[i]));
- if(!cutting&&change<.105&&!(r.idle===4&&change>.015))return;
+ if(!cutting&&change<(r.cloud?.18:.105)&&!(r.idle===4&&change>.015))return;
  for(let u=0;u<r.width;u++){
   delta[u]=Math.round(Flex.at(r,u+.5))-r.offset[u];
   if(delta[u])changed=true
@@ -968,7 +1287,7 @@ function tear(sim,b,r,cuts){
  }
  // Rectangular stock remains continuous between section boundaries.
  // Retain its smooth collision surfaces on each side of the break.
- const groups=r.flat?bins:bins.flatMap(g=>split(g));
+ const groups=r.flat?bins:bins.flatMap(g=>split(g)).filter(g=>g.size);
  if(groups.length<2||sim.bodies.length+groups.length-1>300){
   r.blocked=true;r.need=groups.length-1;r.v.fill(0);return false
  }
@@ -976,18 +1295,39 @@ function tear(sim,b,r,cuts){
  const center={...b.position},vel={...b.velocity},spin=b.angularVelocity;
  const speed=groups.map(g=>{
   let u=0,v=0;
-  for(const k of g){const x=(r.vertical?Y(k):X(k))-r.start;u+=x+.5;v+=r.v[Math.round((x+.5)/r.pitch)]}
+  for(const k of g){const x=(r.vertical?Y(k):X(k))-r.start;u+=x+.5;v+=r.v[Math.round((x+.5)/r.pitch)]||0}
   return {x:u/g.size,y:Math.max(-5,Math.min(5,v/g.size))}
  });
  const mean=speed.reduce((n,p,i)=>n+p.y*groups[i].size/m.cells.size,0);
  const along=speed.reduce((n,p,i)=>n+p.x*groups[i].size/m.cells.size,0);
  const edges=[0,...cuts,r.width];
- const contours=r.flat?groups.map((cells,i)=>{
+ let contours=r.flat?groups.map((cells,i)=>{
   const start=edges[i],width=edges[i+1]-start;
   const n=Math.max(1,Math.round(width/r.pitch)),pitch=width/n;
   const q=Float64Array.from({length:n+1},(_,k)=>Flex.at(r,start+k*pitch));
   return stripMesh({...r,start:r.start+start,width,n,pitch,q},cells)
  }):null;
+ if(r.cloud&&!r.flat&&groups.length===bins.length&&m.loops?.length===1){
+  const axis=r.vertical?1:0;
+  const clip=(poly,x,side)=>{
+   const out=[];
+   for(let i=0;i<poly.length;i++){
+    const a=poly[i],z=poly[(i+1)%poly.length],u=(a[axis]-x)*side>=0,v=(z[axis]-x)*side>=0;
+    if(u)out.push(a);
+    if(u!==v){
+     const t=(x-a[axis])/(z[axis]-a[axis]);
+     out.push([a[0]+t*(z[0]-a[0]),a[1]+t*(z[1]-a[1])])
+    }
+   }
+   return out
+  };
+  contours=groups.map((cells,i)=>{
+   let poly=m.loops[0];
+   if(i)poly=clip(poly,r.start+edges[i],1);
+   if(i<cuts.length)poly=clip(poly,r.start+edges[i+1],-1);
+   return Object.assign(geometry(cells),contactSkin([poly],r.vertical))
+  })
+ }
  delete o.flex;o.cracked=false;o.fissure=null;o.impact=null;
  const parts=replace(sim,b,m,groups,'edit',contours);
  for(let i=0;i<parts.length;i++){
@@ -1011,9 +1351,41 @@ function tear(sim,b,r,cuts){
  }
  return true
 }
+function stepIron(sim,b,r,handle,defer){
+ const o=b.art,c=r.cloud,loaded=c.fy.some(Boolean);
+ if(!handle&&r.idle>=4&&loaded===r.loaded){
+  if(!loaded)return;
+  if(r.quiet&&c.fy.every((x,i)=>Math.abs(x-r.quiet[i])<.009)){c.fy.fill(0);return}
+  r.idle=0
+ }
+ if(loaded){r.quiet??=new Float64Array(c.n);r.quiet.set(c.fy)}
+ if(r.loaded!==loaded){r.idle=0;r.loaded=loaded}
+ if(r.blocked&&sim.bodies.length+r.need>300){c.fy.fill(0);return}
+ r.blocked=false;
+ const pins=sim.lab.nails(b).map(j=>ironPoint(b,r,local(b,j.pointA)));
+ c.hot.fill(o.temper?0:o.heat||0);
+ if(o.temper?.size){
+  const m=o.mesh||r.base;
+  for(let i=0;i<c.n;i++){
+   const x=Math.floor(c.x[i]+r.start+c.dx[i]),y=Math.floor(c.y[i]+c.dy[i]);
+   const id=r.vertical?key(y,x):key(x,y);
+   c.hot[i]=o.temper.get(id)??0
+  }
+ }
+ const cuts=Iron.solve(r,pins,handle);
+ if(!defer||cuts.length){
+  if(r.flat){
+   moveBeam(sim,b,r,cuts.length);
+   if(o.mesh&&o.mesh!==r.base)setSkin(o.mesh,stripSkin(r))
+  }
+  else if(handle||o.mesh||c.permanent||cuts.length)moveIron(sim,b,r,cuts.length)
+ }
+ if(cuts.length&&tear(sim,b,r,cuts))return true
+}
 function stepBeam(sim,b,r,handle,defer=false){
  const o=b.art;
  if(!handle&&(b.isStatic||b.pocket||sim.grab?.members?.has(b)))return;
+ if(r.cloud)return stepIron(sim,b,r,handle,defer);
  const loaded=r.force.some(Boolean);
  if(!handle&&r.idle>=4&&loaded===r.loaded){
   if(!loaded)return;
@@ -1075,6 +1447,8 @@ function loadImpact(sim,b,other,pair){
  }
  const intensity=Math.min(2.5,mass/(sim.size**2*.0028))*peak**2/sim.size*(soft?.12:1);
  if(!point||intensity<.24)return;
+ // Resting contacts and gentle taps on solid blocks should stay rigid.
+ if(Iron&&b.label==='iron'&&!b.art.flex&&(!b.art.mesh||Math.max(b.art.width,b.art.height)<2.2*Math.min(b.art.width,b.art.height))&&intensity<3.25/(1+2*(b.art.heat||0)))return;
  const co=Math.cos(b.angle),si=Math.sin(b.angle);
  const hit={p:local(b,point),x:co*nx+si*ny,y:co*ny-si*nx,intensity};
  if(beam(b)){
@@ -1086,7 +1460,12 @@ function loadImpact(sim,b,other,pair){
   for(const v of otherPart.vertices){
    const u=local(b,v)[axis];min=Math.min(min,u);max=Math.max(max,u)
   }
-  if(hit.p[axis]<min-.05||hit.p[axis]>max+.05)hit.p[axis]=(min+max)/2;
+  if(r.cloud&&!r.strip){
+   const m=b.art.mesh||r.base;
+   const offset=(r.vertical?m.cy:m.cx)-r.start;
+   const a=Math.max(min,-offset),z=Math.min(max,r.width-offset);
+   if(hit.p[axis]<a-.05||hit.p[axis]>z+.05)hit.p[axis]=(a+z)/2;
+  }else if(hit.p[axis]<min-.05||hit.p[axis]>max+.05)hit.p[axis]=(min+max)/2;
   // A free beam turns when struck off-centre. Include its rotational
   // inverse mass at contact. Matter scales polygon inertia by four.
   if(!sim.lab.nails(b).length){

@@ -634,7 +634,7 @@ function syncTools(){
  for(const k of tools)$(k).setAttribute('aria-pressed',editor===k);
  const finger=activePointer==='finger',bend=activePointer==='bend';
  $('pointerGlyph').setAttribute('href',bend?'#bendIcon':finger?'#fingerIcon':'#cursorIcon');
- $('pointer').title=bend?'Сгиб (G) · Потяните поперёк железной или деревянной планки':finger?'Палец (F) · Проведите по предметам, жидкости или песку':cursorTitle;
+ $('pointer').title=bend?'Сгиб (G) · Потяните за железную деталь или деревянную планку':finger?'Палец (F) · Проведите по предметам, жидкости или песку':cursorTitle;
  $('pointer').setAttribute('aria-label',bend?'Сгиб':finger?'Палец':'Курсор');
  $('pointer').setAttribute('aria-pressed',editor===activePointer&&!tool);
  $('cursorMode').setAttribute('aria-checked',!finger&&!bend);
@@ -702,7 +702,8 @@ function drawTip(){
    ctx.beginPath();ctx.arc(mouse.x,mouse.y,7/zoom,0,Math.PI*2);ctx.stroke();
    if(g?.mode==='bend'){
     ctx.beginPath();ctx.arc(mouse.x,mouse.y,11/zoom,-Math.PI/2,ratio*2*Math.PI-Math.PI/2);ctx.stroke();
-    measurement(mouse,Math.round(ratio*100)+'%')
+    const r=g.grip.r;
+    measurement(mouse,r.cloud&&!r.single?Math.round(r.q[0]*g.grip.b.art.s/Shapes.N)+' пикс.':Math.round(ratio*100)+'%')
    }
   }
   ctx.restore();return
@@ -768,7 +769,7 @@ function choose(next,keep=false){
  tool=next;mouse=null;dialog();if(tool)selection.clear();
  const action=notes[tool]?tool:['powder','slime','nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
  if(editor==='bend'&&!shown.has('bend')){
-  shown.add('bend');toast('Потяните поперёк железной или деревянной планки. Концы удерживаются до отпускания. Сильный сгиб разорвёт материал.',4300)
+  shown.add('bend');toast('Потяните за край железной детали или поперёк планки. Сильный сгиб может разорвать планку.',4300)
  }else if(editor==='finger'&&!shown.has('finger')){
   shown.add('finger');toast('Проведите по полю, чтобы толкнуть предметы, воду или песок. Ползунок меняет диаметр пальца.',3400)
  }else if(shapeMode(editor)&&!shown.has('shapes')){
@@ -1211,9 +1212,27 @@ function bendStroke(g,p,finish=false){
  const h=g.grip;
  if(g.done||!Shapes.pullHandle(sim,h,p))return;
  const dist=h.target-h.origin;
- if(!g.saved&&Math.abs(dist)<.25)return;
+ if(!g.saved&&Math.abs(dist)<(h.r.cloud?.035:.25))return;
  if(!g.saved){checkpoint(g.before);g.before=null;g.saved=true}
  // Resample a fast flick so pointer event frequency does not decide the break.
+ if(h.r.cloud){
+  // Move to the actual cursor coordinate, including fractions of a cell.
+  // Limit travel within the solver; only the last pose needs a new hull.
+  const x=h.target*h.ux,y=h.target*h.uy,ax=g.u||0,ay=g.v||0;
+  const length=Math.hypot(x-ax,y-ay);
+  if(length<.0001)return;
+  const steps=Math.min(48,Math.ceil(length));
+  for(let i=1;i<=steps;i++){
+   const u=ax+(x-ax)*i/steps,v=ay+(y-ay)*i/steps;
+   h.target=Math.hypot(u,v);h.ux=h.target?u/h.target:0;h.uy=h.target?v/h.target:1;
+   const count=sim.bodies.length;
+   if(Shapes.stepBeam(sim,h.b,h.r,h,i<steps)){
+    g.done=true;toast('Частей после разрыва — '+(1+sim.bodies.length-count),1500);break
+   }
+   if(h.r.blocked){toast('Для разрыва освободите место на поле',1700);break}
+  }
+  g.u=x;g.v=y;return
+ }
  const goal=h.target;
  let y=g.applied??h.origin;
  for(let i=0;i<32&&(Math.abs(goal-y)>=1||finish&&Math.abs(goal-y)>.01);i++){
@@ -1258,7 +1277,7 @@ world.addEventListener('pointerdown',e=>{
  }
  if(editor==='bend'){
   const before=b&&captureStep(),grip=b&&Shapes.bendHandle(sim,b,p);
-  if(!grip){toast('Выберите сплошную планку из железа или дерева.',1800);return}
+  if(!grip){toast('Выберите железную деталь или деревянную планку.',1800);return}
   gesture={id,mode:'bend',grip,before};return
  }
  if(editor==='finger'){

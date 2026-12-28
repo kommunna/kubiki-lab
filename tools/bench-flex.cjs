@@ -1,5 +1,5 @@
 'use strict';
-// Run with node tools/bench-flex.cjs ../v91 from a current checkout.
+// Run with node tools/bench-flex.cjs ../v92 from a current checkout.
 // Interleave fixed steps. Leave construction, drawing and the impact step
 // out of the steady-state statistics. All numbers are milliseconds.
 const path=require('node:path');
@@ -15,20 +15,25 @@ function make([S,M],n){
  }
  return sim
 }
+const stress=process.argv.includes('--stress');
 function run(n){
- const data=[[],[]],first=[[],[]];
+ const data=[[],[]],first=[[],[]],active=[[],[]];
  for(let repeat=0;repeat<18;repeat++){
   const sims=versions.map(v=>make(v,n));
   for(let f=0;f<60;f++)for(let j=0;j<2;j++){
    const i=(repeat+j)%2;
    const t=performance.now();sims[i].tick();
-   if(repeat>=4)(f===0?first:data)[i].push(performance.now()-t)
+   const dt=performance.now()-t;
+   if(repeat>=4){
+    (f===0?first:data)[i].push(dt);
+    if(f>=1&&f<=12)active[i].push(dt)
+   }
   }
  }
  for(let i=0;i<2;i++){
-  data[i].sort((a,b)=>a-b);first[i].sort((a,b)=>a-b);
+  active[i].sort((a,b)=>a-b);data[i].sort((a,b)=>a-b);first[i].sort((a,b)=>a-b);
   console.log(i?'current':'base',n,'beams, impact',first[i][7].toFixed(3),
-   'median',data[i][data[i].length>>1].toFixed(3),'p95',data[i][Math.floor(.95*data[i].length)].toFixed(3))
+   'active',active[i][active[i].length>>1].toFixed(3),'median',data[i][data[i].length>>1].toFixed(3),'p95',data[i][Math.floor(.95*data[i].length)].toFixed(3))
  }
 }
-for(let pair=0;pair<2;pair++){run(1);run(8)}
+for(let pair=0;pair<2;pair++)for(const n of stress?[1,8,10,30,50]:[1,8])run(n)

@@ -33,7 +33,7 @@ function fixture(kind,speed,count=2,h=14){
  console.log('OK: permanent bend, continuous hull, snapshot and brittle fissure')
 }
 for(const [kind,v,count,expected] of [
- ['iron',26,1,[240,240]],['iron',26,2,[144,192,144]],['wood',17,2,[144,192,144]]
+ ['iron',26,1,[244,236]],['iron',26,2,[132,212,136]],['wood',17,2,[144,192,144]]
 ]){
  const {sim,b,area,mass}=fixture(kind,v,count);
  if(kind==='iron')b.art.temper=new Map([...b.art.mesh.cells].map(i=>[i,.022]));
@@ -80,7 +80,7 @@ for(const vertical of [false,true]){
 }
 {
  const sim=new S(900,620,60);
- for(const [kind,type] of [['iron','ring'],['iron','ellipse'],['glass','rectangle']]){
+ for(const [kind,type] of [['wood','ring'],['wood','ellipse'],['glass','rectangle']]){
   const b=sim.shapes.create(sim,kind,type,{x:250,y:280,w:400,h:60});
   assert.equal(sim.shapes.bendHandle(sim,b,b.position),undefined);sim.clear()
  }

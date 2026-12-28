@@ -8,7 +8,7 @@ replaceChildren(...nodes){this.children=nodes},addEventListener(k,f){this[k]=f},
 const els=Object.fromEntries([...html.matchAll(/ id="(.*?)"/g)].map(g=>[g[1],create()]));
 const store=new Map();
 const env={getComputedStyle:()=>({getPropertyValue:()=>"#fff"}),structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},assert,console,Sandbox:require(process.cwd()+'/physics.js'),Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{location:{reload(){this.calls=(this.calls||0)+1}},innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
-vm.runInNewContext(["vendor/matter.min.js","lab.js","flex.js","shapes.js","art.js","catalog.js","journal.js","meter.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
+vm.runInNewContext(["vendor/matter.min.js","lab.js","flex.js","iron.js","shapes.js","art.js","catalog.js","journal.js","meter.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
 frame(last+20);
 assert.ok(!available("brick")&&materials.brick);
 assert.equal(Object.keys(materials).filter(available).length,7);
