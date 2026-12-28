@@ -478,7 +478,7 @@ function solve(r,pins,grip){
  for(let i=0;i<n;i++){
   const d=Math.sqrt(dx[i]*dx[i]+dy[i]*dy[i]);
   const ratio=metal?max(c.res[i]/limit,c.wear[i]/20,d/max(18,radius*3.1)):
-   max((c.pressure?.[i]||0)/strength,c.res[i]/limit,c.wear[i]/(law.work*12*strength),d/(limit*max(4.5,radius*.95)));
+   max((c.pressure?.[i]||0)/strength,c.res[i]/limit,c.wear[i]/(law.work*12*strength),d/(limit*max(4.5,radius*.95)))/(c.rims?c.rims[i]:1);
   if(ratio>peak){peak=ratio;site=i}
   if(ratio>=1&&x[i]>1&&x[i]<r.width-1)candidates.push({i,ratio})
  }
@@ -509,6 +509,6 @@ function solve(r,pins,grip){
  }
  return cuts.sort((a,b)=>a-b)
 }
-const Iron={brush,create,coordinate,handle,hit,load,solve};
+const Iron={weights,skin,brush,create,coordinate,handle,hit,load,solve};
 if(typeof module!=='undefined')module.exports=Iron;else root.Iron=Iron
 })(globalThis);

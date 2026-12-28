@@ -3,59 +3,104 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Кубики · Доставка на полку</title>
-<link rel="stylesheet" href="../style.css?v=105">
+<link rel="stylesheet" href="../style.css?v=106">
 <style>
-body{padding:clamp(20px,7vh,80px) 5vw}
-main{width:min(100%,850px);margin:auto}
-header,footer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
-small{font-size:12px;letter-spacing:.1em;color:var(--red)}
+*{touch-action:pan-y}
+body{padding:clamp(20px,3.8vh,52px) 4vw}
+main{width:min(100%,1060px);margin:auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+small{font-size:clamp(12px,1.5vw,16px);letter-spacing:.07em;color:var(--red)}
 a{color:var(--red);text-underline-offset:4px}
-h1{font-size:clamp(26px,5vw,39px);line-height:1.1;letter-spacing:-.03em;margin:28px 0 8px}
-p,footer{font-weight:650;font-size:15px}
-p{margin:0 0 24px}
-section{display:flex;justify-content:space-evenly;background:#282524;border-radius:22px;margin-bottom:16px}
-.parcelSlot{--box:42px;--scale:4;width:32%;display:grid;justify-items:center;align-content:end;
- height:calc(var(--scale)*74px + 55px);padding-bottom:22px;color:#ffefda;font-size:clamp(13px,2.4vw,17px)}
-.parcelBody{font-size:16px;zoom:var(--scale)}
-@media(max-width:800px){.parcelSlot{--scale:3}}
-@media(max-width:600px){.parcelSlot{--scale:2}}
-@media(max-width:400px){.parcelSlot{--scale:1.5}}
-.parcelSlot[data-still] .parcelTimer{animation:none}
-#reset{padding:10px 17px;background:#fffdf8;box-shadow:0 2px #ddcbb4;font-size:15px}
+h1,h2{line-height:1.13;letter-spacing:-.02em}
+h1{font-size:clamp(26px,4vw,43px);margin:14px 0 22px}
+h2{font-size:clamp(22px,3.2vw,32px);margin:clamp(20px,4vh,38px) 0 12px}
+section{display:flex;justify-content:space-evenly;background:#282524;border-radius:22px;isolation:isolate}
+.parcelSlot{--box:42px;--scale:clamp(1.45,100vw / 236px,5);width:32%;display:grid;justify-items:center;align-content:end;
+ height:calc(var(--scale)*72px + 66px);padding-bottom:23px;color:#fffbef;font-size:clamp(12px,2.4vw,20px)}
+.parcelSlot:hover,.parcelSlot:focus-visible{z-index:1}
+.parcelSlot:focus-visible{outline-color:#ffc864}
+.stageBox{display:grid;place-items:center;font-size:16px;zoom:var(--scale);pointer-events:none}
+.stageBox>*{grid-area:1/1}
+.parcelSlot .prize{visibility:hidden;width:46px;margin:-6px 0 7px}
+.parcelSlot:is([data-state=opening],[data-state=open]) .prize{visibility:visible}
+.parcelSlot[data-state=open] .parcelBody{visibility:hidden}
+.parcelSlot[data-still] .progress{animation:none}
+#materials{display:grid;grid-template-columns:repeat(10,1fr);gap:4px}
+#materials button{display:grid;justify-items:center;padding:2px 0 7px;font-size:clamp(12px,1.5vw,16px);gap:5px}
+#materials canvas{width:100%;max-width:96px;transition:translate .18s}
+#materials button:hover canvas{translate:0 -4px}
+#materials button[aria-pressed=true]{color:var(--red);background:#fffaf0;box-shadow:0 2px #ddcbb4}
+footer{font-weight:650;font-size:15px;margin-top:22px;border-top:1px solid #dcd0c1;padding-top:16px}
+#reset{padding:10px 17px;background:#fffdf8;box-shadow:0 2px #ddcbb4;font-size:15px;font-weight:800}
 #reset:hover{color:var(--red)}
-@media(prefers-reduced-motion:reduce){.parcelSlot *{transition:none!important}}
+@supports not (zoom:calc(100vw / 236px)){
+ .parcelSlot{--scale:4}
+ @media(max-width:840px){.parcelSlot{--scale:3}}
+ @media(max-width:620px){.parcelSlot{--scale:2}}
+ @media(max-width:430px){.parcelSlot{--scale:1.4}}
+}
+@media(max-width:800px){#materials{grid-template-columns:repeat(5,1fr)}}
+@media(max-width:450px){body{padding:18px 3vw}header{font-size:13px}.parcelSlot{padding-bottom:18px}#materials button{font-size:10px}}
+@media(prefers-reduced-motion:reduce){#materials button:hover canvas{translate:none}}
 </style>
 <main>
 <header><small>КУБИКИ &nbsp; / &nbsp; КАТАЛОГ</small><a href="../">Открыть игру ↗</a></header>
 <h1>Доставка на полку</h1>
-<p>Наведите курсор на коробку, чтобы приоткрыть крышку. Нажмите на любую коробку, чтобы запустить её таймер.</p>
-<section aria-label="Три кадра доставки"></section>
-<footer>Доставка занимает одну секунду.<button id="reset">Вернуть три кадра</button></footer>
+<section id="frames" aria-label="Три кадра доставки"></section>
+<h2>Материалы</h2>
+<div id="materials"></div>
+<footer>Выберите материал. Нажмите на коробку, чтобы запустить доставку или открыть посылку.<button id="reset">Сначала</button></footer>
 </main>
-<script src="../catalog.js?v=105"></script>
+<script src="../fracture.js?v=106"></script>
+<script src="../art.js?v=106"></script>
+<script src="../catalog.js?v=106"></script>
 <script>
-// Use the actual game artwork and CSS timeline without accessing a player's shelf.
-const row=document.querySelector('section');
-function showParcelFrames(){
- row.replaceChildren();
- for(const [fraction,name] of [[.06,'Начало'],[.72,'В пути'],[1,'Готово']]){
+// Independent demo shelf. No game state, purchases or local storage.
+const row=document.getElementById('frames'),choices=document.getElementById('materials');
+const $=()=>row,gesture=null;
+const samples={stone:'Камень',plastic:'Пластилин',rubber:'Резина',iron:'Железо',slime:'Слизь',jelly:'Желе',coal:'Уголь',sponge:'Губка',wood:'Дерево',sand:'Песок'};
+function showParcelFrames(k='cube'){
+ row.replaceChildren();parcels.clear();nudgeDue=0;
+ for(const btn of choices.children)btn.setAttribute('aria-pressed',btn.dataset.kind===k);
+ for(const [fraction,name] of [[0,'Начало'],[.72,'В пути'],[1,'Готово']]){
   const b=document.createElement('button'),label=document.createElement('span');
+  const stage=document.createElement('i'),prize=productIcon(k,384);
+  stage.className='stageBox';prize.className='prize';stage.append(parcelBody(k),prize);
   b.className='parcelSlot';b.dataset.state=fraction===1?'ready':'waiting';
-  b.dataset.still='';label.textContent=name;
+  b.dataset.parcel=name;b.dataset.still='';label.textContent=name;
+  if(fraction===1)parcels.set(name,Date.now());
   b.style.setProperty('--delivery-duration',deliveryDelay+'ms');
-  b.style.setProperty('--arrival-offset','0ms');
-  b.append(parcelBody(),label);
-  const dial=b.querySelector('.parcelTimer');
-  dial.style.setProperty('--parcel-fill',fraction*360+'deg');
+  b.style.setProperty('--arrival-offset','0ms');b.append(stage,label);
+  const dial=b.querySelector('.progress');
+  dial.style.strokeDashoffset=100*(1-fraction);
   b.onclick=()=>{
-   if(!b.hasAttribute('data-still')&&b.dataset.state==='waiting')return;
-   delete b.dataset.still;dial.style.removeProperty('--parcel-fill');
-   b.dataset.state='waiting';label.textContent='Доставка'
+   if(b.dataset.state==='opening'||(!b.hasAttribute('data-still')&&b.dataset.state==='waiting'))return;
+   delete b.dataset.still;delete b.dataset.nudge;delete b.dataset.delivered;
+   if(b.dataset.state==='ready'){
+    b.dataset.state='opening';label.textContent=samples[k]||'Кубик';parcels.delete(name);
+    setTimeout(()=>b.dataset.state='open',720);scheduleNudge()
+   }else{
+    dial.style.removeProperty('stroke-dashoffset');b.dataset.arriving='true';
+    b.dataset.state='waiting';label.textContent='Доставка'
+   }
   };
-  dial.onanimationend=()=>{b.dataset.state='ready';label.textContent='Готово'};
+  dial.onanimationend=()=>{
+   if(!b.isConnected)return;
+   b.dataset.state='ready';b.dataset.delivered='true';label.textContent='Готово';
+   parcels.set(name,Date.now());scheduleNudge()
+  };
+  b.onanimationend=e=>{
+   if(e.animationName==='readyBox')delete b.dataset.delivered;
+   if(e.animationName==='nudgeBox')delete b.dataset.nudge
+  };
   row.append(b)
  }
+ scheduleNudge()
 }
-document.getElementById('reset').onclick=showParcelFrames;showParcelFrames();
+for(const [k,name] of Object.entries(samples)){
+ const b=document.createElement('button');b.dataset.kind=k;b.append(productIcon(k,256),name);
+ b.onclick=()=>showParcelFrames(k);choices.append(b)
+}
+document.getElementById('reset').onclick=()=>showParcelFrames();showParcelFrames();
 </script>
 </html>

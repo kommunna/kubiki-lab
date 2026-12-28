@@ -385,20 +385,96 @@ function moveDock(id){
  holder.append(dock);
  for(const b of $('shelf').children)if(b.dataset.parcel)parcelMotion(b,b.dataset.parcel)
 }
-function parcelBody(){
+// Fixed 24-unit line drawings, legible at shelf size. Use the same mark on
+// the moving seal and the stamped parcel, including tools and upgrades.
+const parcelMarks={
+ cube:'M12 2 21 7 21 17 12 22 3 17 3 7Z M3 7 12 12 21 7 M12 12V22',
+ wood:'M2 7Q8 8 12 5T22 4 M2 14C8 14 9 5 17 12 10 18 10 12 22 11 M2 20Q11 20 15 17T22 17',
+ rubber:'M2 14Q7 0 12 12T22 10',glass:'M3 3H21V21H3Z M4 15 15 4 M11 20 20 11',
+ fire:'M12 2Q14 5 13 10L18 7C26 23 3 27 4 14L8 9 9 12Z',
+ water:'M12 2C10 6 4 11 4 15A8 7 0 0 0 20 15C20 11 15 6 12 2Z M8 14Q8 18 12 18',
+ ice:'M12 2V22 M3 7 21 17 M3 17 21 7 M9 3 12 6 15 3 M9 21 12 18 15 21',
+ brick:'M2 5H22V19H2Z M2 12H22 M12 5V12 M7 12V19 M17 12V19',
+ stone:'M2 14 6 6 14 3 21 9 22 17 16 21 5 20Z M6 6 12 11 21 9 M12 11 9 20',
+ powder:'M2 20 10 9 14 14 17 13 22 20Z M18 2V8 M15 5H21',
+ sponge:'M3 7Q3 3 7 3H17Q21 3 21 7V17Q21 21 17 21H7Q3 21 3 17Z M8 8H9 M14 15H16 M8 16V17 M16 8V9',
+ honey:'M2 12 7 4 17 4 22 12 17 20 7 20Z M7 12H17 M10 8H14',
+ plastic:'M3 16Q5 6 13 5 21 5 21 14 19 21 8 20 2 20 3 16Z M8 14 15 10',
+ iron:'M3 3H21V21H3Z M7 7H7.2 M17 17H17.2 M4 16 16 4 M10 20 20 10',
+ sand:'M2 20Q7 18 12 9 17 18 22 20Z M7 8H7.1 M14 3H14.1 M18 9H18.1',
+ acid:'M8 3H16 M10 4V10L3 20H21L14 10V4 M8 14H16',
+ bomb:'M18 14A8 8 0 1 1 2 14 8 8 0 1 1 18 14 M12 6Q13 1 17 4 M20 2V6 M18 4H22',
+ nail:'M3 21 13 7 17 11Z M11 3 21 13',wind:'M2 8H14C21 8 18 0 14 4 M2 12H19Q23 11 21 8 M2 16H13Q19 17 15 21',
+ balloon:'M19 9A7 8 0 1 1 5 9 7 8 0 1 1 19 9 M12 17Q9 20 13 22',
+ rope:'M4 20 16 8C22 0 8 0 8 8Q8 14 20 20 M3 14 8 19',
+ bubble:'M22 12A10 10 0 1 1 2 12 10 10 0 1 1 22 12 M6 11Q7 6 12 6',
+ spring:'M3 3H21L4 9H20L4 15H20L3 21H21',
+ magnet:'M3 4H9V14A3 3 0 0 0 15 14V4H21V14A9 8 0 0 1 3 14Z M3 9H9 M15 9H21',
+ motor:'M3 6H18V18H3Z M18 12H22 M7 14V10L10 13 13 10V14',
+ slime:'M2 18Q6 16 6 10C7 1 17 2 18 11Q19 16 22 18Q12 23 2 18Z M10 10 11 9',
+ jelly:'M4 18 6 8Q6 4 12 4T18 8L20 18Q12 23 4 18Z M10 9 9 14',
+ ferro:'M2 19V8L7 13 10 3 13 12 18 5 18 14 22 10V19Z',
+ attract:'M2 12H9L5 8 M9 12 5 16 M22 12H15L19 8 M15 12 19 16',
+ repel:'M9 12H2L6 8 M2 12 6 16 M15 12H22L18 8 M22 12 18 16',
+ vortex:'M13 12Q11 9 9 12C8 18 19 18 19 10C19 1 2 2 3 13Q4 22 16 21',
+ gravity:'M12 2V17 M6 11 12 17 18 11 M3 21H21',
+ portal:'M19 12A7 10 0 1 1 5 12 7 10 0 1 1 19 12 M2 12H14L10 8 M14 12 10 16',
+ hole:'M22 12A10 8 0 1 1 2 12 10 8 0 1 1 22 12 M17 12A5 4 0 1 1 7 12 5 4 0 1 1 17 12',
+ coal:'M2 15 5 5 15 2 22 10 18 21 6 21Z M4 12 10 9 14 14 11 20 M14 14 21 10'
+};
+function parcelBody(k='cube'){
  const box=document.createElement('i');box.className='box';
  box.setAttribute('aria-hidden','true');
+ const mark='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"><path d="'+(parcelMarks[k]||parcelMarks.cube)+'"/></svg>';
  for(const part of ['lid','stamp','parcelTimer']){
-  const face=document.createElement('i');face.className=part;box.append(face)
+  const face=document.createElement('i');face.className=part;
+  if(part==='stamp')face.innerHTML=mark;
+  if(part==='parcelTimer')face.innerHTML=mark+'<svg class="dial" viewBox="0 0 100 100" fill="none" stroke-width="7"><circle cx="50" cy="50" r="41"/><circle class="progress" cx="50" cy="50" r="41" pathLength="100" stroke-linecap="round"/></svg>';
+  box.append(face)
  }
  const wrap=document.createElement('i');wrap.className='parcelBody';wrap.append(box);
+ wrap.onanimationend=e=>{
+  if(e.animationName==='readyBox'&&wrap.parentNode)delete wrap.parentNode.dataset.delivered;
+  if(e.animationName==='nudgeBox'&&wrap.parentNode)delete wrap.parentNode.dataset.nudge
+ };
  return wrap
+}
+// A single wake-up for the visible shelf. Recheck age, visibility and
+// interaction at playback, since the dock can move or change pages.
+let nudgeClock,nudgeDue=0,lastNudge;
+function scheduleNudge(){
+ clearTimeout(nudgeClock);
+ const now=Date.now();
+ let first=Infinity;
+ for(const b of $('shelf').children)if(b.dataset.state==='ready')
+  first=Math.min(first,parcels.get(b.dataset.parcel)+10000);
+ if(first===Infinity){nudgeDue=0;return}
+ if(!nudgeDue)nudgeDue=Math.max(now,first)+Math.random()*3500;
+ nudgeClock=setTimeout(nudgeShelf,Math.max(first,nudgeDue)-now)
+}
+function nudgeShelf(){
+ const now=Date.now(),slots=[...$('shelf').children];
+ if(!document.hidden&&!gesture&&!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches&&
+    !slots.some(b=>b.dataset.nudge||b.dataset.state==='opening')){
+  let ready=slots.filter(b=>b.dataset.state==='ready'&&parcels.get(b.dataset.parcel)<=now-10000&&!b.matches?.(':hover,:focus-visible'));
+  if(ready.length>1)ready=ready.filter(b=>b.dataset.parcel!==lastNudge);
+  if(ready.length){
+   const b=ready[Math.floor(Math.random()*ready.length)];
+   b.dataset.nudge='true';lastNudge=b.dataset.parcel;
+   setTimeout(()=>delete b.dataset.nudge,650)
+  }
+ }
+ nudgeDue=now+12000+Math.random()*11000;
+ scheduleNudge()
 }
 function parcelSlot(k){
  const b=document.createElement('button');b.dataset.parcel=k;b.className='parcelSlot';
  const prize=productIcon(k);prize.className=k==='gravity'?'orbitIcon prize':'prize';
  const text=document.createElement('span');
- b.append(parcelBody(),prize,text);
+ b.append(parcelBody(k),prize,text);
+ prize.onanimationend=e=>{
+  if(e.animationName==='revealItem'&&b.dataset.state==='opening'&&b.isConnected)opening.get(k)?.finish()
+ };
  parcelMotion(b,k);
  b.onpointerdown=e=>startShelfDrag(e,k,b,false);
  b.onclick=e=>{if(!e?.detail)unpack([k])};b.title=productName(k);
@@ -411,12 +487,15 @@ function tickDeliveries(){
   const k=b.dataset.parcel;if(!k)continue;
   const waiting=parcels.get(k)>now,started=opening.has(k);
   b.disabled=started;b.setAttribute('aria-disabled',waiting||started);
+  if(b.dataset.state==='waiting'&&!waiting&&!started)b.dataset.delivered='true';
+  if(started){delete b.dataset.delivered;delete b.dataset.nudge}
   b.dataset.state=started?'opening':waiting?'waiting':'ready';
   const label=started?productName(k):waiting?'':'Открыть';
   b.children[2].textContent=label;
   b.setAttribute('aria-label',productName(k)+' · '+(waiting?'Доставка':started?'Открывается':label))
  }
- // The sector fills in CSS. Wake only at the next actual deadline,
+ scheduleNudge();
+ // The ring fills in CSS. Wake only at the next actual deadline,
  // including for boxes off the current shelf page.
  let ready=0,next=Infinity;
  for(const [k,at] of parcels){
@@ -430,9 +509,11 @@ function unpack(kinds){
  const batch=kinds.filter(k=>parcels.has(k)&&!opening.has(k)&&parcels.get(k)<=Date.now());
  if(!batch.length)return;
  const start=Date.now();
- for(const k of batch)opening.set(k,{batch,start});
+ const finish=()=>finishUnpacking(batch.filter(k=>opening.get(k)?.batch===batch));
+ for(const k of batch)opening.set(k,{batch,start,finish});
  tickDeliveries();
- setTimeout(()=>finishUnpacking(batch.filter(k=>opening.get(k)?.batch===batch)),window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?0:720)
+ // Prefer the actual final frame. A hidden or paged-out shelf can miss it.
+ setTimeout(finish,window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?0:950)
 }
 function finishUnpacking(batch){
  if(!batch.length)return;

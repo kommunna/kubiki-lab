@@ -75,6 +75,58 @@ function remember(c,site){
  for(let i=0;i<c.n;i++)if(wear[i]>.01)out.push([...site(i),wear[i],(1.45*c.step)**2]);
  return out
 }
+// Fixed in the undeformed piece. The painter and the solver read the same
+// inclusions. Keep their radii circular even on an elongated slab.
+const flecks=[[66,27,4.7],[77,35,2.4],[26,68,3.8],[36,74,1.8],[46,46,2.2],[15,26,1.7],[80,77,2.7]];
+function minerals(w,h){
+ return flecks.map(([x,y,d])=>[x*w/100,y*h/100,d*min(w,h)/100])
+}
+function stoneSites(r,box){
+ const c=r.cloud,{a,b}=c.gauges||{};
+ r.minerals=minerals(box.right-box.left,box.bottom-box.top).map(([x,y,d])=>
+  r.vertical?[y+box.top-r.start,x+box.left,d]:[x+box.left-r.start,y+box.top,d]);
+ // Sample once per strain gauge (or per strip site). Never mutate the
+ // shared gauge template. A rim reduces local strength by at most 12%.
+ c.rims=new Float32Array(a?a.length:c.n);
+ for(let k=0;k<c.rims.length;k++){
+  const x=a?(c.x[a[k]]+c.x[b[k]])*.5:c.x[k],y=a?(c.y[a[k]]+c.y[b[k]])*.5:c.y[k];
+  let edge=1;
+  for(const [u,v,d] of r.minerals)edge=min(edge,abs(Math.hypot(u-x,v-y)-d)/max(d*.72,c.step*.25));
+  c.rims[k]=1-.12*(1-edge)**2
+ }
+}
+// Grain lines and their local tangent around the knot. The projected
+// extent also covers the corners of a diagonally cut board.
+function timber(w,h,x,y){
+ return {length:w*abs(x)+h*abs(y),span:w*abs(y)+h*abs(x)}
+}
+function fibre(u,v){
+ const bend=4*Math.sin((u+13)*.053+v*.046)+1.4*Math.cos(u*.106+v*.08);
+ const a=(u-36)/16,b=(v-51)/13;
+ return bend-.115*(u-50)+9*b*Math.exp(-a*a-b*b*.6)
+}
+function textureTurn(r,f,t,h){
+ const [x,y]=at(f.a,f.b,t,r.vertical?-h:h);
+ const u=(f.b[0]-f.a[0])/f.size,v=(f.b[1]-f.a[1])/f.size;
+ let a,b,weight=0;
+ if(r.grain){
+  const g=r.grain,{length,span,cx,cy}=r.timber;
+  const along=50+100*((x-cx)*g.x+(y-cy)*g.y)/length;
+  const across=50+100*((y-cy)*g.x-(x-cx)*g.y)*(r.vertical?-1:1)/span;
+  const slope=max(-.4,min(.4,(fibre(along+1,across)-fibre(along-1,across))*.5*span/length))*(r.vertical?-1:1);
+  a=g.x-slope*g.y;b=g.y+slope*g.x;weight=1.12/(1+slope*slope)
+ }else{
+  // Bias a passing tip toward the tangent of the closest mineral rim.
+  // Outside a narrow neighbourhood the stress direction wins outright.
+  for(const [i,j,d] of r.minerals){
+   const dist=Math.hypot(x-i,y-j);
+   const influence=1-abs(dist-d)/max(d*1.35,r.cloud.step*.49);
+   if(influence>weight&&dist>.001){a=(j-y)/dist;b=(x-i)/dist;weight=influence}
+  }
+  if(!weight)return 0
+ }
+ return weight*(u*a+v*b)*(u*b-v*a)*(r.vertical?-1:1)
+}
 // Translation and rotation preserve intersite distances. Keep a dead band
 // around the last yielded length, so holding still cannot accumulate wear.
 function measure(c,law,record=true,grain){
@@ -86,7 +138,7 @@ function measure(c,law,record=true,grain){
   // Opening across the fibres separates them more easily. Use the
   // reference gauge, never the temporary direction after a large bend.
   const cross=grain?((x[i]-x[j])*grain.y-(y[i]-y[j])*grain.x)*inv[k]:0;
-  const strength=(1-law.heat*.5*(hot[i]+hot[j]))*(1-(strain>0?.32:.13)*cross*cross);
+  const strength=(c.rims?c.rims[k]:1)*(1-law.heat*.5*(hot[i]+hot[j]))*(1-(strain>0?.32:.13)*cross*cross);
   const change=strain-rest[k],flow=abs(change)-law.yield*strength;
   if(record&&flow>0){
    rest[k]+=change>0?flow:-flow;
@@ -562,13 +614,7 @@ function grow(r,f,next){
   const [t,h]=f.trail.at(-1);
   if(!f.partial){
    let turn=direction(r,f,t,h);
-   if(r.grain){
-    // Project the unsigned fibre axis onto the tangent and its normal.
-    // Only the new segment can steer. The tips already cut stay put.
-    const u=(f.b[0]-f.a[0])/f.size,v=(f.b[1]-f.a[1])/f.size,g=r.grain;
-    const bias=(u*g.x+v*g.y)*(u*g.y-v*g.x)*(r.vertical?-1:1);
-    turn=max(-.72,min(.72,turn+1.12*bias))
-   }
+   if(r.grain||r.minerals)turn=max(-.72,min(.72,turn+textureTurn(r,f,t,h)));
    f.turn=.33*f.turn+.67*turn;
   }
   const end=min(t+step,next);
@@ -789,6 +835,6 @@ function open(r,loops,driven){
  if(branches)r.lines.push(...branches);
  return faces
 }
-const Fracture={open,propagate,carry,reattach,laws,gauges,init,remember,measure,advance,line,finish,inside,area};
+const Fracture={minerals,stoneSites,timber,fibre,open,propagate,carry,reattach,laws,gauges,init,remember,measure,advance,line,finish,inside,area};
 if(typeof module!=='undefined')module.exports=Fracture;else root.Fracture=Fracture
 })(globalThis);

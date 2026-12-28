@@ -823,6 +823,14 @@ function shelf(){
  // parcel's landing, lid and reveal animations when just one slot changes.
  for(const b of [...row.children]){
   const k=b.dataset.kind||b.dataset.parcel;
+  if(items.includes(k)&&b.dataset.state==='opening'&&!parcels.has(k)){
+   // The prize is already the shelf icon. Leave its canvas and its hover
+   // transform in place when the animation finishes.
+   b.removeChild(b.children[0]);b.children[0].className='';b.children[0].onanimationend=null;
+   b.className='';b.disabled=false;b.setAttribute('aria-disabled','false');
+   for(const name of ['parcel','state','arriving'])delete b.dataset[name];
+   setupShelfIcon(b,k)
+  }
   if(!items.includes(k)||parcels.has(k)!==!!b.dataset.parcel)row.removeChild(b);
   else slots.set(k,b)
  }
@@ -840,16 +848,19 @@ function shelf(){
    continue
   }
   if(parcels.has(kind)){row.insertBefore(parcelSlot(kind),current);continue}
-  let b=iconButton(materials[kind],kind);b.dataset.kind=kind;
+  const b=iconButton(materials[kind],kind);setupShelfIcon(b,kind);
+  row.insertBefore(b,current)
+ }
+ tickDeliveries()
+}
+function setupShelfIcon(b,kind){
+  b.dataset.kind=kind;
   const splitNames={ferro:'Ферро­жидкость',attract:'Притя­жение',plastic:'Пласти­лин',};
   if(splitNames[kind])b.children[1].textContent=splitNames[kind];
   b.setAttribute('aria-label',materials[kind]);b.setAttribute('aria-pressed',kind===tool);
   b.title=notes[kind]||({sponge:'Впитывает воду, сохнет от огня и отжимается при сильном ударе',slime:'Склеивает предметы при касании',powder:'Вспыхивает от огня, боится воды',wood:'Сырая древесина сначала сохнет. Раскалённое железо может поджечь сухое дерево.',coal:'Долго тлеет',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
   b.onpointerdown=e=>startShelfDrag(e,kind,b,false);
   b.onclick=e=>{if(!e.detail)focusSlot(kind)};
-  row.insertBefore(b,current)
- }
- tickDeliveries()
 }
 const shop=$('shop');
 connectShop();

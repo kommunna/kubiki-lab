@@ -9,24 +9,15 @@ function paint(c,kind,x,y,size,variant=0,t=0){
  function grad(a,b){const g=c.createLinearGradient(10,0,78,98);g.addColorStop(0,a);g.addColorStop(1,b);return g}
  function path(d,col){c.fillStyle=col;c.fill(new Path2D(d))}
  function stroke(d,w,col){c.strokeStyle=col;c.lineWidth=w;c.lineCap='round';c.stroke(new Path2D(d))}
- const earth={mud:['#a76d49','#6c4633'],soil:['#8e6246','#563a2d']};
  const drops={acid:['#ccec58','#59aa42'],honey:['#ffca52','#e38419'],ferro:['#708198','#212939']};
- if(earth[kind]){
-  rect(0,0,100,100,26,grad(...earth[kind]));
-  stroke('M14 39Q27 26 54 37T88 36',7,'#fff2cb69');
-  for(const [u,v] of [[22,67],[40,79],[75,58],[67,74]])circle(u,v,4,'#65362466')
+ if(inks[kind]||kind==='cube'||kind==='sand2'){
+  tile(c,kind==='sand2'?'sand':kind,variant)
  }else if(drops[kind]){
   if(kind==='ferro')path('M6 80L9 39L25 61L29 10L45 51L63 3L69 56L92 27L94 78Q55 108 6 80',grad(...drops[kind]));
   else path('M50 2C48 16 15 43 15 63A35 35 0 0 0 85 63C85 38 59 20 50 2',grad(...drops[kind]));
   stroke('M31 58Q26 69 36 76',7,'#fff8d6a1');
   if(kind==='acid'){circle(54,58,8,'#508637');circle(66,72,5,'#508637')}
   if(kind==='honey')stroke('M29 49L71 49M24 64H76',8,'#bd6c23')
- }else if(kind==='sand'||kind==='sand2'){
-  // Beige dune, with a second ridge and a falling stream.
-  path('M4 82Q25 72 38 47Q47 31 56 48Q69 66 96 81Q101 90 89 91H11Q-2 91 4 82',grad('#ebd1ac','#b58150'));
-  path('M47 42Q45 57 63 72Q76 83 92 84Q103 90 88 91H13Q38 86 55 77Q35 63 47 42','#854a274f');
-  stroke('M22 78Q32 69 37 61',5,'#fff0d6');
-  for(const [u,v,r] of [[48,26,6],[64,12,5],[31,34,4],[76,54,5],[19,58,4]])circle(u,v,r,'#cf9f69')
  }else if(kind==='snow'){
   const base='#a2caf0';
   for(let i=0;i<4;i++)for(let j=i;j<4;j++){
@@ -34,14 +25,6 @@ function paint(c,kind,x,y,size,variant=0,t=0){
    circle(u,v,14,base);circle(u-2,v-3,12,'#f7ffff');
    circle(u-4,v-6,4,'#ffffff8e')
   }
- }else if(kind==='stone'){
-  rect(0,0,100,100,25,grad('#a6a4a4','#646373'));
-  path('M4 35L32 10L55 23L32 59L6 63Z','#bbb7b4');path('M33 59L69 38L93 56L82 83L52 95Z','#777985')
- }else if(kind==='plastic'||kind==='jelly'){
-  rect(0,0,100,100,26,kind==='plastic'?grad('#d498ef','#8650bd'):grad('#ff96bc','#d83a75'));
-  stroke('M13 38Q10 10 41 13',8,'#fff8');
-  if(kind==='plastic')stroke('M34 46Q48 25 66 44T60 76Q44 84 44 61T56 60',6,'#8044ab');
-  else stroke('M16 73Q25 60 43 72T86 66',9,'#ffb1cf')
  }else if(kind==='hole'){
   // A tilted disk passes behind the dark core and returns in front.
   c.save();c.translate(50,50);c.rotate(-.34);
@@ -102,24 +85,6 @@ function paint(c,kind,x,y,size,variant=0,t=0){
     c.translate(50,50);c.rotate(Math.PI/2);c.translate(-50,-50)
    }
   }
- }else if(kind==='wood'){
-
-  rect(0,0,100,100,20,'#f7ce69');rect(0,10,100,90,20,grad('#f3b637','#efbd3e'));
-  stroke('M19 34 C34 34 52 16 79 42',3.3,'#e79339');
-  c.beginPath();c.ellipse(53,53,16,16.7,-.46,0,Math.PI*2);c.strokeStyle='#e69339';c.lineWidth=4;c.stroke();
-  circle(53,53,6.6,'#e89338')
- }else if(kind==='sponge'){
-  rect(0,0,100,100,21,grad('#ef9943','#d97930'));
-  rect(1,0,97,88,20,grad('#ffe681','#f5b444'));
-  for(const [a,b,r] of [[17,21,7],[41,14,4],[67,24,10],[84,44,4],[47,41,7],[20,57,9],[64,69,6],[85,65,5],[38,72,3]]){
-   circle(a,b+2,r,'#ffe79d');circle(a,b,r,'#d7893c');circle(a,b+1,r*.7,'#eaa14b')
-  }
- }else if(kind==='slime'){
-  rect(0,1,100,99,26,grad('#83e5bb','#2ca88c'));
-  rect(2,2,94,87,24,grad('#bdf896','#50d1a2'));
-  path('M7 64 Q18 75 29 62T52 64T76 63Q87 55 95 59V69Q92 91 69 91H26Q6 89 7 64Z','#34b99699');
-  stroke('M14 32Q14 14 33 14',7,'#efffd9');
-  circle(68,31,9,'#b3f5b6');circle(70,29,4,'#e2ffd7');circle(44,55,5,'#c7ffbf')
  }else if(kind==='powder'){
   path('M6 80Q24 73 38 49Q48 33 60 51Q72 71 94 82Q98 90 87 91H12Q1 90 6 80',grad('#83768c','#322a3f'));
   path('M49 43Q56 68 90 83Q99 90 84 91H29Q58 84 64 79Q44 62 49 43','#22182b55');
@@ -128,50 +93,11 @@ function paint(c,kind,x,y,size,variant=0,t=0){
   }
   path('M67 8L71 21L83 25L71 29L67 41L63 29L51 25L63 21Z','#ffcf66');
   stroke('M35 21L42 31M26 32L32 35',4,'#ffab5d')
- }else if(kind==='coal'){
-  rect(0,0,100,100,20,'#282634');
-  path('M4 23L24 3H71L93 20L69 39L34 35L17 54Z','#575567');
-  path('M34 35L69 39L78 62L55 87L23 72L17 54Z','#3c3b4e');
-  path('M72 41L94 23L98 72L78 62Z','#474557');
-  path('M7 29L17 54L23 73L6 78Z M26 76L57 91L81 67L91 87L74 96L22 95Z','#333140');
-  stroke('M16 21L29 10H51',4,'#868398');
-  stroke('M37 39L59 42',3,'#696779')
- }else if(kind==='ice'){
-  rect(0,0,100,100,20,grad('#a5e1ec','#85c5e1'));rect(0,0,91,90,19,grad('#a1e8ed','#95dce8'));
-  stroke('M17 33L36 14',11,'#ebfbfe');stroke('M31 44L56 20',9,'#d7f7fb')
  }else if(kind==='bomb'){
   stroke('M59 37 Q63 19 76 16',5,'#352f2e');
   c.save();c.translate(57,30);c.rotate(.48);rect(-10,-8,20,13,3,'#222326');c.restore();
   circle(43,61,36.5,grad('#39383b','#1f2022'));stroke('M15 57Q17 41 31 37',6,'#49494c');
   c.save();c.translate(79,13);c.rotate(t*4+.26);path('M0 -12 L3 -4 12 -2 5 3 6 11 0 6 -7 10 -6 2 -12 -3 -4 -4 Z','#f6bf43');circle(0,0,3,'#ffec92');c.restore()
- }else if(kind==='glass'){
-  rect(1,1,98,98,10,grad('#e6f9ffbb','#90cfddba'));
-  c.lineWidth=4;c.strokeStyle='#7cb6c8';c.stroke();
-  rect(7,7,86,86,6,'#f8feff65');
-  path('M7 56L55 7H79L7 80Z M22 93L93 22V31L31 93Z','#ffffffbe');
-  stroke('M12 38 V13 H38 M66 88H88V66',3,'#fff');
-  stroke('M76 45V63 M67 54H85',3.3,'#70a5bb')
- }else if(kind==='brick'){
-  rect(-12.5,16,125,68,9,'#a84332');
-  rect(-12.5,16,125,56,9,grad('#f29364','#d35d42'));
-  stroke('M-3 21H102',3,'#ffa986');
-  for(const x of [13,50,87]){
-   rect(x-10,30,20,29,6,'#ec9369');rect(x-10,28,20,28,6,'#9b3e31');
-   rect(x-10,35,20,21,5,'#b34c37')
-  }
- }else if(kind==='iron'){
-  rect(0,0,100,100,18,grad('#9faabd','#54606e'));
-  rect(2,1,94,91,16,grad('#d6dce5','#8793a7'));
-  path('M3 53L53 2H68L3 68Z M21 91L95 17V26L30 91Z','#ffffff37');
-  for(let x of [16,81])for(let y of [16,77]){
-   circle(x,y+2,6,'#ffffff87');circle(x,y,6,'#6c7889')
-  }
- }else if(kind==='rubber'){
-  rect(0,0,100,100,24,'#7740ac');
-  rect(0,0,98,92,24,grad('#c093ec','#9456cc'));
-  stroke('M14 30 Q18 13 34 13',6,'#daaefa');
-  stroke('M22 64 Q33 33 49 56T78 48',9,'#7138a2');
-  stroke('M22 60 Q33 29 49 52T78 44',8,'#efd4ff')
  }else if(kind==='magnet'){
   c.save();c.beginPath();c.roundRect(0,0,100,100,20);c.clip();
   rect(0,0,100,100,0,grad('#7997e9','#374ea7'));
@@ -427,75 +353,201 @@ function attachments(c,sim){
   c.beginPath();c.moveTo(-5,4);c.lineTo(5,-4);c.lineCap='round';c.lineWidth=3;c.stroke();c.restore()
  }
 }
-// Draw fibres in the same material frame as the crack solver. Clip each
-// run to the local bounds first, even on a very long diagonal plank.
-const woodStrokes=new WeakMap();
-function woodGrain(c,b,m){
- const angle=Shapes.grainAngle(b),co=Math.cos(angle),si=Math.sin(angle);
- const r=b.art.flex,strip=r?.strip;
- let cached=woodStrokes.get(b);
- if(!cached||cached.mesh!==b.art.mesh||cached.angle!==angle||strip){
-  cached={mesh:b.art.mesh,angle,lines:fibreLines(strip?r.base:m,strip?r:null,co,si)};
-  if(!strip)woodStrokes.set(b,cached)
- }
- const lines=cached.lines;
- c.save();c.translate(-m.cx,-m.cy);
- c.lineJoin='round';c.lineWidth=.42;c.strokeStyle='#b461225e';c.stroke(lines);
- c.translate(-.29*si,.29*co);c.lineWidth=.19;c.strokeStyle='#fff4bc82';c.stroke(lines);
- c.restore()
-}
-function fibreLines(box,r,co,si){
- const x=(box.left+box.right)*.5,y=(box.top+box.bottom)*.5;
- const w=(box.right-box.left)*.5+1,h=(box.bottom-box.top)*.5+1;
- const top=-x*si+y*co,span=w*Math.abs(si)+h*Math.abs(co);
- const pitch=2.58;
- const lines=new Path2D();
- for(let i=Math.ceil((top-span)/pitch);i*pitch<=top+span;i++){
-  const t=i*pitch+.82+.29*Math.sin(i*37);
-  let lo=-Infinity,hi=Infinity;
-  if(Math.abs(co)>1e-6){
-   const u=(x+t*si)/co,reach=w/Math.abs(co);
-   lo=u-reach;hi=u+reach
-  }
-  if(Math.abs(si)>1e-6){
-   const u=(y-t*co)/si,reach=h/Math.abs(si);
-   lo=Math.max(lo,u-reach);hi=Math.min(hi,u+reach)
-  }
-  for(let j=Math.floor(lo/2);j<=Math.ceil(hi/2);j++){
-   const u=j*2,v=t+.27*Math.sin(u*.39+i*.8)+.19*Math.sin(u*.16+i*13);
-   let a=u*co-v*si,d=u*si+v*co;
-   if(r){
-    const f=Math.max(0,Math.min(r.n,((r.vertical?d:a)-r.start)/r.pitch));
-    const k=Math.min(r.n-1,Math.floor(f)),q=r.q[k]+(f-k)*(r.q[k+1]-r.q[k]);
-    if(r.vertical)a+=q;else d+=q
+// The badge, the stock block and its continuous outline use one set of
+// markings. Each point lives in the original piece, never its moving bounds.
+const inks={
+ wood:['#e69a4b','#d8843f','#b6622d'],stone:['#a09fa4','#908e98','#706c7b'],
+ plastic:['#ce94e2','#b77bd4','#9755ac'],rubber:['#a05bd0','#9053c4','#713497'],
+ iron:['#b8c5d5','#9dabbf','#748296'],slime:['#60deb1','#36b798','#239980'],
+ jelly:['#f7779d','#ee5d8a','#d64475'],coal:['#454253','#302d3e','#201e2a'],
+ sand:['#f5bc68','#efad54','#d78c37'],sponge:['#ffe681','#f5b444','#db812e'],
+ ice:['#b8f1f3','#86cfe5','#6aafcd'],glass:['#ebffffab','#90d8e193','#70acbcbb'],
+ brick:['#f28b62','#c54f39','#a84332'],mud:['#a76d49','#6c4633','#613926'],soil:['#8e6246','#563a2d','#523424']
+};
+function ink(kind){return (inks[kind]||palette[0])[1]}
+const stockPatterns=new Map(),movingPatterns=new WeakMap(),bodyPatterns=new WeakMap();
+function pattern(k,w,h,angle){
+ const short=Math.min(w,h),key=[k,w,h,angle].join('/');
+ if(stockPatterns.has(key))return stockPatterns.get(key);
+ const points=[],layers=[];
+ // Coordinates in percent. Two numbers give an endpoint, four a quadratic
+ // curve, three a round inclusion. Negative stroke width denotes a fill.
+ const point=(x,y)=>points.push([x*w/100,y*h/100])-1;
+ function mark(color,width,...list){
+  // Long diagonals and curves need intermediate anchors on bending
+  // strips. Otherwise a single straight stripe cuts across the bend.
+  const commands=[];
+  if(Math.max(w,h)>short*2&&list.length>1&&list[0].length===2){
+   const add=(x,y)=>commands.push([point(x,y),null,0]);
+   let [x,y]=list[0];add(x,y);
+   for(let j=1;j<list.length+(width<0?1:0);j++){
+    const [a,b,u=a,v=b]=list[j%list.length],curve=list[j%list.length].length===4;
+    const steps=Math.min(48,Math.ceil(Math.hypot((u-x)*w,(v-y)*h)/Math.max(180,short*32)));
+    for(let i=1;i<=steps;i++){
+     const t=i/steps,z=1-t;
+     if(curve)add(z*z*x+2*z*t*a+t*t*u,z*z*y+2*z*t*b+t*t*v);
+     else add(x+(u-x)*t,y+(v-y)*t)
+    }
+    x=u;y=v
    }
-   if(j===Math.floor(lo/2))lines.moveTo(a,d);else lines.lineTo(a,d)
+  }else for(const [x,y,a,b] of list)commands.push([point(x,y),b==null?null:point(a,b),b==null?a*short/100:0]);
+  layers.push({color,width:width*short/100,commands})
+ }
+ const area=(color,...p)=>mark(color,-1,...p);
+ const shine=()=>mark('#ffffff96',6.2,[15,29],[15,12,32,13]);
+ if(k==='stone'){
+  area('#c0bcbb',[-5,-5],[53,-5],[40,14],[29,21],[16,34],[-5,29]);
+  area('#777480',[49,99],[73,69],[87,62],[105,51],[105,101]);
+  const spots=Fracture.minerals(w,h).map(([x,y,d])=>[100*x/w,100*y/h,100*d/short]);
+  area('#f5e5d831',...spots.map(([x,y,d])=>[x,y+1.25,d]));
+  area('#696674ac',...spots)
+ }else if(k==='wood'){
+  const co=Math.cos(angle),si=Math.sin(angle),{length,span}=Fracture.timber(w,h,co,si);
+  const local=(u,v)=>{
+   const a=(u-50)*length/100,b=(v-50)*span/100;
+   return [50+100*(a*co-b*si)/w,50+100*(a*si+b*co)/h]
+  };
+  // Taper the ends of the longer swirls. Centre the knot between the
+  // two deflected fibres, in the same frame used by textureTurn.
+  for(const [v,x,z,thick,col] of [[19,1,112,4,'#af5b25c4'],[41,-6,109,3.8,'#ffc779d9'],[60,-4,102,4.4,'#b86328'],[78,54,112,3.2,'#a9582391']]){
+   const ring=[];
+   for(let j=0;j<=16;j++){
+    const u=x+(z-x)*j/16;
+    const a=Fracture.fibre(u,v);
+    ring.push(local(u,v+a-1.6*Math.sin(j*Math.PI/16)));
+    ring.unshift(local(u,v+a+(thick-1.6)*Math.sin(j*Math.PI/16)))
+   }
+   area(col,...ring)
   }
+  area('#a35726',local(21,51),[...local(33,34),...local(51,46)],[...local(37,60),...local(21,51)]);
+  area('#f8b25c',local(30,49),[...local(35,43),...local(43,46)],[...local(36,51),...local(30,49)])
+ }else if(k==='plastic'){
+  area('#f3c5ffb3',[12,33],[11,8,36,11],[21,16,12,33]);
+  area('#a660c0',[14,58],[27,58,50,37],[59,29,75,25],[57,38,47,51],[23,73,14,58]);
+  area('#efb0f786',[48,77],[59,62,84,55],[69,74,48,77])
+ }else if(k==='rubber'){
+  mark('#e5b4ff9c',6,[13,25],[13,11,27,12]);
+  for(const [dy,col] of [[4,'#66338e'],[0,'#f8e6ff']])
+   mark(col,8,[21,56+dy],[32,19+dy,48,46+dy],[65,79+dy,78,43+dy])
+ }else if(k==='iron'){
+  area('#e6f4f9bd',[-5,65],[67,-7],[87,-7],[-5,85]);
+  area('#ebfaff9c',[-5,92],[94,-7],[100,-7],[-5,98]);
+  for(const [y,col] of [[1.5,'#e1ebf8'],[0,'#5d6d81']])
+   area(col,[15,15+y,5.4],[84,15+y,5.4],[15,77+y,5.4],[84,77+y,5.4])
+ }else if(k==='slime'){
+  area('#28ac929c',[59,-6],[65,15,84,30],[99,48,96,98],[110,105],[110,-6]);
+  area('#a4ed75b5',[-5,48],[20,20,45,58],[61,75,70,100],[-5,100]);
+  area('#dbffb2da',[34,29,8],[56,47,4.8],[26,61,3.8],[65,21,3.3],[43,38,1.8]);
+  mark('#edffbc',5,[14,70],[14,79,25,79])
+ }else if(k==='jelly'){
+  area('#db386b75',[69,-6],[55,13,72,37],[88,57,51,96],[107,96],[107,-5]);
+  shine();mark('#ffb6cddb',6.5,[71,14],[92,34,72,57],[57,74,74,80])
+ }else if(k==='coal'){
+  area('#252334',[0,5],[16,46],[36,33],[66,38],[77,21],[59,-6],[110,-6],[105,21],[77,48],[34,42],[15,59]);
+  area('#292736',[5,85],[23,62],[52,73],[53,96],[10,96]);
+  mark('#211f2c',4,[44,36],[70,42],[106,15]);
+  mark('#211f2c',3,[66,41],[79,64],[68,78]);
+  mark('#85819388',3,[10,20],[23,12],[48,13])
+ }else if(k==='sand'){
+  for(let n=0;n<3;n++){
+   const dots=[];
+   for(let i=n;i<76;i+=3)dots.push([3+(i*37.31)%94,4+(i*i*11.87)%86,.59+i%5*.23]);
+   area(['#bc752593','#ffda84','#ffe5a7a3'][n],...dots)
+  }
+ }else if(k==='sponge'){
+  const dots=[[17,21,7],[41,14,4],[67,24,10],[84,44,4],[47,41,7],[20,57,9],[64,69,6],[85,65,5],[38,72,3]];
+  area('#ffeda2',...dots.map(([x,y,d])=>[x,y+2,d]));area('#d7893c',...dots)
+ }else if(k==='ice'){
+  mark('#ebfbfe',10,[17,33],[36,14]);mark('#d7f7fb',8,[31,44],[56,20])
+ }else if(k==='glass'){
+  area('#ffffffad',[0,57],[57,0],[79,0],[0,79]);area('#ffffffbe',[21,93],[100,14],[100,24],[31,93]);
+  mark('#fff',3.3,[12,38],[12,12],[38,12]);mark('#fff',3.3,[66,83],[88,83],[88,61]);
+  mark('#70a5bb',3.3,[76,42],[76,60]);mark('#70a5bb',3.3,[67,51],[85,51])
+ }else if(k==='brick'){
+  mark('#ffa986',4,[10,8],[90,8]);
+  for(const dx of [0,30,60])area('#a53f2c',[13+dx,22],[27+dx,22],[27+dx,63],[13+dx,63])
+ }else if(k==='soil'||k==='mud'){
+  mark('#fff2cb69',7,[14,39],[27,26,54,37],[75,46,88,36]);
+  area('#65362466',[22,67,4],[40,79,4],[75,58,4],[67,74,4])
  }
- return lines
+ const spec={points,layers};
+ spec.rest=projectMarks(spec,points);
+ if(stockPatterns.size>=64)stockPatterns.clear();
+ stockPatterns.set(key,spec);
+ return spec
 }
-function material(c,b,t){
- const o=b.art,s=o.s,kind=o.kind;
+function projectMarks(spec,points){
+ return spec.layers.map(({color,width,commands})=>{
+  const path=new Path2D();
+  for(let i=0;i<commands.length;i++){
+   const [id,end,radius]=commands[i],p=points[id];
+   if(radius){path.moveTo(p[0]+radius,p[1]);path.ellipse(p[0],p[1],radius,radius,0,0,2*Math.PI)}
+   else if(end!=null)path.quadraticCurveTo(...p,...points[end]);
+   else if(!i)path.moveTo(...p);
+   else path.lineTo(...p)
+  }
+  return {path,color,width}
+ })
+}
+// Bind only the vector control points, once. Rebuild paths only when
+// the continuous outline changes, never on a rigid move or camera zoom.
+function movingMarks(r,frame,spec,path){
+ if(!r?.cloud||!spec.points.length)return spec.rest;
+ let state=movingPatterns.get(r);
+ if(!state||state.spec!==spec){
+  const input=spec.points.map(([x,y])=>r.vertical?[y+frame.top-r.start,x+frame.left]:[x+frame.left-r.start,y+frame.top]);
+  state={spec,input,output:input.map(p=>p.slice())};
+  if(!r.strip){
+   state.map=Iron.weights(r.cloud,input,r.cloud.step*2.12);
+   state.u=new Float64Array(input.length);state.v=new Float64Array(input.length)
+  }
+  movingPatterns.set(r,state)
+ }
+ if(state.path===path)return state.layers;
+ const {input,output,map,u,v}=state;
+ if(map){Iron.skin(map,r.cloud.dx,u);Iron.skin(map,r.cloud.dy,v)}
+ const scale=r.scale||1;
+ for(let i=0;i<input.length;i++){
+  const a=input[i][0]+r.start+(map?u[i]:0),b=input[i][1]+(map?v[i]:Flex.at(r,input[i][0]));
+  output[i][0]=r.base.cx+((r.vertical?b:a)-r.base.cx)*scale-frame.left;
+  output[i][1]=r.base.cy+((r.vertical?a:b)-r.base.cy)*scale-frame.top
+ }
+ state.path=path;
+ return state.layers=projectMarks(spec,output)
+}
+function tile(c,k,variant,b,m){
+ const o=b?.art,r=o?.flex,frame=m&&(o?.skin||r?.base||m);
+ const w=frame?frame.right-frame.left:100*(k==='brick'?1.25:o?.width||1);
+ const h=frame?frame.bottom-frame.top:100*(k==='brick'?.68:o?.height||1);
+ const x=m?frame.left-m.cx:50-w/2,y=m?frame.top-m.cy:50-h/2;
+ const angle=k==='wood'&&b?Shapes.grainAngle(b):0;
+ const colors=inks[k]||palette[variant]||palette[0],edge=colors[2]||['#a34343','#5b9541','#3d5ba0','#be8f2d'][variant]||'#a34343';
+ const short=Math.min(w,h),lift=short*(k==='brick'?.16:.073);
+ const path=m?Shapes.outline(m):null;
  c.save();
- c.scale(o.width,o.height);
- if(kind==='slime')c.scale(1+o.squash,1-o.squash);
- paint(c,kind,0,0,s,o.color,t);
- if(kind==='wood'){
-  const w=o.width*Shapes.N,h=o.height*Shapes.N;
-  c.scale(s/w,s/h);
-  c.beginPath();c.roundRect(-w/2,-h/2,w,h,Math.min(w,h)*.2);c.clip();
-  woodGrain(c,b,{left:0,top:0,right:w,bottom:h,cx:w/2,cy:h/2});
-  c.restore();return
+ function contour(){
+  if(!path){c.beginPath();c.roundRect(x,y,w,h,short*(k==='glass'?.1:k==='brick'?.14:.196))}
+  if(path){c.fill(path,'evenodd');c.clip(path,'evenodd')}else{c.fill();c.clip()}
  }
- c.scale(s/100,s/100);c.translate(-50,-50);
- function stroke(path,color,width){
-  c.lineCap='round';c.lineJoin='round';c.strokeStyle=color;c.lineWidth=width;c.stroke(new Path2D(path))
+ c.fillStyle=edge;contour();
+ const g=c.createLinearGradient(x,y,x+w*.4,y+h);
+ g.addColorStop(0,colors[0]);g.addColorStop(1,colors[1]);
+ c.fillStyle=g;c.translate(0,-lift);contour();c.translate(x,y+lift);
+ let base=b&&bodyPatterns.get(b);
+ if(!base||base.k!==k||base.w!==w||base.h!==h||base.angle!==angle){
+  base={k,w,h,angle,spec:pattern(k,w,h,angle)};
+  if(b)bodyPatterns.set(b,base)
  }
- if(kind==='sponge'&&o.water){
-  c.beginPath();c.roundRect(0,0,100,100,20);c.clip();
-  const level=100-o.water/o.capacity*100;
-  c.fillStyle='#299dd687';c.fillRect(0,level,100,100-level);
-  c.fillStyle='#b8f1ffbd';c.fillRect(0,level,100,3)
+ const spec=base.spec;
+ c.lineJoin=c.lineCap='round';
+ for(const item of movingMarks(path?r:null,frame,spec,path)){
+  if(item.width>0){c.strokeStyle=item.color;c.lineWidth=item.width;c.stroke(item.path)}
+  else{c.fillStyle=item.color;c.fill(item.path)}
+ }
+ if(k==='sponge'&&o?.water){
+  const depth=h*o.water/o.capacity;
+  c.fillStyle='#299dd687';c.fillRect(0,h-depth,w,depth);
+  c.fillStyle='#b8f1ffbd';c.fillRect(0,h-depth,w,h*.03)
  }
  c.restore()
 }
@@ -1347,60 +1399,22 @@ function fluids(c,water,time=0){
  }
 }
 
-const inks={
- wood:['#ffd474','#eeb03a'],ice:['#b8f1f3','#79c8e3'],glass:['#ebffffab','#90d8e193'],
- iron:['#d4dce6','#8693ac'],brick:['#f28b62','#c54f39'],
- mud:['#a76d49','#6c4633'],soil:['#8e6246','#563a2d'],stone:['#aeabac','#646373'],
- rubber:['#bf94eb','#8146b8'],jelly:['#ff96bc','#d83a75'],slime:['#b2f99c','#37b797'],
- sponge:['#ffe681','#ee9e36'],plastic:['#d498ef','#8650bd'],coal:['#5c596a','#262334']
-};
-function ink(kind){return (inks[kind]||palette[0])[1]}
 function shaped(c,b,t){
  const o=b.art,k=b.label,m=o.mesh,d=o.s/Shapes.N;
- const path=Shapes.outline(m),skin=o.skin||m,x=skin.left-m.cx,y=skin.top-m.cy,w=skin.right-skin.left,h=skin.bottom-skin.top;
- c.save();c.scale(d,d);c.clip(path,'evenodd');
- if(skin.stock&&!m.loops&&!m.rim){
-  c.save();c.translate(skin.cx-m.cx,skin.cy-m.cy);
-  if(k!=='brick')c.scale(w/Shapes.N,h/Shapes.N);
-  paint(c,k,0,0,Shapes.N,o.color,t);c.restore();
-  if(k==='wood')woodGrain(c,b,m);
-  c.restore();return
- }
- if(!inks[k]&&k!=='cube'){
+ const path=Shapes.outline(m);
+ c.save();c.scale(d,d);
+ if(inks[k]||k==='cube')tile(c,k,o.color,b,m);
+ else{
+  c.clip(path,'evenodd');
   c.scale(1/d,1/d);paint(c,k,0,0,o.s,k==='spring'?0:o.color,t);c.restore();return
  }
- const colors=inks[k]||palette[o.color]||palette[0],g=c.createLinearGradient(x,y,x+w*.35,y+h);
- g.addColorStop(0,colors[0]);g.addColorStop(1,colors[1]);c.fillStyle=g;c.fill(path,'evenodd');
  c.lineCap=c.lineJoin='round';
  function line(col,width,points){
   c.strokeStyle=col;c.lineWidth=width;c.beginPath();c.moveTo(...points[0]);for(const p of points.slice(1))c.lineTo(...p);c.stroke()
  }
- if(k==='wood')woodGrain(c,b,m);
- if(k==='sponge'||k==='slime'||k==='stone'){
-  c.fillStyle=k==='sponge'?'#ad562366':k==='slime'?'#f0ffd787':'#532b372e';
-  for(let i=0;i<w;i+=4)for(let j=0;j<h;j+=4){
-   const f=Math.sin(i*37+j*23);
-   c.beginPath();c.arc(x+i+2+f,y+j+2+Math.cos(i+j),.68+f*.39,0,Math.PI*2);c.fill()
-  }
-  if(k==='sponge'&&o.water){
-   const depth=h*o.water/o.capacity;c.fillStyle='#319dd68f';c.fillRect(x,y+h-depth,w,depth)
-  }
- }
- if(['iron','ice','glass'].includes(k)){
-  for(let i=0;i<w+h;i+=16){
-   line('#ffffff60',2,[[x+i,y],[x+i-h,y+h]]);
-   line('#ffffff80',.63,[[x+i+2.6,y],[x+i+2.6-h,y+h]])
-  }
- }
- if(k==='brick'){
-  for(let v=0;v<h;v+=7){
-   line('#95362177',.6,[[x,y+v],[x+w,y+v]]);
-   for(let u=(v%2)*7;u<w;u+=14)line('#95362177',.6,[[x+u,y+v],[x+u,y+v+7]])
-  }
- }
-
  const cracks=o.flex?.lines||m.lines;
  if(cracks){
+  c.clip(path,'evenodd');
   for(const trail of cracks){
    if(trail.length<2)continue;
    c.save();c.translate(-m.cx,-m.cy);
@@ -1417,8 +1431,7 @@ function shaped(c,b,t){
    c.restore()
   }
  }
- c.lineWidth=1.6;c.strokeStyle='#512d3b29';c.stroke(path);
- c.translate(0,.55);c.lineWidth=.73;c.strokeStyle='#ffffff67';c.stroke(path);c.restore()
+ c.restore()
 }
 
 // A small, body-local raster keeps the diagnostic overlay independent of
@@ -1521,10 +1534,13 @@ function draw(c,sim,preview,metal){
   if(o.mesh)shaped(c,b,sim.t);
   else if(o.kind==='bomb'){
    c.scale(o.width,o.height);let d=o.s*.89;c.save();c.translate(0,0);c.scale(d/73,d/73);paint(c,'bomb',7,-11,100,0,sim.t);c.restore();
-  }else if(['sponge','slime','coal','wood'].includes(o.kind))material(c,b,sim.t);
-
-  else if(o.kind==='brick'&&o.stage)fragment(c,o);
-  else if(o.kind==='brick')paint(c,o.kind,0,0,o.s);
+  }else if(o.kind==='brick'&&o.stage)fragment(c,o);
+  else if(inks[o.kind]||o.kind==='cube'){
+   const wobble=o.kind==='slime'?o.squash:(o.wobble||0)*Math.cos(sim.t*25);
+   if(o.active===false)c.globalAlpha=.5;
+   c.save();c.scale(o.s*(1+wobble)/100,o.s*(1-wobble)/100);c.translate(-50,-50);
+   tile(c,o.kind,o.color,b);c.restore()
+  }
   else if(o.kind==='spring'){c.scale(o.width,o.height);paint(c,o.kind,0,0,o.s,Math.max(0,(o.ready-sim.t)/.22))}
   else{
    const wobble=(o.wobble||0)*Math.cos(sim.t*25);

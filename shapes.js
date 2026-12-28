@@ -348,7 +348,7 @@ function replace(sim,b,source,groups,mode,contours){
      art.temper.set(cell,h);art.heat=Math.max(art.heat,h)
     }
    }
-   if(['wood','coal','stone','brick','ice'].includes(b.label)){
+   if(pens.has(b.label)){
     // A tear passes only the moving contour. Keep finite texture bounds
     // from the original mesh even when it breaks on the first step.
     const skin=contours&&old.mesh||source;
@@ -359,6 +359,8 @@ function replace(sim,b,source,groups,mode,contours){
      if(b.label==='wood'&&!art.torn)delete art.grainAngle;
      art.edgeSources=null
     }
+   }
+   if(['wood','coal','stone','brick','ice'].includes(b.label)){
     for(const field of ['damp','front']){
      if(old[field]?.size){
       art[field]=new Map();
@@ -1412,6 +1414,9 @@ function grainAngle(b){
 function orientWood(b,r){
  const a=grainAngle(b),x=Math.cos(a),y=Math.sin(a);
  // The strip solver exchanges the two axes on vertical boards.
+ const m=b.art.skin||r.base,w=m.right-m.left,h=m.bottom-m.top;
+ const cx=m.left+w/2,cy=m.top+h/2;
+ r.timber={...Fracture.timber(w,h,x,y),cx:(r.vertical?cy:cx)-r.start,cy:r.vertical?cx:cy};
  r.grain=r.vertical?{x:y,y:x}:{x,y}
 }
 function setGrain(b,value){
@@ -1464,6 +1469,7 @@ function materialState(b,rest){
  }
  if(b.label==='wood')orientWood(b,r);
  const flex=Iron.create(r,inside);
+ if(flex&&b.label==='stone')Fracture.stoneSites(r,o.skin||r.base);
  if(flex&&m.scars)Fracture.reattach(r);
  return b.art.flex=flex
 }
@@ -1801,6 +1807,13 @@ function springBack(part,parent){
  r.offset.set(parent.offset.subarray(shift,shift+r.width));
  r.cloud.release=5
 }
+// Retain the same material frame on all fragments, without keeping the
+// old solver, sample arrays or collision paths alive.
+function detachSkin(o,r){
+ const {left,right,top,bottom,cx,cy}=r.base;
+ o.skin??={left,right,top,bottom,cx,cy};
+ delete o.flex;o.impact=null
+}
 function tear(sim,b,r,cuts){
  const o=b.art,m=o.mesh||r.base;
  const bins=Array.from({length:cuts.length+1},()=>new Set());
@@ -1881,7 +1894,7 @@ function tear(sim,b,r,cuts){
   })
  }
  if((r.fronts?.length>1||r.front?.fork)&&contours)Fracture.carry(r,m.loops,contours);
- delete o.flex;o.impact=null;
+ detachSkin(o,r);
  const parts=replace(sim,b,m,groups,'edit',contours);
  for(let i=0;i<parts.length;i++){
   const part=parts[i],p=part.art;
@@ -1962,7 +1975,7 @@ function tearSheet(sim,b,r,m){
   o[name]=field
  }
  if(r.fronts?.length>1||r.front?.fork)Fracture.carry(r,m.loops,contours);
- delete o.flex;o.impact=null;
+ detachSkin(o,r);
  const pieces=replace(sim,b,m,groups,'edit',contours);
  let kick=0;
  if(pieces.length===2){
