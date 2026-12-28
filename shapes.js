@@ -684,7 +684,7 @@ function outline(m){
  if(m.path)return m.path;
  const edges=new Map(),path=new Path2D();
  if(m.loops){
-  for(const loop of m.loops){
+  for(const loop of m.faces||m.loops){
    // Join the skin samples tangentially. Keep the corners of a cut
    // and the ends of a sheet sharp.
    const last=loop.at(-1),first=loop[0];
@@ -1032,21 +1032,33 @@ function sampleMask(loops,total){
  if(cells.size!==total)return;
  return cells
 }
-function moveIron(sim,b,r,cutting,surface){
+function crackMotion(r,commit=false){
+ let change=0;
+ if(r.fronts)for(const f of r.fronts){
+  if(!!f.opening!==!!f.fitted)change=Math.max(change,.18);
+  else change=Math.max(change,Math.abs((f.opening||0)-(f.fitted||0)));
+  if(commit)f.fitted=f.opening
+ }
+ return change
+}
+function moveIron(sim,b,r,cutting,surface,faces){
  const c=r.cloud,o=b.art,old=o.mesh||r.base;
  let change=0;
  if(r.strip){
   for(let i=0;i<r.q.length;i++)change=Math.max(change,Math.abs(r.q[i]-r.painted[i]))
  }else for(let i=0;i<c.u.length;i++)change=Math.max(change,Math.abs(c.u[i]-c.lastX[i]),Math.abs(c.v[i]-c.lastY[i]));
+ change=Math.max(change,crackMotion(r));
  if(!cutting&&change<(r.cloud?.18:.105)&&!(r.idle===4&&change>.012)){
-  if(change>.002&&o.mesh?.loops)setSkin(o.mesh,surface||materialSkin(r));return
+  if(change>.002&&o.mesh?.loops)setSkin(o.mesh,surface||materialSkin(r),faces);return
  }
  const loops=surface||materialSkin(r);
  // A failed sheet goes straight to the new contours. Avoid building a
  // full set of temporary collision parts for an already cracked object.
  const tearing=cutting&&!r.strip;
- const m=tearing?{loops,cx:old.cx,cy:old.cy}:contactSkin(loops,r.vertical);
+ const m=tearing?{loops,cx:old.cx,cy:old.cy}:contactSkin(faces||loops,r.vertical);
  if(!m)return;
+ if(faces&&faces!==loops)setSkin(m,loops,faces);
+ crackMotion(r,true);
  if(r.strip){
   const delta=new Int32Array(r.width);
   m.cells=new Set();
@@ -1090,8 +1102,10 @@ function moveIron(sim,b,r,cutting,surface){
  for(const j of pins)sim.lab.bind(j,b);
  if(change>.15)wakeNearby(sim,[b])
 }
-function setSkin(m,loops){
+function setSkin(m,loops,faces){
  m.loops=loops;m.rim=loops[0];
+ if(faces&&faces!==loops)m.faces=faces;
+ else if(m.faces)delete m.faces;
  delete m.path
 }
 // Keep one private continuous rim per bar. Adjacent steps update the
@@ -1151,6 +1165,35 @@ function station(b,r,p){
  const m=b.art.mesh||r.base;
  return (r.vertical?p.y+m.cy:p.x+m.cx)-r.start
 }
+// Keep one undo record per gesture and refit the collider only on the
+// last sample (or fracture). Coordinates and the brush radius are in px.
+function displace(sim,b,from,to,radius){
+ if(!b||b.label!=='iron'||b.isStatic||b.pocket||!sim.bodies.includes(b))return;
+ const dist=Math.hypot(to.x-from.x,to.y-from.y);
+ if(dist<.01)return;
+ const existed=b.art.flex,r=beam(b,true);
+ if(!r?.cloud)return;
+ const a=ironPoint(b,r,local(b,from)),z=ironPoint(b,r,local(b,to));
+ const size=radius*N/b.art.s,steps=Math.min(48,Math.ceil(dist/Math.max(1,radius*.068)));
+ const du=(z.x-a.x)/steps,dv=(z.y-a.y)/steps;
+ let moved=false;
+ for(let i=0;i<steps;i++){
+  const g=Iron.brush(r,a.x+i*du,a.y+i*dv,size,du,dv);
+  if(!g){
+   if(moved)break;
+   continue
+  }
+  moved=true;
+  const last=i===steps-1;
+  if(stepIron(sim,b,r,g,!last))return 'torn';
+  if(r.blocked)return 'blocked';
+  if(last)return 'moved'
+ }
+ if(!moved){if(!existed)delete b.art.flex;return}
+ // The pointer left the outline mid-event. Commit the last valid pose.
+ fitIron(sim,b,r,[],false,true);
+ return 'moved'
+}
 function bendHandle(sim,b,point){
  const existed=!!b.art.flex,r=beam(b,true);
  if(!r)return;
@@ -1175,19 +1218,45 @@ function pullHandle(sim,g,p){
  g.target=g.origin+(r.vertical?z.x-a.x:z.y-a.y);
  return true
 }
+// A heavy body can bend a small tongue even while the whole part rotates.
+// Probe contiguous material across the load, stopping at the first void.
+// The cross section on either side rejects glancing corner contacts.
+function localGauge(b,r,hit){
+ const m=b.art.mesh||r.base,t=r.thickness;
+ if(r.flat||t<6)return t;
+ const nx=hit.x,ny=hit.y,x=hit.p.x+m.cx,y=hit.p.y+m.cy;
+ const spans=[];
+ for(const a of [-2,0,2]){
+  const u=x-ny*a,v=y+nx*a;
+  const inside=h=>m.cells.has(key(Math.floor(u+h*nx),Math.floor(v+h*ny)));
+  let start=0;
+  while(start<5&&!inside(start)&&!inside(-start))start++;
+  if(start>=5)continue;
+  if(!inside(start))start=-start;
+  let i=start,j=start;
+  while(j-i+1<t&&inside(i-1))i--;
+  while(j-i+1<t&&inside(j+1))j++;
+  spans.push(j-i+1)
+ }
+ return spans.length>1?Math.min(t,Math.max(2,spans.sort((a,b)=>a-b)[1])):t
+}
 function onBeamImpact(sim,b,hit,blast=false){
  const r=beam(b);
  if(!r)return false;
  const x=station(b,r,hit.p),normal=r.vertical?hit.x:hit.y;
  if((!r.cloud||r.strip)&&Math.abs(normal)<.22)return true;
  const heat=b.label==='iron'?metalAt(b,world(b,hit.p.x,hit.p.y)):0;
- const t=r.thickness;
- const drive=hit.intensity*(b.label==='iron'?4.8:3.3)*normal*(1+.78*heat)/(1+(t/8)**1.6);
+ const gauge=r.cloud&&(blast||hit.heavy)?localGauge(b,r,hit):r.thickness;
+ const t=gauge+.18*(r.thickness-gauge);
+ const slender=Math.max(0,1-t/r.thickness);
+ const force=hit.intensity*(blast?1.26:1)+(hit.spinLoss||0)*slender*.26;
+ const drive=force*(b.label==='iron'?4.8:3.3)*normal*(1+.78*heat)/(1+(t/8)**1.6);
  const cap=b.label==='wood'?7:42;
  if(r.cloud){
   const p=ironPoint(b,r,hit.p),u=r.vertical?hit.y:hit.x;
-  const power=r.strip?Math.min(42,1.18*Math.abs(drive/normal)):Math.min(r.cloud.step*(blast?5:2.7),hit.intensity*(blast?3.5:1.14)*(1+heat)/(1+t/18));
-  Iron.hit(r,p.x,p.y,u,normal,power)
+  const power=r.strip?Math.min(42,1.18*Math.abs(drive/normal)):Math.min(r.cloud.step*(blast?5:2.7),force*(blast?3.5:1.14)*(1+heat)/(1+t/18));
+  Iron.hit(r,p.x,p.y,u,normal,power,slender);
+  if(r.strip&&(hit.heavy||blast))r.follow=3
  }else Flex.hit(r,x,Math.max(-cap,Math.min(cap,drive)));
  b.art.nextImpact=sim.t+.16;
  if(heat>=.7)b.art.forged=true;
@@ -1240,7 +1309,7 @@ function rekeyFields(o,r,delta){
 }
 // Exact piecewise-affine image of a solid rectangle. Preserve area and
 // avoid stair-step contacts. Compact spans whose deviation is sub-pixel.
-function stripMesh(r,cells){
+function stripMesh(r,cells,opened=false){
  const {width:w,vertical:v,start:u,thickness:t,q,pitch:h,n}=r;
  const rects=[],rim=[],far=[];
  let avg=0,lo=Infinity,hi=-Infinity;
@@ -1257,10 +1326,29 @@ function stripMesh(r,cells){
   }
   spans.push(j);avg+=(q[i]+q[j])*(j-i)/(2*n);i=j
  }
+ // Insert two lip stations and a tip only in the affected span.
+ // The collision proxy retains the original compact spans everywhere
+ // else. The more detailed curved flanks remain on the painted skin.
+ let gaps;
+ if(opened){
+  gaps=new Map();
+  for(const f of r.fronts){
+   if(!f.opening)continue;
+   const x=f.x,dx=Math.min(x*.85,(w-x)*.85,f.opening*.5/Math.hypot(1,(Flex.at(r,x+.5)-Flex.at(r,x-.5))));
+   if(dx<.025)continue;
+   const a=(x-dx)/h,b=(x+dx)/h;
+   for(let j=spans.length-2;j>0;j--)if(spans[j]>=a-.01&&spans[j]<=b+.01)spans.splice(j,1);
+   const k=x/h;
+   spans.push(a,k,b);gaps.set(k,f)
+  }
+  spans.sort((a,b)=>a-b)
+ }
  const mid=r.lo[0]+t/2+avg;
  const pt=(a,b)=>v?[b,a]:[a,b];
  for(const i of spans){
-  const y=r.lo[0]+q[i],p=pt(u+i*h,y),z=pt(u+i*h,y+t);
+  const gap=gaps?.get(i),depth=gap?gap.advance*t:0;
+  const y=r.lo[0]+(q[i]??Flex.at(r,i*h)),lower=gap&&gap.a[1]>gap.b[1];
+  const p=pt(u+i*h,y+(lower?0:depth)),z=pt(u+i*h,y+t-(lower?depth:0));
   lo=Math.min(lo,y);hi=Math.max(hi,y+t);
   if(i){
    const a=rim.at(-1),d=far.at(-1),points=v?[a,d,z,p]:[a,p,z,d];
@@ -1272,10 +1360,11 @@ function stripMesh(r,cells){
  const [cx,cy]=pt(u+w/2,mid),[left,top]=pt(u,Math.floor(lo+.5)),[right,bottom]=pt(u+w,Math.ceil(hi-.5));
  return {cells,rects,left,top,right,bottom,cx,cy,rim:rim.concat(far.reverse())}
 }
-function moveBeam(sim,b,r,cutting){
+function moveBeam(sim,b,r,cutting,faces){
  const o=b.art,old=o.mesh||r.base,delta=new Int32Array(r.width);
  let changed=false,change=0;
  for(let i=0;i<=r.n;i++)change=Math.max(change,Math.abs(r.q[i]-r.painted[i]));
+ if(r.fronts)change=Math.max(change,crackMotion(r));
  if(!cutting&&change<(r.cloud?.18:.105)&&!(r.idle===4&&change>.015))return;
  for(let u=0;u<r.width;u++){
   delta[u]=Math.round(Flex.at(r,u+.5))-r.offset[u];
@@ -1298,7 +1387,8 @@ function moveBeam(sim,b,r,cutting){
  }
  r.painted.set(r.q);
  const straight=r.flat&&r.q.every(x=>Math.abs(x)<.04);
- const m=straight?r.base:r.flat?stripMesh(r,cells):geometry(cells);
+ const m=straight&&!faces?r.base:r.flat?stripMesh(r,cells,!!faces):geometry(cells);
+ if(r.fronts)crackMotion(r,true);
  const pins=sim.lab.nails(b),mass=b.mass;
  const pos=world(b,m.cx-old.cx,m.cy-old.cy);
  rebuild(sim,b,m,pos,b.angle,{...b.velocity},b.angularVelocity,true);
@@ -1487,7 +1577,8 @@ function stepIron(sim,b,r,handle,defer){
   }
  }
  const cuts=Iron.solve(r,pins,handle);
- const shock=c.impact,driven=handle||loaded||shock;
+ const shock=c.impact,driven=handle||loaded||shock||r.follow;
+ if(r.follow)r.follow--;
  c.impact=false;
  let surface;
  if(r.pulse){
@@ -1502,17 +1593,25 @@ function stepIron(sim,b,r,handle,defer){
   // The actual front must reach the far face before opening the contour.
   cuts.length=r.front?.advance===1?1:0
  }else if(!driven&&r.front&&r.front.advance<1)cuts.length=0;
+ return fitIron(sim,b,r,cuts,defer,driven,surface)
+}
+function fitIron(sim,b,r,cuts,defer,driven,surface){
+ const o=b.art;
  if(!defer||cuts.length){
+  r.revision=(r.revision||0)+1;
+  let faces;
+  if(r.fronts&&!cuts.length){
+   surface??=r.flat?stripSkin(r):materialSkin(r);
+   const open=Fracture.open(r,surface,driven||r.pulse);
+   if(open!==surface)faces=open
+  }
   if(r.flat){
-   moveBeam(sim,b,r,cuts.length);
-   if(o.mesh&&o.mesh!==r.base)setSkin(o.mesh,surface||stripSkin(r))
+   moveBeam(sim,b,r,cuts.length,faces);
+   if(o.mesh&&o.mesh!==r.base)setSkin(o.mesh,surface||stripSkin(r),faces)
   }
-  else if(handle||o.mesh||c.permanent||cuts.length){
-   if(moveIron(sim,b,r,cuts.length,surface))return true
+  else if(driven?.weight||o.mesh||r.cloud.permanent||cuts.length){
+   if(moveIron(sim,b,r,cuts.length,surface,faces))return true
   }
- }
- if(r.fronts&&o.mesh?.loops&&!defer){
-  r.lines=r.fronts.map(f=>Fracture.line(o.mesh.loops,f))
  }
  if(cuts.length&&r.strip)return tear(sim,b,r,cuts)
 }
@@ -1579,7 +1678,13 @@ function loadImpact(sim,b,other,pair){
    point={x:(point.x+p.x)/2,y:(point.y+p.y)/2}
   }else if(speed>peak){peak=speed;point=p}
  }
- const intensity=Math.min(2.5,mass/(sim.size**2*.0028))*peak**2/sim.size*(soft?.12:1);
+ const units=mass/(sim.size**2*.0028);
+ const heavy=b.label==='iron'&&!soft&&units>2.5;
+ // Let effective mass grow sublinearly above the old cap. A finite
+ // ceiling prevents huge or fixed objects injecting unbounded energy.
+ const inertia=heavy?Math.min(5.5,2.5+Math.sqrt(units-2.5)*.84):Math.min(2.5,units);
+ const energy=inertia*peak**2/sim.size*(soft?.12:1);
+ const intensity=b.label==='iron'&&!soft?energy+.22*Math.max(0,energy-32):energy;
  if(!point||intensity<.24)return;
  // Resting contacts and gentle taps on solid blocks should stay rigid.
  if(Iron&&b.label==='iron'&&!b.art.flex&&(!b.art.mesh||Math.max(b.art.width,b.art.height)<2.2*Math.min(b.art.width,b.art.height))&&intensity<3.25/(1+2*(b.art.heat||0)))return;
@@ -1606,8 +1711,9 @@ function loadImpact(sim,b,other,pair){
    const arm=(hit.p.x*hit.y-hit.p.y*hit.x)*b.art.s/N;
    hit.intensity/=1+4*mass*arm*arm*b.inverseInertia
   }
+  if(heavy||b.label==='iron'&&intensity>32){hit.heavy=true;hit.spinLoss=intensity-hit.intensity}
   const hits=b.art.strikes??=new Map();
-  if(!(hits.get(other.id)?.intensity>=intensity))hits.set(other.id,hit)
+  if(!(hits.get(other.id)?.intensity>=(hit.heavy?hit.intensity:intensity)))hits.set(other.id,hit)
  }else if(!(b.art.impact?.intensity>=intensity))b.art.impact=hit
 }
 // Move continuous strips of material along the load axis. A section ends
@@ -2553,6 +2659,49 @@ function consume(sim,b,hole){
  return true
 }
 
-const Shapes={bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+// Read-only diagnostics. Return the maximum elastic load or fatigue at
+// each material site. Never create an iron solver just to display a map.
+function ironField(b,kind,visit){
+ if(b.label!=='iron')return 0;
+ const r=b.art.flex,c=r?.cloud,fatigue=kind==='fatigue';
+ let peak=0;
+ if(!c){
+  if(fatigue&&b.art.mesh?.fatigue)for(const [x,y,value,area] of b.art.mesh.fatigue){
+   visit(x,y,Math.sqrt(area),value);peak=Math.max(peak,value)
+  }
+  return peak
+ }
+ const law=Fracture.laws.iron,values=new Float32Array(c.n);
+ if(r.strip){
+  for(let i=0;i<c.n;i++){
+   const elastic=Math.hypot(c.dx[i]-c.px[i],c.dy[i]-c.py[i]);
+   values[i]=fatigue?c.plastic[i]/20:elastic/(1.38*(1-.68*c.hot[i]))
+  }
+ }else{
+  const {a,b:other,inv}=c.gauges;
+  for(let k=0;k<a.length;k++){
+   const i=a[k],j=other[k];
+   let value=c.damage[k];
+   if(!fatigue){
+    const u=c.x[i]+c.dx[i]-c.x[j]-c.dx[j],v=c.y[i]+c.dy[i]-c.y[j]-c.dy[j];
+    const yieldAt=law.yield*(1-law.heat*.5*(c.hot[i]+c.hot[j]));
+    value=Math.abs(Math.sqrt(u*u+v*v)*inv[k]-1-c.rest[k])/yieldAt
+   }
+   if(value>values[i])values[i]=value;
+   if(value>values[j])values[j]=value
+  }
+ }
+ const m=r.base,scale=r.scale||1;
+ for(let i=0;i<c.n;i++){
+  const value=values[i];
+  peak=Math.max(peak,value);
+  if(value<.003)continue;
+  const u=c.x[i]+r.start+c.dx[i],v=c.y[i]+c.dy[i];
+  const x=m.cx+((r.vertical?v:u)-m.cx)*scale,y=m.cy+((r.vertical?u:v)-m.cy)*scale;
+  visit(x,y,Math.max(c.step*1.52,r.strip?r.thickness*.73:0),value)
+ }
+ return peak
+}
+const Shapes={ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

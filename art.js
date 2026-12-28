@@ -1366,7 +1366,67 @@ function shaped(c,b,t){
  c.translate(0,.55);c.lineWidth=.73;c.strokeStyle='#ffffff67';c.stroke(path);c.restore()
 }
 
-function draw(c,sim,preview){
+// A small, body-local raster keeps the diagnostic overlay independent of
+// zoom. Reuse it across rigid motion and when the simulation is paused.
+const metalLayers=new WeakMap();
+const metalColors=[[26,76,153],[31,182,181],[242,223,86],[251,131,52],[195,34,72]];
+function metalMap(ctx,b,view){
+ const m=b.art.mesh,r=b.art.flex;
+ if(!m&&!r){
+  const w=b.art.s*b.art.width,h=b.art.s*b.art.height;
+  ctx.save();ctx.fillStyle='#1a4c999b';ctx.beginPath();
+  ctx.roundRect(-w/2,-h/2,w,h,Math.min(w,h)*.196);ctx.fill();ctx.restore();return
+ }
+ const box=m||r.base;
+ const x=box.left-3,y=box.top-3,w=box.right-x+3,h=box.bottom-y+3;
+ const scale=Math.min(2,192/Math.max(w,h)),cols=Math.ceil(w*scale),rows=Math.ceil(h*scale);
+ let layer=metalLayers.get(b);
+ const kind=view.mode;
+ if(!layer||layer.cols!==cols||layer.rows!==rows){
+  const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(cols,rows):document.createElement('canvas');
+  canvas.width=cols;canvas.height=rows;
+  const g=canvas.getContext('2d');
+  layer={canvas,g,cols,rows,values:new Float32Array(cols*rows),image:g.createImageData(cols,rows)};
+  metalLayers.set(b,layer)
+ }
+ if(layer.kind!==kind||layer.mesh!==box||layer.r!==r||layer.step!==r?.cloud?.changed||layer.revision!==r?.revision){
+  const {values,image,g}=layer;
+  values.fill(0);
+  layer.peak=Shapes.ironField(b,kind,(u,v,radius,value)=>{
+   const a=(u-x)*scale,d=(v-y)*scale,reach=Math.max(1.5,radius*scale);
+   const inv=1/(reach*reach);
+   const left=Math.max(0,Math.floor(a-reach)),right=Math.min(cols,Math.ceil(a+reach));
+   const top=Math.max(0,Math.floor(d-reach)),bottom=Math.min(rows,Math.ceil(d+reach));
+   for(let j=top;j<bottom;j++){
+    const dy=(j+.5-d)**2;
+    for(let i=left,k=j*cols+left;i<right;i++,k++){
+     const d=((i+.5-a)**2+dy)*inv;
+     const amount=value*(1-d*d);
+     if(amount>values[k])values[k]=amount
+    }
+   }
+  });
+  const pixels=image.data;
+  if(pixels){
+   for(let j=0,k=0;j<values.length;j++,k+=4){
+    const t=Math.min(4,4*values[j]),index=Math.min(3,t|0),f=t-index;
+    const a=metalColors[index],d=metalColors[index+1];
+    for(let i=0;i<3;i++)pixels[k+i]=a[i]+f*(d[i]-a[i]);
+    pixels[k+3]=155+t*19
+   }
+   g.putImageData(image,0,0)
+  }
+  layer.kind=kind;layer.mesh=box;layer.r=r;layer.step=r?.cloud?.changed;layer.revision=r?.revision
+ }
+ view.peak=Math.max(view.peak,layer.peak);
+ ctx.save();
+ const unit=b.art.s/Shapes.N;
+ ctx.scale(unit,unit);
+ ctx.clip(Shapes.outline(box),'evenodd');
+ ctx.drawImage(layer.canvas,x-box.cx,y-box.cy,w,h);
+ ctx.restore()
+}
+function draw(c,sim,preview,metal){
  const {w,h,bodies,particles,rings,size:s}=sim;
  c.clearRect(0,0,w,h);
  for(let b of bodies){
@@ -1428,6 +1488,7 @@ function draw(c,sim,preview){
    }
    c.restore()
   }
+  if(metal&&b.label==='iron')metalMap(c,b,metal);
   if(!o.mesh||o.jet||o.bubble||o.motor||b.label==='soil')detail(c,b,sim);
   if(filled.has(b)){
    c.globalAlpha=1;c.lineWidth=2;c.strokeStyle='#c8306cab';

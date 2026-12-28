@@ -516,7 +516,7 @@ function toolPicker(name,main,wrapper,items,current){
  },true)
 }
 toolPicker('shape','shapeTool','shapesMenu',Object.keys(shapeNames),()=>activeShape);
-toolPicker('pointer','pointer','pointerMenu',['cursorMode','finger','bend'],()=>activePointer==='pointer'?'cursorMode':activePointer);
+toolPicker('pointer','pointer','pointerMenu',['cursorMode','finger','bend','deform'],()=>activePointer==='pointer'?'cursorMode':activePointer);
 function lineAt(g,p,snap){
  const a=g.points[0];
  let dx=p.x-a.x,dy=p.y-a.y,len=Math.hypot(dx,dy);
@@ -628,16 +628,17 @@ function swing(g,p){
  g.previous=now;g.spin=sim.swing(j,Math.atan2(Math.sin(da),Math.cos(da)))
 }
 
-const widths={pencil:44,eraser:52,line:22,finger:76};
+const widths={pencil:44,eraser:52,line:22,finger:76,deform:110};
 function penWidth(){return Math.max(2.6*sim.size/Shapes.N,sim.size*widths[editor]/100)}
 function syncTools(){
  for(const k of tools)$(k).setAttribute('aria-pressed',editor===k);
- const finger=activePointer==='finger',bend=activePointer==='bend';
- $('pointerGlyph').setAttribute('href',bend?'#bendIcon':finger?'#fingerIcon':'#cursorIcon');
- $('pointer').title=bend?'Сгиб (G) · Потяните за железную деталь или деревянную планку':finger?'Палец (F) · Проведите по предметам, жидкости или песку':cursorTitle;
- $('pointer').setAttribute('aria-label',bend?'Сгиб':finger?'Палец':'Курсор');
+ const deform=activePointer==='deform',finger=activePointer==='finger',bend=activePointer==='bend';
+ $('pointerGlyph').setAttribute('href',deform?'#deformIcon':bend?'#bendIcon':finger?'#fingerIcon':'#cursorIcon');
+ $('pointer').title=deform?'Деформация (D) · Сдвигать железо под кистью':bend?'Сгиб (G) · Потяните за железную деталь или деревянную планку':finger?'Палец (F) · Проведите по предметам, жидкости или песку':cursorTitle;
+ $('pointer').setAttribute('aria-label',deform?'Деформация':bend?'Сгиб':finger?'Палец':'Курсор');
  $('pointer').setAttribute('aria-pressed',editor===activePointer&&!tool);
- $('cursorMode').setAttribute('aria-checked',!finger&&!bend);
+ $('cursorMode').setAttribute('aria-checked',!finger&&!bend&&!deform);
+ $('deform').setAttribute('aria-checked',deform);
  $('bend').setAttribute('aria-checked',bend);
  $('finger').setAttribute('aria-checked',finger);
  const [label,key,symbol]=shapeNames[activeShape];
@@ -651,17 +652,17 @@ function syncTools(){
  $('diameter').hidden=shapeMode(editor)&&editor!=='line';
  $('ink').textContent=materials[ink];
  $('diameter').value=widths[editor]||44;
- $('diameter').title=editor==='finger'?'Диаметр пальца':'Толщина инструмента';
+ $('diameter').title=editor==='deform'?'Диаметр кисти деформации':editor==='finger'?'Диаметр пальца':'Толщина инструмента';
  $('diameter').setAttribute('aria-label',$('diameter').title);
- $('sample').style.setProperty('--swatch',editor==='finger'?'#c4473e':editor==='eraser'?'#928579':Art.ink(ink));
+ $('sample').style.setProperty('--swatch',editor==='deform'?'#187884':editor==='finger'?'#c4473e':editor==='eraser'?'#928579':Art.ink(ink));
  $('sample').style.setProperty('--dot',Math.max(4,(widths[editor]||44)/6)+'px');
  for(const b of $('shelf').children)b.setAttribute('aria-pressed',drawing(editor)?b.dataset.kind===ink:b.dataset.kind===tool);
- world.style.cursor=editor==='eraser'||editor==='finger'?'none':tool?'crosshair':'default'
+ world.style.cursor=editor==='eraser'||editor==='deform'||editor==='finger'?'none':tool?'crosshair':'default'
 }
 function mode(k){
  if(gesture)return;
  popup();
- if(k==='pointer'||k==='finger'||k==='bend')activePointer=k;
+ if(k==='pointer'||k==='finger'||k==='bend'||k==='deform')activePointer=k;
  if(shapeMode(k))activeShape=k;
  const chosen=selection.values().next().value?.label;
  if(drawing(k)&&Shapes.pens.has(chosen)&&available(chosen))ink=chosen;
@@ -707,13 +708,14 @@ function drawTip(){
   }
   ctx.restore();return
  }
- if(editor==='finger'){
+ if(editor==='finger'||editor==='deform'){
   if(mouse){
-   const {x,y}=mouse,pressed=g?.mode==='finger';
+   const {x,y}=mouse,pressed=g?.mode===editor;
+   const shift=editor==='deform';
    ctx.beginPath();ctx.arc(x,y,penWidth()/2,0,Math.PI*2);
-   ctx.fillStyle=pressed?'#e352342e':'#ffce821f';ctx.fill();
+   ctx.fillStyle=shift?(pressed?'#00919040':'#0091901a'):pressed?'#e352342e':'#ffce821f';ctx.fill();
    ctx.lineWidth=3.5/zoom;ctx.strokeStyle='#fffef0de';ctx.stroke();
-   ctx.lineWidth=1.6/zoom;ctx.strokeStyle=pressed?'#ba312f':'#a25640';ctx.stroke();
+   ctx.lineWidth=1.6/zoom;ctx.strokeStyle=shift?'#126671':pressed?'#ba312f':'#a25640';ctx.stroke();
    ctx.beginPath();ctx.arc(x,y,(pressed?3:2)/zoom,0,Math.PI*2);ctx.fillStyle=ctx.strokeStyle;ctx.fill()
   }
   ctx.restore();return
@@ -763,12 +765,14 @@ function choose(next,keep=false){
  if(next&&(!available(next)||!tray.includes(next)))return;
  if(next&&Shapes.pens.has(next))ink=next;
  else if(!keep)editor='pointer';
- if(next&&(editor==='bend'||editor==='finger'||drawing(editor)&&!Shapes.pens.has(next)))editor='pointer';
+ if(next&&(editor==='bend'||editor==='deform'||editor==='finger'||drawing(editor)&&!Shapes.pens.has(next)))editor='pointer';
  if(!next&&editor==='pointer')activePointer='pointer';
  tool=next;mouse=null;dialog();if(tool)selection.clear();
  const action=notes[tool]?tool:['powder','slime','nail','balloon','wind','bomb','magnet','fire','brick','water'].includes(tool)?tool:'place';
  if(editor==='bend'&&!shown.has('bend')){
   shown.add('bend');toast('Потяните за край железной детали или поперёк планки. Сильный сгиб может разорвать планку.',4300)
+ }else if(editor==='deform'&&!shown.has('deform')){
+  shown.add('deform');toast('Ведите кисть внутри железа. Диаметр меняется ползунком. В графике доступны карты напряжения и усталости.',4700)
  }else if(editor==='finger'&&!shown.has('finger')){
   shown.add('finger');toast('Проведите по полю, чтобы толкнуть предметы, воду или песок. Ползунок меняет диаметр пальца.',3400)
  }else if(shapeMode(editor)&&!shown.has('shapes')){
@@ -1245,6 +1249,16 @@ function bendStroke(g,p,finish=false){
  }
  g.applied=y
 }
+function deformStroke(g,p,final=false){
+ if(g.done||!final&&Math.hypot(p.x-g.last.x,p.y-g.last.y)<1/zoom)return;
+ const result=Shapes.displace(sim,g.b,g.last,p,g.width/2);
+ g.last=p;
+ if(!result)return;
+ if(g.before){checkpoint(g.before);g.before=null}
+ if(result!=='moved'){
+  g.done=true;toast(result==='blocked'?'Для разрыва освободите место на поле':'Железо разорвано',1600)
+ }
+}
 function fingerStroke(g,p,time,final=false){
  // Treat tiny mouse events as one stroke. A flick between two frames
  // still reaches the solver even when the pointer has already lifted.
@@ -1273,6 +1287,10 @@ world.addEventListener('pointerdown',e=>{
  }
  if(e.button===1||e.altKey){
   gesture={id,mode:'pan',focus:p};world.style.cursor='grabbing';return
+ }
+ if(editor==='deform'){
+  if(b?.label!=='iron'||b.isStatic||b.pocket){toast('Начните движение на железной детали.',1800);return}
+  gesture={id,mode:'deform',b,last:p,width:penWidth(),before:captureStep()};return
  }
  if(editor==='bend'){
   const before=b&&captureStep(),grip=b&&Shapes.bendHandle(sim,b,p);
@@ -1348,6 +1366,7 @@ window.addEventListener('pointermove',e=>{
  const p=point(e);mouse=inField(p)&&(gesture||e.target===world)?p:null;
  if(!gesture){if(mouse&&!tool&&editor==='pointer')world.style.cursor=e.altKey&&sim.pick(p)?'copy':handleAt(p)?.cursor||(sim.balloonAt(p)?'pointer':sim.pick(p)?'grab':'default');return}
  switch(gesture.mode){
+  case 'deform':deformStroke(gesture,p);break;
   case 'bend':bendStroke(gesture,p);break;
   case 'finger':fingerStroke(gesture,p,e.timeStamp);break;
   case 'line':gesture.box=lineAt(gesture,p,e.shiftKey);gesture.last=p;break;
@@ -1378,6 +1397,7 @@ function end(e){
    bendStroke(g,p,true);
    if(!g.saved&&!g.grip.existed)delete g.grip.b.art.flex
   }
+  if(g.mode==='deform')deformStroke(g,p,true);
   if(g.mode==='finger')fingerStroke(g,p,e.timeStamp,true);
   if(g.mode==='rotate'||g.mode==='resize')trackDrag(g,p);
   if(shapeMode(g.mode)){
@@ -1439,6 +1459,7 @@ window.addEventListener('keydown',e=>{
  if(e.code==='KeyP')mode('pencil');
  if(e.code==='KeyV')mode('pointer');
  if(e.code==='KeyF')mode('finger');
+ if(e.code==='KeyD')mode('deform');
  if(e.code==='KeyG')mode('bend');
  if(e.code==='KeyE')mode('eraser');
  if(e.code==='Space'){e.preventDefault();toggle()}
@@ -1480,7 +1501,7 @@ function frame(now){
   }
   if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
   if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
-  if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing','bend'].includes(gesture?.mode)){
+  if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing','bend','deform'].includes(gesture?.mode)){
    const begin=clock&&performance.now();
    sim.tick();
    if(clock)clock.physics+=performance.now()-begin
@@ -1494,7 +1515,7 @@ function frame(now){
  const paintStart=clock&&performance.now();
  let hover=gesture?.mode==='shelf'?(gesture.over&&!parcels.has(gesture.kind)?gesture.kind:null):gesture||editor!=='pointer'?null:tool;
  ctx.setTransform(dpr*zoom,0,0,dpr*zoom,0,0);
- Art.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null);
+ Art.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null,clock&&meter.metal);
  if(tool==='magnet'&&mouse&&(!gesture||gesture.mode==='shelf'))Art.range(ctx,mouse,sim.size*defaultOptions.radius,zoom);
  for(const b of selection)if(b.label==='magnet')Art.range(ctx,b.position,sim.size*b.art.radius,zoom);
  if(gesture?.mode==='rope'){

@@ -161,10 +161,35 @@ function handle(r,x,y){
  for(let i=0;i<c.n;i++)a[i]/=max(peak,.00001);
  return {x:u,y:v,origin:0,target:0,weight:a,baseX:c.dx.slice(),baseY:c.dy.slice(),ux:0,uy:1}
 }
-function hit(r,x,y,dx,dy,power){
+// A moving brush targets material currently under the cursor. Work in the
+// deformed frame, so a return stroke can catch a different part of a fold.
+function brush(r,x,y,radius,du,dv){
+ const c=r.cloud,seed=coordinate(r,x,y);
+ const span=max(radius,c.step*1.12);
+ const reach=span+(r.strip?r.thickness*.5:0);
+ if((c.x[seed]+c.dx[seed]-x)**2+(c.y[seed]+c.dy[seed]-y)**2>reach*reach)return;
+ const around=r.strip?null:travel(c,seed,span);
+ const weight=vec(c.n);
+ let peak=0;
+ for(let i=0;i<c.n;i++){
+  const u=c.x[i]+c.dx[i]-x,v=r.strip?0:c.y[i]+c.dy[i]-y;
+  const w=kernel((u*u+v*v+(around?around[i]**2:0))/(span*span));
+  peak=max(peak,w);weight[i]=w
+ }
+ if(peak<.0001)return;
+ // The strip solver only admits transverse motion.
+ if(r.strip)du=0;
+ const d=Math.hypot(du,dv);
+ if(d<1e-6)return;
+ const baseX=c.dx.slice(),baseY=c.dy.slice();
+ for(let i=0;i<c.n;i++)weight[i]=Math.sqrt(weight[i]/max(.28,peak));
+ return {weight,baseX,baseY,ux:du/d,uy:dv/d,target:d*.56,brush:true}
+}
+function hit(r,x,y,dx,dy,power,slender=0){
  const c=r.cloud,k=coordinate(r,x,y);
  const u=r.strip?x:x-c.dx[k],v=y-c.dy[k];
  const radius=r.strip?max(5.8,min(14,r.thickness*.52)):c.step*1.38;
+ if(slender>.42&&r.strip)c.weighted=true;
  const sx=r.strip?0:dx*power,sy=dy*power;
  const around=r.strip?null:travel(c,k,radius);
  c.impact=true;
@@ -226,7 +251,22 @@ function work(c){
  return tmp
 }
 // Only the parent integrates rigid translation and spin.
-function rigid(c){
+function rigid(c,r){
+ if(c.weighted){
+  let x=0,y=0,u=0,v=0,m=0,k=0,total=0;
+  for(let i=0;i<c.n;i++){
+   const j=Math.floor(c.x[i]),w=max(1,r.hi[j]-r.lo[j]);
+   x+=w*c.x[i];y+=w*c.y[i];u+=w*c.dx[i];v+=w*c.dy[i];
+   m+=w*(c.x[i]*c.dy[i]-c.y[i]*c.dx[i]);k+=w*(c.x[i]**2+c.y[i]**2);total+=w
+  }
+  x/=total;y/=total;u/=total;v/=total;
+  const angular=(m-total*(x*v-y*u))/max(.01,k-total*(x*x+y*y));
+  for(let i=0;i<c.n;i++){
+   c.dx[i]-=u-angular*(c.y[i]-y);
+   c.dy[i]-=v+angular*(c.x[i]-x)
+  }
+  return
+ }
  let x=0,y=0,u=0,v=0,m=0,k=0;
  for(let i=0;i<c.n;i++){
   x+=c.x[i];y+=c.y[i];u+=c.dx[i];v+=c.dy[i];
@@ -267,6 +307,13 @@ function solve(r,pins,grip){
   }
  }
  for(let i=0;i<n;i++){
+  if(grip?.brush&&!fixed[i]&&grip.weight[i]){
+   // Move the plastic reference locally. The subsequent ordinary solve
+   // supplies the elastic return, local strain and possible rupture.
+   const shift=grip.target*grip.weight[i]*.54;
+   px[i]+=grip.ux*shift;py[i]+=grip.uy*shift;
+   c.plastic[i]+=shift;c.permanent=true
+  }
   dx[i]+=.65*vx[i]+c.fx[i];dy[i]+=.65*vy[i]+c.fy[i];
  }
  c.fx.fill(0);c.fy.fill(0);
@@ -282,7 +329,7 @@ function solve(r,pins,grip){
   match(c,tmp,stiffness,strip?.71:1,it===0);
   for(let i=0;i<n;i++)if(fixed[i]){dx[i]=a[i];dy[i]=b[i]}
  }
- if(!pins.length&&!grip)rigid(c);
+ if(!pins.length&&!grip)rigid(c,r);
  // The hand holds the ends. Releasing it changes the reference frame of a
  // free body. Ease into the unconstrained fit instead of removing the entire
  // rigid component of the held pose in a single tick.
@@ -363,6 +410,6 @@ function solve(r,pins,grip){
  }
  return cuts.sort((a,b)=>a-b)
 }
-const Iron={create,coordinate,handle,hit,load,solve};
+const Iron={brush,create,coordinate,handle,hit,load,solve};
 if(typeof module!=='undefined')module.exports=Iron;else root.Iron=Iron
 })(globalThis);

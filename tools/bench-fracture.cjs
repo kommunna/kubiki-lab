@@ -1,5 +1,5 @@
 'use strict';
-// Run with node tools/bench-fracture.cjs ../v94. Time a real single
+// Run with node tools/bench-fracture.cjs ../v95. Time a real single
 // pointer stroke, including collision geometry, without painting.
 const path=require('node:path');
 if(!process.argv[2])throw Error('Supply the previous checkout');

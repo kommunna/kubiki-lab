@@ -17,6 +17,15 @@ class FrameMeter{
    const box=this.panel.getBoundingClientRect();
    if(box.bottom>window.innerHeight)this.move(box.left,box.top)
   };
+  this.metal=null;
+  for(const kind of ['stress','fatigue'])$(kind+'Map').onclick=()=>{
+   this.metal=this.metal?.mode===kind?null:{mode:kind,peak:0};
+   for(const name of ['stress','fatigue'])$(name+'Map').setAttribute('aria-pressed',String(this.metal?.mode===name));
+   $('metalKey').hidden=!this.metal;
+   $('metalHint').textContent=kind==='stress'?'Доля предела текучести':'Накопленное повреждение';
+   const box=this.panel.getBoundingClientRect();
+   if(box.bottom>window.innerHeight)this.move(box.left,box.top)
+  };
   const grip=$('meterGrip');
   let drag=null;
   grip.onpointerdown=e=>{
@@ -65,6 +74,7 @@ class FrameMeter{
  }
  start(now,sim){
   const begin=performance.now(),p=this.pending;
+  if(this.metal)this.metal.peak=0;
   if(p&&now>p.time){
    p.interval=now-p.time;
    if(this.data.length===this.limit)this.data.shift();
@@ -128,6 +138,10 @@ class FrameMeter{
  end(sim,paintStart,c,zoom){
   const p=sim.profile;sim.profile=null;
   p.draw=performance.now()-paintStart;
+  if(this.metal){
+   const value=Math.round(this.metal.peak*100)+'%';
+   if($('metalPeak').textContent!==value)$('metalPeak').textContent=value
+  }
   p.bodies=sim.bodies.length;p.drops=sim.water.drops.length;p.countPBD=sim.pbd.items.length;
   // Store numbers, not the live grids, for scrubbing the graph. Sampling
   // is charged to the monitor (UI), outside the simulation and draw timers.

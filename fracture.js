@@ -443,6 +443,84 @@ function reattach(r){
   r.fronts??=[];r.fronts.push(f);weaken(r,f)
  }
 }
-const Fracture={propagate,carry,reattach,laws,gauges,init,remember,measure,advance,line,finish,inside,area};
+// The two sides of a partial tear meet at a common tip. Keep the uncut
+// sampling order for material anchors, heat and the final through-cut.
+// Build the open outline only for drawing, picking and solid contact.
+function mouth(r,f,driven){
+ const c=r.cloud;
+ if(f.advance<.07||f.advance>=1)return 0;
+ // Sample the local displacement jump across the crack. A rigid rotation
+ // leaves distances unchanged. On load reversal the lips can touch again.
+ if(!f.probe){
+  const [x,y]=f.a,nx=(f.b[1]-y)/f.size,ny=(x-f.b[0])/f.size;
+  const span=min(c.step*1.35,f.size*.65);
+  let left=Infinity,right=Infinity,a=-1,b=-1;
+  for(let i=0;i<c.n;i++){
+   const u=c.x[i]-x,v=c.y[i]-y,h=u*nx+v*ny;
+   const d=(u-nx*Math.sign(h)*span)**2+(v-ny*Math.sign(h)*span)**2;
+   if(h<0&&d<left){left=d;a=i}
+   if(h>0&&d<right){right=d;b=i}
+  }
+  const i=a<0?b:a;
+  f.probe={a,b,baseX:c.dx[i],baseY:c.dy[i]}
+ }
+ const {a,b,baseX,baseY}=f.probe;
+ let pull=0,reverse=false;
+ if(a>=0&&b>=0){
+  const u=c.x[a]-c.x[b],v=c.y[a]-c.y[b];
+  const d=Math.hypot(u+c.dx[a]-c.dx[b],v+c.dy[a]-c.dy[b]);
+  pull=d/max(.01,Math.hypot(u,v))-1;
+  reverse=c.dx[a]*baseX+c.dy[a]*baseY<0
+ }
+ // A weak pull on a distant wall must not reopen the previous tear.
+ const local=!driven?.weight||max(driven.weight[a]||0,driven.weight[b]||0)>.04;
+ const active=local&&driven&&r.front===f&&!reverse;
+ // Elastic opening is reversible. Plastic stretch retains a smaller
+ // residual gap when unloaded, while the length is always irreversible.
+ const opening=min(1,max(0,.085+min(.28,pull*1.35)+(active?.78*min(1,r.peak):0)));
+ return min(4.2,.46*f.size)*f.advance*opening
+}
+function notch(loop,anchor,trail,width){
+ const rim=trim(arc(anchor,anchor),width*.5);
+ const a=trail[0],last=trail.length-1,depth=length(a,trail[last]);
+ if(depth<.12||rim.length<3)return loop;
+ const lips=[];
+ for(const sign of [-1,1]){
+  const end=sign<0?rim.at(-1):rim[0];
+  const dx=end[0]-a[0],dy=end[1]-a[1];
+  for(let j=1;j<last;j++){
+   const k=sign<0?j:last-j,p=trail[k];
+   const w=max(0,1-length(a,p)/depth);
+   lips.push([p[0]+dx*w,p[1]+dy*w])
+  }
+  if(sign<0)lips.push(trail[last])
+ }
+ return rim.concat(lips)
+}
+function open(r,loops,driven){
+ let faces=loops;
+ r.lines=[];
+ for(const f of r.fronts){
+  const trail=line(loops,f),j=f.from.loop;
+  r.lines.push(trail);
+  const target=mouth(r,f,driven);
+  // Close over a few solver steps. Preserve the irreversible tip even
+  // when springback has brought the flanks fully back into contact.
+  const width=f.opening>target+.025?target+.58*(f.opening-target):target;
+  f.opening=0;
+  if(width<.14)continue;
+  const loop=faces[j];
+  let e=f.from;
+  if(loop!==loops[j]){
+   e=nearest([loop],trail[0]);if(!e)continue
+  }
+  const cut=notch(loop,{i:e.i,p:trail[0],ring:loop},trail,width);
+  if(cut===loop)continue;
+  if(faces===loops)faces=loops.slice();
+  faces[j]=cut;f.opening=width
+ }
+ return faces
+}
+const Fracture={open,propagate,carry,reattach,laws,gauges,init,remember,measure,advance,line,finish,inside,area};
 if(typeof module!=='undefined')module.exports=Fracture;else root.Fracture=Fracture
 })(globalThis);
