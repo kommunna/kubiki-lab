@@ -374,16 +374,20 @@ function moveDock(id){
  holder.append(dock);
  for(const b of $('shelf').children)if(b.dataset.parcel)parcelMotion(b,b.dataset.parcel)
 }
-function parcelSlot(k){
- const b=document.createElement('button');b.dataset.parcel=k;b.className='parcelSlot';
+function parcelBody(){
  const box=document.createElement('i');box.className='box';
- for(const part of ['lidL','lidR','stamp']){
+ box.setAttribute('aria-hidden','true');
+ for(const part of ['lid','parcelTimer']){
   const face=document.createElement('i');face.className=part;box.append(face)
  }
- const prize=productIcon(k);prize.className=k==='gravity'?'orbitIcon prize':'prize';
- const text=document.createElement('span');text.className='countdown';
  const wrap=document.createElement('i');wrap.className='parcelBody';wrap.append(box);
- b.append(wrap,prize,text);
+ return wrap
+}
+function parcelSlot(k){
+ const b=document.createElement('button');b.dataset.parcel=k;b.className='parcelSlot';
+ const prize=productIcon(k);prize.className=k==='gravity'?'orbitIcon prize':'prize';
+ const text=document.createElement('span');
+ b.append(parcelBody(),prize,text);
  parcelMotion(b,k);
  b.onpointerdown=e=>startShelfDrag(e,k,b,false);
  b.onclick=e=>{if(!e?.detail)unpack([k])};b.title=productName(k);

@@ -37,6 +37,12 @@ if(scripts.length!==17||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw 
 fs.mkdirSync(folder);
 fs.writeFileSync(path.join(folder,game),page);
 fs.writeFileSync(path.join(folder,'test.html'),study);
+if(process.argv.includes('--parcels')){
+ const preview=buildStudy('tests/parcels.html')
+  .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
+  .replace(matter,()=>font);
+ fs.writeFileSync(path.join(folder,'parcels.html'),preview)
+}
 if(process.argv.includes('--deformation')){
  // The control specimen uses the archived solver, fracture code and
  // renderer. Only the unchanged platform dependencies are shared.
