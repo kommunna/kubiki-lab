@@ -259,6 +259,113 @@ function direction(r,f,t,h){
  }
  return max(-.48,min(.48,-2.35*shear/(total+.0001)))*(r.vertical?-1:1)
 }
+// A second tip can start at a *committed* point of the parent path.
+// Compare the tensile work normal to two divergent paths. Use material
+// coordinates so folding two walls together cannot bridge the empty gap.
+function forkDrive(r,f,p,side){
+ const c=r.cloud,sign=r.vertical?-1:1;
+ if(r.strip){
+  const across=-sign*(f.b[1]-f.a[1])/f.size;
+  const k=max(1,min(r.n-1,Math.round((p[0]+across*side*c.step)/r.pitch)));
+  const slope=Math.abs(r.q[k+1]-r.q[k-1])/(2*r.pitch);
+  return min(.48,slope*.29+.08*r.wear[k]/20)
+ }
+ const {a,b,inv}=c.gauges;
+ const u=(f.b[0]-f.a[0])/f.size,v=(f.b[1]-f.a[1])/f.size;
+ const sx=.68*u-side*sign*.733*v,sy=.68*v+side*sign*.733*u;
+ const x=p[0]+sx*c.step*.7,y=p[1]+sy*c.step*.7;
+ let pull=0,weight=0;
+ const inv2=1/(4.84*c.step*c.step);
+ for(let k=0;k<a.length;k++){
+  const i=a[k],j=b[k],dx=c.x[i]-c.x[j],dy=c.y[i]-c.y[j];
+  const d=((c.x[j]+dx*.5-x)**2+(c.y[j]+dy*.5-y)**2)*inv2;
+  if(d>=1)continue;
+  const strain=sqrt((dx+c.dx[i]-c.dx[j])**2+(dy+c.dy[i]-c.dy[j])**2)*inv[k]-1;
+  const w=(1-d)**2,normal=(sx*dy-sy*dx)*inv[k];
+  pull+=w*normal*normal*(max(0,strain)+.45*c.damage[k]);weight+=w
+ }
+ return pull/max(.0001,weight)
+}
+// Reject a step reaching another face, including a hole. Branching is
+// bounded to one daughter per active front, without recursive fan-out.
+function extendFork(r,f,next){
+ if(next<.34||f.size<max(6,1.95*r.cloud.step)||f.daughter)return;
+ const sign=r.vertical?-1:1;
+ let fork=f.fork;
+ if(!fork){
+  const index=Math.ceil(.26/f.step);
+  if(index>=f.trail.length-1)return;
+  const [t,h]=f.trail[index],p=at(f.a,f.b,t,sign*h);
+  const a=forkDrive(r,f,p,-1),b=forkDrive(r,f,p,1);
+  const power=max(a,b);
+  if(power<(r.strip?.044:.014)||power+.06*abs(f.turn)<(r.strip?.054:.029))return;
+  const side=b>a?1:-1;
+  fork=f.fork={index,side,trail:[[t,h]],power,applied:t,advance:t}
+ }
+ const base=fork.trail[0][0];
+ const rate=min(.59,.34+fork.power*1.6);
+ const target=base+min(.29,(next-base)*rate);
+ const inc=f.step*.56;
+ if(fork.partial)fork.trail.pop();
+ while(fork.trail.at(-1)[0]<target-1e-7){
+  const [t,h]=fork.trail.at(-1);
+  const end=min(target,t+inc);
+  if(!fork.partial)fork.slope=fork.side*(1.15-.36*(t-base))+.35*f.turn;
+  const lateral=h+(end-t)*fork.slope;
+  const p=at(f.a,f.b,t,sign*h),q=at(f.a,f.b,end,sign*lateral);
+  if(r.flat){
+   if(q[0]<.35||q[0]>r.width-.35)break
+  }else{
+   const size=length(p,q);
+   if(size<1e-7)break;
+   const hits=chord(r.paths,...p,(q[0]-p[0])/size,(q[1]-p[1])/size);
+   if(!hits||hits[1].t<size+.25)break
+  }
+  fork.trail.push([end,lateral]);
+  fork.partial=end<t+inc-1e-7
+ }
+ fork.advance=fork.trail.at(-1)[0];
+ if(fork.trail.length===1)delete f.fork
+}
+function branchLine(loops,f){
+ const a=edgeAt(loops,f.from).p,b=edgeAt(loops,f.to).p;
+ const path=f.fork.trail.map(([t,h])=>at(a,b,t,h));
+ // The deformed outer skin can bow across a path that was safely
+ // inside the undeformed sheet. Clip the visible tip at the first void.
+ const start=path[0],end=path.at(-1),d=length(start,end);
+ if(d<1e-6)return [start];
+ const u=(end[0]-start[0])/d,v=(end[1]-start[1])/d;
+ const hits=chord(loops,...start,u,v);
+ if(!hits)return [start];
+ if(hits[1].t<d+.25){
+  const limit=hits[1].t-.25;
+  if(limit<.25)return [start];
+  while(path.length>1&&length(start,path.at(-1))>=limit)path.pop();
+  path.push([start[0]+u*limit,start[1]+v*limit])
+ }
+ return path
+}
+// Reference link endpoints never move. Keep one numeric table per
+// intact support kernel. Each front owns only its remaining link indices.
+const linkTables=new WeakMap();
+function linkTable(r){
+ const c=r.cloud,{to,id,w}=c.intact;
+ let table=linkTables.get(c.intact);
+ if(table)return table;
+ table=new Float64Array(4*id.length);
+ for(let g=0;g<to.length-1;g++){
+  let x=0,y=0;
+  if(r.strip){
+   for(let k=to[g];k<to[g+1];k++){x+=w[k]*c.x[id[k]];y+=w[k]*c.y[id[k]]}
+  }else{x=c.x[g];y=c.y[g]}
+  for(let k=to[g];k<to[g+1];k++){
+   const j=4*k;
+   table[j]=x;table[j+1]=y;table[j+2]=c.x[id[k]]-x;table[j+3]=c.y[id[k]]-y
+  }
+ }
+ linkTables.set(c.intact,table);
+ return table
+}
 // Reduce cross-crack support in the matching groups. Copy on first use:
 // two identical parts may share the unbroken kernel but never a crack.
 // Only groups intersecting the newly opened segment lose weight.
@@ -279,42 +386,41 @@ function weaken(r,f){
  }
  const {to,id,w}=c.groups;
  const sign=r.vertical?-1:1;
- // Collect candidate links near this ligament once. Later updates only
- // intersect those links with the newly grown portion of the trail.
+ const links=linkTable(r);
  if(!f.links){
   f.links=[];f.crossed=[];f.applied=0;
   const reach=f.size*.65+3*c.step+(r.strip?r.thickness:0);
   const mid=at(f.a,f.b,.5,0);
-  for(let g=0;g<to.length-1;g++){
-   let x=0,y=0;
-   if(r.strip){
-    for(let k=to[g];k<to[g+1];k++){
-     x+=c.intact.w[k]*c.x[id[k]];y+=c.intact.w[k]*c.y[id[k]]
-    }
-   }else{x=c.x[g];y=c.y[g]}
-   if((x-mid[0])**2+(y-mid[1])**2>reach*reach)continue;
-   for(let k=to[g];k<to[g+1];k++){
-    const j=id[k],dx=c.x[j]-x,dy=c.y[j]-y;
-    if(dx||dy)f.links.push({k,x,y,dx,dy})
+  for(let j=0;j<links.length;j+=4){
+   if((links[j]-mid[0])**2+(links[j+1]-mid[1])**2>reach*reach)continue;
+   if(links[j+2]||links[j+3])f.links.push(j)
+  }
+ }
+ const cross=path=>{
+  for(let n=1;n<path.trail.length;n++){
+   const [t,h]=path.trail[n];
+   if(t<=path.applied)continue;
+   const [prev,height]=path.trail[n-1];
+   const a=at(f.a,f.b,prev,sign*height),b=at(f.a,f.b,t,sign*h);
+   const u=b[0]-a[0],v=b[1]-a[1];
+   const left=min(a[0],b[0]),right=max(a[0],b[0]),top=min(a[1],b[1]),bottom=max(a[1],b[1]);
+   for(let i=f.links.length-1;i>=0;i--){
+    const j=f.links[i],x=links[j],dx=links[j+2];
+    if(x<left&&x+dx<left||x>right&&x+dx>right)continue;
+    const y=links[j+1],dy=links[j+3];
+    if(y<top&&y+dy<top||y>bottom&&y+dy>bottom)continue;
+    const det=dx*v-dy*u;
+    if(abs(det)<1e-8)continue;
+    const d=((a[0]-x)*v-(a[1]-y)*u)/det;
+    const s=((a[0]-x)*dy-(a[1]-y)*dx)/det;
+    if(d<=0||d>=1||s<0||s>1)continue;
+    f.crossed.push(j/4);f.links[i]=f.links.at(-1);f.links.pop()
    }
   }
- }
- for(let n=1;n<f.trail.length;n++){
-  const [t,h]=f.trail[n];
-  if(t<=f.applied)continue;
-  const [prev,height]=f.trail[n-1];
-  const a=at(f.a,f.b,prev,sign*height),b=at(f.a,f.b,t,sign*h);
-  const u=b[0]-a[0],v=b[1]-a[1];
-  for(let i=f.links.length-1;i>=0;i--){
-   const {k,x,y,dx,dy}=f.links[i],det=dx*v-dy*u;
-   if(abs(det)<1e-8)continue;
-   const d=((a[0]-x)*v-(a[1]-y)*u)/det;
-   const s=((a[0]-x)*dy-(a[1]-y)*dx)/det;
-   if(d<=0||d>=1||s<0||s>1)continue;
-   f.crossed.push(k);f.links[i]=f.links.at(-1);f.links.pop()
-  }
- }
- f.applied=f.advance;
+  path.applied=path.advance;
+ };
+ cross(f);
+ if(f.fork)cross(f.fork);
  // Restore the original basis before combining all active cracks. The
  // remaining support must be independent of pointer event frequency.
  w.set(c.intact.w);c.sum.fill(0);
@@ -385,6 +491,7 @@ function grow(r,f,next){
   f.partial=end<t+step-1e-7;
   f.trail.push([end,lateral])
  }
+ extendFork(r,f,next);
  f.advance=next;
  if(next<1&&next>=f.next&&next>.055){weaken(r,f);f.next=next+.08}
  return f
@@ -419,14 +526,47 @@ function nearest(loops,p){
  }
  return anchor
 }
+// When the main seam becomes a free edge, a daughter ending inside the
+// surviving piece becomes a surface crack. Project it onto that piece's
+// new ligament. Do not copy particle ids or jump across a hole.
+function inheritFork(loops,f,meshes){
+ const path=branchLine(loops,f),first=path[0],tip=path.at(-1),d=length(first,tip);
+ if(d<.6)return;
+ const u=(tip[0]-first[0])/d,v=(tip[1]-first[1])/d;
+ for(const mesh of meshes){
+  if(!mesh.loops)continue;
+  let hits,atTip;
+  for(const fraction of [1,.8,.55,.3]){
+   atTip=d*fraction;
+   hits=chord(mesh.loops,first[0]+atTip*u,first[1]+atTip*v,u,v);
+   if(hits)break
+  }
+  if(!hits)continue;
+  const [a,b]=hits,size=b.t-a.t,depth=min(size-.3,d-atTip-a.t);
+  if(depth<.5||atTip+a.t < -1||size<1)continue;
+  const advance=depth/size;
+  const trail=[[0,0]];
+  for(const p of path.slice(1,-1)){
+   const x=p[0]-a.p[0],y=p[1]-a.p[1],t=(x*u+y*v)/size;
+   if(t>trail.at(-1)[0]+.01&&t<advance)trail.push([t,(y*u-x*v)/size])
+  }
+  trail.push([advance,0]);
+  const scar={a:a.p,b:b.p,trail,advance,turn:0,daughter:true};
+  (mesh.scars??=[]).push(scar);
+  (mesh.lines??=[]).push(trail.map(([t,h])=>at(a.p,b.p,t,h)));
+  return
+ }
+}
 function carry(r,loops,meshes){
+ if(r.front?.advance===1&&r.front.fork?.trail.length>1)inheritFork(loops,r.front,meshes);
  for(const f of r.fronts){
   if(f===r.front||f.advance<.055||f.advance>=1)continue;
   const a=edgeAt(loops,f.from).p,b=edgeAt(loops,f.to).p;
   for(const m of meshes){
    if(!m.loops||!nearest(m.loops,a)||!nearest(m.loops,b))continue;
-   m.scars??=[];m.scars.push({a,b,advance:f.advance,turn:f.turn,partial:f.partial,step:f.step,trail:f.trail});
+   m.scars??=[];m.scars.push({a,b,advance:f.advance,turn:f.turn,partial:f.partial,step:f.step,trail:f.trail,daughter:f.daughter,fork:f.fork});
    m.lines??=[];m.lines.push(line(loops,f));
+   if(f.fork?.trail.length>1)m.lines.push(branchLine(loops,f));
    break
   }
  }
@@ -440,6 +580,7 @@ function reattach(r){
   if(size<.6)continue;
   const [x,y]=at(a,b,.5,0);
   const f={...old,a,b,x,y,from,to,size,next:old.advance+.08,trail:old.trail.slice()};
+  if(old.fork)f.fork={...old.fork,applied:0,trail:old.fork.trail.slice()};
   r.fronts??=[];r.fronts.push(f);weaken(r,f)
  }
 }
@@ -480,29 +621,62 @@ function mouth(r,f,driven){
  const opening=min(1,max(0,.085+min(.28,pull*1.35)+(active?.78*min(1,r.peak):0)));
  return min(4.2,.46*f.size)*f.advance*opening
 }
-function notch(loop,anchor,trail,width){
+function notch(loop,anchor,trail,width,fork,sideLine){
  const rim=trim(arc(anchor,anchor),width*.5);
  const a=trail[0],last=trail.length-1,depth=length(a,trail[last]);
  if(depth<.12||rim.length<3)return loop;
  const lips=[];
+ let root=-1;
  for(const sign of [-1,1]){
   const end=sign<0?rim.at(-1):rim[0];
   const dx=end[0]-a[0],dy=end[1]-a[1];
   for(let j=1;j<last;j++){
    const k=sign<0?j:last-j,p=trail[k];
    const w=max(0,1-length(a,p)/depth);
+   if(sideLine&&k===fork.index){
+    const u=trail[last][0]-a[0],v=trail[last][1]-a[1];
+    if((u*dy-v*dx)*fork.side>0)root=rim.length+lips.length
+   }
    lips.push([p[0]+dx*w,p[1]+dy*w])
   }
   if(sign<0)lips.push(trail[last])
  }
- return rim.concat(lips)
+ const cut=rim.concat(lips);
+ if(root<0)return cut;
+ // The daughter opens from the corresponding moving lip, not the
+ // empty midline. Close it smoothly towards its own tip.
+ const start=cut[root],offset=length(start,sideLine[0]);
+ const size=length(sideLine[0],sideLine.at(-1));
+ if(size<offset+.25)return cut;
+ const path=[start];
+ for(let i=1;i<sideLine.length;i++){
+  const p=sideLine[i],w=1-length(sideLine[0],p)/size;
+  path.push([p[0]+w*(start[0]-sideLine[0][0]),p[1]+w*(start[1]-sideLine[0][1])])
+ }
+ const gap=min(width*.52,(size-offset)*.28);
+ if(gap<.08)return cut;
+ const result=notch(cut,{i:root,p:start,ring:cut},path,gap);
+ if(result!==cut){
+  fork.opening=gap;
+  for(let i=0;i<path.length;i++)sideLine[i]=path[i]
+ }
+ return result
 }
 function open(r,loops,driven){
  let faces=loops;
  r.lines=[];
+ let branches;
  for(const f of r.fronts){
   const trail=line(loops,f),j=f.from.loop;
   r.lines.push(trail);
+  let side;
+  if(f.fork){
+   f.fork.opening=0;
+   if(f.fork.trail.length>1){
+    side=branchLine(loops,f);
+    if(side.length>1)(branches??=[]).push(side);else side=null
+   }
+  }
   const target=mouth(r,f,driven);
   // Close over a few solver steps. Preserve the irreversible tip even
   // when springback has brought the flanks fully back into contact.
@@ -514,11 +688,12 @@ function open(r,loops,driven){
   if(loop!==loops[j]){
    e=nearest([loop],trail[0]);if(!e)continue
   }
-  const cut=notch(loop,{i:e.i,p:trail[0],ring:loop},trail,width);
+  const cut=notch(loop,{i:e.i,p:trail[0],ring:loop},trail,width,f.fork,side);
   if(cut===loop)continue;
   if(faces===loops)faces=loops.slice();
   faces[j]=cut;f.opening=width
  }
+ if(branches)r.lines.push(...branches);
  return faces
 }
 const Fracture={open,propagate,carry,reattach,laws,gauges,init,remember,measure,advance,line,finish,inside,area};

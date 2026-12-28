@@ -42,8 +42,8 @@ function skin(map,field,out){
 const templates=new Map();
 function dynamic(r,ref){
  const {n,step,x,y,groups,skin,sum}=ref;
- const c=r.cloud={n,step,x,y,groups,skin,sum,
-  dx:vec(n),dy:vec(n),vx:vec(n),vy:vec(n),px:vec(n),py:vec(n),plastic:vec(n),hot:vec(n),
+ const c=r.cloud={n,step,x,y,groups,skin,sum,chords:ref.chords,
+  dx:vec(n),dy:vec(n),vx:vec(n),vy:vec(n),px:vec(n),py:vec(n),plastic:vec(n),wear:r.strip?vec(n):null,hot:vec(n),
   fx:vec(n),fy:vec(n),changed:0,permanent:false,res:vec(n)};
  if(!r.strip){
   c.gauges=ref.gauges;Fracture.init(c,r.base.fatigue,r.vertical,r.start);
@@ -60,14 +60,14 @@ function create(r,inside){
  const key=name&&[name,l,H,r.bottom,r.vertical,r.strip].join('/');
  if(key&&templates.has(key))return dynamic(r,templates.get(key));
  const step=slim?max(3.2,min(6.6,l/19),l/44):max(r.single?2.6:min(2.6,H/14),1.05,Math.sqrt(r.base.cells.size/100),l/32);
- const points=[],centers=[];
+ const points=[],centers=[],station=[];
  if(slim){
   // Stratify the two faces, staggered by different low-discrepancy offsets.
   // The sites are not joints and have no prescribed connectivity.
   const count=Math.ceil(l/step);
   for(let i=0;i<count;i++){
    const x=(i+.5+.19*Math.sin(i*2.4))*l/count,k=min(l-1,Math.floor(x)),h=hi[k]-lo[k];
-   centers.push([x,(lo[k]+hi[k])*.5]);
+   station.push(points.length);centers.push([x,(lo[k]+hi[k])*.5]);
    for(const a of [-1,1]){
     const u=clamp(x+a*.1*step*Math.cos(i*3.6),.2,l-.2),j=Math.floor(u);
     points.push([u,(lo[j]+hi[j])*.5+a*.38*(hi[j]-lo[j])])
@@ -102,6 +102,18 @@ function create(r,inside){
  for(let k=0;k<id.length;k++)c.sum[id[k]]+=w[k];
  for(let i=0;i<n;i++)c.sum[i]=1/max(.0001,c.sum[i]);
  if(slim){
+  const left=new Uint16Array(n),right=new Uint16Array(n),fraction=vec(n);
+  station.push(n);
+  for(let j=0;j<station.length-1;j++){
+   const last=station.length-2,prev=j?j-1:Math.min(1,last),next=j<last?(j?j+1:Math.min(2,last)):Math.max(0,j-2);
+   for(let i=station[j];i<station[j+1];i++){
+    const face=i-station[j];
+    const site=k=>station[k]+(station[k+1]-station[k]>face?face:0);
+    const a=left[i]=site(prev),b=right[i]=site(next);
+    fraction[i]=a===b?0:(c.x[i]-c.x[a])/(c.x[b]-c.x[a])
+   }
+  }
+  c.chords={left,right,fraction};
   const mid=Array.from({length:r.n+1},(_,i)=>{
    const x=i*r.pitch,j=min(l-1,Math.floor(x));return [x,(lo[j]+hi[j])*.5]
   });
@@ -214,12 +226,14 @@ function load(r,x,y,fx,fy){
 // directly from dot and cross sums (no SVD). Blend all votes together.
 function match(c,tmp,stiffness,stretch,first){
  const {n,dx,dy,x,y,px,py,groups:{id,w,to},sum,hot}=c;
- const {u,v}=tmp;u.fill(0);v.fill(0);
+ // The plastic reference stays fixed through all three projections.
+ const {u,v,rx,ry}=tmp;u.fill(0);v.fill(0);
+ if(first)for(let i=0;i<n;i++){rx[i]=x[i]+px[i];ry[i]=y[i]+py[i]}
  for(let g=0;g<to.length-1;g++){
   const start=to[g],end=to[g+1];
   let ax=0,ay=0,bx=0,by=0,dot=0,cross=0;
   for(let k=start;k<end;k++){
-   const i=id[k],f=w[k],X=x[i]+px[i],Y=y[i]+py[i];
+   const i=id[k],f=w[k],X=rx[i],Y=ry[i];
    const U=x[i]+dx[i],V=y[i]+dy[i];
    ax+=f*X;ay+=f*Y;bx+=f*U;by+=f*V;
    dot+=f*(X*U+Y*V);cross+=f*(X*V-Y*U)
@@ -228,7 +242,7 @@ function match(c,tmp,stiffness,stretch,first){
   const norm=Math.sqrt(dot*dot+cross*cross);
   const a=norm>1e-8?dot/norm:1,b=norm>1e-8?cross/norm:0;
   for(let k=start;k<end;k++){
-   const i=id[k],X=x[i]+px[i]-ax,Y=y[i]+py[i]-ay;
+   const i=id[k],X=rx[i]-ax,Y=ry[i]-ay;
    u[i]+=w[k]*(bx+a*X-b*Y-x[i]);
    v[i]+=w[k]*(by+b*X+a*Y-y[i])
   }
@@ -240,12 +254,29 @@ function match(c,tmp,stiffness,stretch,first){
   dx[i]*=stretch
  }
 }
+// Plastic work in a strip is local bending, not the distance travelled
+// by the brush. Compare the incremental motion of each face with the
+// straight chord interpolated between its neighbours on that same face.
+// Uniform translation and tilt cancel. Only a yielded site can take wear.
+function stripWork(c,tmp){
+ const {n,wear,chords}=c,{du,dv}=tmp;
+ for(let i=0;i<n;i++){
+  const u=du[i],v=dv[i];
+  if(!u&&!v)continue;
+  const left=chords.left[i],k=chords.right[i],a=chords.fraction[i];
+  const U=u-du[left]-a*(du[k]-du[left]),V=v-dv[left]-a*(dv[k]-dv[left]);
+  const work=Math.min(u*u+v*v,12.25*(U*U+V*V));
+  if(work>1e-14)wear[i]+=Math.sqrt(work)
+ }
+}
 const buffers=new WeakMap();
 function work(c){
  let tmp=buffers.get(c);
  if(!tmp){
   const n=c.n;
-  tmp={u:vec(n),v:vec(n),a:vec(n),b:vec(n),fixed:new Uint8Array(n)};
+  const data=vec((c.chords?8:6)*n),slice=i=>data.subarray(i*n,(i+1)*n);
+  tmp={u:slice(0),v:slice(1),a:slice(2),b:slice(3),rx:slice(4),ry:slice(5),
+   du:slice(6),dv:slice(7),fixed:new Uint8Array(n)};
   buffers.set(c,tmp)
  }
  return tmp
@@ -291,6 +322,7 @@ function solve(r,pins,grip){
  const c=r.cloud,{n,x,y,dx,dy,vx,vy,px,py,hot}=c,tmp=work(c),{a,b,fixed}=tmp;
  const t=r.thickness,strip=r.strip;
  a.set(dx);b.set(dy);fixed.fill(0);
+ if(strip){tmp.du.fill(0);tmp.dv.fill(0)}
  for(const p of pins){
   const j=coordinate(r,p.x,p.y);fixed[j]=1;
   if(strip)for(let i=0;i<n;i++)if(Math.abs(x[i]-x[j])<.38*c.step)fixed[i]=1
@@ -312,7 +344,9 @@ function solve(r,pins,grip){
    // supplies the elastic return, local strain and possible rupture.
    const shift=grip.target*grip.weight[i]*.54;
    px[i]+=grip.ux*shift;py[i]+=grip.uy*shift;
-   c.plastic[i]+=shift;c.permanent=true
+   if(strip){tmp.du[i]=grip.ux*shift;tmp.dv[i]=grip.uy*shift}
+   c.plastic[i]+=shift;
+   c.permanent=true
   }
   dx[i]+=.65*vx[i]+c.fx[i];dy[i]+=.65*vy[i]+c.fy[i];
  }
@@ -349,7 +383,12 @@ function solve(r,pins,grip){
   const yieldAt=(strip?1.38:.48*c.step)*(1-.68*hot[i]);
   if(d>yieldAt){
    const f=(1-yieldAt/d)*(grip?.115:.22);
-   px[i]+=du*f;py[i]+=dv*f;c.plastic[i]+=(d-yieldAt)*f;
+   px[i]+=du*f;py[i]+=dv*f;
+   if(strip){
+    const work=f*(1-yieldAt/d);
+    tmp.du[i]+=du*work;tmp.dv[i]+=dv*work
+   }
+   c.plastic[i]+=(d-yieldAt)*f;
    c.permanent=true
   }
   const memory=grip?.014:strip?.052:.105;
@@ -360,8 +399,9 @@ function solve(r,pins,grip){
  c.changed=change;r.idle=!c.release&&change<.006?r.idle+1:0;
  if(r.idle>=4&&!grip&&!c.permanent&&!r.loaded){dx.fill(0);dy.fill(0);vx.fill(0);vy.fill(0)}
  if(strip){
+  if(c.permanent)stripWork(c,tmp);
   skin(c.skin,dy,r.q);skin(c.skin,vy,r.v);
-  skin(c.skin,c.plastic,r.wear);
+  skin(c.skin,c.wear,r.wear);
   soften(r.q,0,r.q.length,false);
  }else{
   skin(c.skin,dx,c.u);skin(c.skin,dy,c.v);
@@ -384,7 +424,7 @@ function solve(r,pins,grip){
  const candidates=[],radius=c.step,limit=max(3.55,radius*.57);
  for(let i=0;i<n;i++){
   const d=Math.sqrt(dx[i]*dx[i]+dy[i]*dy[i]);
-  const ratio=max(c.res[i]/limit,c.plastic[i]/20,d/max(18,radius*3.1));
+  const ratio=max(c.res[i]/limit,c.wear[i]/20,d/max(18,radius*3.1));
   if(ratio>peak){peak=ratio;site=i}
   if(ratio>=1&&x[i]>1&&x[i]<r.width-1)candidates.push({i,ratio})
  }
