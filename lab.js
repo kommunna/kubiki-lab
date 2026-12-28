@@ -189,7 +189,7 @@ class Lab{
   const offset=p=>({x:point.x-p.position.x,y:point.y-p.position.y});
   const j=Constraint.create({bodyA:a,bodyB:b,pointA:offset(a),pointB:offset(b),
    length:0,stiffness:.86,damping:.09});
-  j.fibre={width:clamp(width,.65,3.1),rest:b.angle-a.angle,wear:0};
+  j.fibre={width:clamp(width,.65,3.1),rest:b.angle-a.angle};
   this.joints.push(j);Composite.add(this.sim.engine.world,j);
   return j
  }
@@ -205,10 +205,9 @@ class Lab{
   const k=Math.min(.11,3.1*f.width**3*(this.sim.size/60)**4*inv);
   const impulse=clamp(k*angle+.48*Math.sqrt(k)*omega,-.12,.12)/inv;
   const bend=Math.abs(angle);
-  f.wear+=Math.max(0,bend-.18)*Math.abs(omega)*.8;
   const dx=a.position.x+j.pointA.x-b.position.x-j.pointB.x;
   const dy=a.position.y+j.pointA.y-b.position.y-j.pointB.y;
-  if(bend+f.wear>.48||Math.hypot(dx,dy)>this.sim.size*.14){
+  if(bend>.48||Math.hypot(dx,dy)>this.sim.size*.14){
    Composite.remove(this.sim.engine.world,j);
    Sleeping.set(a,false);Sleeping.set(b,false);
    this.sim.shapes.splinters(this.sim,{x:a.position.x+j.pointA.x,y:a.position.y+j.pointA.y},

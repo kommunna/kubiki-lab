@@ -62,10 +62,12 @@ for(const type of ['line','oblique','stock','bridge','L','ellipse','ring','frame
  assert.notEqual(g.r.cloud.dx,twin.r.cloud.dx);
  let f=0;
  for(;f<460;f++)if(pull(sim,g,15*Math.sin(.18*f)))break;
- assert(f>60&&f<460&&b.art.torn);
- assert(Math.max(...g.r.cloud.plastic)>=20);
+ assert.equal(f,460);assert(!b.art.torn);
+ assert(!('wear' in g.r.cloud)&&!('wear' in g.r));
  assert(twin.r.cloud.dy.every(x=>x===0));
- console.log('OK: independent history, alternating bend failed at step',f)
+ for(f=1;f<=120&&!pull(sim,g,f);f++){}
+ assert(f<=120&&b.art.torn);
+ console.log('OK: 460 low-amplitude cycles followed by rupture at',f)
 }
 {
  const sim=empty(),A=sim.shapes,b=draw(sim,'line');

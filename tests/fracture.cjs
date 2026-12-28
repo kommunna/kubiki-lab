@@ -28,7 +28,7 @@ function check(sim,mass,n){
  }
 }
 {
- // Undo, heat fields, angle, mass, pin ownership and local damage.
+ // Undo, heat fields, angle, mass, pin ownership and fresh gauges.
  const sim=empty(),b=ring(sim),{mass}=b,n=b.art.mesh.cells.size,A=sim.shapes;
  sim.nail(b,pt(390,300));sim.nail(b,pt(510,300));
  b.art.temper=new Map([...b.art.mesh.cells].map(i=>[i,.018]));
@@ -41,7 +41,8 @@ function check(sim,mass,n){
  assert.equal(sim.lab.nails(b).length,2);
  const state=sim.snapshot();
  const grip=A.bendHandle(sim,b,pt(450,360));
- assert(grip.r.cloud.damage.some(x=>x>0));
+ assert(!('damage' in grip.r.cloud)&&!('fatigue' in b.art.mesh));
+ assert(A.ironField(b,'stress',()=>{})<1e-10);
  assert(bend(sim,b,pt(450,360),0,-1)>0);
  check(sim,mass,n);
  assert.equal(sim.bodies.length,2);
@@ -52,7 +53,7 @@ function check(sim,mass,n){
  assert(bend(sim,sim.bodies[0],pt(450,360),0,-1)>0);check(sim,mass,n);
  for(let i=0;i<100;i++)sim.tick();
  assert(sim.bodies.every(p=>Number.isFinite(p.position.x+p.position.y+p.angle)));
- console.log('OK: opening, saved wear, opposite wall, two pieces, heat, nails, undo, stable motion')
+ console.log('OK: opening, fresh gauges, opposite wall, two pieces, heat, nails, undo, stable motion')
 }
 {
  let cases=0;
@@ -110,9 +111,12 @@ function check(sim,mass,n){
  for(let i=0;i<360;i++)assert(!apply(16));
  assert(Math.abs(r.peak-after)<.0001);
  let f=0;while(f<300&&!apply(19*Math.sin(++f*.23))){}
- assert(f>10&&f<300&&b.art.torn);
+ assert.equal(f,300);assert(!b.art.torn);
+ let distance=20;
+ while(distance<180&&!apply(distance))distance++;
+ assert(distance<180&&b.art.torn);
  assert.equal(b.art.mesh.loops.length,1);
- console.log('OK: static grip stable for 720 steps, reversed load opens wall in',f,'steps')
+ console.log('OK: static grip stable for 720 steps, 300 light reversals, strong pull opens wall at',distance)
 }
 {
  const sim=empty(),b=ring(sim);
@@ -136,8 +140,7 @@ for(const speed of [17,46]){
 {
  const c={n:2,x:[0,3],y:[0,4],dx:[8,1],dy:[2,1],hot:[0,0],
   gauges:{a:[0],b:[1],inv:[.2]}};
- F.init(c);
  assert(F.measure(c,F.laws.iron)<1e-8);
- assert.equal(c.damage[0],0);
+ assert(!('damage' in c));
  console.log('OK: translation and rotation without strain')
 }

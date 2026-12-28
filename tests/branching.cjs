@@ -1,6 +1,5 @@
 'use strict';
 const assert=require('node:assert/strict');
-const path=require('node:path');
 const S=require('../physics'),M=require('../vendor/matter.min');
 const p=(x,y)=>({x,y});
 function setup(S){
@@ -23,14 +22,14 @@ for(const sign of [-1,1]){
  const g=A.bendHandle(sim,b,p(450,230)),r=g.r;
  const mass=b.mass,count=b.art.mesh.cells.size;
  const move=f=>stroke(sim,g,p(450+sign*.5*f,230+f));
- const stop=sign<0?33:30;
+ const stop=sign<0?46:41;
  let last=0,start;
  for(let f=1;f<=stop;f++){
   assert(!move(f));
   const child=r.front?.fork;
   if(!child)continue;
   if(!start)start=f;
-  assert.equal(child.side,sign);
+  assert.equal(child.side,1);
   assert.deepEqual(child.trail[0],r.front.trail[child.index]);
   assert(child.advance>=last);last=child.advance;
   check(sim,mass,count)
@@ -117,7 +116,7 @@ for(const vertical of [false,true]){
  assert(!sim.pick(A.world(b,gap[0]-m.cx,gap[1]-m.cy)));
  console.log('OK: fork contact, stable mask and bounds, vertical',vertical)
 }
-function wear(S,brush,vertical=false){
+function cycle(brush,vertical=false){
  const sim=setup(S),A=sim.shapes,point=t=>p(450+(vertical?t:0),300+(vertical?0:t));
  const b=A.create(sim,'iron','rectangle',vertical?{x:443,y:270,w:14,h:60}:{x:420,y:293,w:60,h:14});
  let prev=point(0);
@@ -128,20 +127,15 @@ function wear(S,brush,vertical=false){
   else assert(!stroke(sim,g,q));
   prev=q;sim.tick()
  }
- const values=Array.from(g.r.cloud.wear||g.r.cloud.plastic,x=>x/20).sort((a,b)=>a-b);
- const peak=A.ironField(b,'fatigue',()=>{});
- assert(Math.abs(values.at(-1)-peak)<1e-6);
- const n=values.length;
- return {peak,median:(values[n/2-1]+values[n/2])*.5,hot:values.filter(x=>x>=.8).length,n}
+ const c=g.r.cloud;
+ assert(!('wear' in c)&&!('wear' in g.r));
+ assert(c.py.some(x=>x!==0));
+ assert(!b.art.torn);
+ return {peak:A.ironField(b,'stress',()=>{}),bend:Math.max(...g.r.q),sites:c.n}
 }
 for(const brush of [true,false]){
- const stats=wear(S,brush);
- assert(stats.peak>.35&&stats.median<.25&&stats.hot<stats.n/2);
- assert.deepEqual(stats,wear(S,brush,true));
- if(process.argv[2]){
-  const old=wear(require(path.resolve(process.argv[2])+'/physics'),brush);
-  console.log('base',old);
-  assert.deepEqual(stats,old)
- }
- console.log('OK: local wear',brush?'D':'G',stats)
+ const stats=cycle(brush);
+ assert(stats.peak>0&&Number.isFinite(stats.peak));
+ assert.deepEqual(stats,cycle(brush,true));
+ console.log('OK: cyclic load',brush?'D':'G',stats)
 }

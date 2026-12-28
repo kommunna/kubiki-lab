@@ -773,7 +773,7 @@ function choose(next,keep=false){
  if(editor==='bend'&&!shown.has('bend')){
   shown.add('bend');toast('Потяните за край детали или поперёк планки. Дерево треснет, резина распрямится, а пластилин сохранит изгиб.',4300)
  }else if(editor==='deform'&&!shown.has('deform')){
-  shown.add('deform');toast('Ведите кисть внутри детали. Диаметр меняется ползунком. В графике доступны карты напряжения и усталости.',4700)
+  shown.add('deform');toast('Ведите кисть внутри детали. Диаметр меняется ползунком. В графике доступна карта напряжения.',4700)
  }else if(editor==='finger'&&!shown.has('finger')){
   shown.add('finger');toast('Проведите по полю, чтобы толкнуть предметы, воду или песок. Ползунок меняет диаметр пальца.',3400)
  }else if(shapeMode(editor)&&!shown.has('shapes')){
@@ -1500,7 +1500,7 @@ function frame(now){
  if(shop.open||book.open||offer.open||adBusy){meter.suspend();requestAnimationFrame(frame);return}
  const clock=meter.enabled?meter.start(now,sim):null;
  if(!sandboxMode&&!sim.paused)BookInk.step(elapsed/1000,sim.engine.gravity,reducedMotion?.matches);
- const due=timing.begin(elapsed,sim.pbd.items.length>0),stepStart=performance.now();
+ const due=timing.begin(elapsed,sim.pbd.items.length>0,sim.bodies.length),stepStart=performance.now();
  timing.apply(sim);
  let ticks=0;
  for(;ticks<due;ticks++){

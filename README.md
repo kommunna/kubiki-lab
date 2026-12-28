@@ -1,6 +1,6 @@
 # Кубики · Лаборатория
 
-[Играть в v112](https://kommunna.github.io/kubiki-lab/versions/v112/) · [Перемычки в v111 и v112](https://kommunna.github.io/kubiki-lab/versions/v112/wood-tools.html) · [Удар по дереву](https://kommunna.github.io/kubiki-lab/versions/v112/impact.html) · [Структура камня и сравнение с v108](https://kommunna.github.io/kubiki-lab/versions/v109/stone.html) · [Волокна дерева и сравнение с v107](https://kommunna.github.io/kubiki-lab/versions/v108/timber.html) · [Материалы и доставка](https://kommunna.github.io/kubiki-lab/versions/v112/parcels.html) · [Захват и бросок в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/drag.html) · [Сравнить направление волокон](https://kommunna.github.io/kubiki-lab/versions/v103/wood.html) · [Сравнить материалы](https://kommunna.github.io/kubiki-lab/versions/v103/materials.html) · [Сравнить железо в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/deformation.html) · [Сравнить сухой и влажный песок](https://kommunna.github.io/kubiki-lab/versions/v103/contact.html) · [Измерить скорость](https://kommunna.github.io/kubiki-lab/versions/v103/test.html)
+[Играть в v113](https://kommunna.github.io/kubiki-lab/versions/v113/) · [Железо в v112 и v113](https://kommunna.github.io/kubiki-lab/versions/v113/deformation.html) · [Перемычки в v111 и v112](https://kommunna.github.io/kubiki-lab/versions/v112/wood-tools.html) · [Удар по дереву](https://kommunna.github.io/kubiki-lab/versions/v112/impact.html) · [Структура камня и сравнение с v108](https://kommunna.github.io/kubiki-lab/versions/v109/stone.html) · [Волокна дерева и сравнение с v107](https://kommunna.github.io/kubiki-lab/versions/v108/timber.html) · [Материалы и доставка](https://kommunna.github.io/kubiki-lab/versions/v113/parcels.html) · [Захват и бросок в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/drag.html) · [Сравнить направление волокон](https://kommunna.github.io/kubiki-lab/versions/v113/wood.html) · [Сравнить материалы](https://kommunna.github.io/kubiki-lab/versions/v113/materials.html) · [Сравнить железо в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/deformation.html) · [Сравнить сухой и влажный песок](https://kommunna.github.io/kubiki-lab/versions/v103/contact.html) · [Измерить скорость](https://kommunna.github.io/kubiki-lab/versions/v113/test.html)
 
 Отдельный прототип физической песочницы. Откройте index.html в современном браузере. В репозитории находятся все зависимости, сервер и установка пакетов не требуются.
 
@@ -139,6 +139,14 @@
 - Когда на поле есть сыпучие материалы, панель показывает плотность их укладки. Для оценки суммируем площади песчинок и делим на площадь участка. Если получилось 150%, песчинкам нужно в полтора раза больше места, чем есть на участке. Это признак перекрытия. Силу давления этот показатель не измеряет.
 - «Пик плотности» показывает самый плотный участок поля. Сторона ячейки примерно равна половине стандартного кубика. Для горизонтального или вертикального бруска в руке дополнительно проверяем узкие полосы вдоль двух длинных граней. Полоса заканчивается у края поля, даже если зазор уже одной ячейки. «У грани» показывает среднее по полосе с самым высоким пиком. Если брусок наклонён или выделено несколько предметов, остаётся только замер по сетке.
 - При закрытой панели игра пропускает замер по всему полю. При открытой время этого замера входит в «Интерфейс».
+
+### Повторная деформация и прочность железа · версия 113
+
+[Открыть стенд](https://kommunna.github.io/kubiki-lab/versions/v113/deformation.html) · [Результаты и условия проверки](tests/metal-v113.md)
+
+- Усталость убрана из физики и панели метрик. Текущую нагрузку показывает карта «Напряжение». Вмятины и уже сформированные трещины сохраняются.
+- У толстых железных деталей порог появления трещин повышен максимум на 30%. На стенде «Большая пластина» сравните шаги 22, 27, 31 и 43. Для проверки сгиба вручную нажмите G, для кисти — D.
+- Исправлены повторные неудачные попытки разрыва и дублирование частей контура столкновений. На больших сценах ограничено число просроченных шагов физики, выполняемых перед отрисовкой.
 
 ### Косые перемычки дерева · версия 112
 

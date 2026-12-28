@@ -45,7 +45,7 @@ if(require.main===module){
   const s=chips(Engine);
   const n=s.bodies.length;
   tick(s,360);
-  console.log(Engine===S?112:111,'free chips',n,'after 6 s',s.bodies.length);
+  console.log(Engine===S?113:111,'free chips',n,'after 6 s',s.bodies.length);
   assert.equal(n,24);assert.equal(s.bodies.length,0)
  }
  const weak=notch(S,6,30),mass=weak.bodies[0].mass;
@@ -112,5 +112,5 @@ if(require.main===module){
  const back=sim.bodies.find(b=>b.art.fade!=null);assert.equal(back.art.fade,opacity);
  sim.nail(back,back.position);tick(sim,400);
  assert(sim.bodies.includes(back)&&back.art.fade==null);
- console.log('OK: fracture, motion, fatigue, pause, restore, nails, paste and cleanup')
+ console.log('OK: fracture, motion, pause, restore, nails, paste and cleanup')
 }

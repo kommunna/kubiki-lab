@@ -57,7 +57,7 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
   <button id="bar" aria-pressed="true">Планка</button><button id="plate" aria-pressed="false">Пластина</button><button id="ring" aria-pressed="false">Кольцо</button>
  </div>
  <div class="options" id="maps" role="group" aria-label="Карты деформации">
-  <button id="normal" aria-pressed="true">Цвет</button><button id="stress" aria-pressed="false">Напряжение</button><button id="fatigue" aria-pressed="false">Усталость</button>
+  <button id="normal" aria-pressed="true">Цвет</button><button id="stress" aria-pressed="false">Напряжение</button>
  </div>
 </section>
 <div class="grid">
@@ -100,7 +100,7 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
  }
  const catalog={
   wood:['Дерево','После небольшого изгиба появляется трещина. Повторный удар рядом с ней может расколоть деталь.'],
-  iron:['Железо','Под нагрузкой остаётся изгиб. Повторные сильные сгибы накапливают усталость.'],
+  iron:['Железо','Под нагрузкой остаётся изгиб. Толстые участки выдерживают больший изгиб до появления трещины.'],
   glass:['Стекло','Даже небольшой прогиб может вызвать разрыв. В игре сильный удар разбивает стекло вдребезги.'],
   stone:['Камень','Слабо поддаётся сгибу. В игре повторные удары превращают обломки в песок.'],
   brick:['Кирпич','При перегрузке трескается. Осколки сохраняют историю расколов.'],
@@ -113,7 +113,7 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
   plastic:['Пластилин','Течёт под кистью. После отпускания сохраняет большую часть изгиба.'],
   cube:['Кубик','Жёсткий упругий материал. Распрямляется после снятия нагрузки.']
  };
- const ids=['left','right'],shapes=['bar','plate','ring'],maps=['normal','stress','fatigue'];
+ const ids=['left','right'],shapes=['bar','plate','ring'],maps=['normal','stress'];
  const pull=by('pull'),release=by('release'),go=by('go');
  let shape='bar',map='normal',samples,step=0,free=0,frame=0;
  const num=x=>x.toFixed(1).replace('.',',');

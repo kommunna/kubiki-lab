@@ -57,10 +57,10 @@ if(require.main===module){
      assert.equal(result.parts,shape==='ring'&&grain!==0?1:2)
     }
     log.push(result);
-    if(process.argv.includes('--detail'))console.log(tool,engine===S?112:111,shape,w,grain,result.cut,result.deg.toFixed(2),result.parts)
+    if(process.argv.includes('--detail'))console.log(tool,engine===S?113:111,shape,w,grain,result.cut,result.deg.toFixed(2),result.parts)
    }
   }
-  console.log(tool,engine===S?112:111,'cracks',log.filter(t=>t.first).length,'cuts',log.filter(t=>t.cut).length,
+  console.log(tool,engine===S?113:111,'cracks',log.filter(t=>t.first).length,'cuts',log.filter(t=>t.cut).length,
    'within 5°',log.filter(t=>t.deg<=5).length,'through and aligned',log.filter(t=>t.cut&&t.deg<=5).length,
    'two pieces',log.filter(t=>t.parts===2).length)
  }

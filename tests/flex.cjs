@@ -21,7 +21,7 @@ function fixture(kind,speed,count=2,h=14){
  assert.equal(pieces(sim).length,1);
  const state=sim.snapshot();
  advance(sim,157);
- assert(Math.max(...b.art.flex.wear)>.01);
+ assert(b.art.flex.cloud.py.some(x=>Math.abs(x)>.01));
  assert(Math.max(...b.art.flex.q)>1);
  sim.restore(state);assert(pieces(sim)[0].art.flex.q instanceof Float64Array);
  advance(sim,12);assert.equal(pieces(sim).length,1);
@@ -60,10 +60,11 @@ for(const [kind,v,count,expected] of [
  let t=0;
  for(;t<150;t++){
   const fail=Flex.solve(r,[0,120],{x:60,target:Math.sin(t*.18)*3});
-  if(fail.length){assert(Math.max(...r.wear)>=Flex.laws.iron.work);break}
+  assert.equal(fail.length,0);assert(r.peak<1);
  }
- assert(t>60&&t<150);
- console.log('OK: cyclic yielding accumulates until rupture at step',t)
+ assert(!('wear' in r));
+ assert(Flex.solve(r,[0,120],{x:60,target:40}).length>0);
+ console.log('OK: repeated light bending stays below rupture, large bend still breaks')
 }
 for(const vertical of [false,true]){
  const sim=new S(900,620,60);

@@ -18,11 +18,10 @@ class FrameMeter{
    if(box.bottom>window.innerHeight)this.move(box.left,box.top)
   };
   this.metal=null;
-  for(const kind of ['stress','fatigue'])$(kind+'Map').onclick=()=>{
-   this.metal=this.metal?.mode===kind?null:{mode:kind,peak:0};
-   for(const name of ['stress','fatigue'])$(name+'Map').setAttribute('aria-pressed',String(this.metal?.mode===name));
+  $('stressMap').onclick=()=>{
+   this.metal=this.metal?null:{mode:'stress',peak:0};
+   $('stressMap').setAttribute('aria-pressed',String(!!this.metal));
    $('metalKey').hidden=!this.metal;
-   $('metalHint').textContent=kind==='stress'?'Относительная нагрузка':'Накопленное повреждение';
    const box=this.panel.getBoundingClientRect();
    if(box.bottom>window.innerHeight)this.move(box.left,box.top)
   };
@@ -223,12 +222,13 @@ class FrameBudget{
  reset(){
   this.credit=this.paint=this.slow=this.cool=this.level=0
  }
- begin(ms,hasSand){
+ begin(ms,hasSand,bodies=0){
   this.credit+=ms*.06;
-  this.limited=hasSand;
+  // Busy solid scenes can otherwise add catch-up debt faster than they
+  // retire it. Allow short stalls to catch up normally in lighter scenes.
+  this.limited=hasSand||bodies>=64;
   const due=Math.floor(this.credit+1e-8);
-  // Preserve the existing six-step catch-up for other materials.
-  this.credit-=hasSand?due:Math.min(6,due);
+  this.credit-=this.limited?due:Math.min(6,due);
   // A 30 Hz display may have time for two steps. Don't keep increasing
   // the catch-up budget if the steps themselves are slowing the display.
   this.budget=Math.max(15,Math.min(29,ms*.9));

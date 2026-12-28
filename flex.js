@@ -4,14 +4,14 @@
 // q, pitch, and thickness are in material cells. Time is a 60 Hz tick.
 (function(root){
 const laws={
- iron:{bend:1.75,stretch:.11,yield:.044,flow:.18,rupture:.42,work:.31}
+ iron:{bend:1.75,stretch:.11,yield:.044,flow:.18,rupture:.42}
 };
 const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
 function create(kind,width,thickness){
  if(!Object.hasOwn(laws,kind))return;
  const n=clamp(Math.round(width/6),4,36);
  const vec=()=>new Float64Array(n+1);
- return {kind,width,n,pitch:width/n,thickness,q:vec(),v:vec(),rest:vec(),wear:vec(),
+ return {kind,width,n,pitch:width/n,thickness,q:vec(),v:vec(),rest:vec(),
   heat:vec(),strain:vec(),force:vec(),idle:0,crack:0,peak:0}
 }
 function at(r,x){
@@ -43,7 +43,7 @@ function buffers(r){
  return arrays
 }
 function solve(r,pins,handle){
- const {kind,n,pitch:h,q,v,heat,force,rest,wear,strain,thickness:t}=r;
+ const {kind,n,pitch:h,q,v,heat,force,rest,strain,thickness:t}=r;
  const mat=laws[kind],sub=3,dt=1/sub;
  const {fixed,prev,old,lb,ls}=buffers(r);
  fixed.fill(0);old.set(q);
@@ -114,10 +114,9 @@ function solve(r,pins,handle){
   const yieldAt=mat.yield*(1-.72*heat[i]);
   if(mat.flow&&Math.abs(elastic)>yieldAt){
    const dp=(elastic-Math.sign(elastic)*yieldAt)*mat.flow;
-   rest[i]+=dp*2*h*h/t;
-   wear[i]+=Math.abs(dp)
+   rest[i]+=dp*2*h*h/t
   }
-  const ratio=Math.max((Math.abs(bend)+stretch)/mat.rupture,wear[i]/mat.work);
+  const ratio=(Math.abs(bend)+stretch)/mat.rupture;
   strain[i]=ratio;
   if(ratio>r.peak){r.peak=ratio;r.crack=i}
   if(ratio>=1)candidates.push(i)

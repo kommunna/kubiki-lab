@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const S=require('../physics'),{Body}=require('../vendor/matter.min');
-const {control,stroke}=require('./wood-tools.cjs'),makeNotch=require('./notches.js');
+const {control,stroke,archiveEngine}=require('./wood-tools.cjs'),makeNotch=require('./notches.js');
 const joint=s=>s.lab.joints.find(j=>j.fibre);
 const full=process.argv.includes('--all');
 function world(E=S){
@@ -18,11 +18,18 @@ function trace(E,tool,w,h,shape,grain){
  });
  return {cut:result.cut,first:result.first,data}
 }
+// Preserve the v111 to v112 bit-exact optimization check. The current
+// material law has no cyclic history, so compare onset and separation
+// timings, geometry and the full tool trace for deterministic replay.
+const prior=archiveEngine(112);
 let steps=0;
 for(const tool of ['G','D'])for(const [w,h,type] of [[200,160,'rectangle'],[400,14,'rectangle'],[200,160,'ring'],[200,160,'ellipse']]){
  for(const angle of [0,45,90,135]){
-  const before=trace(control,tool,w,h,type,angle),after=trace(S,tool,w,h,type,angle);
-  assert.deepEqual(after,before,tool+' '+type+' '+w+' '+angle);
+  const args=[tool,w,h,type,angle],before=trace(prior,...args),after=trace(S,...args);
+  assert.deepEqual(before,trace(control,...args),args.join(' '));
+  assert.equal(after.first,before.first);
+  assert.equal(after.cut,before.cut);
+  assert.deepEqual(after,trace(S,...args),args.join(' '));
   steps+=after.data.length
  }
 }
@@ -49,7 +56,7 @@ for(const Engine of [control,S]){
     assert(j.fibre.width>0&&j.fibre.width<=3.1)
    }
   }
-  console.log(Engine===S?112:111,profile,w,found,'/',count)
+  console.log(Engine===S?113:111,profile,w,found,'/',count)
  }
 }
 // A straight narrow strip, a tip, an open slot and an enclosed hole
@@ -102,7 +109,7 @@ for(const E of [control,S]){
   assert.equal(s.bodies.reduce((m,p)=>m+p.art.mesh.cells.size,0),size);
   assert(s.bodies.every(q=>q.art.sheet.source===source))
  }
- console.log(E===S?112:111,'after tool fracture',found,'/ 36')
+ console.log(E===S?113:111,'after tool fracture',found,'/ 36')
 }
 for(const angle of [7.6,42.5,73.75,168.12]){
  const s=world(),b=makeNotch(s,angle,8,1);

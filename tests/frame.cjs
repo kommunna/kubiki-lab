@@ -121,3 +121,36 @@ console.log('OK: 120/30 Hz clocks, bounded overload, recovery, original liquid c
  assert.deepEqual(scan(),fast)
 }
 console.log('OK: reduced iterations and pressure backlog, WASM and scalar paths agree');
+
+{
+ // A slow frame without sand used to create an unlimited queue.
+ const b=new Budget();
+ assert.equal(b.begin(5000,false,120),6);
+ assert(!b.fits(1,21));
+ assert.equal(b.begin(1000/60,false,120),1);
+ assert.equal(b.begin(1000/30,false,120),2);
+ assert(b.fits(1,6));
+}
+{
+ // Replay a fixed synthetic CPU cost, feeding the time spent on one
+ // frame into the next. No dependence on host scheduling or actual FPS.
+ const page=require('node:fs').readFileSync(__dirname+'/../versions/v112/test.html','utf8');
+ const src=[...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).find(s=>s.includes('class FrameBudget'));
+ const Prior=new Function('module',src+';return FrameBudget;')(undefined);
+ function overrun(Type,cost){
+  const b=new Type(),sim={paused:false,pbd:{items:[],idle:true,workCount:0}};
+  let elapsed=1000/30,work=[];
+  for(let i=0;i<60;i++){
+   const due=b.begin(elapsed,false,120);
+   let n=0;
+   for(;n<due;n++)if(n&&!b.fits(n,n*cost))break;
+   work.push(n);
+   elapsed=Math.max(1000/60,n*cost+6);
+   b.sample(sim,n,n*cost,6)
+  }
+  return work
+ }
+ assert.deepEqual(overrun(Budget,3),overrun(Prior,3));
+ assert.deepEqual(overrun(Prior,21).slice(-10),Array(10).fill(6));
+ assert.deepEqual(overrun(Budget,21).slice(-10),Array(10).fill(1))
+}

@@ -159,19 +159,22 @@ function freshIron(opts){
 // its supports. Reserve the matching first-piece slots used by v98 too.
 function fractureParts(sim,b,first){
  const free=[],pairs=sim.engine.pairs;
+ // A donor can change vertex count before its old slot is visited.
+ // Decide which slots will be refitted before mutating any donor.
+ const reserved=first.sheetCut?new Uint8Array(b.parts.length):null;
  let held;
  for(const list of [pairs.list,pairs.collisionEnd])for(const pair of list){
   if(pair.bodyA.parent===b)(held??=new Set()).add(pair.bodyA);
   if(pair.bodyB.parent===b)(held??=new Set()).add(pair.bodyB)
  }
  for(let i=1;i<b.parts.length;i++){
-  const p=b.parts[i],span=first.fatigue&&first.rects[i-1]?.points;
-  if(span&&span.length===p.vertices.length)continue;
+  const p=b.parts[i],span=first.sheetCut&&first.rects[i-1]?.points;
+  if(span&&span.length===p.vertices.length){reserved[i]=1;continue}
   if(p.parent!==b||p.label!==b.label||p.isStatic||p.isSleeping||p.events||p.art||
      p.parts.length!==1||p.parts[0]!==p||p.vertices.length>4||held?.has(p)||hasPluginState(p.plugin))continue;
   free.push(p)
  }
- return {free,held,points:[]}
+ return {free,held,reserved,points:[]}
 }
 function hasPluginState(plugin){
  for(const key in plugin)return true;
@@ -242,8 +245,8 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
  const opts={density:b.density,friction:b.friction,restitution:b.restitution,label:b.label,isSensor:b.isSensor};
  // The mask already has numeric rectangles. Skip creating and
  // parsing an SVG path per part when a dissolving edge changes.
- const reuse=flex?o.flex?.cloud:mesh.fatigue&&b.parts.length>1;
- const refit=(reuse||mesh.fatigue)&&deformable(b)&&mesh.rim;
+ const reuse=flex?o.flex?.cloud:mesh.sheetCut&&b.parts.length>1;
+ const refit=(reuse||mesh.sheetCut)&&deformable(b)&&mesh.rim;
  if(refit)resetIron(b);
  else if(reuse){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}
  // Reset the old transform before a strip donates any local vertices.
@@ -253,7 +256,7 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
  const freeWood=refit&&flex&&b.label==='wood'&&!sim.engine.pairs.list.length&&!sim.engine.pairs.collisionEnd.length;
  let parts=mesh.rects.map((r,index)=>{
   if(r.points){
-   const prior=refit&&b.parts[index+1];
+   const prior=refit&&(!pool||pool.reserved?.[index+1])&&b.parts[index+1];
    // Strips used to construct every child trapezoid through Body.create.
    // They need fresh ids, even if the old parent had matching spans.
    if((refit||pool)&&r.points.length<=4){
@@ -285,7 +288,7 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
   Body.scale(oval,1,(mesh.bottom-mesh.top)/(mesh.right-mesh.left));parts=[oval]
  }
  if(!pool&&!reuse&&!refit){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}b.circleRadius=0;
- const continuous=(reuse||mesh.fatigue)&&mesh.rim;
+ const continuous=(reuse||mesh.sheetCut)&&mesh.rim;
  if(continuous||pool){
   // Use the same extrema as before. Matter normally concatenates every
   // part and angle-sorts the array before hull() sorts it by x/y again.
@@ -1222,7 +1225,7 @@ function ironRows(loops){
 // Resolve partial boundary cells on the scanline spans themselves. The
 // previous runs are transient: undo, cutting or cloning can start cold.
 const previousRows=new WeakMap();
-function coverageRows(loops,total,wood=false){
+function coverageRows(loops,total,wood=false,iron=false){
  const rows=ironRows(loops),changes=[];
  let count=0;
  for(const row of rows.values()){
@@ -1256,7 +1259,10 @@ function coverageRows(loops,total,wood=false){
    return rows
   }
   changes.sort((a,b)=>a[cost]-b[cost]);
-  for(const [,,row,k] of changes){
+  // A folded iron edge can be more than one cell away from its
+  // rounded mask. Try a second boundary layer in the same cost order
+  // before rejecting it. Never alter the continuous collision outline.
+  for(let pass=0;pass<(iron?2:1)&&count!==total;pass++)for(const [,,row,k] of changes){
    // Contiguous spans must not add the same boundary cell twice.
    const dir=k%2?1:-1;
    if(grow?row[k]===row[k+dir]:row[k]===row[k-dir])continue;
@@ -1268,8 +1274,8 @@ function coverageRows(loops,total,wood=false){
  }
  return rows
 }
-function sampleMask(loops,total,target,wood=false){
- const rows=coverageRows(loops,total,wood);
+function sampleMask(loops,total,target,wood=false,iron=false){
+ const rows=coverageRows(loops,total,wood,iron);
  return rows&&fillMask(rows,target)
 }
 function fillMask(rows,target){
@@ -1304,11 +1310,11 @@ function fillMask(rows,target){
  }
  return cells
 }
-// A cut needs only membership for transferring heat, pins and fatigue.
+// A cut needs only membership for transferring heat and pins.
 // Never store this transient view on a body. A blocked or rejected cut
 // materialises the original mask, successful pieces get independent Sets.
-function cutMask(loops,size){
- const rows=coverageRows(loops,size);
+function cutMask(loops,size,iron=false){
+ const rows=coverageRows(loops,size,false,iron);
  if(!rows)return;
  return {rows,size,has(id){
   const y=Y(id),row=rows.get(y),x=id-y*stride;
@@ -1402,10 +1408,10 @@ function moveIron(sim,b,r,cutting,surface,faces){
   }
   rekeyFields(o,r,delta);r.painted.set(r.q)
  }else{
-  if(tearing)m.cells=cutMask(loops,r.base.cells.size);
+  if(tearing)m.cells=cutMask(loops,r.base.cells.size,r.kind==='iron');
   else{
    m.cells=old.cells;
-   m.cells=sampleMask(loops,r.base.cells.size,m,r.kind==='wood')
+   m.cells=sampleMask(loops,r.base.cells.size,m,r.kind==='wood',r.kind==='iron')
   }
   if(!m.cells)return;
   if(o.temper?.size||o.damp?.size||o.embers?.size||o.front?.size||o.spots?.length){
@@ -1538,7 +1544,7 @@ function materialState(b,rest,impactSheet=false){
   }
   single=single&&count===m.cells.size;
   // Avoid treating long branches or a U with tall legs as one narrow bar.
-  strip=single&&!m.fatigue&&!m.scars&&width>=2.2*m.cells.size/width&&thickest<2.5*m.cells.size/width&&!['ring','ellipse'].includes(m.primitive);
+  strip=single&&!m.sheetCut&&!m.scars&&width>=2.2*m.cells.size/width&&thickest<2.5*m.cells.size/width&&!['ring','ellipse'].includes(m.primitive);
  }
  // A strip has just one displacement across its width. End splits and
  // surface chips need independent faces. Keep the beam for bending and
@@ -1548,7 +1554,7 @@ function materialState(b,rest,impactSheet=false){
  const r={kind:b.label,thickness:m.cells.size/width,idle:0,peak:0};
  const n=Math.max(6,Math.min(96,Math.round(width/2.5)));
  Object.assign(r,{vertical,start,width,depth,bottom,lo,hi,strip,single,n,pitch:width/n,
-  q:new Float64Array(n+1),strain:new Float64Array(n+1),wear:new Float64Array(n+1),v:new Float64Array(n+1),
+  q:new Float64Array(n+1),strain:new Float64Array(n+1),v:new Float64Array(n+1),
   offset:new Int32Array(width),flat:strip&&m.rects?.length===1&&!m.rim,base:m,painted:new Float64Array(n+1)});
  if(!r.flat){r.paths=ref?.paths||ironPaths(r);r.restArea=ref?.restArea||contourArea(r.paths)}
  if(id&&!ref&&!promote){
@@ -1955,7 +1961,8 @@ function tear(sim,b,r,cuts){
  // Rectangular stock remains continuous between section boundaries.
  // Retain its smooth collision surfaces on each side of the break.
  const groups=r.flat?bins:bins.flatMap(g=>split(g)).filter(g=>g.size);
- if(groups.length<2||sim.bodies.length+groups.length-1>300){
+ if(groups.length<2)return false;
+ if(sim.bodies.length+groups.length-1>300){
   r.blocked=true;r.need=groups.length-1;r.v.fill(0);return false
  }
  const a=b.angle,c=Math.cos(a),s=Math.sin(a),mass=b.mass;
@@ -2047,12 +2054,7 @@ function tear(sim,b,r,cuts){
 }
 // The material cloud uses major/minor axes. Map the critical neighbourhood
 // onto the same continuous surface used by the renderer and contact solver.
-function fractureSite(r,i){
- const c=r.cloud,u=r.start+c.x[i]+c.dx[i],v=c.y[i]+c.dy[i],m=r.base;
- const x=r.vertical?v:u,y=r.vertical?u:v;
- return [m.cx+(x-m.cx)*r.scale,m.cy+(y-m.cy)*r.scale]
-}
-// A curved wood or stone chip can pass the continuous area test in divide(),
+// A curved chip can pass the continuous area test in divide(),
 // then lose one or two cells when centres are rounded. Transfer the
 // most covered adjacent cells without changing either physical outline,
 // total mass, or the minimum size of a viable piece.
@@ -2098,7 +2100,7 @@ function stripMasks(r,first){
  return sets.map(cells=>maskBounds({},cells))
 }
 function tearSheet(sim,b,r,m){
- const o=b.art,c=r.cloud;
+ const o=b.art;
  const law=Fracture.laws[r.kind],cut=Fracture.finish(r,m.loops);
  if(!cut)return;
  const {parts,from,to}=cut;
@@ -2108,13 +2110,13 @@ function tearSheet(sim,b,r,m){
  let masks;
  if(parts.length===1){
   // Opening a cycle changes the outline but keeps all the material.
-  const cells=sampleMask(parts[0],m.cells.size);
+  const cells=sampleMask(parts[0],m.cells.size,null,false,r.kind==='iron');
   if(!cells)return;
   masks=[maskBounds({},cells)]
  }else{
   masks=r.strip?stripMasks(r,parts[0]):splitMask(m.cells,parts[0]);
   if(masks.some(g=>g.cells.size<law.minArea)){
-   if(law.timber||r.kind==='stone')roundChip(masks,parts,law.minArea);
+   if(law.timber||r.kind==='stone'||r.kind==='iron')roundChip(masks,parts,law.minArea);
    if(masks.some(g=>g.cells.size<law.minArea))return
   }
  }
@@ -2122,13 +2124,7 @@ function tearSheet(sim,b,r,m){
  for(let h=0;h<parts.length;h++){
   const skin=contactSkin(parts[h],r.vertical,r.kind==='wood');
   if(!skin)return;
-  contours.push(Object.assign(skin,masks[h],r.strip?{}:{fatigue:[]}))
- }
- const history=r.strip?[]:Fracture.remember(c,k=>fractureSite(r,k));
- if(parts.length===1)contours[0].fatigue=history;
- else for(const entry of history){
-  const cell=nearCell(m,entry[0],entry[1]);
-  if(cell!=null)contours[groups[0].has(cell)?0:1].fatigue.push(entry)
+  contours.push(Object.assign(skin,masks[h],r.strip?{}:{sheetCut:true}))
  }
  const a=b.angle,co=Math.cos(a),si=Math.sin(a),mass=b.mass;
  const center={...b.position},velocity={...b.velocity},spin=b.angularVelocity;
@@ -2223,8 +2219,7 @@ function stepIron(sim,b,r,handle,defer){
  }
  const cuts=Iron.solve(r,pins,handle);
  if(c.pressure)c.pressure.fill(0);
- if(r.kind!=='iron'&&!handle&&!loaded&&r.idle>=4&&!c.permanent&&!r.fronts?.length&&!r.pulse&&
-    !c.wear?.some(Boolean)&&!c.damage?.some(Boolean)){
+ if(r.kind!=='iron'&&!handle&&!loaded&&r.idle>=4&&!c.permanent&&!r.fronts?.length&&!r.pulse){
   recover(sim,b,r);return
  }
  const shock=c.impact,driven=handle||loaded||shock||r.follow;
@@ -2251,7 +2246,9 @@ function stepIron(sim,b,r,handle,defer){
   cuts.length=r.front?.advance===1?1:0
  }else if(!driven&&r.front&&r.front.advance<1)cuts.length=0;
  else if(!cuts.length&&r.front?.advance===1&&Fracture.laws[r.kind].brittle)cuts.push(r.front.x);
- return fitIron(sim,b,r,cuts,defer,driven,surface)
+ const torn=fitIron(sim,b,r,cuts,defer,driven,surface);
+ if(!torn&&cuts.length&&!r.blocked&&r.front?.advance===1)Fracture.reject(r);
+ return torn
 }
 function fitIron(sim,b,r,cuts,defer,driven,surface){
  const o=b.art;
@@ -2323,7 +2320,7 @@ function stepBeam(sim,b,r,handle,defer=false){
  // Long elastic modes can move less than the sleep tolerance per tick
  // before they have straightened. Return an unloaded, undamaged beam
  // to its rest contour instead of freezing a false dent into its hull.
- if(!handle&&!loaded&&r.idle>=4&&!r.wear.some(Boolean)&&!cuts.length){
+ if(!handle&&!loaded&&r.idle>=4&&!r.rest.some(Boolean)&&!cuts.length){
   r.q.fill(0);r.v.fill(0);r.peak=0;r.strain.fill(0)
  }
  if(!defer||cuts.length)moveBeam(sim,b,r,cuts.length);
@@ -3557,19 +3554,14 @@ function consume(sim,b,hole){
  return true
 }
 
-// Read-only diagnostics. Return the maximum elastic load or fatigue at
-// each material site. Never create an iron solver just to display a map.
+// Read-only diagnostics. Only the recoverable component appears on
+// the stress map. A plastic dent remains part of the rest geometry.
 const fieldScratch=new WeakMap();
 function ironField(b,kind,visit){
- if(!deformable(b))return 0;
- const r=b.art.flex,c=r?.cloud,fatigue=kind==='fatigue';
+ if(kind!=='stress'||!deformable(b))return 0;
+ const r=b.art.flex,c=r?.cloud;
+ if(!c)return 0;
  let peak=0;
- if(!c){
-  if(fatigue&&b.art.mesh?.fatigue)for(const [x,y,value,area] of b.art.mesh.fatigue){
-   visit(x,y,Math.sqrt(area),value);peak=Math.max(peak,value)
-  }
-  return peak
- }
  const law=Fracture.laws[r.kind];
  let values=fieldScratch.get(c);
  if(!values||values.length!==c.n){
@@ -3578,28 +3570,22 @@ function ironField(b,kind,visit){
  if(r.strip){
   for(let i=0;i<c.n;i++){
    const elastic=Math.hypot(c.dx[i]-c.px[i],c.dy[i]-c.py[i]);
-   values[i]=r.kind==='iron'?(fatigue?c.wear[i]/20:elastic/(1.38*(1-.68*c.hot[i]))):
-    fatigue?c.wear[i]/(law.work*12):Math.max(c.res[i]/law.limit,elastic/(law.limit*Math.max(4.5,c.step*.95)))/(c.rims?c.rims[i]:1)
+   values[i]=r.kind==='iron'?elastic/(1.38*(1-.68*c.hot[i])):
+    Math.max(c.res[i]/law.limit,elastic/(law.limit*Math.max(4.5,c.step*.95)))/(c.rims?c.rims[i]:1)
   }
  }else{
   const {a,b:other,inv}=c.gauges;
   for(let k=0;k<a.length;k++){
    const i=a[k],j=other[k];
-   let value=c.damage[k];
-   if(!fatigue){
-    const u=c.x[i]+c.dx[i]-c.x[j]-c.dx[j],v=c.y[i]+c.dy[i]-c.y[j]-c.dy[j];
-    const yieldAt=law.yield*(c.rims?c.rims[k]:1)*(1-law.heat*.5*(c.hot[i]+c.hot[j]));
-    value=Math.abs(Math.sqrt(u*u+v*v)*inv[k]-1-(law.brittle?0:c.rest[k]))/yieldAt
-   }
+   const x=c.x[i]-c.x[j],y=c.y[i]-c.y[j];
+   const u=x+c.dx[i]-c.dx[j],v=y+c.dy[i]-c.dy[j];
+   const pu=x+c.px[i]-c.px[j],pv=y+c.py[i]-c.py[j];
+   const yieldAt=law.yield*(c.rims?c.rims[k]:1)*(1-law.heat*.5*(c.hot[i]+c.hot[j]));
+   const ref=c.permanent?Math.sqrt(pu*pu+pv*pv)*inv[k]:1;
+   const value=Math.abs(Math.sqrt(u*u+v*v)*inv[k]-ref)/yieldAt;
    if(value>values[i])values[i]=value;
    if(value>values[j])values[j]=value
   }
- }
- // A brittle crack remains damaged even after elastic springback.
- if(fatigue&&law.brittle&&r.fronts)for(const f of r.fronts){
-  const u=r.start+f.x,v=f.y;
-  visit(r.vertical?v:u,r.vertical?u:v,c.step*1.6,f.advance);
-  peak=Math.max(peak,f.advance)
  }
  const m=r.base,scale=r.scale||1;
  for(let i=0;i<c.n;i++){

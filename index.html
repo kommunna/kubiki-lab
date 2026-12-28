@@ -11,19 +11,19 @@
 <script defer src="water.js?v=103"></script>
 <script defer src="grains.js?v=103"></script>
 <script defer src="pbd.js?v=103"></script>
-<script defer src="lab.js?v=111"></script>
-<script defer src="flex.js?v=103"></script>
+<script defer src="lab.js?v=113"></script>
+<script defer src="flex.js?v=113"></script>
 <script defer src="surface.js?v=112"></script>
-<script defer src="fracture.js?v=111"></script>
-<script defer src="iron.js?v=111"></script>
-<script defer src="shapes.js?v=112"></script>
+<script defer src="fracture.js?v=113"></script>
+<script defer src="iron.js?v=113"></script>
+<script defer src="shapes.js?v=113"></script>
 <script defer src="buoyancy.js?v=55"></script>
 <script defer src="physics.js?v=111"></script>
-<script defer src="art.js?v=111"></script>
+<script defer src="art.js?v=113"></script>
 <script defer src="catalog.js?v=107"></script>
 <script defer src="journal.js?v=34"></script>
-<script defer src="meter.js?v=103"></script>
-<script defer src="game.js?v=106"></script>
+<script defer src="meter.js?v=113"></script>
+<script defer src="game.js?v=113"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -161,11 +161,10 @@
   <div id="metalMaps" role="group" aria-label="Карты деформации">
    <strong>Детали</strong>
    <button id="stressMap" aria-pressed="false" aria-controls="world metalKey" title="Текущая нагрузка на материал">Напряжение</button>
-   <button id="fatigueMap" aria-pressed="false" aria-controls="world metalKey" title="Накопленные повреждения материала">Усталость</button>
   </div>
   <div id="metalKey" hidden>
    <div><span>0%</span><i></i><span>100%</span></div>
-   <span id="metalHint"></span> · Пик <b id="metalPeak">—</b>
+   Относительная нагрузка · Пик <b id="metalPeak">—</b>
   </div>
   <canvas id="frameGraph" width="540" height="156" aria-label="Интервал между кадрами и время работы в миллисекундах. Нажмите, чтобы остановить график." title="Нажмите на график, чтобы изучить кадр. Нажмите ещё раз, чтобы вернуться к текущему кадру."></canvas>
   <div id="meterLegend" aria-label="Затраты времени в миллисекундах">

@@ -9,7 +9,7 @@ function state(sim){
  return sim.bodies.map(b=>({
   pos:b.position,ang:b.angle,vel:b.velocity,spin:b.angularVelocity,mass:b.mass,I:b.inertia,
   cells:Array.from(b.art.mesh?.cells||[]),loops:b.art.mesh?.loops,scars:b.art.mesh?.scars,
-  fatigue:b.art.mesh?.fatigue,heat:b.art.temper,nails:sim.lab.nails(b).map(j=>j.pointA),
+  heat:b.art.temper,nails:sim.lab.nails(b).map(j=>j.pointA),
   parts:b.parts.map(p=>({p:p.position,area:p.area,m:p.mass,I:p.inertia,density:p.density,
    force:p.force,filter:p.collisionFilter,sleep:p.sleepCounter,dt:p.deltaTime,contacts:p.totalContacts,
    positionImpulse:p.positionImpulse,constraintImpulse:p.constraintImpulse,
@@ -78,15 +78,15 @@ function plate([S],count){
   mass+=b.mass;
   return A.bendHandle(sim,b,point(450,y+10))
  });
- for(let f=1;f<=31;f++)for(const g of grips){
+ for(let f=1;f<=43;f++)for(const g of grips){
   A.pullHandle(sim,g,point(450+f*.5,g.start.y+f));
-  assert.equal(!!A.stepBeam(sim,g.b,g.r,g),f===31)
+  assert.equal(!!A.stepBeam(sim,g.b,g.r,g),f===43)
  }
  check(sim,2*count,count*2880,mass);
  for(let i=0;i<count;i++){
   const m=sim.bodies[i].art.mesh,z=sim.bodies[i+count].art.mesh;
   assert.equal(new Set([...m.cells,...z.cells]).size,2880);
-  assert.equal(m.cells.size,1304);assert.equal(z.cells.size,1576);
+  assert.equal(m.cells.size,1315);assert.equal(z.cells.size,1565);
   assert.equal(Number(!!m.scars)+Number(!!z.scars),1)
  }
  return sim

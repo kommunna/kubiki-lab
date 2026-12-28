@@ -64,7 +64,7 @@ function branch(S,M,speed,width=14,blast=false,pins=false){
    const c=r.cloud;
    for(let i=0;i<c.n;i++)if(c.x[i]>r.width-21){
     max=Math.max(max,c.dy[i]*b.art.s/A.N);
-    plastic=Math.max(plastic,c.plastic[i]*b.art.s/A.N)
+    plastic=Math.max(plastic,Math.hypot(c.px[i],c.py[i])*b.art.s/A.N)
    }
   }
   if(b.art.torn)break;
@@ -98,13 +98,10 @@ assert(outcomes[8].cut);
  const r=b.art.flex,c=r.cloud;
  assert(Math.max(...c.px)>1&&Math.max(...c.u)<Math.max(...c.dx)*.5);
  assert.equal(b.art.mesh.cells.size,area);assert(Math.abs(b.mass-mass)<1e-6);
- const saved=structuredClone(r),profile=[];
- for(const mode of ['stress','fatigue']){
-  const values=[];
-  const max=A.ironField(b,mode,(x,y,r,d)=>{assert(Number.isFinite(x+y+r+d));values.push(d)});
-  assert.equal(max,Math.max(...values));assert(max>0);profile.push(max)
- }
- assert.notEqual(...profile);
+ const saved=structuredClone(r),values=[];
+ const max=A.ironField(b,'stress',(x,y,r,d)=>{assert(Number.isFinite(x+y+r+d));values.push(d)});
+ assert.equal(max,Math.max(...values));assert(max>0);
+ assert.equal(A.ironField(b,'fatigue',()=>assert.fail()),0);
  assert.deepEqual(r,saved);
- console.log('OK: internal displacement, separate read-only fields, constant mass, brush outside wood untouched')
+ console.log('OK: internal displacement, read-only stress field, constant mass, brush outside wood untouched')
 }

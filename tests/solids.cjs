@@ -34,7 +34,7 @@ function bend(s,k,type,steps){
  if(k==='wood'&&type==='ring')A.setGrain(b,90);
  const mass=b.mass,mesh=b.art.mesh,count=mesh.cells.size;
  assert(!b.art.flex);
- for(const name of ['stress','fatigue'])assert.equal(A.ironField(b,name,()=>{}),0);
+ assert.equal(A.ironField(b,'stress',()=>{}),0);
  assert(!b.art.flex);
  const g=A.bendHandle(s,b,origin);assert(g?.r.cloud,k);
  const r=g.r;
@@ -128,9 +128,8 @@ for(const k of ['mud','soil',...elastic]){
   A.pullHandle(s,g,pt(450,307+f));A.stepBeam(s,b,g.r,g)
  }
  const before=structuredClone(g.r);
- for(const mode of ['stress','fatigue']){
-  const v=A.ironField(b,mode,()=>{});assert(v>0&&Number.isFinite(v))
- }
+ const v=A.ironField(b,'stress',()=>{});assert(v>0&&Number.isFinite(v));
+ assert(!('wear' in g.r.cloud)&&!('damage' in g.r.cloud));
  assert.deepEqual(g.r,before);
  const snap=s.snapshot();s.restore(snap);
  assert(s.bodies[0].art.flex.front.advance>0);

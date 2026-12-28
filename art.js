@@ -535,20 +535,17 @@ function surfacePaths(sheet,r,outline){
  }
  saved={sheet,outline,layers,edge,teeth};sheetPaths.set(key,saved);return saved
 }
-// Stress is a reversible sheen. Fatigue is a darker stain. Only a
-// propagated fracture front may produce an actual drawn fissure.
+// Stress is a reversible sheen. Only propagated fronts draw fissures.
 function surfaceLoad(c,b){
  const r=b.art.flex,m=b.art.mesh;
- if(!r&&!m?.fatigue?.length)return;
+ if(!r)return;
  let state=surfaceLoads.get(b);
- if(!state||state.r!==r||state.m!==m||state.revision!==r?.revision){
-  state={r,m,revision:r?.revision};
-  for(const name of ['stress','fatigue']){
-   let peak=.025;
-   Shapes.ironField(b,name,(x,y,radius,value)=>{
-    if(value>peak){state[name]={x,y,radius,value};peak=value}
-   })
-  }
+ if(!state||state.r!==r||state.m!==m||state.revision!==r.revision){
+  state={r,m,revision:r.revision};
+  let peak=.025;
+  Shapes.ironField(b,'stress',(x,y,radius,value)=>{
+   if(value>peak){state.stress={x,y,radius,value};peak=value}
+  });
   surfaceLoads.set(b,state)
  }
  function tint(p,col,opacity){
@@ -562,7 +559,6 @@ function surfaceLoad(c,b){
  }
  const stone=b.label==='stone';
  tint(state.stress,stone?'#fffbef':'#fff2bb',.33);
- tint(state.fatigue,stone?'#38364d':'#853715',.39)
 }
 // Bounded pools of 1024² atlases. At most five pages for square blocks
 // and one for narrow boards. No body references survive in the pools.

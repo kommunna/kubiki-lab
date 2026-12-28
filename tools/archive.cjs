@@ -53,7 +53,17 @@ if(process.argv.includes('--deformation')){
  new vm.Script(reference);
  const drag=buildStudy('tests/drag.html').replace('<!-- archived drag -->',()=>'<script>'+reference+'</script>');
  fs.writeFileSync(path.join(folder,'drag.html'),drag);
- const demo=buildStudy('tests/deformation.html').replace('<!-- archived iron -->',()=>'<script>'+reference+'</script>');
+}
+if(process.argv.includes('--metal')||process.argv.includes('--deformation')){
+ // The metal study uses the complete v112 deformation stack, including
+ // its original material fields, solver, fragment pool and renderer.
+ const old=[...read('versions/v112/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ if(!old[5].includes('class Lab')||!old[10].includes('function stepBeam')||!old[13].includes('const Art='))throw Error('Missing v112 reference');
+ const metal='const classic112=((globalThis)=>{\n'+[...old.slice(5,11),old[12],
+  'const {Lab,Flex,Shapes,Fracture,Iron,Surface}=globalThis;',old[13]].join('\n;\n')+
+  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Water,Grains,PBDSand,Buoyancy});';
+ new vm.Script(metal);
+ const demo=buildStudy('tests/deformation.html').replace('<!-- archived iron -->',()=>'<script>'+metal+'</script>');
  if(/<script [^>]*src=/.test(demo))throw Error('Unresolved script');
  fs.writeFileSync(path.join(folder,'deformation.html'),demo);
  const materials=buildStudy('tests/solids.html');

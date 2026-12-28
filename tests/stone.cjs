@@ -52,12 +52,12 @@ function pull(s,b,at,dx=0){
   const start=vertical?40:-20;
   const u=(vertical?y:x)-start,v=vertical?x:y;
   const c={n:4,step:2,x:[u-1,u+1,-9,-7],y:[v,v,-8,-8],
-   dx:[0,.178,0,.178],dy:[0,0,0,0],hot:[0,0,0,0],
+   dx:[0,.17,0,.17],dy:[0,0,0,0],hot:[0,0,0,0],
    gauges:{a:[0,2],b:[1,3],inv:[.5,.5]}};
-  F.init(c);F.stoneSites({cloud:c,base:{},start,vertical},sheet);
+  F.stoneSites({cloud:c,base:{},start,vertical},sheet);
   near(c.rims[0],.88);assert.equal(c.rims[1],1);
-  assert(F.measure(c,F.laws.stone,false)>1);assert.equal(c.critical,0);
-  c.dx[1]=0;assert(F.measure(c,F.laws.stone,false)<1)
+  assert(F.measure(c,F.laws.stone)>1);assert.equal(c.critical,0);
+  c.dx[1]=0;assert(F.measure(c,F.laws.stone)<1)
  }
  assert.equal(Surface.rim(sheet,x,y,1,0,0,new Set()),0)
 }

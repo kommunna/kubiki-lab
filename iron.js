@@ -42,32 +42,65 @@ function skin(map,field,out){
 const templates=new Map();
 function dynamic(r,ref){
  const {n,step,x,y,groups,skin,sum}=ref;
- const c=r.cloud={n,step,x,y,groups,skin,sum,chords:ref.chords,
-  dx:vec(n),dy:vec(n),vx:vec(n),vy:vec(n),px:vec(n),py:vec(n),plastic:vec(n),wear:r.strip?vec(n):null,hot:vec(n),
+ const c=r.cloud={n,step,x,y,groups,skin,sum,sectionScale:ref.sectionScale,
+  dx:vec(n),dy:vec(n),vx:vec(n),vy:vec(n),px:vec(n),py:vec(n),hot:vec(n),
   fx:vec(n),fy:vec(n),changed:0,permanent:false,res:vec(n)};
  if(!r.strip){
-  c.gauges=ref.gauges;Fracture.init(c,r.base.fatigue,r.vertical,r.start);
+  c.gauges=ref.gauges;
   const count=skin.to.length-1;
   c.wasX=vec(n);c.wasY=vec(n);c.u=vec(count);c.v=vec(count);
   c.lastX=vec(count);c.lastY=vec(count)
  }
  return r
 }
+// One ordinary block is 18 material units wide. A larger section needs
+// more local strain to start and complete a crack. Thin tabs, strip ends
+// and hollow walls must not inherit the full strength of a massive body.
+// Sample in rest space once per template, independently of screen zoom.
+function sectionScales(c,r,inside){
+ if(r.kind!=='iron'||r.thickness<=18)return;
+ const scale=t=>{
+  const u=clamp((min(t,r.thickness)-18)/30,0,1);
+  return 1+.30*u*u*(3-2*u)
+ };
+ const {a,b}=c.gauges||{},out=new Float32Array(a?a.length:c.n);
+ if(r.base.rects?.length===1&&!r.base.rim)return out.fill(scale(r.depth));
+ const widths=vec(c.n);
+ for(let i=0;i<c.n;i++){
+  const x=c.x[i],y=c.y[i],j=Math.floor(x);
+  let t=r.hi[j]-r.lo[j];
+  if(t>18){
+   // Stop at the first void on each axis. A diagonal rib is narrow
+   // along at least one of the two, even on a concave silhouette.
+   for(let axis=0;axis<2;axis++){
+    if(axis&&r.single)break;
+    const dx=1-axis,dy=axis;
+    let n=1;
+    for(let d=1;n<48&&inside(x-d*dx,y-d*dy);d++)n++;
+    for(let d=1;n<48&&inside(x+d*dx,y+d*dy);d++)n++;
+    t=min(t,n)
+   }
+  }
+  widths[i]=scale(t)
+ }
+ for(let k=0;k<out.length;k++)out[k]=a?min(widths[a[k]],widths[b[k]]):widths[k];
+ return out
+}
 function create(r,inside){
  const {width:l,thickness:t,lo,hi}=r;
  const H=r.depth,slim=r.strip;
  const name=r.base.primitive||(!r.base.rects?'stock':null);
- const key=name&&[name,name==='stock'?r.kind:r.base.inner,l,H,r.bottom,r.vertical,r.strip].join('/');
+ const key=name&&[name,name==='stock'?r.kind:r.base.inner,l,H,r.bottom,r.vertical,r.strip,r.kind==='iron'].join('/');
  if(key&&templates.has(key))return dynamic(r,templates.get(key));
  const step=slim?max(3.2,min(6.6,l/19),l/44):max(r.single?2.6:min(2.6,H/14),1.05,Math.sqrt(r.base.cells.size/100),l/32);
- const points=[],centers=[],station=[];
+ const points=[],centers=[];
  if(slim){
   // Stratify the two faces, staggered by different low-discrepancy offsets.
   // The sites are not joints and have no prescribed connectivity.
   const count=Math.ceil(l/step);
   for(let i=0;i<count;i++){
    const x=(i+.5+.19*Math.sin(i*2.4))*l/count,k=min(l-1,Math.floor(x)),h=hi[k]-lo[k];
-   station.push(points.length);centers.push([x,(lo[k]+hi[k])*.5]);
+   centers.push([x,(lo[k]+hi[k])*.5]);
    for(const a of [-1,1]){
     const u=clamp(x+a*.1*step*Math.cos(i*3.6),.2,l-.2),j=Math.floor(u);
     points.push([u,(lo[j]+hi[j])*.5+a*.38*(hi[j]-lo[j])])
@@ -102,18 +135,6 @@ function create(r,inside){
  for(let k=0;k<id.length;k++)c.sum[id[k]]+=w[k];
  for(let i=0;i<n;i++)c.sum[i]=1/max(.0001,c.sum[i]);
  if(slim){
-  const left=new Uint16Array(n),right=new Uint16Array(n),fraction=vec(n);
-  station.push(n);
-  for(let j=0;j<station.length-1;j++){
-   const last=station.length-2,prev=j?j-1:Math.min(1,last),next=j<last?(j?j+1:Math.min(2,last)):Math.max(0,j-2);
-   for(let i=station[j];i<station[j+1];i++){
-    const face=i-station[j];
-    const site=k=>station[k]+(station[k+1]-station[k]>face?face:0);
-    const a=left[i]=site(prev),b=right[i]=site(next);
-    fraction[i]=a===b?0:(c.x[i]-c.x[a])/(c.x[b]-c.x[a])
-   }
-  }
-  c.chords={left,right,fraction};
   const mid=Array.from({length:r.n+1},(_,i)=>{
    const x=i*r.pitch,j=min(l-1,Math.floor(x));return [x,(lo[j]+hi[j])*.5]
   });
@@ -123,6 +144,7 @@ function create(r,inside){
   const outline=r.paths.flat();
   c.skin=weights(c,outline,step*2.12,visible);
  }
+ c.sectionScale=sectionScales(c,r,inside);
  if(key){
   if(templates.size>=48)templates.delete(templates.keys().next().value);
   templates.set(key,c)
@@ -275,46 +297,14 @@ function match(c,tmp,stiffness,stretch,first){
   dx[i]*=stretch
  }
 }
-// Plastic work in a strip is local bending, not the distance travelled
-// by the brush. Compare the incremental motion of each face with the
-// straight chord interpolated between its neighbours on that same face.
-// Uniform translation and tilt cancel. Only a yielded site can take wear.
-function stripWork(c,tmp){
- const {n,wear,chords}=c,{du,dv}=tmp;
- for(let i=0;i<n;i++){
-  const u=du[i],v=dv[i];
-  if(!u&&!v)continue;
-  const left=chords.left[i],k=chords.right[i],a=chords.fraction[i];
-  const U=u-du[left]-a*(du[k]-du[left]),V=v-dv[left]-a*(dv[k]-dv[left]);
-  const work=Math.min(u*u+v*v,12.25*(U*U+V*V));
-  if(work>1e-14)wear[i]+=Math.sqrt(work)
- }
-}
-// Brittle strips remember overload on each face, not the displacement
-// of the whole specimen. A dead band on signed curvature avoids damage
-// when a hand simply holds a bend or translates the material.
-function stripFatigue(c,law){
- const {left,right,fraction}=c.chords;
- const last=c.lastBend??=vec(c.n);
- for(let i=0;i<c.n;i++){
-  const a=left[i],b=right[i];
-  const bend=(c.dy[i]-c.dy[a]-fraction[i]*(c.dy[b]-c.dy[a]))/law.limit;
-  const delta=bend-last[i],flow=Math.abs(delta)-.36;
-  if(flow>0){
-   last[i]+=Math.sign(delta)*flow;
-   c.wear[i]+=Math.min(.4,flow)*.19
-  }
-  if(c.pressure?.[i]>.48)c.wear[i]+=(c.pressure[i]-.48)*.35
- }
-}
 const buffers=new WeakMap();
 function work(c){
  let tmp=buffers.get(c);
  if(!tmp){
   const n=c.n;
-  const data=vec((c.chords?8:6)*n),slice=i=>data.subarray(i*n,(i+1)*n);
+  const data=vec(6*n),slice=i=>data.subarray(i*n,(i+1)*n);
   tmp={u:slice(0),v:slice(1),a:slice(2),b:slice(3),rx:slice(4),ry:slice(5),
-   du:slice(6),dv:slice(7),fixed:new Uint8Array(n)};
+   fixed:new Uint8Array(n)};
   buffers.set(c,tmp)
  }
  return tmp
@@ -362,10 +352,8 @@ function solve(r,pins,grip){
  const law=Fracture.laws[r.kind],metal=r.kind==='iron';
  const c=r.cloud,{n,x,y,dx,dy,vx,vy,px,py,hot}=c,tmp=work(c),{a,b,fixed}=tmp;
  const t=r.thickness,strip=r.strip;
- const working=!law.timber||!!grip||c.impact||r.loaded;
  if(law.timber&&grip)r.focus={x:grip.x,y:grip.y,tool:true};
  a.set(dx);b.set(dy);fixed.fill(0);
- if(strip){tmp.du.fill(0);tmp.dv.fill(0)}
  for(const p of pins){
   const j=coordinate(r,p.x,p.y);fixed[j]=1;
   if(strip)for(let i=0;i<n;i++)if(Math.abs(x[i]-x[j])<.38*c.step)fixed[i]=1
@@ -387,8 +375,6 @@ function solve(r,pins,grip){
    // supplies the elastic return, local strain and possible rupture.
    const shift=grip.target*grip.weight[i]*.54;
    px[i]+=grip.ux*shift;py[i]+=grip.uy*shift;
-   if(strip){tmp.du[i]=grip.ux*shift;tmp.dv[i]=grip.uy*shift}
-   c.plastic[i]+=shift;
    c.permanent=true
   }
   const keep=metal?.65:law.damping;
@@ -435,11 +421,6 @@ function solve(r,pins,grip){
   if((metal||law.flow)&&d>yieldAt){
    const f=(1-yieldAt/d)*(metal?(grip?.115:.22):law.flow);
    px[i]+=du*f;py[i]+=dv*f;
-   if(strip){
-    const work=f*(1-yieldAt/d);
-    tmp.du[i]+=du*work;tmp.dv[i]+=dv*work
-   }
-   c.plastic[i]+=(d-yieldAt)*f;
    c.permanent=true
   }
   const memory=metal?(grip?.014:strip?.052:.105):grip?.012:law.returnRate;
@@ -450,10 +431,7 @@ function solve(r,pins,grip){
  c.changed=change;r.idle=!c.release&&change<.006?r.idle+1:0;
  if(r.idle>=4&&!grip&&!c.permanent&&!r.loaded){dx.fill(0);dy.fill(0);vx.fill(0);vy.fill(0)}
  if(strip){
-  if(c.permanent)stripWork(c,tmp);
-  if(law.brittle&&working)stripFatigue(c,law);
   skin(c.skin,dy,r.q);skin(c.skin,vy,r.v);
-  skin(c.skin,c.wear,r.wear);
   soften(r.q,0,r.q.length,false);
  }else{
   skin(c.skin,dx,c.u);skin(c.skin,dy,c.v);
@@ -472,7 +450,7 @@ function solve(r,pins,grip){
   if(law.elastic){
    r.peak=reach/max(1,.36*r.depth);return []
   }
-  r.peak=Fracture.measure(c,law,working,r.grain);
+  r.peak=Fracture.measure(c,law,r.grain);
   return r.peak>=1?[c.critical]:[]
  }
  // The fast path for strips supports several simultaneous transverse cuts.
@@ -486,8 +464,8 @@ function solve(r,pins,grip){
  }
  for(let i=0;i<n;i++){
   const d=Math.sqrt(dx[i]*dx[i]+dy[i]*dy[i]);
-  const ratio=metal?max(c.res[i]/limit,c.wear[i]/20,d/max(18,radius*3.1)):
-   max((c.pressure?.[i]||0)/strength,c.res[i]/limit,c.wear[i]/(law.work*12*strength),d/(limit*max(4.5,radius*.95)))/(c.rims?c.rims[i]:1);
+  const ratio=metal?max(c.res[i]/limit,d/max(18,radius*3.1))/(c.sectionScale?c.sectionScale[i]:1):
+   max((c.pressure?.[i]||0)/strength,c.res[i]/limit,d/(limit*max(4.5,radius*.95)))/(c.rims?c.rims[i]:1);
   if(ratio>peak){peak=ratio;site=i}
   if(ratio>=1&&x[i]>1&&x[i]<r.width-1)candidates.push({i,ratio})
  }

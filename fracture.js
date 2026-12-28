@@ -5,25 +5,25 @@
 (function(root){
 const {abs,sqrt,min,max}=Math;
 const Surface=typeof require==='function'?require('./surface.js'):root.Surface;
-// Dimensionless game parameters. Strain and fatigue are local. A low
+// Dimensionless game parameters. Failure depends on local strain. A low
 // compliance limits bending before a brittle crack, independently of
 // the energy needed to start it. Only ductile solids retain a new shape.
-function brittle(compliance,tension,shock,impact,limit,onset,work){
+function brittle(compliance,tension,shock,impact,limit,onset,overstrain){
  return {brittle:true,compliance,tension,compression:tension*2.35,shock,impact,limit,
-  onset,stripOnset:onset,yield:tension*.48,work,heat:0,minArea:6,
+  onset,stripOnset:onset,yield:tension*.48,overstrain,heat:0,minArea:6,
   stiffness:.96,damping:.38,returnRate:.22,flow:0,plasticity:0}
 }
 function soft(stiffness,damping,returnRate,impact,compliance){
  return {elastic:true,stiffness,damping,returnRate,impact,compliance,flow:0,plasticity:0,
-  yield:.45,limit:8,heat:0,work:Infinity,onset:Infinity,stripOnset:Infinity}
+  yield:.45,limit:8,heat:0,onset:Infinity,stripOnset:Infinity}
 }
 function putty(flow,returnRate,impact){
  return {ductile:true,flow,returnRate,impact,stiffness:.49,damping:.33,compliance:1,
-  plasticity:1,yield:.31,tension:1.55,compression:1.7,shock:1.95,work:6.5,
+  plasticity:1,yield:.31,tension:1.55,compression:1.7,shock:1.95,overstrain:6.5,
   heat:0,minArea:6,limit:8,onset:.74,stripOnset:.8}
 }
 const laws={
- iron:{onset:.60,stripOnset:.72,yield:.095,tension:.54,compression:.78,shock:.40,work:1.75,heat:.28,minArea:6},
+ iron:{onset:.60,stripOnset:.72,yield:.095,tension:.54,compression:.78,shock:.40,overstrain:1.75,heat:.28,minArea:6},
  wood:{...brittle(.46,.13,.24,.68,.79,.565,.72),timber:true,
   stiffness:.92,damping:.73,returnRate:.105},
  glass:brittle(.135,.023,.13,.43,.155,.72,.19),
@@ -49,32 +49,6 @@ function gauges(c){
   from.push(i);toSite.push(j);inv.push(1/d)
  }
  return {a:Uint16Array.from(from),b:Uint16Array.from(toSite),inv:Float64Array.from(inv)}
-}
-function init(c,record,vertical,start){
- const n=c.gauges.a.length;
- c.rest=new Float64Array(n);c.damage=new Float64Array(n);
- if(!record?.length)return;
- const {a,b}=c.gauges;
- for(let k=0;k<n;k++){
-  const u=start+(c.x[a[k]]+c.x[b[k]])*.5,v=(c.y[a[k]]+c.y[b[k]])*.5;
-  const x=vertical?v:u,y=vertical?u:v;
-  for(const [p,q,wear,r2] of record){
-   const f=((p-x)**2+(q-y)**2)/r2;
-   if(f<1)c.damage[k]=max(c.damage[k],wear*(1-f))
-  }
- }
-}
-// A new outline needs a new sample set. Carry nearby fatigue in material
-// space, even if the longest axis changes between parent and fragment.
-function remember(c,site){
- const wear=new Float64Array(c.n),{a,b}=c.gauges;
- for(let k=0;k<a.length;k++){
-  const d=c.damage[k];
-  wear[a[k]]=max(wear[a[k]],d);wear[b[k]]=max(wear[b[k]],d)
- }
- const out=[];
- for(let i=0;i<c.n;i++)if(wear[i]>.01)out.push([...site(i),wear[i],(1.45*c.step)**2]);
- return out
 }
 // The actual polygon boundaries live in material coordinates. The solver
 // uses major/minor axes and a shifted origin even after a second fracture.
@@ -117,10 +91,12 @@ function textureTurn(r,f,t,h){
  }
  return weight*(u*a+v*b)*(u*b-v*a)*(r.vertical?-1:1)
 }
-// Translation and rotation preserve intersite distances. Keep a dead band
-// around the last yielded length, so holding still cannot accumulate wear.
-function measure(c,law,record=true,grain){
- const {x,y,dx,dy,hot,rest,damage,gauges:{a,b,inv}}=c;
+// Invariant under rigid motion. A steeper slope above yield keeps the
+// single-stroke response. Evaluate directly from the current distances:
+// returning to the same shape always gives the same load, even after
+// thousands of reversals. No material history is written by this test.
+function measure(c,law,grain){
+ const {x,y,dx,dy,hot,gauges:{a,b,inv},sectionScale}=c;
  let peak=0,best=-1;
  for(let k=0;k<a.length;k++){
   const i=a[k],j=b[k],u=x[i]+dx[i]-x[j]-dx[j],v=y[i]+dy[i]-y[j]-dy[j];
@@ -129,16 +105,13 @@ function measure(c,law,record=true,grain){
   // reference gauge, never the temporary direction after a large bend.
   const cross=grain?((x[i]-x[j])*grain.y-(y[i]-y[j])*grain.x)*inv[k]:0;
   const strength=(c.rims?c.rims[k]:1)*(1-law.heat*.5*(hot[i]+hot[j]))*(1-(strain>0?.32:.13)*cross*cross);
-  const change=strain-rest[k],flow=abs(change)-law.yield*strength;
-  if(record&&flow>0){
-   rest[k]+=change>0?flow:-flow;
-   damage[k]+=flow/(law.work*strength)
-  }
+  const excess=max(0,abs(strain)-law.yield*strength)/(law.overstrain*strength);
   const impulse=c.pressure?max(c.pressure[i],c.pressure[j]):
    c.impact?max(c.res[i],c.res[j])/(law.shock*c.step):0;
   // Contact pressure is scalar, so do not project it onto each gauge.
-  const ratio=damage[k]+(grain?max(impulse,abs(strain)/((strain>0?law.tension:law.compression)*strength)):
+  const load=excess+(grain?max(impulse,abs(strain)/((strain>0?law.tension:law.compression)*strength)):
    max(impulse,abs(strain)/(strain>0?law.tension:law.compression))/strength);
+  const ratio=sectionScale?load/sectionScale[k]:load;
   if(ratio>peak){peak=ratio;best=k}
  }
  c.critical=best;
@@ -568,6 +541,12 @@ function seed(r,loops,source){
  if(size<.6)return;
  return {from,to,a,b,size,x,y,advance:0,turn:0,trail:[[0,0]],next:0,load:0}
 }
+// Highly stretched or crushed pairs carry extra weight at the tip.
+// Evaluate the current strain only, including after a load reversal.
+function excessStrain(r,strain){
+ const law=laws[r.kind];
+ return max(0,abs(strain)-law.yield)/law.overstrain
+}
 // Estimate the shear bias of the tensile field at the moving tip. Sample
 // only its local reference neighbourhood. A tensile gauge running across
 // the ligament pulls the new segment towards its normal. Compression has
@@ -589,7 +568,7 @@ function direction(r,f,t,h){
   if(d>=1)continue;
   const u=x+c.dx[i]-c.dx[j],v=y+c.dy[i]-c.dy[j];
   const strain=sqrt(u*u+v*v)*inv[k]-1;
-  const w=(1-d)**2*(max(strain,-.25*strain)+.25*c.damage[k]);
+  const w=(1-d)**2*(max(strain,-.25*strain)+.25*excessStrain(r,strain));
   shear+=w*(x*ax+y*ay)*(y*ax-x*ay)*inv[k]*inv[k];total+=w
  }
  return max(-.48,min(.48,-2.35*shear/(total+.0001)))*(r.vertical?-1:1)
@@ -603,7 +582,7 @@ function forkDrive(r,f,p,side){
   const across=-sign*(f.b[1]-f.a[1])/f.size;
   const k=max(1,min(r.n-1,Math.round((p[0]+across*side*c.step)/r.pitch)));
   const slope=Math.abs(r.q[k+1]-r.q[k-1])/(2*r.pitch);
-  return min(.48,slope*.29+.08*r.wear[k]/20)
+  return min(.48,slope*.29)
  }
  const {a,b,inv}=c.gauges;
  const u=(f.b[0]-f.a[0])/f.size,v=(f.b[1]-f.a[1])/f.size;
@@ -617,7 +596,7 @@ function forkDrive(r,f,p,side){
   if(d>=1)continue;
   const strain=sqrt((dx+c.dx[i]-c.dx[j])**2+(dy+c.dy[i]-c.dy[j])**2)*inv[k]-1;
   const w=(1-d)**2,normal=(sx*dy-sy*dx)*inv[k];
-  pull+=w*normal*normal*(max(0,strain)+.45*c.damage[k]);weight+=w
+  pull+=w*normal*normal*(max(0,strain)+.45*excessStrain(r,strain));weight+=w
  }
  return pull/max(.0001,weight)
 }
@@ -722,7 +701,6 @@ function weaken(r,f){
   c.groups={...c.groups,w:c.groups.w.slice()};
   c.sum=c.sum.slice()
  }
- const {to,id,w}=c.groups;
  const sign=r.vertical?-1:1;
  const links=linkTable(r);
  if(!f.links){
@@ -763,6 +741,10 @@ function weaken(r,f){
  };
  cross(f);
  if(f.fork)cross(f.fork);
+ combine(r)
+}
+function combine(r){
+ const c=r.cloud,{to,id,w}=c.groups;
  // Restore the original basis before combining all active cracks. The
  // remaining support must be independent of pointer event frequency.
  w.set(c.intact.w);c.sum.fill(0);
@@ -811,7 +793,7 @@ function advance(r,loops,source,shock){
   r.front=f
  }
  // Irreversible cohesive softening. Use the high-water mark of available
- // energy (squared normalized load, including accumulated plastic work).
+ // energy (squared instantaneous normalized load).
  // Holding, unloading and repeat calls at the same load add no length.
  // A fresh blow near an existing brittle crack loads the remaining
  // ligament. Holding the handle still never applies this multiplier.
@@ -890,12 +872,36 @@ function finish(r,loops){
  const law=laws[r.kind];
  const lips=law.timber||r.kind==='stone'?[]:undefined;
  let parts=divide(loops,a,b,gap,law,trail,lips);
- if(!parts&&law.brittle&&a.ring===b.ring){
+ if(!parts&&(law.brittle||r.kind==='iron')&&a.ring===b.ring){
   // Opening the lips can shave too much off a small chip. Keep the
   // anchors and first reduce the gap, then use the intact ligament.
   parts=divide(loops,a,b,0,law,trail,lips)||divide(loops,a,b,0,law,null,lips)
  }
  if(parts)return {parts,from:a.p,to:b.p,lips}
+ // A folded edge can bring the exit back across the seam. Move just
+ // that exit on its own face, at most one sampling interval. Never
+ // jump to another wall or lower the minimum viable piece area.
+ if(r.kind==='iron'&&a.ring===b.ring){
+  for(const d of [.25,-.25,.5,-.5,1,-1]){
+   const exit=alongFace(b,r.cloud.step*d);
+   if(!exit)continue;
+   parts=divide(loops,a,exit,0,law,trail);
+   if(parts){
+    f.to=anchor(loops,exit);
+    return {parts,from:a.p,to:exit.p}
+   }
+  }
+ }
+}
+// A rejected cut (too few cells or no valid collision shape) must not
+// latch the solver into retrying a completed front on every idle tick.
+// Retire only that invalid path. Loading can then find a viable section.
+function reject(r){
+ const i=r.fronts.indexOf(r.front);
+ if(i>=0)r.fronts.splice(i,1);
+ r.pulse=null;r.front=null;r.lines=[];
+ if(r.cloud.intact)combine(r);
+ if(!r.fronts.length)delete r.fronts
 }
 
 // A different cut can open a loop or detach a whole fragment. Reattach
@@ -1093,6 +1099,6 @@ function open(r,loops,driven){
  if(branches)r.lines.push(...branches);
  return faces
 }
-const Fracture={ligament,neck,placeTools,stoneSites,Surface,open,propagate,carry,reattach,laws,gauges,init,remember,measure,advance,line,finish,inside,area};
+const Fracture={ligament,neck,placeTools,stoneSites,Surface,open,propagate,carry,reattach,laws,gauges,measure,advance,line,finish,reject,inside,area};
 if(typeof module!=='undefined')module.exports=Fracture;else root.Fracture=Fracture
 })(globalThis);
