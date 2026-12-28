@@ -112,3 +112,58 @@ assert(!Flex.create('wood',120,4));
  assert.equal(s.bodies.reduce((n,q)=>n+q.art.mesh.cells.size,0),480)
 }
 console.log('OK: wood loading, crack location, recovery, repeat, hold, chips, snapshot and mass');
+{
+ // Tension along the long axis breaks cross-grained boards first. The
+ // unsigned axis also steers diagonal tips in opposite directions.
+ const trials=[];
+ for(const grain of [0,45,90,135]){
+  const s=world(),b=A.create(s,'wood','rectangle',{x:250,y:300,w:400,h:14},{settings:{grain}});
+  const {first,cut,g}=stroke(s,b,p(450,307),60);
+  assert(cut>first&&s.bodies.length===2);
+  assert(s.bodies.every(q=>A.grainAngle(q)===grain*Math.PI/180));
+  assert(s.particles.every(q=>Math.abs(q.angle-grain*Math.PI/180)<.25));
+  trials.push({first,cut,tip:g.r.front.trail[2][1]});
+  A.setGrain(s.bodies[0],'auto');
+  assert.equal(s.bodies[1].art.settings.grain,grain)
+ }
+ const [along,slash,across,back]=trials;
+ assert(along.first>slash.first&&slash.first>across.first);
+ assert(along.cut>slash.cut&&slash.cut>across.cut);
+ assert.equal(slash.cut,back.cut);
+ assert(slash.tip*back.tip<-.001);
+ console.log('wood 0/45/90/135, first crack and split',trials.map(q=>q.first+'/'+q.cut).join(' '))
+}
+{
+ const s=world(),b=A.draw(s,'wood',[p(110,110),p(310,310)],20,false);
+ const angle=A.grainAngle(b);
+ assert(Math.abs(angle-Math.PI/4)<.02);
+ require('../vendor/matter.min.js').Body.rotate(b,1.3);
+ assert.equal(A.grainAngle(b),angle);
+ s.clear();
+ const v=A.create(s,'wood','rectangle',{x:220,y:100,w:14,h:400});
+ assert.equal(A.grainAngle(v),Math.PI/2);
+ const r=A.bendHandle(s,v,p(227,300)).r;
+ assert(r.vertical&&Math.abs(r.grain.x-1)<1e-6);
+ A.setGrain(v,0);
+ assert(r.grain.x===0&&r.grain.y===1);
+ s.clear();
+ const board=bar(s);
+ const {g}=stroke(s,board,p(450,307),26);
+ const path=structuredClone(g.r.front.trail);
+ A.setGrain(board,45);
+ assert.deepEqual(board.art.flex.front.trail,path);
+ const snap=s.snapshot();A.setGrain(board,0);s.restore(snap);
+ assert.equal(A.grainAngle(s.bodies[0]),Math.PI/4);
+ assert.deepEqual(s.bodies[0].art.flex.front.trail,path)
+}
+{
+ const path=grain=>{
+  const s=world(),b=A.create(s,'wood','rectangle',{x:350,y:220,w:200,h:160},{settings:{grain}});
+  const {g,cut}=stroke(s,b,p(450,230),80,.5);
+  assert(cut);
+  const {a,b:end}=g.r.front;
+  return Math.abs(end[0]-a[0])>Math.abs(end[1]-a[1])
+ };
+ assert(path(0)&&!path(90))
+}
+console.log('OK: local grain direction, split, chip orientation, diagonal drawing, rotation, live edit and undo');

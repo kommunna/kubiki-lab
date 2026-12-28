@@ -427,12 +427,66 @@ function attachments(c,sim){
   c.beginPath();c.moveTo(-5,4);c.lineTo(5,-4);c.lineCap='round';c.lineWidth=3;c.stroke();c.restore()
  }
 }
+// Draw fibres in the same material frame as the crack solver. Clip each
+// run to the local bounds first, even on a very long diagonal plank.
+const woodStrokes=new WeakMap();
+function woodGrain(c,b,m){
+ const angle=Shapes.grainAngle(b),co=Math.cos(angle),si=Math.sin(angle);
+ const r=b.art.flex,strip=r?.strip;
+ let cached=woodStrokes.get(b);
+ if(!cached||cached.mesh!==b.art.mesh||cached.angle!==angle||strip){
+  cached={mesh:b.art.mesh,angle,lines:fibreLines(strip?r.base:m,strip?r:null,co,si)};
+  if(!strip)woodStrokes.set(b,cached)
+ }
+ const lines=cached.lines;
+ c.save();c.translate(-m.cx,-m.cy);
+ c.lineJoin='round';c.lineWidth=.42;c.strokeStyle='#b461225e';c.stroke(lines);
+ c.translate(-.29*si,.29*co);c.lineWidth=.19;c.strokeStyle='#fff4bc82';c.stroke(lines);
+ c.restore()
+}
+function fibreLines(box,r,co,si){
+ const x=(box.left+box.right)*.5,y=(box.top+box.bottom)*.5;
+ const w=(box.right-box.left)*.5+1,h=(box.bottom-box.top)*.5+1;
+ const top=-x*si+y*co,span=w*Math.abs(si)+h*Math.abs(co);
+ const pitch=2.58;
+ const lines=new Path2D();
+ for(let i=Math.ceil((top-span)/pitch);i*pitch<=top+span;i++){
+  const t=i*pitch+.82+.29*Math.sin(i*37);
+  let lo=-Infinity,hi=Infinity;
+  if(Math.abs(co)>1e-6){
+   const u=(x+t*si)/co,reach=w/Math.abs(co);
+   lo=u-reach;hi=u+reach
+  }
+  if(Math.abs(si)>1e-6){
+   const u=(y-t*co)/si,reach=h/Math.abs(si);
+   lo=Math.max(lo,u-reach);hi=Math.min(hi,u+reach)
+  }
+  for(let j=Math.floor(lo/2);j<=Math.ceil(hi/2);j++){
+   const u=j*2,v=t+.27*Math.sin(u*.39+i*.8)+.19*Math.sin(u*.16+i*13);
+   let a=u*co-v*si,d=u*si+v*co;
+   if(r){
+    const f=Math.max(0,Math.min(r.n,((r.vertical?d:a)-r.start)/r.pitch));
+    const k=Math.min(r.n-1,Math.floor(f)),q=r.q[k]+(f-k)*(r.q[k+1]-r.q[k]);
+    if(r.vertical)a+=q;else d+=q
+   }
+   if(j===Math.floor(lo/2))lines.moveTo(a,d);else lines.lineTo(a,d)
+  }
+ }
+ return lines
+}
 function material(c,b,t){
  const o=b.art,s=o.s,kind=o.kind;
  c.save();
  c.scale(o.width,o.height);
  if(kind==='slime')c.scale(1+o.squash,1-o.squash);
  paint(c,kind,0,0,s,o.color,t);
+ if(kind==='wood'){
+  const w=o.width*Shapes.N,h=o.height*Shapes.N;
+  c.scale(s/w,s/h);
+  c.beginPath();c.roundRect(-w/2,-h/2,w,h,Math.min(w,h)*.2);c.clip();
+  woodGrain(c,b,{left:0,top:0,right:w,bottom:h,cx:w/2,cy:h/2});
+  c.restore();return
+ }
  c.scale(s/100,s/100);c.translate(-50,-50);
  function stroke(path,color,width){
   c.lineCap='round';c.lineJoin='round';c.strokeStyle=color;c.lineWidth=width;c.stroke(new Path2D(path))
@@ -447,7 +501,7 @@ function material(c,b,t){
 }
 const ashColors=['#776e6a','#948a82','#aba399','#bfb8ae'];
 const powderColors=['#352e43','#50455d','#655a73','#453d56'];
-const sandColors=['#cca773','#d8b78a','#b98b58','#e5c9a5'];
+const sandColors=['#efb360','#f5b968','#e6a957','#fbc371'];
 function grainColor(p,t){
  if(p.heat>.12)return ['#dc914b','#f08132','#ff6b25','#ff9632','#ffbc42','#ffdc78'][Math.min(5,Math.floor(p.heat*6))];
  if(p.kind==='sand2'||p.kind==='sand')return p.moisture?'#926039':sandColors[p.shade];
@@ -618,10 +672,10 @@ function addSand(pixels,w,x,y,{span,offsets,values}){
   if(j>=0&&j<pixels.length&&Math.abs(j%w-x)<=span)pixels[j]+=values[i]
  }
 }
-// Brown mineral flecks, warm beige grains and cream highlights.
+// A narrow golden midrange for the dry bed, deeper ochre when wet.
 const sandStops=[
- [70,38,19],[103,61,33],[126,76,41],[161,112,65],[205,168,116],
- [222,193,154],[232,205,170],[245,218,182],[255,241,220]
+ [70,38,19],[109,65,28],[199,138,63],[229,167,84],[240,180,97],
+ [249,188,107],[255,203,121],[255,223,160],[255,240,201]
 ];
 const makeRamp=stops=>Int32Array.from({length:256},(_,i)=>{
  const n=i*(stops.length-1)/256,k=Math.floor(n),f=n-k;
@@ -997,8 +1051,8 @@ function grainCloud(c,sim,items,system){
   canvas.width=w;canvas.height=h;
   const ctx=canvas.getContext('2d');
   if(!ctx?.createImageData)return false;
-  const ramp=system.finish?.ramp||sandRamp,noise=system.finish?.noise??1.72;
-  const darken=system.finish?4.5:3.05;
+  const ramp=system.finish?.ramp||sandRamp,noise=system.finish?.noise??.93;
+  const darken=system.finish?4.5:6.25;
   const fast=surface&&!system.referenceSurface&&acceleratedSurface(w,h,ramp);
   const image=fast?.image||ctx.createImageData(w,h);
   const pixels=fast?.pixels||(surface?new Int32Array(image.data.buffer):new Uint32Array(image.data.buffer));
@@ -1306,9 +1360,11 @@ function shaped(c,b,t){
  const path=Shapes.outline(m),skin=o.skin||m,x=skin.left-m.cx,y=skin.top-m.cy,w=skin.right-skin.left,h=skin.bottom-skin.top;
  c.save();c.scale(d,d);c.clip(path,'evenodd');
  if(skin.stock&&!m.loops&&!m.rim){
-  c.translate(skin.cx-m.cx,skin.cy-m.cy);
+  c.save();c.translate(skin.cx-m.cx,skin.cy-m.cy);
   if(k!=='brick')c.scale(w/Shapes.N,h/Shapes.N);
-  paint(c,k,0,0,Shapes.N,o.color,t);c.restore();return
+  paint(c,k,0,0,Shapes.N,o.color,t);c.restore();
+  if(k==='wood')woodGrain(c,b,m);
+  c.restore();return
  }
  if(!inks[k]&&k!=='cube'){
   c.scale(1/d,1/d);paint(c,k,0,0,o.s,k==='spring'?0:o.color,t);c.restore();return
@@ -1319,14 +1375,7 @@ function shaped(c,b,t){
  function line(col,width,points){
   c.strokeStyle=col;c.lineWidth=width;c.beginPath();c.moveTo(...points[0]);for(const p of points.slice(1))c.lineTo(...p);c.stroke()
  }
- if(k==='wood'){
-  c.strokeStyle='#c9712c71';c.lineWidth=.55;
-  for(let i=0;i<h+3;i+=4){
-   c.beginPath();c.moveTo(x,y+i);
-   for(let j=0;j<w;j+=18)c.bezierCurveTo(x+j+6,y+i-3,x+j+12,y+i+3,x+j+18,y+i);
-   c.stroke()
-  }
- }
+ if(k==='wood')woodGrain(c,b,m);
  if(k==='sponge'||k==='slime'||k==='stone'){
   c.fillStyle=k==='sponge'?'#ad562366':k==='slime'?'#f0ffd787':'#532b372e';
   for(let i=0;i<w;i+=4)for(let j=0;j<h;j+=4){
@@ -1535,7 +1584,7 @@ function draw(c,sim,preview,metal){
   c.globalAlpha=Math.min(1,f*3)*.84;
   if(p.type==='splinter'){
    c.save();c.translate(p.x,p.y);c.rotate(p.angle);
-   const length=p.r*(1.55+.33*Math.sin(p.spin)),edge=p.r*.45;
+   const length=p.r*(p.stretch||1)*(1.55+.33*Math.sin(p.spin)),edge=p.r*.45;
    c.beginPath();c.moveTo(-length,edge*.7);c.lineTo(-length*.69,-edge);
    c.lineTo(length*.5,-edge*.74);c.lineTo(length,0);c.lineTo(-length*.24,edge);
    c.fillStyle=p.spin<0?'#ab5422':'#cf7726';c.fill();

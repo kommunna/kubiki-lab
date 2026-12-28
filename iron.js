@@ -463,11 +463,14 @@ function solve(r,pins,grip){
   if(law.elastic){
    r.peak=reach/max(1,.36*r.depth);return []
   }
-  r.peak=Fracture.measure(c,law,working);
+  r.peak=Fracture.measure(c,law,working,r.grain);
   return r.peak>=1?[c.critical]:[]
  }
  // The fast path for strips supports several simultaneous transverse cuts.
- const candidates=[],radius=c.step,limit=metal?max(3.55,radius*.57):law.limit;
+ // Bending a narrow board stretches its long axis. Splitting between
+ // fibres needs less work than breaking through them.
+ const strength=r.grain?1-.33*r.grain.y*r.grain.y:1;
+ const candidates=[],radius=c.step,limit=metal?max(3.55,radius*.57):law.limit*strength;
  if(law.elastic){
   for(let i=0;i<n;i++)peak=max(peak,Math.hypot(dx[i],dy[i])/limit);
   r.peak=peak;return []
@@ -475,7 +478,7 @@ function solve(r,pins,grip){
  for(let i=0;i<n;i++){
   const d=Math.sqrt(dx[i]*dx[i]+dy[i]*dy[i]);
   const ratio=metal?max(c.res[i]/limit,c.wear[i]/20,d/max(18,radius*3.1)):
-   max(c.pressure?.[i]||0,c.res[i]/limit,c.wear[i]/(law.work*12),d/(limit*max(4.5,radius*.95)));
+   max((c.pressure?.[i]||0)/strength,c.res[i]/limit,c.wear[i]/(law.work*12*strength),d/(limit*max(4.5,radius*.95)));
   if(ratio>peak){peak=ratio;site=i}
   if(ratio>=1&&x[i]>1&&x[i]<r.width-1)candidates.push({i,ratio})
  }

@@ -179,9 +179,21 @@ for(const [id,key,expected] of [['ellipse','ArrowUp','line'],['rectangle','Arrow
  $('shapeList').onkeydown({target:{id},key,preventDefault(){},stopPropagation(){}});
  assert.equal(focusedShape,expected)
 }
-sim.clear();$('rectangle').onclick();choose('wood');dragTest(120,130,360,210);
+sim.clear();$('rectangle').onclick();choose('wood');
+function fibres(value){
+ const el=$('labOptions').children[0].children[0];
+ assert.deepEqual(el.children.map(c=>c.textContent).join('/'),'Авто/0°/45°/90°/135°');
+ el.blur=()=>{};el.value=String(value);el.onchange()
+}
+fibres(90);dragTest(120,130,360,210);
+assert.equal(Shapes.grainAngle(sim.bodies[0]),Math.PI/2);
 assert.equal(sim.bodies[0].art.mesh.primitive,'rectangle');
 assert(sim.pick({x:125,y:135})&&!sim.pick({x:200,y:230}));
+mode('pointer');dragTest(210,160,210,160);
+assert(selection.has(sim.bodies[0]));refreshOptions(true);fibres(45);
+assert.equal(Shapes.grainAngle(sim.bodies[0]),Math.PI/4);
+assert.equal(prefs.wood.grain,90);
+mode('rectangle');choose('wood');refreshOptions(true);fibres('auto');
 const square=boxAt({points:[{x:120,y:130}],mode:'rectangle'},{x:360,y:210},true);
 assert.equal(square.w,square.h);
 sim.clear();$('line').onclick();choose('wood');dragTest(100,100,400,400);

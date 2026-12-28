@@ -332,6 +332,7 @@ function replace(sim,b,source,groups,mode,contours){
  const meshes=contours||groups.map(geometry);
  const pool=contours&&deformable(b)?fractureParts(sim,b,meshes[0]):null;
  const places=meshes.map(m=>world(b,m.cx-source.cx,m.cy-source.cy));
+ if(b.label==='wood')grainAngle(b);
  const old={...o},result=[];
  for(let i=0;i<meshes.length;i++){
   const m=meshes[i],p=places[i];
@@ -339,6 +340,7 @@ function replace(sim,b,source,groups,mode,contours){
   if(!body)continue;
   if(i)Object.assign(body.art,old,{pin:null,jet:null,bubble:false,motor:0,targets:old.targets&&new Set(old.targets)});
   const art=body.art;
+  if(i&&b.label==='wood'&&old.settings)art.settings={...old.settings};
   if(mode==='edit'){
    if(old.temper){
     art.temper=new Map();art.heat=0;
@@ -354,6 +356,7 @@ function replace(sim,b,source,groups,mode,contours){
      left:skin.left??m.left,top:skin.top??m.top,right:skin.right??m.right,bottom:skin.bottom??m.bottom};
     if(m.cells.size>ratio){
      art.skin=null;
+     if(b.label==='wood'&&!art.torn)delete art.grainAngle;
      art.edgeSources=null
     }
     for(const field of ['damp','front']){
@@ -1388,6 +1391,35 @@ function stripSkin(r){
 
 // Stock blocks share only their undeformed reference measurements.
 const restShapes=new Map();
+// A material axis, in local coordinates. Estimate it once from the rest
+// shape, so rotating, bending or cutting a board never rotates its fibres.
+function grainAngle(b){
+ const o=b.art,m=o.mesh,value=o.settings?.grain;
+ if(o.grainAngle!=null)return o.grainAngle;
+ if(Number.isFinite(value))return o.grainAngle=value*Math.PI/180;
+ let angle=o.height>o.width?Math.PI/2:0;
+ if(m&&!m.primitive&&m.cells.size){
+  let xx=0,xy=0,yy=0;
+  for(const id of m.cells){
+   const x=X(id)+.5-m.cx,y=Y(id)+.5-m.cy;
+   xx+=x*x;xy+=x*y;yy+=y*y
+  }
+  // Near-isotropic silhouettes have no reliable principal direction.
+  if(Math.hypot(xx-yy,2*xy)>.08*(xx+yy))angle=.5*Math.atan2(2*xy,xx-yy)
+ }
+ return o.grainAngle=angle
+}
+function orientWood(b,r){
+ const a=grainAngle(b),x=Math.cos(a),y=Math.sin(a);
+ // The strip solver exchanges the two axes on vertical boards.
+ r.grain=r.vertical?{x:y,y:x}:{x,y}
+}
+function setGrain(b,value){
+ if(b.label!=='wood')return;
+ const o=b.art;
+ o.settings={...o.settings,grain:value};delete o.grainAngle;
+ if(o.flex)orientWood(b,o.flex)
+}
 function materialState(b,rest){
  const o=b.art,id=!o.mesh&&[b.label,o.width,o.height].join('/');
  const ref=id&&restShapes.get(id);
@@ -1430,6 +1462,7 @@ function materialState(b,rest){
    r.stock={w:o.width,h:o.height,vertices:b.vertices.map(p=>local(b,p))}
   }
  }
+ if(b.label==='wood')orientWood(b,r);
  const flex=Iron.create(r,inside);
  if(flex&&m.scars)Fracture.reattach(r);
  return b.art.flex=flex
@@ -1724,7 +1757,7 @@ function moveBeam(sim,b,r,cutting,faces){
 }
 // Chips are visual only. Use a deterministic fan and the local velocity
 // at the lip. Do not consume the random sequence of the simulation.
-function splinters(sim,point,angle,s,velocity,count){
+function splinters(sim,point,angle,s,velocity,count,fibre){
  const size=count>5?1:.64;
  const speed=Math.hypot(velocity.x,velocity.y),carry=Math.min(60,s*5/(speed||1));
  const seed=point.x*.031+point.y*.013;
@@ -1736,7 +1769,8 @@ function splinters(sim,point,angle,s,velocity,count){
   sim.particle(point.x,point.y,Math.cos(a)*v+velocity.x*carry,Math.sin(a)*v+velocity.y*carry,
    radius,(.44+.4*t)*size,'splinter');
   const p=sim.particles.at(-1);
-  p.angle=angle+Math.PI*.5+h*.48;p.spin=(i%2?1:-1)*(6+13*t)
+  p.stretch=1+Math.cos(angle-fibre)**2*(.46+.33*t);
+  p.angle=fibre+h*.24;p.spin=(i%2?1:-1)*(6+13*t)
  }
 }
 // A bend in a snapped board is still elastic. Give each sufficiently long
@@ -1866,7 +1900,7 @@ function tear(sim,b,r,cuts){
   if(r.kind==='wood'){
    const point={x:center.x+(dx*c-dy*s)*o.s/N,y:center.y+(dx*s+dy*c)*o.s/N};
    const angle=a+(r.vertical?0:Math.PI*.5)+(Flex.at(r,x)<0?Math.PI:0);
-   splinters(sim,point,angle,o.s,{x:vel.x-spin*(point.y-center.y),y:vel.y+spin*(point.x-center.x)},12);
+   splinters(sim,point,angle,o.s,{x:vel.x-spin*(point.y-center.y),y:vel.y+spin*(point.x-center.x)},12,a+grainAngle(b));
    continue
   }
   for(let i=-2;i<=2;i++){
@@ -1950,7 +1984,7 @@ function tearSheet(sim,b,r,m){
    const u=(p[0]-m.cx)*o.s/N,v=(p[1]-m.cy)*o.s/N;
    const dx=co*u-si*v,dy=si*u+co*v;
    splinters(sim,{x:center.x+dx,y:center.y+dy},dir,o.s,
-    {x:velocity.x-spin*dy,y:velocity.y+spin*dx},7)
+    {x:velocity.x-spin*dy,y:velocity.y+spin*dx},7,a+grainAngle(b))
   }
  }else for(let k=-2;k<=2;k++)sim.particle(mid.x,mid.y,k*o.s*.7,-o.s*1.35,o.s*.034,.21,'dust');
  return true
@@ -2042,7 +2076,7 @@ function fitIron(sim,b,r,cuts,defer,driven,surface){
      f.chips=stage;
      const trail=r.lines[r.fronts.indexOf(f)],p=trail[0],z=trail.at(-1);
      const m=o.mesh||r.base,point=world(b,p[0]-m.cx,p[1]-m.cy);
-     splinters(sim,point,b.angle+Math.atan2(p[1]-z[1],p[0]-z[0]),o.s,b.velocity,stage+2)
+     splinters(sim,point,b.angle+Math.atan2(p[1]-z[1],p[0]-z[0]),o.s,b.velocity,stage+2,b.angle+grainAngle(b))
     }
    }
   }
@@ -2923,6 +2957,7 @@ function resize(sim,session,p,locked){
    mesh=geometry(cells)
   }
   const pos=at((mesh.cx-(sx<0?nx:0))*o.s/N,(mesh.cy-(sy<0?ny:0))*o.s/N);
+  if(b.label==='wood'&&!o.torn)delete o.grainAngle;
   o.custom=true;o.relax=o.impact=null;o.skin=o.embers=null;
   if(art.damp||art.embers||art.temper){
    for(const field of ['damp','embers','front','temper']){
@@ -3158,6 +3193,6 @@ function ironField(b,kind,visit){
  }
  return peak
 }
-const Shapes={deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

@@ -77,13 +77,16 @@ function remember(c,site){
 }
 // Translation and rotation preserve intersite distances. Keep a dead band
 // around the last yielded length, so holding still cannot accumulate wear.
-function measure(c,law,record=true){
+function measure(c,law,record=true,grain){
  const {x,y,dx,dy,hot,rest,damage,gauges:{a,b,inv}}=c;
  let peak=0,best=-1;
  for(let k=0;k<a.length;k++){
   const i=a[k],j=b[k],u=x[i]+dx[i]-x[j]-dx[j],v=y[i]+dy[i]-y[j]-dy[j];
   const strain=sqrt(u*u+v*v)*inv[k]-1;
-  const strength=1-law.heat*.5*(hot[i]+hot[j]);
+  // Opening across the fibres separates them more easily. Use the
+  // reference gauge, never the temporary direction after a large bend.
+  const cross=grain?((x[i]-x[j])*grain.y-(y[i]-y[j])*grain.x)*inv[k]:0;
+  const strength=(1-law.heat*.5*(hot[i]+hot[j]))*(1-(strain>0?.32:.13)*cross*cross);
   const change=strain-rest[k],flow=abs(change)-law.yield*strength;
   if(record&&flow>0){
    rest[k]+=change>0?flow:-flow;
@@ -91,7 +94,9 @@ function measure(c,law,record=true){
   }
   const impulse=c.pressure?max(c.pressure[i],c.pressure[j]):
    c.impact?max(c.res[i],c.res[j])/(law.shock*c.step):0;
-  const ratio=damage[k]+max(impulse,abs(strain)/(strain>0?law.tension:law.compression))/strength;
+  // Contact pressure is scalar, so do not project it onto each gauge.
+  const ratio=damage[k]+(grain?max(impulse,abs(strain)/((strain>0?law.tension:law.compression)*strength)):
+   max(impulse,abs(strain)/(strain>0?law.tension:law.compression))/strength);
   if(ratio>peak){peak=ratio;best=k}
  }
  c.critical=best;
@@ -191,7 +196,7 @@ function divide(loops,a,b,gap,law,trail){
  if(pieces.some(part=>part.reduce((sum,p)=>sum+area(p),0)<law.minArea))return;
  return pieces
 }
-function section(loops,x,y,ux,uy,step,law,focus){
+function section(loops,x,y,ux,uy,step,law,focus,grain){
  // Favour a short cross section transverse to the failing direction.
  // Penalize grazing cuts and midpoints far from the strained material.
  const choices=[];
@@ -206,12 +211,13 @@ function section(loops,x,y,ux,uy,step,law,focus){
   // Prefer opening a nearby void to shaving a thin slice off its rim.
   const penalty=a.ring===b.ring&&loops.length>1?1.65:1;
   let cost=penalty*(d*(1+.58*Math.sin(turn)**2+.56*(2-a.s-b.s))+.42*abs(b.t+a.t));
+  if(grain)cost*=1+.86*(u*grain.y-v*grain.x)**2;
   if(focus){
    // A diagonal near a free corner must not steal an entire split.
    // Encourage a crack that enters close to the stressed face and
    // crosses the local wall instead of skimming off a paper-thin chip.
    const near=min(length(a.p,focus),length(b.p,focus));
-   cost+=5*near+step*4*(2-a.s-b.s)+max(0,step*2.6-d)*4
+   cost+=7*near+step*4*(2-a.s-b.s)+max(0,step*2.6-d)*4
   }
   choices.push({a,b,cost})
  }
@@ -255,7 +261,7 @@ function seed(r,loops,source){
   // jump to the neighbouring face that now touches it in world space.
   const p=[c.x[i],c.y[i]],q=[c.x[j],c.y[j]];
   loops=r.paths;
-  const find=(u,v)=>section(loops,u,v,p[0]-q[0],p[1]-q[1],c.step,law);
+  const find=(u,v)=>section(loops,u,v,p[0]-q[0],p[1]-q[1],c.step,law,null,r.grain);
   if(law.timber&&r.focus){
    // Work in rest coordinates. The strain gauges still decide whether
    // the wood fails. Start the chord just inside the loaded region,
@@ -267,7 +273,7 @@ function seed(r,loops,source){
     const deep=length(edge,[u,v])>c.step*.7&&inside(loops[0],u,v)&&!loops.slice(1).some(l=>inside(l,u,v));
     const at=deep?[u,v]:edge;
     for(const t of [.08,.32,.6]){
-     hits=section(loops,at[0]+(x-at[0])*t,at[1]+(y-at[1])*t,p[0]-q[0],p[1]-q[1],c.step,law,at);
+     hits=section(loops,at[0]+(x-at[0])*t,at[1]+(y-at[1])*t,p[0]-q[0],p[1]-q[1],c.step,law,at,r.grain);
      if(hits)break
     }
     if(hits){x=u;y=v}
@@ -555,7 +561,14 @@ function grow(r,f,next){
  while(f.trail.at(-1)[0]<next-1e-7){
   const [t,h]=f.trail.at(-1);
   if(!f.partial){
-   const turn=direction(r,f,t,h);
+   let turn=direction(r,f,t,h);
+   if(r.grain){
+    // Project the unsigned fibre axis onto the tangent and its normal.
+    // Only the new segment can steer. The tips already cut stay put.
+    const u=(f.b[0]-f.a[0])/f.size,v=(f.b[1]-f.a[1])/f.size,g=r.grain;
+    const bias=(u*g.x+v*g.y)*(u*g.y-v*g.x)*(r.vertical?-1:1);
+    turn=max(-.72,min(.72,turn+1.12*bias))
+   }
    f.turn=.33*f.turn+.67*turn;
   }
   const end=min(t+step,next);

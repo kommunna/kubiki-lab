@@ -298,7 +298,7 @@ console.log('OK: powder, wet powder, ash, snow, fallback grain finish and changi
    const dry=mean(cold);
    const wet=mean(read(scalar,{...bed,items:bed.items.map(p=>({...p,moisture:.65}))}));
    console.log('Dry and damp RGB',dry.map(Math.round),wet.map(Math.round));
-   assert.ok(dry.every((v,i)=>Math.abs(v-[199,161,114][i])<12));
+   assert.ok(dry.every((v,i)=>Math.abs(v-[239,179,96][i])<4));
    assert.ok(wet.every((v,i)=>v<dry[i]-12))
   }
   for(const center of [125,253,379]){
@@ -321,4 +321,4 @@ console.log('OK: powder, wet powder, ash, snow, fallback grain finish and changi
  }
  assert.equal(arcs,0)
 }
-console.log('OK: beige sand and continuous heat, no glow outside material or after cooling');
+console.log('OK: golden sand and continuous heat, no glow outside material or after cooling');

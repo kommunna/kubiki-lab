@@ -21,6 +21,7 @@ const notes={
  attract:'Притягивает предметы к курсору.',repel:'Расталкивает предметы вокруг курсора.',
 };
 const controls={
+ wood:{grain:['Волокна',['auto',0,45,90,135],'auto']},
  sand:{moisture:['Влажность',[0,5,10,20,30,40,50,60,70,80,90,100],0]},
  rope:{length:['Длина',[50,75,100,125,150,200],100],tension:['Прочность',[10,25,50,75,100],75],stretch:['Растяжение',[0,10,25,50,100],25]},
  motor:{spin:['Скорость',[-6,-3,-1,1,3,6],3]},
@@ -35,12 +36,12 @@ function labOptions(kind){
  for(const [key,[title,values]] of Object.entries(controls[kind]||{})){
   const label=document.createElement('label'),select=document.createElement('select');
   label.textContent=title;
-  function read(b){return b.art.settings?.[key]??prefs[kind][key]}
+  function read(b){return b.art.settings?.[key]??(key==='grain'?'auto':prefs[kind][key])}
   const current=editing.length?read(editing[0]):prefs[kind][key];
   for(const v of values){
    const el=document.createElement('option');el.value=v;
    const unit=({moisture:'%',stretch:'%',tension:'%',length:'%'})[key]||'';
-   el.textContent=materials[v]||String(v).replace('.',',')+unit;select.append(el)
+   el.textContent=key==='grain'?(v==='auto'?'Авто':v+'°'):materials[v]||String(v).replace('.',',')+unit;select.append(el)
   }
   select.value=editing.every(b=>read(b)===current)?current:'';
   select.onchange=()=>{
@@ -48,8 +49,8 @@ function labOptions(kind){
    const v=values.find(v=>String(v)===select.value);
    if(!editing.length)prefs[kind][key]=v;
    for(const b of editing){
-    (b.art.settings??={})[key]=v;
-
+    if(key==='grain')Shapes.setGrain(b,v);
+    else (b.art.settings??={})[key]=v;
    }
    select.blur()
   };

@@ -72,7 +72,7 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
  <label id="slider" for="pull">Ход вниз <input id="pull" type="range" min="0" max="120" value="52"><output id="distance" for="pull"></output></label>
  <div class="actions"><button id="go">Согнуть</button><button id="release">Отпустить</button><button id="repeat" hidden>Повторить нагрузку</button><button id="reset">Сброс</button></div>
 </section>
-<footer><span id="caption" aria-live="polite"></span><span id="legend" hidden>0% <i id="key"></i> 100%</span><a id="other" href="wood.html">Дерево в v100 и v101 ↗</a><a href="deformation.html">Опыты с железом ↗</a></footer>
+<footer><span id="caption" aria-live="polite"></span><span id="legend" hidden>0% <i id="key"></i> 100%</span><a id="other" href="wood.html">Направление волокон ↗</a><a href="deformation.html">Опыты с железом ↗</a></footer>
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js"></script>
@@ -87,14 +87,13 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
 <script src="../buoyancy.js"></script>
 <script src="../physics.js"></script>
 <script src="../art.js"></script>
-<!-- wood comparison -->
 <script>
 (()=>{
  const by=id=>document.getElementById(id);
- const compare=typeof classic100!=='undefined';
+ const compare=/* wood comparison */ false;
  if(compare){
-  by('heading').textContent='Как ломается дерево';
-  by('intro').textContent='Нажмите «Отпустить», затем «Повторить нагрузку». Для полного раскола нажмите «Согнуть». Попробуйте пластину, чтобы сравнить положение трещин.';
+  by('heading').textContent='Как направление волокон влияет на раскол';
+  by('intro').textContent='Нагрузка на обе детали одинакова. Нажмите «Согнуть» и сравните, какая планка сломается первой. На пластине проследите за поворотом трещины.';
   by('repeat').hidden=false;
   by('other').textContent='Другие материалы ↗';by('other').href='materials.html'
  }
@@ -118,16 +117,16 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
  let shape='bar',map='normal',samples,step=0,free=0,frame=0;
  const num=x=>x.toFixed(1).replace('.',',');
  function sample(id){
-  const old=compare&&id==='left';
-  const sim=new (old?classic100.S:Sandbox)(900,620,60),k=by(id).value;
-  const A=sim.shapes,artist=old?classic100.Art:Art;
+  const horizontal=id==='left';
+  const sim=new Sandbox(900,620,60),k=by(id).value;
+  const A=sim.shapes,artist=Art;
   sim.gravity(0,0);sim.space=true;
   const bar=shape==='bar',box=bar?{x:250,y:300,w:400,h:14}:{x:350,y:220,w:200,h:160};
-  const b=A.create(sim,k,shape==='ring'?'ring':'rectangle',box);
+  const b=A.create(sim,k,shape==='ring'?'ring':'rectangle',box,compare?{settings:{grain:horizontal?0:90}}:{});
   const a={x:450,y:bar?307:230},g=A.bendHandle(sim,b,a);
-  by(id+'Info').textContent=compare?(old?
-   'В исходной версии разные типы нагрузки могли вызвать разные способы раскола.':
-   'Края надлома сходятся после снятия нагрузки. Следующий сгиб может продвинуть трещину дальше.'):catalog[k][1];
+  by(id+'Info').textContent=compare?(horizontal?
+   'Волокна идут слева направо. При изгибе длинной планки они тянутся вдоль неё.':
+   'Волокна идут сверху вниз. При изгибе планка легче раскалывается между ними.'):catalog[k][1];
   return {id,sim,b,a,g,A,artist,age:0,base:b.art.mesh,ctx:by(id+'View').getContext('2d'),cut:0}
  }
  function draw(item){
@@ -152,6 +151,7 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
   state.dataset.broken=String(!!(cut||r?.front));
   state.textContent=cut?(n>1?n+' части':'Разрыв стенки'):r?.front?'Трещина':!step?'Без нагрузки':
    free?(bend<.05?'Исходная форма':free>=180?'Остаточный изгиб':'Восстановление'):'Под нагрузкой';
+  if(compare&&cut)by(id+'Info').textContent='Разрыв при ходе захвата '+cut+' пикс. Дальше эту деталь не нагружаем.';
   if(compare&&r?.front&&!cut){
    state.textContent='Трещина · '+Math.round(r.front.advance*100)+'%';
    by(id+'Info').textContent=free&&bend<.05?'Доска выпрямилась. След надлома остался.':
@@ -222,13 +222,13 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
   menu.value=compare?'wood':i?'rubber':'wood';
   if(compare){
    menu.hidden=true;by(id+'Name').hidden=false;
-   by(id+'Name').textContent=(i?'v101':'v100')+' · Дерево'
+   by(id+'Name').textContent=i?'90° · По вертикали':'0° · По горизонтали'
   }
   menu.onchange=()=>{reset();seek(+pull.value)}
  }
  for(const name of shapes)by(name).onclick=()=>{
   shape=name;
-  if(compare)pull.value=shape==='plate'?22:31;
+  if(compare)pull.value=shape==='plate'?20:25;
   for(const id of shapes)by(id).setAttribute('aria-pressed',String(id===shape));
   reset();seek(+pull.value)
  };
@@ -252,7 +252,7 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
   }
   step=0;free=0;animate(false,limit)
  };
- seek(compare?31:+pull.value)
+ seek(compare?25:+pull.value)
 })()
 </script>
 </html>

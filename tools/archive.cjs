@@ -40,9 +40,9 @@ fs.writeFileSync(path.join(folder,'test.html'),study);
 if(process.argv.includes('--deformation')){
  // The control specimen uses the archived solver, fracture code and
  // renderer. Only the unchanged platform dependencies are shared.
- const previous=[...read('versions/v100/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
- if(!previous[7].includes('const Fracture=')||!previous[8].includes('const Iron=')||!previous[9].includes('function stepBeam')||!previous[11].includes('class Sandbox')||!previous[12].includes('const Art='))throw Error('Missing v100 reference');
- const reference='const classic100=((globalThis)=>{\n'+previous[5]+'\n'+previous[6]+'\nconst Lab=globalThis.Lab,Flex=globalThis.Flex;\n'+previous[7]+'\n'+previous[8]+'\n'+previous[9]+'\nconst Shapes=globalThis.Shapes;\n'+previous[11]+'\n'+previous[12]+
+ const previous=[...read('versions/v101/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ if(!previous[7].includes('const Fracture=')||!previous[8].includes('const Iron=')||!previous[9].includes('function stepBeam')||!previous[11].includes('class Sandbox')||!previous[12].includes('const Art='))throw Error('Missing v101 reference');
+ const reference='const classic101=((globalThis)=>{\n'+previous[5]+'\n'+previous[6]+'\nconst Lab=globalThis.Lab,Flex=globalThis.Flex;\n'+previous[7]+'\n'+previous[8]+'\n'+previous[9]+'\nconst Shapes=globalThis.Shapes;\n'+previous[11]+'\n'+previous[12]+
   '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Water,Grains,PBDSand,Buoyancy});';
  new vm.Script(reference);
  const demo=buildStudy('tests/deformation.html').replace('<!-- archived iron -->',()=>'<script>'+reference+'</script>');
@@ -51,7 +51,7 @@ if(process.argv.includes('--deformation')){
  const materials=buildStudy('tests/solids.html');
  if(/<script [^>]*src=/.test(materials))throw Error('Unresolved materials script');
  fs.writeFileSync(path.join(folder,'materials.html'),materials);
- const wood=materials.replace('<!-- wood comparison -->',()=>'<script>'+reference+'</script>')
-  .replace('Сравнение материалов</title>','Дерево в v100 и v101</title>');
+ const wood=materials.replace('/* wood comparison */ false','true')
+  .replace('Сравнение материалов</title>','Направление волокон</title>');
  fs.writeFileSync(path.join(folder,'wood.html'),wood)
 }
