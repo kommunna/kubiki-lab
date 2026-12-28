@@ -613,29 +613,37 @@ button:active{transform:scale(.94)}
 /* Deliveries use ordinary shelf slots. No modal or simulation pause. */
 #shelf button.emptyShelf{width:151px;color:var(--red);font-size:14px;align-items:center;justify-content:center;padding-bottom:12px}
 #dock #openAll{position:absolute;bottom:calc(100% + var(--strip) + 10px);left:50%;translate:-50% 0;white-space:nowrap;width:auto;height:32px;padding:0 12px;color:white;background:var(--red);font-size:12px;box-shadow:0 3px #8c2826;z-index:2}
-#shelf button.parcelSlot{--box:44px;--tile:var(--box);color:#773b20}
+#shelf button.parcelSlot{--box:42px;--tile:var(--box);color:#773b20}
 #shelf .parcelSlot:disabled{cursor:default}
 #shelf .parcelSlot[data-state=ready]{color:#a12727}
 .parcelSlot .parcelBody{display:block;transform-origin:50% 80%}
 .parcelSlot[data-arriving=true] .parcelBody{animation:landBox .46s ease-out var(--arrival-offset)}
 .parcelSlot .box{
- display:block;position:relative;width:var(--box);height:calc(var(--box)*.52);margin-bottom:calc(var(--box)*.22);
- border-radius:calc(var(--box)*.025);background:#bf905b;transition:rotate .18s ease-out
+ display:block;position:relative;width:var(--box);height:calc(var(--box)*.8);margin-bottom:13px;
+ border-radius:4px;background:linear-gradient(90deg,transparent 42%,#ffe8ae9e 42% 58%,transparent 58%),linear-gradient(145deg,#f3cc89,#d39955);
+ box-shadow:inset 0 -3px #99572240;transform-origin:50% 100%;transition:rotate .18s ease-out
 }
-/* The right edge of the box is the hinge, slightly inside the lid's overhang. */
+.box .stamp{position:absolute;inset:23% 0 auto;z-index:1;transform:rotate(-8deg);transition:opacity .14s ease-in .16s}
+.box .stamp:before{content:'КУБИКИ';font:700 calc(.14 * var(--box))/1 Keds;border:1px solid;color:#a52e26;padding:2px;border-radius:2px}
+.parcelSlot[data-state=waiting] .stamp{opacity:0;transition:none}
+.parcelSlot[data-state=ready] .box:before{content:'✦';position:absolute;top:-22px;right:-5px;color:#ffb510;font-size:21px;text-shadow:0 1px 2px #7f4e1344;animation:twinkle 1s infinite alternate}
+@keyframes twinkle{to{transform:rotate(27deg) scale(.7)}}
+/* Rotate the original gold lid as one piece about the right edge. */
 .parcelSlot .lid{
- position:absolute;left:-4%;top:-14%;width:108%;height:24%;border-radius:calc(var(--box)*.022);
- background:#a68158;transform-origin:96.3% 80%;transition:rotate .22s cubic-bezier(.22,.7,.25,1)
+ position:absolute;top:-3px;left:-2%;width:104%;height:8px;
+ background:#efb864;box-shadow:0 2px #96572470;border-radius:2px;
+ transform-origin:98% 100%;transition:rotate .22s cubic-bezier(.22,.7,.25,1)
 }
 .parcelSlot:not([data-state=opening]):is(:hover,:focus-visible) .box{rotate:6.5deg}
 .parcelSlot:not([data-state=opening]):is(:hover,:focus-visible) .lid{rotate:31deg}
 @property --parcel-fill{syntax:"<angle>";inherits:false;initial-value:0deg}
 .parcelSlot .parcelTimer{
  position:absolute;left:50%;top:52%;translate:-50% -50%;width:43%;aspect-ratio:1;border-radius:50%;
- background:#94be55
+ background:#94be55;opacity:0;transition:opacity .14s ease-out .12s
 }
-/* Green grows counterclockwise from 3 o'clock. Ready boxes stay green. */
+/* Fill from 3 o'clock, then crossfade the full disc back to the stamp. */
 .parcelSlot[data-state=waiting] .parcelTimer{
+ opacity:1;transition:none;
  background:conic-gradient(from 90deg,#d0d0d0 calc(360deg - var(--parcel-fill)),#94be55 0deg);
  animation:deliverBox var(--delivery-duration) linear var(--arrival-offset) both
 }
@@ -649,12 +657,14 @@ button:active{transform:scale(.94)}
 @keyframes vanishBox{40%{opacity:1}to{opacity:0;transform:scale(.7,.3)}}
 @keyframes revealItem{0%,13%{opacity:0;transform:scale(.4)}55%{opacity:1;transform:translateY(-120%) scale(1.38) rotate(9deg)}100%{opacity:1;transform:none}}
 @media(max-height:540px),(max-width:720px){
- #shelf button.parcelSlot{--box:36px}
+ #shelf button.parcelSlot{--box:34px}
  #dock #openAll{bottom:calc(100% + var(--strip) + 48px)}
 }
 @media(prefers-reduced-motion:reduce){
  #shelf button.parcelSlot :not(.parcelTimer){animation:none!important;transition:none}
- #shelf .parcelSlot[data-state=waiting] .parcelTimer{animation-timing-function:steps(4)}
+ .parcelSlot .parcelTimer{transition:none}
+ .parcelSlot[data-state=waiting] .parcelTimer{animation-timing-function:steps(4)}
+ .parcelSlot[data-state=ready] .box:before{animation:none}
 }
 
 #shelf .slotOver{background:#e8bc5c52;box-shadow:inset 0 0 0 2px #bf8d32}
@@ -839,13 +849,14 @@ button:active{transform:scale(.94)}
 #shelfBar{position:relative;display:flex;align-items:end;justify-content:center;min-width:0;padding:0 0 2px}
 #shelfTip{position:absolute;bottom:100%;left:0;right:0;text-align:center;color:#fff4d9;font-size:15px;pointer-events:none}
 #shelfTip span{display:none}
+#shelfBar:has(.parcelSlot) #shelfTip{bottom:calc(100% + 20px)}
 #shelfBar #dock{position:relative;inset:auto;transform:none;--strip:0px;width:100%;justify-content:center}
 #shelfBar #catalogs,#shelfBar:has(#openAll:not([hidden])) #shelfTip{display:none}
 #shelfBar #shelf{min-width:0;flex:1}
 #shelfBar #shelf:before{background:#cca77a;box-shadow:inset 0 -4px #b58d6154,0 5px 5px #68472e24}
 #shelfBar #shelf button.emptyShelf{width:100%;font-size:14px;color:#80482d;padding:0 0 6px}
 #shelfBar #shelf button.emptyShelf:before{display:none}
-#shelfBar #openAll{bottom:calc(100% + 15px);height:26px;font-size:12px}
+#shelfBar #openAll{bottom:calc(100% + 27px);height:26px;font-size:12px}
 #shelfBar:has(.emptyShelf) #shelfTip span{display:none}
 #shop .lifting,#dock .lifting{opacity:.42}
 .dragIcon{position:fixed;translate:-50% -86%;pointer-events:none;z-index:90;display:grid;justify-items:center;gap:2px;--tile:48px;filter:drop-shadow(0 6px 6px #45301b42)}

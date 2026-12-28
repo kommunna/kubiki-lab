@@ -258,7 +258,7 @@ function portrait(k){
  $('productTitle').textContent=productName(k);
  $('description').textContent=profiles[k]||notes[k]
 }
-let catalogPage=0,picked=null;
+let catalogPage=0,picked=null,lastCardTap=null;
 function selectProduct(k,scroll=false){
  if(picked!==k)turnLeaf();
  picked=k;portrait(k);
@@ -283,6 +283,7 @@ function selectProduct(k,scroll=false){
 }
 function previewBook(index,focus){
  if(catalogPage!==index||!focus)stopLeaf();
+ lastCardTap=null;
  catalogPage=index;shop.dataset.page=index;
  const samples=$('samples'),locked=index===1&&!gravityBook,previous=focus?samples.scrollTop:0;
  samples.replaceChildren();
@@ -291,7 +292,7 @@ function previewBook(index,focus){
  const n=revealed(0).length;
  $('serial').textContent='КАТАЛОГ  /  0'+(index+1);
  $('catalogName').textContent=volumes[index].name;
- $('shelfHelp').textContent=window.matchMedia?.('(pointer:coarse)').matches?'Удерживайте карточку и тяните на полку':'Перетащите сюда предметы';
+ $('shelfHelp').textContent='Перетащите карточку или нажмите на неё дважды';
  $('shopNote').textContent=sandboxMode?'Все предметы открыты. Соберите свою полку.':gravityBook?
   'Перетаскивайте карточки на полку внизу.':'«Гравитация» и +20 мон. за достижения «Открытия» · '+n+'/6';
  $('readVolume').hidden=sandboxMode;
@@ -307,7 +308,8 @@ function previewBook(index,focus){
   item.dataset.kind=k;item.dataset.state=state;
   item.onpointerdown=e=>startShelfDrag(e,k,item,true);
   item.title=locked?'Каталог закрыт':state==='locked'?'За достижение':state==='parcel'?'В коробке':
-   state==='sale'?'Купить за '+cost+' монет':state==='shelf'?'На полке':k==='gravity'?'Доступно':'Открыто · перетащите на полку';
+   state==='sale'?'Двойной клик — купить за '+cost+' монет и добавить на полку':
+   state==='shelf'?'На полке':k==='gravity'?'Доступно':'Перетащите на полку или нажмите дважды';
   name.textContent=productName(k);
   item.setAttribute('aria-label',name.textContent+' · '+item.title);
   item.append(productIcon(k),name);
@@ -318,6 +320,9 @@ function previewBook(index,focus){
    item.append(tag)
   }
   item.onclick=e=>{if(!e?.detail)selectProduct(k)};
+  item.ondblclick=e=>{
+   if(e.button===0&&lastCardTap?.source===item&&!lastCardTap.touch)addFromCard(k)
+  };
   samples.append(item)
  }
  showTask();
@@ -342,6 +347,12 @@ function goToShelf(k){
  if(k==='gravity'){
   $('dial').focus();toast('Поверните стрелку или нажмите на число для изменения гравитации.',3200)
  }
+}
+// A card shortcut only adds. The explicit product button may also remove or open.
+function addFromCard(k,at=tray.length){
+ if(!shop.open||picked!==k||$('buyProduct').disabled||k==='gravity'&&available(k))return;
+ if(tray.includes(k)||parcels.has(k)){showItems(k);return}
+ buyProduct(at)
 }
 function buyProduct(at=tray.length){
  if(!shop.open||!picked)return;
@@ -377,7 +388,7 @@ function moveDock(id){
 function parcelBody(){
  const box=document.createElement('i');box.className='box';
  box.setAttribute('aria-hidden','true');
- for(const part of ['lid','parcelTimer']){
+ for(const part of ['lid','stamp','parcelTimer']){
   const face=document.createElement('i');face.className=part;box.append(face)
  }
  const wrap=document.createElement('i');wrap.className='parcelBody';wrap.append(box);
@@ -537,7 +548,8 @@ function moveShelfDrag(g,e,p){
  }
 }
 function finishShelfDrag(g,e){
- const k=g.kind;
+ const k=g.kind,previous=lastCardTap;
+ lastCardTap=null;
  clearTimeout(g.turn);
  if(g.ghost){
   g.ghost.remove();g.source.classList.remove('lifting');
@@ -545,7 +557,13 @@ function finishShelfDrag(g,e){
  }
  if(e?.type!=='pointerup'||g.scrolling||opening.has(k))return;
  if(!g.ghost){
-  if(g.card)selectProduct(k);else focusSlot(k);
+  if(!g.card){focusSlot(k);return}
+  selectProduct(k);
+  // Mouse double-clicks follow the system setting. Touch can omit dblclick.
+  if(e.pointerType==='touch'&&previous?.touch&&previous.source===g.source&&
+     e.timeStamp-previous.at<=350&&Math.hypot(g.x-previous.x,g.y-previous.y)<=16){
+   addFromCard(k)
+  }else lastCardTap={source:g.source,touch:e.pointerType==='touch',at:e.timeStamp,x:g.x,y:g.y};
   return
  }
  const dst=shelfDrop(e);
@@ -555,8 +573,8 @@ function finishShelfDrag(g,e){
   if(tray.includes(k)){
    if(target)moveItem(k,target);
    else if(tray.length)moveItem(k,tray[Math.min((page+1)*perPage,tray.length)-1]);
-  }else if(g.card&&shop.open&&picked===k&&!$('buyProduct').disabled&&!(k==='gravity'&&available(k))){
-   buyProduct(target?tray.indexOf(target):Math.min((page+1)*perPage,tray.length))
+  }else if(g.card){
+   addFromCard(k,target?tray.indexOf(target):Math.min((page+1)*perPage,tray.length))
   }
  }else if(!shop.open&&inField(point(e))&&!parcels.has(k)){
   if(k==='rope')choose('rope');else{checkpoint();place(k,point(e));choose(null)}

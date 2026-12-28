@@ -86,6 +86,24 @@ for(let index=0;index<=1;index++){
   assert.equal($('productTitle').textContent,productName(i.dataset.kind))
  }
 }
+function pressCard(k,at,type='mouse',detail=1){
+ const card=[...$('samples').children].find(s=>s.dataset.kind===k);
+ const e={button:0,pointerId:17,pointerType:type,clientX:64,clientY:86,timeStamp:at};
+ card.onpointerdown(e);
+ window.pointerup({...e,type:'pointerup',timeStamp:at+22});
+ card.onclick({...e,detail});
+ if(detail===2)card.ondblclick(e)
+}
+function doubleClickCard(k){
+ pressCard(k,100);pressCard(k,220,'mouse',2)
+}
+doubleClickCard('hole');assert(!tray.length&&!parcels.size&&$('buyProduct').disabled);
+previewBook(0);
+pressCard('cube',10);assert.equal(picked,'cube');assert(!tray.length);
+pressCard('wood',200,'touch');pressCard('cube',310,'touch');assert(!tray.length);
+pressCard('cube',1000,'touch');assert(!tray.length);
+pressCard('cube',1150,'touch');assert.equal(tray.join(),'cube');assert(parcels.has('cube'));
+removeSlot('cube');
 const realNow=Date.now;
 let parcelClock=realNow();
 Date.now=()=>parcelClock;
@@ -96,11 +114,13 @@ assert.equal(parcels.get('cube'),parcelClock+1000);
 assert.equal(firstBox.dataset.state,'waiting');
 const face=firstBox.children[0].children[0];
 assert.equal(face.className,'box');
-assert.equal(face.children.map(e=>e.className).join(','),'lid,parcelTimer');
-const dialOnBox=face.children[1];
+assert.equal(face.children.map(e=>e.className).join(','),'lid,stamp,parcelTimer');
+const dialOnBox=face.children[2];
 assert.equal(firstBox.children[2].textContent,'');
 assert.equal(firstBox['aria-label'],'Кубик · Доставка');
 parcelClock+=400;
+doubleClickCard('cube');
+assert.equal(tray.join(),'cube');assert.equal(parcels.get('cube'),parcelClock+600);
 parcels.clear();restoreAwards();assert(parcels.has('cube'));
 previewBook(0,'wood');buyProduct();assert(parcels.has('wood'));
 assert.equal($('shelf').children[0],firstBox);
@@ -109,12 +129,14 @@ parcelClock+=599;tickDeliveries();unpack(['cube']);
 assert.equal(firstBox.dataset.state,'waiting');assert(!opening.has('cube'));
 parcelClock++;tickDeliveries();
 assert.equal(firstBox.dataset.state,'ready');
-assert.equal(firstBox.children[0].children[0].children[1],dialOnBox);
+assert.equal(firstBox.children[0].children[0].children[2],dialOnBox);
 assert.equal(firstBox.children[2].textContent,'Открыть');
 assert.equal(secondBox.dataset.state,'waiting');
+doubleClickCard('cube');assert(!opening.has('cube'));assert.equal(tray.join(),'cube,wood');
 unpack(['cube']);
 assert.equal(firstBox.dataset.state,'opening');assert.equal(secondBox.dataset.state,'waiting');
 finishUnpacking(['cube']);assert.equal($('shelf').children[1],secondBox);
+doubleClickCard('cube');assert.equal(tray.join(),'cube,wood');assert(available('cube'));
 assert.equal(secondBox.dataset.state,'waiting');
 deliverReady();assert(available('cube')&&available('wood'));
 Date.now=realNow;
@@ -147,8 +169,14 @@ function deliverReady(){
  for(const k of batch)assert(available(k));
  assert(!parcels.size&&!opening.size)
 }
-purchase('brick');purchase('acid');purchase('iron');deliverReady();
+openShop(0);
+pressCard('brick',100);assert.equal(funds(),28);assert(!parcels.has('brick'));
+pressCard('brick',210,'mouse',2);assert.equal(funds(),23);assert(parcels.has('brick'));
+doubleClickCard('brick');assert.equal(funds(),23);assert.equal(tray.filter(k=>k==='brick').length,1);
+purchase('acid');purchase('iron');deliverReady();
 assert.equal(funds(),3);
+openShop(0);doubleClickCard('ice');assert.equal(funds(),3);assert(!tray.includes('ice'));
+console.log('OK: double click and touch, free and paid, locked, unaffordable and already on shelf');
 openShop(0,'ice');buyProduct();assert(!available('ice')&&shop.open);
 $('startTask').onclick();
 for(let i=0;i<3;i++)sim.shatter(sim.add('glass',400,200));
