@@ -1,6 +1,6 @@
 # Кубики · Лаборатория
 
-[Играть в v111](https://kommunna.github.io/kubiki-lab/versions/v111/) · [Раскол и перемычки в v110 и v111](https://kommunna.github.io/kubiki-lab/versions/v111/wood-tools.html) · [Удар по дереву](https://kommunna.github.io/kubiki-lab/versions/v111/impact.html) · [Структура камня и сравнение с v108](https://kommunna.github.io/kubiki-lab/versions/v109/stone.html) · [Волокна дерева и сравнение с v107](https://kommunna.github.io/kubiki-lab/versions/v108/timber.html) · [Материалы и доставка](https://kommunna.github.io/kubiki-lab/versions/v111/parcels.html) · [Захват и бросок в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/drag.html) · [Сравнить направление волокон](https://kommunna.github.io/kubiki-lab/versions/v103/wood.html) · [Сравнить материалы](https://kommunna.github.io/kubiki-lab/versions/v103/materials.html) · [Сравнить железо в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/deformation.html) · [Сравнить сухой и влажный песок](https://kommunna.github.io/kubiki-lab/versions/v103/contact.html) · [Измерить скорость](https://kommunna.github.io/kubiki-lab/versions/v103/test.html)
+[Играть в v112](https://kommunna.github.io/kubiki-lab/versions/v112/) · [Перемычки в v111 и v112](https://kommunna.github.io/kubiki-lab/versions/v112/wood-tools.html) · [Удар по дереву](https://kommunna.github.io/kubiki-lab/versions/v112/impact.html) · [Структура камня и сравнение с v108](https://kommunna.github.io/kubiki-lab/versions/v109/stone.html) · [Волокна дерева и сравнение с v107](https://kommunna.github.io/kubiki-lab/versions/v108/timber.html) · [Материалы и доставка](https://kommunna.github.io/kubiki-lab/versions/v112/parcels.html) · [Захват и бросок в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/drag.html) · [Сравнить направление волокон](https://kommunna.github.io/kubiki-lab/versions/v103/wood.html) · [Сравнить материалы](https://kommunna.github.io/kubiki-lab/versions/v103/materials.html) · [Сравнить железо в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/deformation.html) · [Сравнить сухой и влажный песок](https://kommunna.github.io/kubiki-lab/versions/v103/contact.html) · [Измерить скорость](https://kommunna.github.io/kubiki-lab/versions/v103/test.html)
 
 Отдельный прототип физической песочницы. Откройте index.html в современном браузере. В репозитории находятся все зависимости, сервер и установка пакетов не требуются.
 
@@ -139,6 +139,14 @@
 - Когда на поле есть сыпучие материалы, панель показывает плотность их укладки. Для оценки суммируем площади песчинок и делим на площадь участка. Если получилось 150%, песчинкам нужно в полтора раза больше места, чем есть на участке. Это признак перекрытия. Силу давления этот показатель не измеряет.
 - «Пик плотности» показывает самый плотный участок поля. Сторона ячейки примерно равна половине стандартного кубика. Для горизонтального или вертикального бруска в руке дополнительно проверяем узкие полосы вдоль двух длинных граней. Полоса заканчивается у края поля, даже если зазор уже одной ячейки. «У грани» показывает среднее по полосе с самым высоким пиком. Если брусок наклонён или выделено несколько предметов, остаётся только замер по сетке.
 - При закрытой панели игра пропускает замер по всему полю. При открытой время этого замера входит в «Интерфейс».
+
+### Косые перемычки дерева · версия 112
+
+[Играть](https://kommunna.github.io/kubiki-lab/versions/v112/) · [Сравнить с v111](https://kommunna.github.io/kubiki-lab/versions/v112/wood-tools.html) · [Опыты и результаты](tests/wood-v112.md)
+
+- Игра измеряет перемычку между ближайшими сторонами контура и проверяет, что по обе стороны от неё есть более широкие участки древесины. Вырезы могут идти под произвольным углом.
+- На стенде выберите «Косая перемычка», зазор 8 пикселей и угол 45°. Для сравнения увеличьте зазор до 14 пикселей. Ползунок под образцами позволяет проследить движение по кадрам.
+- Расчёт «Сгиба» и «Деформации» на дереве требует меньше времени. Первый шаг после выреза с поиском подвижного соединения стал дороже.
 
 ### Раскол дерева по волокнам · версия 111
 

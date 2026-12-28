@@ -2,7 +2,7 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Кубики · Раскол по волокнам</title>
+<title>Кубики · Как гнётся дерево</title>
 <link rel="stylesheet" href="../style.css?v=106">
 <style>
 body,body *{touch-action:pan-y}
@@ -36,20 +36,30 @@ label select{margin-left:5px}
  button,select{padding:7px 10px}
 }
 [hidden]{display:none!important}.controls{justify-content:flex-start}.heading{justify-content:space-between}#step{min-width:120px}footer{flex-wrap:wrap}
+#cuts{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+#angleLabel{display:flex;align-items:center;gap:9px}
+#angle{width:clamp(98px,13vw,156px)}
+#degrees{font-variant-numeric:tabular-nums;min-width:40px}
+@media(max-width:680px){#cuts{gap:9px}}
 </style>
 <main>
 <header>КУБИКИ &nbsp; / &nbsp; МАТЕРИАЛЫ <a href="../">Открыть игру ↗</a></header>
-<div class="controls heading"><h1>Раскол по волокнам</h1><button id="pattern">Другой рисунок</button></div>
+<div class="controls heading"><h1>Как гнётся дерево</h1><button id="pattern">Другой рисунок</button></div>
 <p id="info"></p>
 <div class="controls">
-<label>Опыт<select id="action"><option value="G">Сгиб</option><option value="D">Деформация</option><option value="hinge">Перемычка</option></select></label>
+<label>Опыт<select id="action"><option value="notch" selected>Косая перемычка</option><option value="G">Сгиб</option><option value="D">Деформация</option><option value="hinge">Перемычка</option></select></label>
+<div id="cuts">
+<label>Вырез<select id="profile"><option value="0">Прямой</option><option value="1" selected>С изгибом</option><option value="2">Ступенька</option></select></label>
+<label>Зазор<select id="gap"><option value="8">8 пкс</option><option value="14">14 пкс</option></select></label>
+<label id="angleLabel">Угол<input id="angle" type="range" min="0" max="179" value="45" step="1"><output for="angle" id="degrees">45°</output></label>
+</div>
 <label id="form">Деталь<select id="shape"><option value="rectangle">Пластина</option><option value="bar">Планка</option><option value="ring">Кольцо</option><option value="ellipse">Овал</option></select></label>
 <label id="direction">Волокна<select id="grain"><option value="0">0°</option><option value="45">45°</option><option value="90">90°</option><option value="135">135°</option></select></label>
 <label id="load" hidden>Свободный конец<select id="arm"><option value="30">Лёгкий</option><option value="60">Тяжёлый</option></select></label>
 </div>
 <section>
-<article><h2>Версия 110</h2><canvas width="840" height="660" id="left" aria-label="Образец v110"></canvas><p id="leftState"></p></article>
-<article><h2>Версия 111</h2><canvas width="840" height="660" id="right" aria-label="Образец v111"></canvas><p id="rightState"></p></article>
+<article><h2>Версия 111</h2><canvas width="840" height="660" id="left" aria-label="Образец v111"></canvas><p id="leftState"></p></article>
+<article><h2>Версия 112</h2><canvas width="840" height="660" id="right" aria-label="Образец v112"></canvas><p id="rightState"></p></article>
 </section>
 <footer><button id="play">Повторить</button><div class="rail"><input id="frame" aria-label="Кадр" type="range" min="0" max="60" value="60"><span id="step"></span></div></footer>
 <p>Потяните ползунок, чтобы рассмотреть момент раскола. Оба образца используют одинаковый рисунок дерева.</p>
@@ -68,6 +78,7 @@ label select{margin-left:5px}
 <script src="../buoyancy.js"></script>
 <script src="../physics.js"></script>
 <script src="../art.js"></script>
+<script src="notches.js"></script>
 <!-- archived tools -->
 <script>
 'use strict';
@@ -75,11 +86,17 @@ label select{margin-left:5px}
  const el=id=>document.getElementById(id);
  const frame=el('frame'),play=el('play'),action=el('action'),shape=el('shape'),grain=el('grain'),arm=el('arm');
  const point=(x,y)=>({x,y});
- const bar=()=>shape.value==='bar',hinge=()=>action.value==='hinge';
+ const profile=el('profile'),angle=el('angle'),gap=el('gap');
+ const notch=()=>action.value==='notch',bar=()=>shape.value==='bar',hinge=()=>action.value==='hinge'||notch();
  let seed=12,step=0,timer,scenes;
  function scene(id,{S,Art}){
   const sim=new S(1120,900,60),A=sim.shapes;
   const s={id,sim,Art,A,ctx:el(id).getContext('2d')};
+  if(notch()){
+   makeNotch(sim,+angle.value,+gap.value,+profile.value,seed,true);
+   sim.gravity(9.81,0);
+   return Object.assign(s,{x:450,y:400,k:2.7})
+  }
   if(hinge()){
    const w=130+Number(arm.value);
    const b=A.create(sim,'wood','rectangle',{x:320,y:300,w,h:60},{seed});
@@ -111,7 +128,7 @@ label select{margin-left:5px}
   let caption;
   if(hinge()){
    const j=sim.lab.joints.find(j=>j.fibre);
-   caption=j?'Прогиб · '+Math.round(Math.abs(j.bodyB.angle-j.bodyA.angle)*180/Math.PI)+'°':
+   caption=!step?'До нагрузки':j?'Прогиб · '+Math.round(Math.abs(j.bodyB.angle-j.bodyA.angle)*180/Math.PI)+'°':
     sim.bodies.length===1?'Цельная деталь':'Перемычка лопнула'
   }else if(cut)caption=sim.bodies.length===1?'Стенка раскрылась':'Две отдельные части';
   else{
@@ -124,7 +141,7 @@ label select{margin-left:5px}
  }
  function seek(target,reset=false){
   if(reset||!scenes||target<step){
-   scenes=[scene('left',classic110),scene('right',{S:Sandbox,Art})];step=0
+   scenes=[scene('left',classic111),scene('right',{S:Sandbox,Art})];step=0
   }
   while(step<target){for(const s of scenes)advance(s);step++}
   // Keep the same framing on both sides, including detached tips.
@@ -151,10 +168,13 @@ label select{margin-left:5px}
   timer=setInterval(()=>{seek(step+1);if(step>=+frame.max)pause()},hinge()?32:70)
  }
  function configure(){
-  el('form').hidden=el('direction').hidden=hinge();el('load').hidden=!hinge();
-  el('info').textContent=hinge()?'Два гвоздя держат левую часть. Измените длину свободного конца и посмотрите, выдержит ли перемычка его вес.':
+  el('form').hidden=el('direction').hidden=hinge();el('load').hidden=action.value!=='hinge';
+  el('cuts').hidden=!notch();
+  el('degrees').textContent=angle.value+'°';
+  el('info').textContent=notch()?'Поверните вырезы внутри пластины. Два гвоздя держат одну часть, вторая тянет перемычку вниз под собственным весом.':
+   hinge()?'Два гвоздя держат левую часть. Измените длину свободного конца и посмотрите, выдержит ли перемычка его вес.':
    'Красная точка показывает движение инструмента. Сравните, куда пойдёт трещина при разном направлении волокон.';
-  frame.max=hinge()?(+arm.value===60?55:95):action.value==='D'?36:55
+  frame.max=notch()?60:hinge()?(+arm.value===60?55:95):action.value==='D'?36:55
  }
  play.onclick=()=>{
   if(timer){pause();return}
@@ -163,7 +183,8 @@ label select{margin-left:5px}
  };
  frame.oninput=()=>{seek(+frame.value);pause()};
  el('pattern').onclick=()=>{seed=Surface.nextSeed();replay()};
- arm.onchange=shape.onchange=grain.onchange=action.onchange=()=>{configure();replay()};
+ angle.oninput=()=>{el('degrees').textContent=angle.value+'°'};
+ angle.onchange=profile.onchange=gap.onchange=arm.onchange=shape.onchange=grain.onchange=action.onchange=()=>{configure();replay()};
  configure();seek(+frame.max);pause()
 })();
 </script>

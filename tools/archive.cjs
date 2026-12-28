@@ -102,9 +102,9 @@ if(process.argv.includes('--impact')){
 if(process.argv.includes('--tools')){
  // Pin all code specific to wood in the control. Only the unchanged
  // libraries, fluids, buoyancy and strip integrator can be shared.
- const old=[...read('versions/v110/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
- if(!old[5].includes('class Lab')||!old[10].includes('function stepBeam')||!old[13].includes('const Art='))throw Error('Missing v110 reference');
- const reference='const classic110=((globalThis)=>{\n'+[old[5],old[7],old[8],old[9],old[10],old[12],
+ const old=[...read('versions/v111/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ if(!old[5].includes('class Lab')||!old[10].includes('function stepBeam')||!old[13].includes('const Art='))throw Error('Missing v111 reference');
+ const reference='const classic111=((globalThis)=>{\n'+[old[5],old[7],old[8],old[9],old[10],old[12],
   'const {Lab,Shapes,Fracture,Iron,Surface}=globalThis;',old[13]].join('\n;\n')+
   '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Flex,Water,Grains,PBDSand,Buoyancy});';
  new vm.Script(reference);

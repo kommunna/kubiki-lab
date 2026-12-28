@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const S=require('../physics'),{Body,Sleeping,Composite}=require('../vendor/matter.min');
-const {control}=require('./wood-tools.cjs');
+const {control,archiveEngine}=require('./wood-tools.cjs');
 const pt=(x,y)=>({x,y});
 function tick(s,n){for(let i=0;i<n;i++)s.tick()}
 function notch(Engine,width,weight,gravity=9.81){
@@ -45,8 +45,8 @@ if(require.main===module){
   const s=chips(Engine);
   const n=s.bodies.length;
   tick(s,360);
-  console.log(Engine===S?111:110,'free chips',n,'after 6 s',s.bodies.length);
-  assert.equal(n,24);assert.equal(s.bodies.length,Engine===S?0:n)
+  console.log(Engine===S?112:111,'free chips',n,'after 6 s',s.bodies.length);
+  assert.equal(n,24);assert.equal(s.bodies.length,0)
  }
  const weak=notch(S,6,30),mass=weak.bodies[0].mass;
  tick(weak,16);
@@ -68,7 +68,7 @@ if(require.main===module){
  while(joint(heavy)&&end<180){heavy.tick();end++}
  console.log('heavy arm, breaks at step',end);
  assert(end>10&&end<80&&heavy.bodies.length===2&&!joint(heavy));
- for(const s of [notch(control,6,60),notch(S,14,60)]){
+ for(const s of [notch(archiveEngine(110),6,60),notch(S,14,60)]){
   tick(s,180);assert(!joint(s)&&s.bodies.length===1)
  }
  const space=notch(S,6,60,0);tick(space,180);assert(sag(joint(space))<.001);

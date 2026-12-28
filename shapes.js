@@ -119,7 +119,7 @@ function resetIron(b){
 // Matter's polygon axes are keyed by normal slope rounded to .001.
 // For contact triangles and trapezoids a tiny numeric table suffices.
 // Keep signed zero and use the exact formatting rule at rounding ties.
-const slopes=new Float64Array(4);
+const slopes=new Float64Array(96);
 function refitAxes(axes,vertices){
  let count=0;
  for(let i=0;i<vertices.length;i++){
@@ -248,6 +248,9 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
  else if(reuse){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}
  // Reset the old transform before a strip donates any local vertices.
  if(pool&&!reuse&&!refit){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}
+ // Outside a fracture, a detached vertex is reusable only when Matter
+ // owns no live or retired collision supports. Never reuse the parent.
+ const freeWood=refit&&flex&&b.label==='wood'&&!sim.engine.pairs.list.length&&!sim.engine.pairs.collisionEnd.length;
  let parts=mesh.rects.map((r,index)=>{
   if(r.points){
    const prior=refit&&b.parts[index+1];
@@ -257,7 +260,7 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
     const fresh=!prior||prior.vertices.length!==r.points.length;
     const donor=fresh&&pool?.free.pop();
     const part=donor?renewIron(donor,opts):fresh?freshIron(opts):prior;
-    const recycle=donor||(!fresh&&pool&&!pool.held?.has(part));
+    const recycle=donor||(!fresh&&(freeWood||pool&&!pool.held?.has(part)));
     return refitIron(part,r.points,mesh,d,opts.density,fresh,recycle)
    }
    const vertices=r.points.map(([x,y])=>({x:(x-mesh.cx)*d,y:(y-mesh.cy)*d}));
@@ -293,7 +296,20 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
    for(const path of mesh.loops)for(const p of path)points.push({x:(p[0]-mesh.cx)*d,y:(p[1]-mesh.cy)*d})
   }else for(const p of mesh.rim)points.push({x:(p[0]-mesh.cx)*d,y:(p[1]-mesh.cy)*d});
   const hull=M.Vertices.hull(points);
-  Body.setVertices(b,hull);M.Vertices.translate(b.vertices,M.Vertices.centre(hull));
+  if(continuous&&b.label==='wood'&&parts.length&&hull.length<=slopes.length){
+   // The compound immediately takes its mass and inertia from the child
+   // trapezoids in setParts. Keep the very same hull, normals and centre
+   // rounding, without constructing a second copy as a temporary body.
+   const centre=M.Vertices.centre(hull);
+   b.vertices=hull;
+   for(let i=0;i<hull.length;i++){
+    const v=hull[i];v.index=i;v.body=b;v.isInternal=false
+   }
+   refitAxes(b.axes,hull);
+   M.Vertices.translate(hull,centre,-1);M.Vertices.translate(hull,centre)
+  }else{
+   Body.setVertices(b,hull);M.Vertices.translate(b.vertices,M.Vertices.centre(hull))
+  }
   Body.setParts(b,parts,false)
  }else Body.setParts(b,parts);
  o.mesh=mesh;o.width=(mesh.right-mesh.left)/N;o.height=(mesh.bottom-mesh.top)/N;
@@ -854,13 +870,13 @@ function reaches(b,p,r){
  return m.cells.has(key(Math.floor(q.x+m.cx),Math.floor(q.y+m.cy)))||!!probe(b,q.x*d,q.y*d,r)
 }
 // Drop sub-cell stair steps along diagonals without joining separate loops.
-function simplify(points){
+function simplify(points,tolerance=1.04){
  if(points.length<10)return points;
  const path=points.concat([points[0]]),n=points.length,keep=new Set([0,n]);
  const stack=[[0,n]];
  while(stack.length){
   const [a,b]=stack.pop(),[x,y]=path[a],dx=path[b][0]-x,dy=path[b][1]-y,len=dx*dx+dy*dy||1;
-  let idx=0,best=1.04*1.04;
+  let idx=0,best=tolerance*tolerance;
   for(let i=a+1;i<b;i++){
    const u=path[i][0]-x,v=path[i][1]-y,t=Math.min(1,Math.max(0,(u*dx+v*dy)/len));
    const d=sq(u-dx*t)+sq(v-dy*t);
@@ -1032,7 +1048,7 @@ function beam(b,impactSheet=false){
  if(state&&o.relax)delete o.relax;
  return state
 }
-function ironPaths(r){
+function ironPaths(r,tolerance){
  const {base:m,start,vertical}=r;
  const point=(x,y)=>vertical?[y-start,x]:[x-start,y];
  const loops=[];
@@ -1058,7 +1074,7 @@ function ironPaths(r){
   for(const [first,stack] of edges)while(stack.length){
    const points=[];let i=first;
    do{points.push(point(X(i),Y(i)));i=edges.get(i).pop()}while(i!==first);
-   const p=simplify(points);
+   const p=simplify(points,tolerance);
    if(p.length>2)loops.push(p)
   }
  }
@@ -1128,7 +1144,7 @@ function contactLoop(points){
  }
  return out.length<3?points:out
 }
-function contactSkin(loops,vertical){
+function contactSkin(loops,vertical,wood=false){
  const edges=[],xs=new Set(),rects=[];
  const point=(x,y)=>vertical?[y,x]:[x,y];
  for(const p of loops){
@@ -1142,15 +1158,33 @@ function contactSkin(loops,vertical){
   }
  }
  const sorted=[...xs].sort((a,b)=>a-b),walls=[];
+ // A curved wooden outline can have hundreds of spans. Sweep its edges
+ // once, sorting only the crossings of the current open interval.
+ const sweep=wood&&edges.length>16;
+ if(sweep)edges.sort((a,b)=>a.a-b.a);
+ let cursor=0;
  let size=0,sx=0,sy=0;
  for(let i=1;i<sorted.length;i++){
   const l=sorted[i-1],z=sorted[i],w=z-l,mid=(l+z)/2;
   if(w<1e-6)continue;
-  walls.length=0;
-  for(const e of edges)if(e.a<mid&&e.x>mid){
-   e.at=e.b+(mid-e.a)*e.k;walls.push(e)
+  if(sweep){
+   while(cursor<edges.length&&edges[cursor].a<mid)walls.push(edges[cursor++]);
+   let count=0;
+   for(let j=0;j<walls.length;j++){
+    const e=walls[j];if(e.x<=mid)continue;
+    e.at=e.b+(mid-e.a)*e.k;
+    let k=count++;
+    while(k&&walls[k-1].at>e.at){walls[k]=walls[k-1];k--}
+    walls[k]=e
+   }
+   walls.length=count
+  }else{
+   walls.length=0;
+   for(const e of edges)if(e.a<mid&&e.x>mid){
+    e.at=e.b+(mid-e.a)*e.k;walls.push(e)
+   }
+   walls.sort((a,b)=>a.at-b.at)
   }
-  walls.sort((a,b)=>a.at-b.at);
   for(let j=1;j<walls.length;j+=2){
    const u=walls[j-1],d=walls[j];
    let a=u.at-w*.5*u.k,b=u.at+w*.5*u.k,c=d.at+w*.5*d.k,f=d.at-w*.5*d.k;
@@ -1188,7 +1222,7 @@ function ironRows(loops){
 // Resolve partial boundary cells on the scanline spans themselves. The
 // previous runs are transient: undo, cutting or cloning can start cold.
 const previousRows=new WeakMap();
-function coverageRows(loops,total){
+function coverageRows(loops,total,wood=false){
  const rows=ironRows(loops),changes=[];
  let count=0;
  for(const row of rows.values()){
@@ -1206,6 +1240,21 @@ function coverageRows(loops,total){
  }
  if(count!==total){
   const grow=count<total,cost=grow?1:0;
+  if(wood&&Math.abs(total-count)<=6){
+   while(count!==total){
+    let best=Infinity,index=-1;
+    for(let i=0;i<changes.length;i++){
+     if(changes[i][cost]<best){best=changes[i][cost];index=i}
+    }
+    if(index===-1)return;
+    const change=changes[index],row=change[2],k=change[3],dir=k%2?1:-1;
+    change[cost]=Infinity;
+    if(grow?row[k]===row[k+dir]:row[k]===row[k-dir])continue;
+    row[k]+=grow?dir:-dir;
+    count+=grow?1:-1
+   }
+   return rows
+  }
   changes.sort((a,b)=>a[cost]-b[cost]);
   for(const [,,row,k] of changes){
    // Contiguous spans must not add the same boundary cell twice.
@@ -1219,8 +1268,8 @@ function coverageRows(loops,total){
  }
  return rows
 }
-function sampleMask(loops,total,target){
- const rows=coverageRows(loops,total);
+function sampleMask(loops,total,target,wood=false){
+ const rows=coverageRows(loops,total,wood);
  return rows&&fillMask(rows,target)
 }
 function fillMask(rows,target){
@@ -1339,7 +1388,7 @@ function moveIron(sim,b,r,cutting,surface,faces){
  // A failed sheet goes straight to the new contours. Avoid building a
  // full set of temporary collision parts for an already cracked object.
  const tearing=cutting&&!r.strip;
- const m=tearing?{loops,cx:old.cx,cy:old.cy}:contactSkin(faces||loops,r.vertical);
+ const m=tearing?{loops,cx:old.cx,cy:old.cy}:contactSkin(faces||loops,r.vertical,r.kind==='wood');
  if(!m)return;
  if(faces&&faces!==loops)setSkin(m,loops,faces);
  crackMotion(r,true);
@@ -1356,7 +1405,7 @@ function moveIron(sim,b,r,cutting,surface,faces){
   if(tearing)m.cells=cutMask(loops,r.base.cells.size);
   else{
    m.cells=old.cells;
-   m.cells=sampleMask(loops,r.base.cells.size,m)
+   m.cells=sampleMask(loops,r.base.cells.size,m,r.kind==='wood')
   }
   if(!m.cells)return;
   if(o.temper?.size||o.damp?.size||o.embers?.size||o.front?.size||o.spots?.length){
@@ -1379,7 +1428,7 @@ function moveIron(sim,b,r,cutting,surface,faces){
   c.wasX.set(c.dx);c.wasY.set(c.dy);c.lastX.set(c.u);c.lastY.set(c.v);
   if(tearing){
    if(tearSheet(sim,b,r,m))return true;
-   const intact=contactSkin(loops,r.vertical);
+   const intact=contactSkin(loops,r.vertical,r.kind==='wood');
    if(!intact)return;
    m.cells=fillMask(m.cells.rows);
    Object.assign(m,intact)
@@ -1855,7 +1904,7 @@ function springBack(part,parent){
  for(let i=0;i<width;i++)peak=Math.max(peak,Math.abs(at(start+i+.5)));
  if(peak<1.25)return;
  const paths=m.loops.map(loop=>loop.map(([x,y])=>v?[x-at(y),y]:[x,y-at(x)]));
- const rest=contactSkin(paths,v);
+ const rest=contactSkin(paths,v,parent.kind==='wood');
  if(!rest)return;
  const cells=new Set();
  for(const id of m.cells){
@@ -1924,7 +1973,7 @@ function tear(sim,b,r,cuts){
  if(r.cloud&&r.front&&cuts.length===1&&groups.length===2&&m.loops){
   const cut=Fracture.finish(r,m.loops);
   if(cut?.parts.length===2){
-   const skins=cut.parts.map(p=>contactSkin(p,r.vertical));
+   const skins=cut.parts.map(p=>contactSkin(p,r.vertical,r.kind==='wood'));
    if(skins.every(Boolean)){
     lips=cut.lips;
     const axis=r.vertical?'cy':'cx';
@@ -2071,7 +2120,7 @@ function tearSheet(sim,b,r,m){
  }
  const groups=masks.map(g=>g.cells),contours=[];
  for(let h=0;h<parts.length;h++){
-  const skin=contactSkin(parts[h],r.vertical);
+  const skin=contactSkin(parts[h],r.vertical,r.kind==='wood');
   if(!skin)return;
   contours.push(Object.assign(skin,masks[h],r.strip?{}:{fatigue:[]}))
  }
@@ -2917,53 +2966,137 @@ function looseChip(sim,b){
  }
  return false
 }
-// Look for a neck only after a cut, never on every stationary piece.
-// Check both local axes. Both banks must widen again, so the end of a
-// tapered chip or a uniformly thin plank is not mistaken for a joint.
+// Look for a neck only after a cut. Index the outline, not the area of
+// the body. Projecting a vertex onto the opposite edge gives a continuous
+// cutting direction, even when the narrowest span ends between vertices.
 function findNeck(loops){
- let best;
- for(const turn of [false,true]){
-  const rows=ironRows(turn?loops.map(path=>path.map(([x,y])=>[y,x])):loops);
-  for(const row of rows.values())row.sort((a,b)=>a-b);
-  for(const [i,row] of rows)for(let k=1;k<row.length;k+=2){
-   const w=row[k]-row[k-1],mid=(row[k]+row[k-1])*.5;
-   if(w<.18||w>3.1)continue;
-   function bank(dir){
-    let x=mid;
-    for(let n=1;n<=20;n++){
-     const next=rows.get(i+dir*n);
-     if(!next)return;
-     let j=1;
-     while(j<next.length&&(next[j]<x-1||next[j-1]>x+1))j+=2;
-     if(j>=next.length)return;
-     const span=next[j]-next[j-1];
-     if(span<w-.3)return;
-     if(span>Math.max(3.35,w*1.52))return n;
-     x=(next[j]+next[j-1])*.5
-    }
-   }
-   const a=bank(-1),b=bank(1);
-   if(!a||!b)continue;
-   const cost=w+.035*Math.abs(a-b);
-   if(best&&best.cost<=cost)continue;
-   best=turn?{x:i+.5,y:mid,u:0,v:1,cost}:{x:mid,y:i+.5,u:1,v:0,cost}
+ if(!loops.length)return;
+ // A raster edit can enumerate a hole before the outside boundary.
+ if(loops.length>1)loops=loops.slice().sort((a,b)=>Math.abs(Fracture.area(b))-Math.abs(Fracture.area(a)));
+ const path=loops[0],n=path.length,limit=3.1;
+ if(n<4)return;
+ const sign=Fracture.area(path)>0?1:-1,grid=new Map(),edges=[];
+ let length=0;
+ for(const ring of loops)for(let i=0;i<ring.length;i++){
+  const [x,y]=ring[i],[p,q]=ring[(i+1)%ring.length],u=p-x,v=q-y;
+  const len=Math.hypot(u,v),e={x,y,u,v,len,s:length,outer:ring===path};
+  if(e.outer){edges.push(e);length+=len}
+  if(!len)continue;
+  // Split long edges only for indexing, never for the final cut.
+  const parts=Math.ceil(len/limit);
+  for(let k=0;k<parts;k++){
+   const j=key(Math.floor((x+u*(k+.5)/parts)/6),Math.floor((y+v*(k+.5)/parts)/6));
+   let list=grid.get(j);
+   if(!list)grid.set(j,list=[]);
+   if(list.at(-1)!==e)list.push(e)
   }
  }
- return best&&Fracture.neck(loops,best)
+ if(length<16)return;
+ // Sample the two banks by walking opposite ways along the outline.
+ // A thick bank must actually contain a disk of material. In particular
+ // a bent strip, the tip of a wedge and the air in a slot do not count.
+ function at(s){
+  if(s<0)s+=length;
+  if(s>=length)s-=length;
+  let lo=0,hi=n;
+  while(hi-lo>1){
+   const mid=(lo+hi)>>1;
+   if(edges[mid].s<=s)lo=mid;else hi=mid
+  }
+  const e=edges[lo],t=(s-e.s)/(e.len||1);
+  return [e.x+e.u*t,e.y+e.v*t]
+ }
+ function clear(x,y,r){
+  const id=key(Math.floor(x/6),Math.floor(y/6));
+  for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){
+   const block=grid.get(id+key(a,b));
+   if(!block)continue;
+   for(const e of block){
+    const u=x-e.x,v=y-e.y,t=Math.max(0,Math.min(1,(u*e.u+v*e.v)/(e.len*e.len)));
+    if(sq(u-t*e.u)+sq(v-t*e.v)<r*r)return false
+   }
+  }
+  return true
+ }
+ function thick(x,y,r){
+  if(!clear(x,y,r)||!Fracture.inside(path,x,y))return false;
+  for(let i=1;i<loops.length;i++)if(Fracture.inside(loops[i],x,y))return false;
+  return true
+ }
+ function bank(a,b,span,r,q,dir){
+  // First follow the local tangent. The contour walk below handles
+  // a bend where a straight ray would run out of material.
+  let straight=true;
+  const end=Math.min(25,span*.5-1);
+  for(let i=2;i<=end;i+=1.25){
+   if(straight){
+    const x=q.x+sign*dir*q.v*i,y=q.y-sign*dir*q.u*i;
+    if(thick(x,y,r))return i
+    straight=clear(x,y,.65)
+   }
+   const l=at(a+i),h=at(b-i);
+   if(sq(l[0]-h[0])+sq(l[1]-h[1])<4*r*r)continue;
+   const x=(l[0]+h[0])*.5,y=(l[1]+h[1])*.5;
+   if(thick(x,y,r))return i
+  }
+ }
+ const choices=[];
+ for(const a of edges){
+  const {x,y,s}=a,id=key(Math.floor(x/6),Math.floor(y/6));
+  let best=limit*limit,other,along,u,v;
+  for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
+   const list=grid.get(id+key(i,j));
+   if(!list)continue;
+   for(const e of list){
+    if(!e.outer)continue;
+    const dx=e.x-x,dy=e.y-y;
+    const t=Math.max(0,Math.min(1,-(dx*e.u+dy*e.v)/(e.len*e.len)));
+    const h=dx+t*e.u,k=dy+t*e.v,d=h*h+k*k;
+    if(d>best||d<.18*.18)continue;
+    const b=e.s+t*e.len,arc=b>=s?b-s:length+b-s;
+    if(arc<8||length-arc<8)continue;
+    if(sign*(e.u*k-e.v*h)>0)continue;
+    other=b;along=arc;best=d;u=h;v=k
+   }
+  }
+  if(other==null)continue;
+  const w=Math.sqrt(best),l=at(s-1.25),r=at(s+1.25);
+  if(sign*((r[0]-l[0])*v-(r[1]-l[1])*u)<w)continue;
+  choices.push({x:x+u*.5,y:y+v*.5,u:u/w,v:v/w,w,s,other,along})
+ }
+ choices.sort((a,b)=>a.w-b.w);
+ let best;
+ for(const q of choices){
+  if(best&&q.w>=best.cost)break;
+  const radius=Math.max(1.675,q.w*.76);
+  const a=bank(q.s,q.other,q.along,radius,q,1);
+  if(!a)continue;
+  const b=bank(q.other,q.s,length-q.along,radius,q,-1);
+  if(!b)continue;
+  const cost=q.w+.035*Math.abs(a-b);
+  if(best&&cost>=best.cost)continue;
+  // Move off an exact vertex so its two incident edges cannot both
+  // count as crossings because of roundoff.
+  const cut=Fracture.neck(loops,{x:q.x+q.v*1e-7,y:q.y-q.u*1e-7,u:q.u,v:q.v});
+  if(cut&&Math.abs(cut.width-q.w)<.01)best={cost,cut}
+ }
+ return best?.cut
 }
 function inspectNeck(sim,b){
  const o=b.art,m=o.mesh;
  if(o.flex||o.strikes||b.pocket||b.isStatic||sim.grab?.members?.has(b)||sim.bodies.length>=300)return;
  delete o.inspectNeck;
  if(!m||m.cells.size<48||m.scars||sim.lab.joints.some(j=>j.fibre&&(j.bodyA===b||j.bodyB===b)))return;
- const loops=m.loops||ironPaths({base:m,start:0,vertical:false,width:m.right-m.left});
+ // Preserve the lips of a narrow eraser cut, but still smooth the
+ // half-diagonal staircase of a 45 degree edge. Never re-fit a torn rim.
+ const loops=m.loops||ironPaths({base:m,start:0,vertical:false,width:m.right-m.left},.72);
  const cut=findNeck(loops);
  if(!cut)return;
  const mask=cutMask(loops,m.cells.size);
  if(!mask)return;
  const masks=splitMask(mask,cut.parts[0]);
  if(masks.some(q=>q.cells.size<12))return;
- const shapes=cut.parts.map(p=>contactSkin(p,false));
+ const shapes=cut.parts.map(p=>contactSkin(p,false,true));
  if(shapes.some(p=>!p))return;
  const {cx,cy}=m,at=world(b,cut.x-cx,cut.y-cy),mass=b.mass;
  const {x,y}=b.position,{x:vx,y:vy}=b.velocity,spin=b.angularVelocity;

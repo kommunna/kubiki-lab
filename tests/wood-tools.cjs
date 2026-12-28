@@ -1,13 +1,19 @@
 'use strict';
-// Same strokes on the frozen v110 physics and the current build. Measure
+// Same strokes on the frozen v111 physics and the current build. Measure
 // the chord in material coordinates, not its angle after skinning.
 const fs=require('node:fs'),assert=require('node:assert/strict');
 const S=require('../physics'),Matter=require('../vendor/matter.min');
-const archive=fs.readFileSync(__dirname+'/../versions/v110/test.html','utf8');
-const scripts=[...archive.matchAll(/<script>([\s\S]*?)<\/script>/g)].slice(1,13).map(m=>m[1]);
-const control=new Function('module','exports','require','define','globalThis',
- scripts.join('\n;\n')+';return globalThis.Sandbox;')(undefined,undefined,undefined,undefined,{Matter});
-function stroke(Engine,grain,tool,w,h,shape='rectangle',seed=12,axis=false){
+function archiveEngine(version){
+ const archive=fs.readFileSync(__dirname+'/../versions/v'+version+'/test.html','utf8');
+ const scripts=[...archive.matchAll(/<script>([\s\S]*?)<\/script>/g)].slice(1,13).map(m=>m[1]);
+ return engine(scripts)
+}
+function engine(scripts){
+ return new Function('module','exports','require','define','globalThis',
+  scripts.join('\n;\n')+';return globalThis.Sandbox;')(undefined,undefined,undefined,undefined,{Matter})
+}
+const control=archiveEngine(111);
+function stroke(Engine,grain,tool,w,h,shape='rectangle',seed=12,axis=false,record){
  const sim=new Engine(1120,900,60),A=sim.shapes;sim.gravity(0,0);
  const b=A.create(sim,'wood',shape,{x:540-w/2,y:320,w,h},{seed,settings:{grain}});
  const {mass}=b,count=b.art.mesh.cells.size,{source}=b.art.sheet;
@@ -25,6 +31,7 @@ function stroke(Engine,grain,tool,w,h,shape='rectangle',seed=12,axis=false){
    f=r.front;
    if(!first)first=i
   }
+  if(record)record(sim,r,i);
   if(done){cut=i;break}
  }
  const duration=performance.now()-clock;
@@ -38,7 +45,7 @@ function stroke(Engine,grain,tool,w,h,shape='rectangle',seed=12,axis=false){
  }
  return {first,cut,deg,mode:f?.tool,duration,parts:sim.bodies.length}
 }
-module.exports={stroke,control};
+module.exports={stroke,control,archiveEngine,engine};
 if(require.main===module){
  for(const tool of ['G','D'])for(const engine of [control,S]){
   const log=[];
@@ -50,10 +57,10 @@ if(require.main===module){
      assert.equal(result.parts,shape==='ring'&&grain!==0?1:2)
     }
     log.push(result);
-    if(process.argv.includes('--detail'))console.log(tool,engine===S?111:110,shape,w,grain,result.cut,result.deg.toFixed(2),result.parts)
+    if(process.argv.includes('--detail'))console.log(tool,engine===S?112:111,shape,w,grain,result.cut,result.deg.toFixed(2),result.parts)
    }
   }
-  console.log(tool,engine===S?111:110,'cracks',log.filter(t=>t.first).length,'cuts',log.filter(t=>t.cut).length,
+  console.log(tool,engine===S?112:111,'cracks',log.filter(t=>t.first).length,'cuts',log.filter(t=>t.cut).length,
    'within 5°',log.filter(t=>t.deg<=5).length,'through and aligned',log.filter(t=>t.cut&&t.deg<=5).length,
    'two pieces',log.filter(t=>t.parts===2).length)
  }

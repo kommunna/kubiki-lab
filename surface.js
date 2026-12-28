@@ -169,6 +169,34 @@ function fibre(sheet,x,y,co,si){
   return points.at(-1)[1]
  }
 }
+// A wood sheet can contain hundreds of ribbon vertices. Bind them in
+// place from the packed material coordinates. The support, visibility
+// test and accumulation order are identical to Iron.weights.
+function woodMap(r,xy,visible){
+ const c=r.cloud,n=xy.length/2,radius=c.step*2.12,scale=1/(radius*radius);
+ const to=new Uint32Array(n+1);
+ let id=new Uint16Array(n*16),w=new Float64Array(id.length),count=0;
+ for(let j=0;j<n;j++){
+  const x=xy[j*2+(r.vertical?1:0)]-r.start,y=xy[j*2+(r.vertical?0:1)];
+  if(count+c.n+1>id.length){
+   const next=max(id.length*2,count+c.n+1),ii=new Uint16Array(next),ww=new Float64Array(next);
+   ii.set(id);ww.set(w);id=ii;w=ww
+  }
+  let sum=0,best=Infinity,nearest=0;
+  for(let i=0;i<c.n;i++){
+   const a=x-c.x[i],b=y-c.y[i],d=a*a+b*b;
+   if(d<best){best=d;nearest=i}
+   const q=d*scale;
+   if(q>=1||visible&&!visible(x,y,c.x[i],c.y[i]))continue;
+   const t=1-q;
+   id[count]=i;w[count]=t*t*t;sum+=w[count++]
+  }
+  if(sum<1e-8){id[count]=nearest;w[count++]=1;sum++}
+  for(let k=to[j];k<count;k++)w[k]/=sum;
+  to[j+1]=count
+ }
+ return {id,w,to}
+}
 const bindings=new WeakMap();
 // Use exactly the strip displacement and the compact kernel of the physical
 // skin. A binding belongs to one rest shape. No grid or renderer is involved.
@@ -179,8 +207,6 @@ function project(sheet,r,Iron,Flex,owner=r){
  if(state?.sheet!==sheet){
   state={sheet,out:new Float32Array(xy.length)};
   if(!r.strip){
-   const points=[];
-   for(let i=0;i<xy.length;i+=2)points.push(r.vertical?[xy[i+1]-r.start,xy[i]]:[xy[i]-r.start,xy[i+1]]);
    const cells=r.base.cells;
    function visible(x,y,u,v){
     const steps=Math.ceil(Math.hypot(u-x,v-y)/1.3);
@@ -190,7 +216,12 @@ function project(sheet,r,Iron,Flex,owner=r){
     }
     return true
    }
-   state.map=Iron.weights(c,points,c.step*2.12,r.single?null:visible);
+   if(r.kind==='wood')state.map=woodMap(r,xy,r.single?null:visible);
+   else{
+    const points=[];
+    for(let i=0;i<xy.length;i+=2)points.push(r.vertical?[xy[i+1]-r.start,xy[i]]:[xy[i]-r.start,xy[i+1]]);
+    state.map=Iron.weights(c,points,c.step*2.12,r.single?null:visible)
+   }
    state.u=new Float64Array(n);state.v=new Float64Array(n)
   }
   bindings.set(owner,state)
