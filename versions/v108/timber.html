@@ -1069,7 +1069,7 @@ button,select{background:#fffaf1;border:1px solid #e8dac7;border-radius:12px;pad
 button:hover,select:hover{color:var(--red)}
 button[aria-pressed=true],#run{color:#fffaf1;background:#ae4238;border-color:#ae4238;box-shadow:0 2px #85342e}
 button:disabled{opacity:.6;cursor:default}
-#samples{display:block;width:100%;margin:16px 0 24px}
+#timberSamples{display:block;width:100%;margin:16px 0 24px}
 .boxView{background:#282524;padding:18px 22px 16px;border-radius:21px;color:#fff4db}
 #view{display:block;width:100%;height:auto}
 .readout{padding:0 3px;color:#f6cb90;font-size:15px}
@@ -1078,7 +1078,9 @@ button:disabled{opacity:.6;cursor:default}
 label{display:flex;align-items:center;gap:8px}
 #test{padding-top:22px;border-top:1px solid #dbcebd;margin-top:22px}
 #canvases{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-#canvases canvas{width:100%;background:#fffaf4;border-radius:14px}
+#canvases figure{margin:0;min-width:0}
+#canvases figcaption{font-size:14px;text-align:center;padding:2px 0 6px}
+#canvases canvas{display:block;width:100%;background:#fffaf4;border-radius:14px}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 td,th{text-align:right;font-size:15px;padding:9px 5px;border-bottom:1px solid #ddcfbd}
 td:first-child,th:first-child{text-align:left}
@@ -1093,7 +1095,7 @@ td:first-child,th:first-child{text-align:left}
 <main>
 <header>КУБИКИ &nbsp; / &nbsp; МАТЕРИАЛЫ <a href="./">Открыть игру ↗</a></header>
 <div class="row"><h1>Волокна дерева</h1><button id="shuffle">Новый рисунок</button></div>
-<canvas id="samples" width="2000" height="254" aria-label="Восемь кубиков из разных заготовок"></canvas>
+<canvas id="timberSamples" width="2000" height="254" aria-label="Восемь кубиков из разных заготовок"></canvas>
 <div class="row" style="margin-bottom:14px">
 <div class="group" id="specimen"><button data-piece="strip" aria-pressed="true">Доска</button><button data-piece="plate" aria-pressed="false">Пластина</button><button data-piece="ring" aria-pressed="false">Кольцо</button></div>
 <label>Волокна <select id="grain"><option value="auto">Авто</option><option>0°</option><option>45°</option><option>90°</option><option>135°</option></select></label>
@@ -1106,8 +1108,11 @@ td:first-child,th:first-child{text-align:left}
 </div>
 <p>Перемещайте ползунок в обе стороны. Светлое пятно показывает напряжение, тёмное — накопленное повреждение. После разлома части расходятся, чтобы было видно свежий срез.</p>
 <div class="row" id="test"><h2>Время отрисовки</h2><button id="run">Сравнить v107 и v108</button></div>
-<p id="progress" aria-live="polite">Четыре одинаковых сцены в двух версиях. Чем меньше время, тем лучше.</p>
-<div id="canvases" hidden><canvas width="1280" height="720" id="control"></canvas><canvas width="1280" height="720" id="current"></canvas></div>
+<p id="timberProgress" aria-live="polite">Четыре одинаковых сцены в двух версиях. Чем меньше время, тем лучше.</p>
+<div id="canvases" hidden>
+<figure><figcaption>v107</figcaption><canvas width="1280" height="720" id="control"></canvas></figure>
+<figure><figcaption>v108</figcaption><canvas width="1280" height="720" id="current"></canvas></figure>
+</div>
 <table hidden id="results"><thead><tr><th>Сцена</th><th>v107, мс</th><th>v108, мс</th><th>Разница</th></tr></thead><tbody id="rows"></tbody></table>
 <small>Медиана и 95-й процентиль за 90 кадров после 18 кадров прогрева. Игровой монитор замеряет вызовы рисования на основном потоке. Физика и ожидание вывода на экран в замер не входят.</small>
 </main>
@@ -22404,7 +22409,7 @@ return {S:globalThis.Sandbox,Art}
  function samples(){
   const scene=new Sandbox(1000,127,105);scene.gravity(0,0);
   for(let i=0;i<8;i++)scene.add('wood',62.5+i*125,63,0,0,{seed:seed+i,settings:{grain:orientation()}});
-  const c=el('samples').getContext('2d');c.setTransform(2,0,0,2,0,0);Art.draw(c,scene)
+  const c=el('timberSamples').getContext('2d');c.setTransform(2,0,0,2,0,0);Art.draw(c,scene)
  }
  function orientation(){
   const v=el('grain').value;
@@ -22449,7 +22454,7 @@ return {S:globalThis.Sandbox,Art}
   redraw()
  };
  el('grain').onchange=redraw;redraw();
- const run=el('run'),info=el('progress');
+ const run=el('run'),info=el('timberProgress');
  if(typeof classic107==='undefined'){run.hidden=true;info.textContent='Сравнение доступно в сборке v108.';return}
  run.onclick=()=>{
   run.disabled=true;el('rows').replaceChildren();el('results').hidden=el('canvases').hidden=false;
