@@ -173,6 +173,7 @@ class Sandbox{
   if(!shell){Body.setAngle(b,rotation);this.contain(b)}
   Composite.add(this.engine.world,b);this.bodies.push(b);
   this.lab.init(b,options);
+  if(kind==='wood'&&!options.fragment&&!options.drawing)Shapes.initWood(b,options.seed);
   if(kind==='rubber'&&!options.fragment)this.countRubber();
   if(kind==='rubber'||kind==='sponge')this.elasticity(b,kind==='rubber'?90:50);
   if(kind==='jelly')b.collisionFilter.category=2;
@@ -498,6 +499,7 @@ class Sandbox{
    // Keep the original rigid body, pins, strings and momentum.
    o.skin=o.embers=o.front=o.focus=o.spots=null;o.heat=0;
    delete o.flex;delete o.strikes;
+   delete o.sheet;
    b.label=o.kind='coal';o.life=9;o.fire=o.charring=false;
    o.wetUntil=this.t+1.15;
    if(!this.space){this.space=true;this.notify('space')}

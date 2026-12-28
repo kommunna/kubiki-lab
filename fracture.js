@@ -4,6 +4,7 @@
 // depend on the material. Loops are in body coordinates, outer first by area.
 (function(root){
 const {abs,sqrt,min,max}=Math;
+const Surface=typeof require==='function'?require('./surface.js'):root.Surface;
 // Dimensionless game parameters. Strain and fatigue are local. A low
 // compliance limits bending before a brittle crack, independently of
 // the energy needed to start it. Only ductile solids retain a new shape.
@@ -95,25 +96,14 @@ function stoneSites(r,box){
   c.rims[k]=1-.12*(1-edge)**2
  }
 }
-// Grain lines and their local tangent around the knot. The projected
-// extent also covers the corners of a diagonally cut board.
-function timber(w,h,x,y){
- return {length:w*abs(x)+h*abs(y),span:w*abs(y)+h*abs(x)}
-}
-function fibre(u,v){
- const bend=4*Math.sin((u+13)*.053+v*.046)+1.4*Math.cos(u*.106+v*.08);
- const a=(u-36)/16,b=(v-51)/13;
- return bend-.115*(u-50)+9*b*Math.exp(-a*a-b*b*.6)
-}
 function textureTurn(r,f,t,h){
  const [x,y]=at(f.a,f.b,t,r.vertical?-h:h);
  const u=(f.b[0]-f.a[0])/f.size,v=(f.b[1]-f.a[1])/f.size;
  let a,b,weight=0;
  if(r.grain){
-  const g=r.grain,{length,span,cx,cy}=r.timber;
-  const along=50+100*((x-cx)*g.x+(y-cy)*g.y)/length;
-  const across=50+100*((y-cy)*g.x-(x-cx)*g.y)*(r.vertical?-1:1)/span;
-  const slope=max(-.4,min(.4,(fibre(along+1,across)-fibre(along-1,across))*.5*span/length))*(r.vertical?-1:1);
+  const g=r.grain,sign=r.vertical?-1:1;
+  const slope=sign*Surface.tangent(r.timber,r.vertical?y:x+r.start,r.vertical?x+r.start:y,
+   r.vertical?g.y:g.x,r.vertical?g.x:g.y);
   a=g.x-slope*g.y;b=g.y+slope*g.x;weight=1.12/(1+slope*slope)
  }else{
   // Bias a passing tip toward the tangent of the closest mineral rim.
@@ -220,19 +210,25 @@ function seam(left,right,trail,reverse){
  }
  return result
 }
-function divide(loops,a,b,gap,law,trail){
+function divide(loops,a,b,gap,law,trail,lips){
+ if(lips)lips.length=0;
+ function bridge(p,q,reverse){
+  const u=p.at(-1),v=q[0],edge=seam(u,v,trail,reverse);
+  if(lips)lips.push([u,...edge,v]);
+  return edge
+ }
  const rest=loops.filter(p=>p!==a.ring&&p!==b.ring);
  if(a.ring!==b.ring){
   const p=trim(arc(a,a),gap),q=trim(arc(b,b),gap);
-  const joined=p.concat(seam(p.at(-1),q[0],trail,false),q,seam(q.at(-1),p[0],trail,true));
+  const joined=p.concat(bridge(p,q,false),q,bridge(q,p,true));
   return [[joined,...rest].sort((a,b)=>abs(area(b))-abs(area(a)))]
  }
  // Two arcs of the same boundary enclose two regions. Assign every other
  // hole to its enclosing region. This includes cuts starting in a hole.
  const p=trim(arc(a,b),gap),q=trim(arc(b,a),gap);
  if(p.length<3||q.length<3)return;
- p.push(...seam(p.at(-1),p[0],trail,true));
- q.push(...seam(q.at(-1),q[0],trail,false));
+ p.push(...bridge(p,p,true));
+ q.push(...bridge(q,q,false));
  if(area(loops[0])<0){
   p.reverse();q.reverse();
   for(let i=0;i<rest.length;i++)rest[i]=rest[i].slice().reverse()
@@ -638,13 +634,14 @@ function finish(r,loops){
  const a=edgeAt(loops,f.from),b=edgeAt(loops,f.to);
  const gap=r.strip?0:a.ring===b.ring?min(.65,r.cloud.step*.17):min(2.35,max(1.22,r.cloud.step*.43));
  const law=laws[r.kind];
- let parts=divide(loops,a,b,gap,law,f.trail);
+ const lips=law.timber?[]:undefined;
+ let parts=divide(loops,a,b,gap,law,f.trail,lips);
  if(!parts&&law.brittle&&a.ring===b.ring){
   // Opening the lips can shave too much off a small chip. Keep the
   // anchors and first reduce the gap, then use the intact ligament.
-  parts=divide(loops,a,b,0,law,f.trail)||divide(loops,a,b,0,law)
+  parts=divide(loops,a,b,0,law,f.trail,lips)||divide(loops,a,b,0,law,null,lips)
  }
- if(parts)return {parts,from:a.p,to:b.p}
+ if(parts)return {parts,from:a.p,to:b.p,lips}
 }
 
 // A different cut can open a loop or detach a whole fragment. Reattach
@@ -835,6 +832,6 @@ function open(r,loops,driven){
  if(branches)r.lines.push(...branches);
  return faces
 }
-const Fracture={minerals,stoneSites,timber,fibre,open,propagate,carry,reattach,laws,gauges,init,remember,measure,advance,line,finish,inside,area};
+const Fracture={minerals,stoneSites,Surface,open,propagate,carry,reattach,laws,gauges,init,remember,measure,advance,line,finish,inside,area};
 if(typeof module!=='undefined')module.exports=Fracture;else root.Fracture=Fracture
 })(globalThis);

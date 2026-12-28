@@ -33,7 +33,7 @@ function buildStudy(source){
   .replace(/<script src="([^"?]+)[^"]*"><\/script>/g,(_,src)=>inline(source,src))
 }
 const study=buildStudy(test);
-if(scripts.length!==17||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
+if(scripts.length!==18||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
 fs.mkdirSync(folder);
 fs.writeFileSync(path.join(folder,game),page);
 fs.writeFileSync(path.join(folder,'test.html'),study);
@@ -62,4 +62,18 @@ if(process.argv.includes('--deformation')){
  const wood=materials.replace('/* wood comparison */ false','true')
   .replace('Сравнение материалов</title>','Направление волокон</title>');
  fs.writeFileSync(path.join(folder,'wood.html'),wood)
+}
+if(process.argv.includes('--timber')){
+ // All shared runtime dependencies are unchanged. Keep v107's physics
+ // closures and renderer bound to its own geometry and fracture code.
+ const old=[...read('versions/v107/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ if(!old[7].includes('const Fracture=')||!old[12].includes('const Art='))throw Error('Missing v107 reference');
+ const reference='const classic107=((globalThis)=>{\n'+[old[7],old[8],old[9],old[11],
+  'const {Shapes,Fracture,Iron}=globalThis;',old[12]].join('\n;\n')+
+  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Flex,Lab,Water,Grains,PBDSand,Buoyancy});';
+ new vm.Script(reference);
+ const timber=buildStudy('tests/timber.html').replace('<!-- archived timber -->',()=>'<script>'+reference+'</script>')
+  .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
+  .replace(matter,()=>matter+font);
+ fs.writeFileSync(path.join(folder,'timber.html'),timber)
 }

@@ -16,6 +16,7 @@ const Art=new Function('Shapes','Fracture','Iron','Flex',fs.readFileSync(require
  Shapes,F,require('../iron'),require('../flex'));
 const calls=[],paths=[];
 const ctx=new Proxy({
+ createRadialGradient(){return this.createLinearGradient()},
  createLinearGradient(){return {stops:[],addColorStop(t,c){this.stops.push(c)}}},
  fill(path){calls.push(this.fillStyle?.stops||this.fillStyle);if(path)paths.push(path)},
  stroke(path){calls.push(this.strokeStyle);if(path)paths.push(path)},
@@ -28,7 +29,7 @@ function record(paint){
 }
 for(const k of Shapes.pens){
  const s=new Sandbox(900,620,92);s.space=true;s.gravity(0,0);
- const b=s.add(k,520,200),paint=()=>Art.draw(ctx,s);
+ const b=s.add(k,520,200,0,0,{seed:12}),paint=()=>Art.draw(ctx,s);
  const badge=record(()=>Art.badge(canvas,k));
  assert.deepEqual(record(paint),badge,k+' stock');
  const g=Shapes.bendHandle(s,b,{x:490,y:180});assert(g,k);
@@ -49,6 +50,23 @@ for(const k of Shapes.pens){
  const previous=paths.slice();
  record(paint);
  assert(paths.every((p,i)=>p===previous[i]),k+' static path reuse')
+}
+// Zoom fades detail but keeps the same material-space curves and seed.
+{
+ const s=new Sandbox(900,620,60),b=s.add('wood',450,200);
+ const sheet=b.art.sheet;
+ const draw=z=>{
+  ctx.getTransform=()=>({a:z});
+  record(()=>Art.draw(ctx,s));return paths.slice()
+ };
+ const full=draw(1);
+ for(const z of [.2,.26,.4,.7,1.5,2.5,.4,.22,1]){
+  const view=draw(z);
+  assert.equal(view.length,full.length-(z<=.25?1:0));
+  assert(view.every(p=>full.includes(p)));
+  assert.equal(b.art.sheet,sheet)
+ }
+ assert.deepEqual(draw(1),full)
 }
 // Compare gauges at a visible rim and in the surrounding matrix.
 const [x,y,d]=F.minerals(100,100)[0];

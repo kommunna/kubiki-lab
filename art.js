@@ -401,26 +401,6 @@ function pattern(k,w,h,angle){
   const spots=Fracture.minerals(w,h).map(([x,y,d])=>[100*x/w,100*y/h,100*d/short]);
   area('#f5e5d831',...spots.map(([x,y,d])=>[x,y+1.25,d]));
   area('#696674ac',...spots)
- }else if(k==='wood'){
-  const co=Math.cos(angle),si=Math.sin(angle),{length,span}=Fracture.timber(w,h,co,si);
-  const local=(u,v)=>{
-   const a=(u-50)*length/100,b=(v-50)*span/100;
-   return [50+100*(a*co-b*si)/w,50+100*(a*si+b*co)/h]
-  };
-  // Taper the ends of the longer swirls. Centre the knot between the
-  // two deflected fibres, in the same frame used by textureTurn.
-  for(const [v,x,z,thick,col] of [[19,1,112,4,'#af5b25c4'],[41,-6,109,3.8,'#ffc779d9'],[60,-4,102,4.4,'#b86328'],[78,54,112,3.2,'#a9582391']]){
-   const ring=[];
-   for(let j=0;j<=16;j++){
-    const u=x+(z-x)*j/16;
-    const a=Fracture.fibre(u,v);
-    ring.push(local(u,v+a-1.6*Math.sin(j*Math.PI/16)));
-    ring.unshift(local(u,v+a+(thick-1.6)*Math.sin(j*Math.PI/16)))
-   }
-   area(col,...ring)
-  }
-  area('#a35726',local(21,51),[...local(33,34),...local(51,46)],[...local(37,60),...local(21,51)]);
-  area('#f8b25c',local(30,49),[...local(35,43),...local(43,46)],[...local(36,51),...local(30,49)])
  }else if(k==='plastic'){
   area('#f3c5ffb3',[12,33],[11,8,36,11],[21,16,12,33]);
   area('#a660c0',[14,58],[27,58,50,37],[59,29,75,25],[57,38,47,51],[23,73,14,58]);
@@ -515,12 +495,197 @@ function movingMarks(r,frame,spec,path){
  state.path=path;
  return state.layers=projectMarks(spec,output)
 }
+// Vector sheets stay in local material units (18 per standard block).
+// The two caches are deliberately outside the serializable simulation.
+const sheetPaths=new WeakMap(),surfaceLoads=new WeakMap();
+let sampleWood,pixelScale=1;
+function woodPaths(sheet,r,outline){
+ const key=r||sheet;
+ let saved=sheetPaths.get(key);
+ if(saved&&saved.sheet===sheet&&(!r||saved.outline===outline))return saved;
+ const {source,cuts}=sheet,xy=r?Fracture.Surface.project(sheet,r,Iron,Flex):sheet.xy;
+ const layers=[];
+ for(const {start,end,style,detail} of source.paths){
+  const index=detail?5:style;
+  const path=layers[index]??=new Path2D();
+  let j=end-2;
+  path.moveTo((xy[j]+xy[start])*.5,(xy[j+1]+xy[start+1])*.5);
+  for(let i=start;i<end;i+=2){
+   j=i+2<end?i+2:start;
+   path.quadraticCurveTo(xy[i],xy[i+1],(xy[i]+xy[j])*.5,(xy[i+1]+xy[j+1])*.5)
+  }
+  path.closePath()
+ }
+ let edge,teeth;
+ if(cuts.length){
+  edge=new Path2D();teeth=new Path2D();
+  for(const {start,end} of cuts){
+   edge.moveTo(xy[start],xy[start+1]);
+   for(let i=start+2;i<end;i+=2){
+    const x=xy[i],y=xy[i+1],u=x-xy[i-2],v=y-xy[i-1];
+    edge.lineTo(x,y);
+    const n=Math.min(48,Math.ceil(Math.hypot(u,v)/.76));
+    const co=Math.cos(source.angle),si=Math.sin(source.angle);
+    for(let k=0;k<n;k++){
+     const t=(k+.5)/n,a=x-u*t,b=y-v*t,d=.55+.47*Math.sin(i*31+k*17);
+     teeth.moveTo(a-co*d,b-si*d);teeth.lineTo(a+co*d,b+si*d)
+    }
+   }
+  }
+ }
+ saved={sheet,outline,layers,edge,teeth};sheetPaths.set(key,saved);return saved
+}
+// Stress is a reversible sheen. Fatigue is a darker stain. Only a
+// propagated fracture front may produce an actual drawn fissure.
+function woodLoad(c,b){
+ const r=b.art.flex,m=b.art.mesh;
+ if(!r&&!m?.fatigue?.length)return;
+ let state=surfaceLoads.get(b);
+ if(!state||state.r!==r||state.m!==m||state.revision!==r?.revision){
+  state={r,m,revision:r?.revision};
+  for(const name of ['stress','fatigue']){
+   let peak=.025;
+   Shapes.ironField(b,name,(x,y,radius,value)=>{
+    if(value>peak){state[name]={x,y,radius,value};peak=value}
+   })
+  }
+  surfaceLoads.set(b,state)
+ }
+ function tint(p,col,opacity){
+  if(!p)return;
+  c.save();c.translate(p.x,p.y);c.rotate(Shapes.grainAngle(b));c.scale(1.45,.64);
+  const reach=Math.max(1.1,p.radius*1.35);
+  const g=c.createRadialGradient(0,0,0,0,0,reach);
+  g.addColorStop(0,col);g.addColorStop(1,col+'00');
+  c.globalAlpha*=Math.min(1,p.value)*opacity;
+  c.fillStyle=g;c.fillRect(-reach,-reach,2*reach,2*reach);c.restore()
+ }
+ tint(state.stress,'#fff2bb',.33);
+ tint(state.fatigue,'#853715',.39)
+}
+// Bounded pools of 1024² atlases. At most five pages for square blocks
+// and one for narrow boards. No body references survive in the pools.
+const stamps=new WeakMap(),stableFrames=new WeakMap();
+function pool(cols,rows,count){
+ return {cols,rows,side:1024/cols,pages:[],owners:new Uint32Array(count),sequence:0}
+}
+const squares=pool(8,8,320),planks=pool(4,16,64);
+let paintBudget=0;
+function stamped(c,b,m,path,detail,w,h,cx,cy){
+ if(!b||typeof OffscreenCanvas==='undefined')return false;
+ const o=b.art,r=o.flex,scale=o.s/18,span=Math.max(w,h);
+ const atlas=w>=4.2*h?planks:squares;
+ if(span*scale*pixelScale>atlas.side-6)return false;
+ // Animated or zooming faces must not churn the atlas. Wait for three
+ // matching draws before promoting a deformed face or a fractional LOD.
+ if(r||detail>0&&detail<1){
+  let last=stableFrames.get(b);
+  if(!last){last={};stableFrames.set(b,last)}
+  if(last.path!==path||last.detail!==detail||last.revision!==r?.revision){
+   last.path=path;last.detail=detail;last.revision=r?.revision;last.count=0;return false
+  }
+  if(++last.count<2)return false
+ }
+ let item=stamps.get(b);
+ if(!item||item.atlas!==atlas||atlas.owners[item.slot]!==item.ticket||item.path!==path||item.sheet!==o.sheet||
+    item.detail!==detail||item.r!==r||item.revision!==r?.revision){
+  if(paintBudget<=0)return false;
+  paintBudget--;
+  const {pages,owners,cols,rows,side}=atlas;
+  const ticket=++atlas.sequence,slot=(ticket-1)%owners.length,page=slot>>6;
+  if(!pages[page]){
+   const canvas=new OffscreenCanvas(1024,1024),g=canvas.getContext('2d');
+   if(!g)return false;
+   pages[page]={canvas,g}
+  }
+  const {g,canvas}=pages[page];
+  const height=1024/rows,x=(slot%cols)*side,y=Math.floor((slot%64)/cols)*height;
+  const f=Math.min((side-4)/w,(height-4)/h);
+  const left=(m?m.left:0)-cx,top=(m?m.top:0)-cy;
+  g.setTransform(1,0,0,1,0,0);g.clearRect(x,y,side,height);
+  g.save();g.beginPath();g.rect(x,y,side,height);g.clip();
+  g.setTransform(f,0,0,f,x+2-f*left,y+2-f*top);
+  woodFace(g,b,m,path,detail,w,h,cx,cy);
+  g.restore();
+  owners[slot]=ticket;
+  item={atlas,ticket,slot,path,sheet:o.sheet,detail,r,revision:r?.revision,canvas,x,y,
+   sw:4+w*f,sh:4+h*f,u:left-2/f,v:top-2/f,dw:w+4/f,dh:h+4/f};
+  stamps.set(b,item)
+ }
+ c.drawImage(item.canvas,item.x,item.y,item.sw,item.sh,item.u,item.v,item.dw,item.dh);
+ return true
+}
+function timberTile(c,b,m){
+ const o=b?.art,path=m&&Shapes.outline(m);
+ const width=m?m.right-m.left:18*(o?.width||1),height=m?m.bottom-m.top:18*(o?.height||1);
+ const cx=m?m.cx:width/2,cy=m?m.cy:height/2;
+ const pixels=b?pixelScale*o.s/18*Math.min(width,height):100;
+ const detail=Math.min(1,Math.max(0,(pixels-15)/17));
+ c.save();
+ if(!m){c.translate(50,50);c.scale(100/18,100/18)}
+ if(!stamped(c,b,m,path,detail,width,height,cx,cy))woodFace(c,b,m,path,detail,width,height,cx,cy);
+ c.restore()
+}
+function woodFace(c,b,m,path,detail,width,height,cx,cy){
+ const o=b?.art,r=m&&o.flex;
+ const sheet=o?.sheet||(sampleWood??=(typeof Surface!=='undefined'?Surface:Fracture.Surface).wood(12,{left:0,top:0,right:18,bottom:18},0));
+ const {source}=sheet,{tones,unit}=source;
+ const size=Math.min(width,height),lift=Math.min(unit*.067,size*.095);
+ const {layers,edge,teeth}=woodPaths(sheet,r,path);
+ c.save();
+ function face(){
+  if(path){c.fill(path,'evenodd');c.clip(path,'evenodd')}
+  else{c.beginPath();c.roundRect(-cx,-cy,width,height,size*.196);c.fill();c.clip()}
+ }
+ c.fillStyle=tones[2];face();
+ c.save();
+ const top=(m?m.top:0)-cy;
+ const g=c.createLinearGradient(0,top+lift,0,top+height);
+ g.addColorStop(0,tones[3]);g.addColorStop(.05,tones[0]);g.addColorStop(.95,tones[1]);g.addColorStop(1,tones[2]);
+ c.translate(0,-lift);c.fillStyle=g;face();c.translate(-cx,lift-cy);
+ c.fillStyle=tones[2];c.fill(layers[2]);
+ if(detail&&layers[5]){
+  const alpha=c.globalAlpha;c.globalAlpha=alpha*detail;c.fill(layers[5]);c.globalAlpha=alpha
+ }
+ if(layers[4]){c.fillStyle=tones[4];c.fill(layers[4])}
+ c.fillStyle=tones[3];c.fill(layers[3]);
+ if(b)woodLoad(c,b);
+ c.restore();
+ if(edge){
+  // The cut, including slits opening into a hole, is drawn through
+  // the bevel. The current fragment clips away the opposite side.
+  c.translate(-cx,-cy);c.lineJoin='round';
+  c.strokeStyle=tones[4];c.lineWidth=1.48;c.stroke(edge);
+  c.strokeStyle='#ffda91';c.lineWidth=1.07;c.stroke(edge);
+  if(detail){c.globalAlpha*=detail*.78;c.lineWidth=.21;c.stroke(teeth)}
+ }
+ c.restore()
+}
+function contactShade(c,sim){
+ const pairs=sim.engine?.pairs?.list;
+ if(!pairs?.length)return;
+ let lastA,lastB;
+ for(const pair of pairs){
+  if(!pair.isActive||pair.isSensor)continue;
+  const {parentA:a,parentB:b,normal,supports,supportCount}=pair.collision;
+  if((a.label!=='wood'&&b.label!=='wood')||!a.art||!b.art||!supportCount||a===lastA&&b===lastB)continue;
+  lastA=a;lastB=b;
+  const p=supports[0],q=supports[supportCount-1],s=Math.min(a.art.s,b.art.s);
+  c.save();c.translate((p.x+q.x)/2,(p.y+q.y)/2);
+  c.rotate(Math.atan2(normal.x,-normal.y));
+  c.scale(Math.max(.16*s,.64*Math.hypot(q.x-p.x,q.y-p.y)),s*.073);
+  const fade=c.createRadialGradient(0,0,0,0,0,1);
+  fade.addColorStop(0,'#65341942');fade.addColorStop(1,'#65341900');
+  c.fillStyle=fade;c.fillRect(-1,-1,2,2);c.restore()
+ }
+}
 function tile(c,k,variant,b,m){
+ if(k==='wood')return timberTile(c,b,m);
  const o=b?.art,r=o?.flex,frame=m&&(o?.skin||r?.base||m);
  const w=frame?frame.right-frame.left:100*(k==='brick'?1.25:o?.width||1);
  const h=frame?frame.bottom-frame.top:100*(k==='brick'?.68:o?.height||1);
  const x=m?frame.left-m.cx:50-w/2,y=m?frame.top-m.cy:50-h/2;
- const angle=k==='wood'&&b?Shapes.grainAngle(b):0;
+ const angle=0;
  const colors=inks[k]||palette[variant]||palette[0],edge=colors[2]||['#a34343','#5b9541','#3d5ba0','#be8f2d'][variant]||'#a34343';
  const short=Math.min(w,h),lift=short*(k==='brick'?.16:.073);
  const path=m?Shapes.outline(m):null;
@@ -1415,13 +1580,21 @@ function shaped(c,b,t){
  const cracks=o.flex?.lines||m.lines;
  if(cracks){
   c.clip(path,'evenodd');
-  for(const trail of cracks){
+  for(let i=0;i<cracks.length;i++){
+   const trail=cracks[i];
    if(trail.length<2)continue;
    c.save();c.translate(-m.cx,-m.cy);
    if(k==='wood'){
-    c.translate(.14,.16);line('#fff4bd',.95,trail);c.translate(-.14,-.16);
-    line('#844321',.54,trail);
-    if(trail.length>2)line('#562918',.86,trail.slice(0,Math.ceil(trail.length*.42)));
+    const f=o.flex?.fronts?.[i];
+    const advance=Math.min(1,f?.advance??.43),width=.14+.46*advance+Math.min(.45,(f?.opening||0)*.36);
+    c.globalAlpha*=.55+.45*advance;
+    c.translate(.08,.11);line('#ffe0a2',width+.24,trail);c.translate(-.08,-.11);
+    line('#793617',width,trail);
+    if(advance>.44&&trail.length>2){
+     const n=Math.ceil(trail.length*.45);
+     c.strokeStyle='#552611';c.lineWidth=width*1.42;c.beginPath();c.moveTo(...trail[0]);
+     for(let j=1;j<n;j++)c.lineTo(...trail[j]);c.stroke()
+    }
     c.restore();continue
    }
    c.translate(.16,.18);line('#fff8e4de',.88,trail);
@@ -1496,6 +1669,7 @@ function metalMap(ctx,b,view){
 }
 function draw(c,sim,preview,metal){
  const {w,h,bodies,particles,rings,size:s}=sim;
+ pixelScale=Math.abs(c.getTransform?.()?.a)||1;paintBudget=24;
  c.clearRect(0,0,w,h);
  for(let b of bodies){
   const {x,y}=b.position,s=b.art.s,dist=h-y-s/2;if(dist>s*2)continue;
@@ -1577,6 +1751,7 @@ function draw(c,sim,preview,metal){
    c.textAlign='center';c.textBaseline='middle';c.font='900 '+s*.33+'px Nunito, sans-serif';c.fillStyle='#fffcf3';c.fillText(Math.ceil(o.fuse),x,y+1);
   }
  }
+ contactShade(c,sim);
  // The solver still sees one bed. A new material needs only a finish.
  const q=sim.pbd;
  if(q?.mixed&&!q.showParticles)drawMixture(c,sim,q);
