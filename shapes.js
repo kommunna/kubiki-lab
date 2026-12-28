@@ -2111,12 +2111,51 @@ function stripMasks(r,first){
  }
  return sets.map(cells=>maskBounds({},cells))
 }
+// Only a detached surface flake can be crushed. A small board broken
+// into two comparable pieces still needs two load-bearing bodies.
+function crushedChip(sim,b,m,masks){
+ const i=masks[0].cells.size<masks[1].cells.size?0:1,chip=masks[i];
+ if(!smallChip(chip)||chip.cells.size*5>m.cells.size)return -1;
+ // Keep the material supporting a nail or a flexible joint.
+ for(const j of sim.lab.joints){
+  if(j.bodyA!==b&&j.bodyB!==b)continue;
+  const offset=j.bodyA===b?j.pointA:j.pointB;
+  const q=local(b,j.bodyA?{x:b.position.x+offset.x,y:b.position.y+offset.y}:j.pointA);
+  const x=q.x+m.cx,y=q.y+m.cy;
+  if(chip.cells.has(nearCell(m,x,y)))return -1
+ }
+ return i
+}
+// Sample the missing material itself. A fan of light, short-lived grains
+// carries its mass and local motion without adding any rigid contacts.
+function sawdust(sim,chip,hit,m,center,velocity,spin,angle,size,mass){
+ const n=Math.min(2100-sim.particles.length,Math.round(9+chip.cells.size*.5));
+ if(n<=0)return;
+ const co=Math.cos(angle),si=Math.sin(angle),d=size/N;
+ const nx=si*hit.y-co*hit.x,ny=-si*hit.x-co*hit.y;
+ const cells=Array.from(chip.cells),power=size*Math.min(1.7,Math.sqrt(hit.strength));
+ for(let j=0;j<n;j++){
+  const id=cells[Math.floor((j+.5)*cells.length/n)];
+  const t=(.23+j*.61803399)%1,h=(.72+j*.41421356)%1;
+  const u=(X(id)+t-m.cx)*d,v=(Y(id)+h-m.cy)*d;
+  const dx=co*u-si*v,dy=si*u+co*v;
+  const vx=velocity.x-spin*dy,vy=velocity.y+spin*dx;
+  const carry=Math.min(60,6*size/(Math.hypot(vx,vy)||1));
+  const out=power*(.9+2.9*h),side=power*(t-.5)*8;
+  const r=size*(.014+.021*((j*.754878+.31)%1));
+  sim.particle(center.x+dx,center.y+dy,vx*carry+nx*out-ny*side,vy*carry+ny*out+nx*side,
+   r,1.05+.6*t,'sawdust');
+  const p=sim.particles.at(-1);
+  p.mass=mass/n;p.angle=angle+t*Math.PI;p.spin=22*(h-.5)
+ }
+}
 function tearSheet(sim,b,r,m){
  const o=b.art;
  const law=Fracture.laws[r.kind],cut=Fracture.finish(r,m.loops);
  if(!cut)return;
  const {parts,from,to}=cut;
- if(sim.bodies.length+parts.length-1>300){
+ const crush=parts.length===2&&!r.front.bridge&&r.front.crush;
+ if(!crush&&sim.bodies.length+parts.length-1>300){
   r.blocked=true;r.need=parts.length-1;return false
  }
  let masks;
@@ -2132,8 +2171,14 @@ function tearSheet(sim,b,r,m){
    if(masks.some(g=>g.cells.size<law.minArea))return
   }
  }
- const groups=masks.map(g=>g.cells),contours=[];
+ // Decide before constructing the collision geometry or allocating a
+ // body slot. The surviving side always retains the original rigid body.
+ const dust=crush?crushedChip(sim,b,m,masks):-1;
+ if(crush&&dust<0&&sim.bodies.length>=300){r.blocked=true;r.need=1;return false}
+ const groups=[],contours=[];
  for(let h=0;h<parts.length;h++){
+  if(h===dust)continue;
+  groups.push(masks[h].cells);
   const skin=contactSkin(parts[h],r.vertical,r.kind==='wood');
   if(!skin)return;
   contours.push(Object.assign(skin,masks[h],r.strip?{}:{sheetCut:true}))
@@ -2177,6 +2222,8 @@ function tearSheet(sim,b,r,m){
  }
  if(bridge&&pieces.length===2){
   sim.lab.fibre(pieces[0],pieces[1],pin,bridge.width)
+ }else if(dust>=0){
+  sawdust(sim,masks[dust],crush,m,center,velocity,spin,a,o.s,mass*masks[dust].cells.size/m.cells.size)
  }else if(r.kind==='wood'){
   const angle=a+Math.atan2(from[1]-to[1],from[0]-to[0]);
   for(const [p,dir] of [[from,angle],[to,angle+Math.PI]]){
@@ -2952,11 +2999,14 @@ function scorch(c,b){
  }
  c.restore()
 }
+function smallChip(m){
+ return m.cells.size<=54&&Math.max(m.right-m.left,m.bottom-m.top)<=N*1.25
+}
 // Only pieces produced by a physical fracture are candidates. A timer
 // lives on the body so pause, cloning, undo and sleeping share one clock.
 function looseChip(sim,b){
  const o=b.art;
- if(!o.mesh||o.mesh.cells.size>54||Math.max(o.width,o.height)>1.25){
+ if(!o.mesh||!smallChip(o.mesh)){
   delete o.chipAge;delete o.fade;return false
  }
  if(sim.links.size)for(const link of sim.links.values()){
@@ -3127,7 +3177,7 @@ function afterCut(part){
  delete o.fade;
  if(o.kind==='wood'){
   o.inspectNeck=true;
-  if(o.mesh.cells.size<=54&&Math.max(o.width,o.height)<=1.25)o.chipAge=0;
+  if(smallChip(o.mesh))o.chipAge=0;
   else delete o.chipAge
  }
 }

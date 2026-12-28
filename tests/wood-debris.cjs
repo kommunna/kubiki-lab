@@ -14,23 +14,40 @@ function notch(Engine,width,weight,gravity=9.81){
 }
 const joint=s=>s.lab.joints.find(j=>j.fibre);
 const sag=j=>Math.abs(j.bodyB.angle-j.bodyA.angle-j.fibre.rest);
-function impact(speed){
+function impact(speed,repeat=false){
  const s=new S(1100,1000,60);s.gravity(0,0);
- s.shapes.create(s,'wood','rectangle',{x:330,y:322.5,w:240,h:155},{seed:12,settings:{grain:0}});
- const iron=s.add('iron',450,290.5);Body.setVelocity(iron,pt(0,speed));
- tick(s,12);s.remove(iron);
+ const plate=s.shapes.create(s,'wood','rectangle',{x:330,y:322.5,w:240,h:155},{seed:12,settings:{grain:0}});
+ for(let i=0;i<1+Number(repeat);i++){
+  if(i)reset(plate,450,400);
+  const iron=s.add('iron',450,290.5);Body.setVelocity(iron,pt(0,speed));
+  tick(s,12);s.remove(iron)
+ }
  return s
 }
-function chips(Engine,n=24){
+function reset(b,x,y){
+ Body.setPosition(b,pt(x,y));Body.setAngle(b,0);
+ Body.setVelocity(b,pt(0,0));Body.setAngularVelocity(b,0);Sleeping.set(b,false)
+}
+function chips(Engine,n=24,repeat=false){
  // Keep the small pieces from real impacts, separate them, then count
  // actual physics bodies (not dust sprites) still in the scene at 6 s.
  const s=new Engine(1800,1200,60);s.gravity(0,0);
  for(let i=0;i<n;i++){
   const x=140+295*(i%6),y=100+260*Math.floor(i/6);
   s.shapes.create(s,'wood','rectangle',{x:x-30,y:y-30,w:60,h:60},{seed:i+1,settings:{grain:0}});
-  Body.setVelocity(s.add('iron',x,y-62),pt(0,21))
+  Body.setVelocity(s.add('iron',x,y-62),pt(0,repeat?14:21))
  }
- tick(s,9);
+ tick(s,12);
+ if(repeat){
+  for(const b of [...s.bodies])if(b.label==='iron')s.remove(b);
+  assert.equal(s.bodies.length,n);
+  for(let i=0;i<n;i++){
+   const x=140+295*(i%6),y=100+260*Math.floor(i/6);
+   reset(s.bodies[i],x,y);
+   Body.setVelocity(s.add('iron',x,y-62),pt(0,14))
+  }
+  tick(s,12)
+ }
  let i=0;
  for(const b of [...s.bodies]){
   if(b.label!=='wood'||b.art.mesh.cells.size>54){s.remove(b);continue}
@@ -41,12 +58,14 @@ function chips(Engine,n=24){
 }
 module.exports={notch,chips,impact};
 if(require.main===module){
- for(const Engine of [control,S]){
+ for(const Engine of [control,archiveEngine(114),S]){
   const s=chips(Engine);
   const n=s.bodies.length;
-  tick(s,360);
-  console.log(Engine===S?113:111,'free chips',n,'after 6 s',s.bodies.length);
-  assert.equal(n,24);assert.equal(s.bodies.length,0)
+  const grains=s.particles.filter(p=>p.type==='sawdust').length;
+  assert(Engine===S?grains>=24*12:grains===0);
+  tick(s,360);assert(!s.particles.length);
+  console.log(Engine===S?115:Engine===control?111:114,'free chips',n,'after 6 s',s.bodies.length);
+  assert.equal(n,Engine===S?0:24);assert.equal(s.bodies.length,0)
  }
  const weak=notch(S,6,30),mass=weak.bodies[0].mass;
  tick(weak,16);
@@ -88,13 +107,14 @@ if(require.main===module){
  assert(falling.bodies.length>2);
  assert(Math.abs(falling.bodies.reduce((m,p)=>m+p.mass,0)-original)<1e-6);
  for(const j of falling.lab.joints)assert(falling.bodies.includes(j.bodyA)&&falling.bodies.includes(j.bodyB));
- const busy=chips(S);
+ // Lower-energy repeated blows still produce ordinary physical chips.
+ const busy=chips(S,24,true);
  for(let i=0;i<176;i++)busy.add('wood',1030+65*(i%11),70+66*Math.floor(i/11));
  assert.equal(busy.bodies.length,200);tick(busy,137);
  assert.equal(busy.bodies.filter(b=>b.art.fade>0).length,24);
  tick(busy,70);assert.equal(busy.bodies.length,176);
- const sim=impact(30),chip=sim.bodies.find(b=>b.art.chipAge!=null);
- assert(chip&&chip.art.mesh.cells.size===49);
+ const sim=impact(24,true),chip=sim.bodies.find(b=>b.art.chipAge!=null);
+ assert(chip&&chip.art.mesh.cells.size===43);
  const piece=sim.shapes.create(sim,'wood','rectangle',{x:790,y:100,w:15,h:15},{seed:91});
  assert(piece.art.mesh.cells.size<54);
  Body.setPosition(chip,pt(150,160));Body.setVelocity(chip,pt(0,0));Body.setAngularVelocity(chip,0);

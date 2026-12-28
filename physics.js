@@ -1726,6 +1726,16 @@ class Sandbox{
     const g=this.engine.gravity;
     p.angle+=p.spin*dt;p.spin*=.984;
     p.vx=.988*p.vx+g.x*s*dt*9;p.vy=.988*p.vy+g.y*s*dt*9
+   }else if(p.type==='sawdust'){
+    const g=this.engine.gravity,drag=.93+Math.min(.045,p.r/s*1.25);
+    p.angle+=p.spin*dt;p.spin*=.963;
+    p.vx=p.vx*drag+g.x*s*dt*9;p.vy=p.vy*drag+g.y*s*dt*9;
+    if(p.x<p.r||p.x>this.w-p.r){
+     p.x=clamp(p.x,p.r,this.w-p.r);p.vx*=-.13;p.vy*=.78;p.spin*=.55
+    }
+    if(p.y<p.r||p.y>this.h-p.r){
+     p.y=clamp(p.y,p.r,this.h-p.r);p.vy*=-.13;p.vx*=.78;p.spin*=.55
+    }
    }else if(p.type==='steam'){p.vy-=s*dt*.5}
    else p.vy+=s*dt*7;
   }

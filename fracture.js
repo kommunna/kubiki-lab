@@ -807,6 +807,13 @@ function advance(r,loops,source,shock){
  // Consume only the distance the tip can travel through this wall per
  // physics step. The stored work is spent even after contact is lost.
  if(shock&&!r.strip&&target>f.advance){
+  // Only a collision strong enough to break fresh wood on its own
+  // can pulverise a flake. The actual separation may be several ticks
+  // later, after the solver has cleared this contact's focus.
+  if(law.timber&&f.mode==='chip'&&f.transverse&&target===1&&r.focus?.impact&&r.focus.strength>=1){
+   const {dx,dy,strength}=r.focus;
+   f.crush={x:r.vertical?dy:dx,y:r.vertical?dx:dy,strength}
+  }
   r.pulse={target,rate:min(.62,max(.16,.88*c.step*driving/f.size))};
   return propagate(r)
  }

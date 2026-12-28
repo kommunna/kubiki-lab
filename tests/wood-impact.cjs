@@ -5,7 +5,8 @@ const assert=require('node:assert/strict');
 const S=require('../physics'),{Body,Sleeping}=require('../vendor/matter.min');
 function trial(grain,speed,options={}){
  const {w=240,h=155,side=false,reverse=false,angle=0,seed=12,shape='rectangle',offset=0}=options;
- const sim=new S(1100,900,60);sim.gravity(0,0);
+ const Engine=options.Engine||S;
+ const sim=new Engine(1100,900,60);sim.gravity(0,0);
  const b=sim.shapes.create(sim,'wood',shape,{x:450-w/2,y:400-h/2,w,h},{seed,settings:{grain}});
  const {mass}=b,{source}=b.art.sheet,count=b.art.mesh.cells.size;
  const co=Math.cos(angle),si=Math.sin(angle),sign=reverse?-1:1;
@@ -25,11 +26,20 @@ function trial(grain,speed,options={}){
   if(front){assert(front.advance>=advance);advance=front.advance}
  }
  const parts=sim.bodies.filter(b=>b.label==='wood');
- assert(Math.abs(parts.reduce((v,p)=>v+p.mass,0)-mass)<1e-6);
- assert.equal(parts.reduce((v,p)=>v+p.art.mesh.cells.size,0),count);
+ const dust=sim.particles.filter(p=>p.type==='sawdust');
+ const airborne=dust.reduce((total,p)=>total+p.mass,0);
+ assert(Math.abs(parts.reduce((v,p)=>v+p.mass,airborne)-mass)<1e-6);
+ const missing=count-parts.reduce((v,p)=>v+p.art.mesh.cells.size,0);
+ assert(Math.abs(missing-count*airborne/mass)<1e-6);
+ if(dust.length){
+  assert(front.transverse&&front.mode==='chip'&&front.advance===1);
+  assert(missing>0&&missing<=54&&missing*5<=count);
+  assert(parts.length===1&&parts[0]===b);
+  assert(dust.every(p=>Number.isFinite(p.x+p.y+p.vx+p.vy+p.r+p.angle)))
+ }
  assert(parts.every(p=>p.art.sheet.source===source&&Number.isFinite(p.position.x+p.position.y+p.angle)));
- const fraction=Math.min(...parts.map(p=>p.mass))/mass;
- return {peak,displacement,advance,front,parts,fraction,r}
+ const fraction=airborne?airborne/mass:Math.min(...parts.map(p=>p.mass))/mass;
+ return {peak,displacement,advance,front,parts,fraction,r,dust}
 }
 module.exports=trial;
 if(require.main===module){
@@ -46,10 +56,14 @@ if(require.main===module){
   assert.equal(chip.front.mode,'chip');
   assert(split.fraction>.3&&split.fraction<.51);
   assert(chip.fraction>0&&chip.fraction<.05);
-  const [small,large]=chip.parts.slice().sort((a,b)=>a.mass-b.mass);
-  assert(Math.hypot(small.position.x-large.position.x,small.position.y-large.position.y)>80,'chip left the notch');
+  assert.equal(split.dust.length,0);assert.equal(split.parts.length,2);
+  assert.equal(chip.parts.length,1);assert(chip.dust.length>=12);
+  const large=chip.parts[0],sign=reverse?-1:1;
+  const outward=chip.dust.filter(p=>sign*((p.x-large.position.x)*Math.sin(angle)-
+    (p.y-large.position.y)*Math.cos(angle))>75);
+  assert(outward.length>chip.dust.length/2,'sawdust exits the struck face');
   for(const {parts,front:f} of [chip,split]){
-   assert.equal(parts.length,2);assert.equal(f.advance,1);
+   assert.equal(f.advance,1);
    assert.deepEqual(f.trail,f.guide);
    assert(!f.fork&&parts.every(b=>b.art.sheet.cuts.length===2))
   }
@@ -74,7 +88,7 @@ if(require.main===module){
   const {front:f,parts,r}=trial('auto',20,opts);
   assert.equal(f.mode,'split');assert(f.size>.96*r.width);assert.equal(parts.length,2);
   const flake=trial('auto',20,{...opts,side:!side});
-  assert.equal(flake.front.mode,'chip');assert(flake.fraction<.04)
+  assert.equal(flake.front.mode,'chip');assert(flake.fraction<.04&&flake.dust.length>0)
  }
  const ring=trial(90,23,{shape:'ring'});
  assert.equal(ring.parts.length,1);assert.equal(ring.front.mode,'split');
@@ -97,17 +111,33 @@ if(require.main===module){
  console.log('OK: impact, grain, rotation, reverse, chips, end splits, holes, repeat, undo, texture, mass')
 }
 if(require.main===module&&process.argv.includes('--sweep')){
- const counts={along:0,across:0,diagonal:0,corner:0};
+ const baseline=require('./wood-tools.cjs').archiveEngine(114);
+ const counts={along:0,across:0,diagonal:0,corner:0,rejected:0,sawdust:0};
  for(const [w,h,speed] of [[60,60,21],[340,32,22],[200,160,29],[30,330,21]]){
   for(const grain of [0,90,45,135])for(let i=0;i<12;i++){
    const offset=[.43,.30,.15,.02][i%4]*w*(i%3?-1:1);
-   const {front,parts}=trial(grain,speed,{w,h,seed:i+1,angle:[0,.4,-.92][i%3],offset});
-   assert.equal(parts.length,2);
+   const opts={w,h,seed:i+1,angle:[0,.4,-.92][i%3],offset};
+   const old=trial(grain,speed,{...opts,Engine:baseline});
+   const {front,parts,dust,fraction,advance}=trial(grain,speed,opts);
+   assert.equal(advance,old.advance);
+   assert.equal(front?.mode,old.front?.mode);
+   assert(Math.abs(fraction-old.fraction)<1e-6);
+   // One grazing diagonal on a narrow board already rejects an invalid
+   // cut in the control. It must not produce particles or a new body.
+   if(!old.front){
+    assert.equal(parts.length,1);assert(!dust.length);counts.rejected++;continue
+   }
+   const small=old.parts.find(p=>p.art.mesh.cells.size<=54&&Math.max(p.art.width,p.art.height)<=1.25);
+   const crush=grain===0&&!!small;
+   assert.equal(!!dust.length,crush);
+   assert.equal(parts.length,crush?1:2);
+   if(crush)counts.sawdust++;
    if(grain===90){assert.equal(front.mode,'split');counts.along++}
    else if(grain===0){assert.equal(front.mode,'chip');counts.across++}
    else if(front.mode==='split')counts.diagonal++;
    else{assert.equal(front.mode,'chip');counts.corner++}
   }
  }
+ assert.equal(counts.rejected,1);assert.equal(counts.sawdust,40);
  console.log(counts)
 }

@@ -49,7 +49,7 @@ label select{margin-left:5px}
 <article><h2 id="rightTitle">Поперёк волокон · 0°</h2><canvas width="840" height="660" id="right" aria-labelledby="rightTitle"></canvas><p id="rightState"></p></article>
 </section>
 <footer><button id="play">Повторить</button><div class="rail"><input id="frame" aria-label="Кадр удара" type="range" min="0" max="12" value="10"><span id="step"></span></div></footer>
-<p>Потяните ползунок, чтобы рассмотреть трещину по кадрам. Камера следует за центром массы древесины. Процент после разлома показывает долю массы меньшего куска.</p>
+<p>Потяните ползунок, чтобы рассмотреть трещину по кадрам. Камера следует за центром массы древесины. При сильном ударе поперёк волокон мелкий скол сразу разлетается опилками. Процент показывает долю массы опилок или меньшего куска.</p>
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js"></script>
@@ -82,14 +82,18 @@ label select{margin-left:5px}
  }
  function paint({sim,mass,id,ctx}){
   const parts=sim.bodies.filter(b=>b.label==='wood');
+  const solid=parts.reduce((sum,b)=>sum+b.mass,0);
   let x=0,y=0;
-  for(const b of parts){x+=b.position.x*b.mass/mass;y+=b.position.y*b.mass/mass}
+  for(const b of parts){x+=b.position.x*b.mass/solid;y+=b.position.y*b.mass/solid}
   ctx.resetTransform();ctx.clearRect(0,0,840,660);
   ctx.setTransform(2.4,0,0,2.4,420-2.4*x,389-2.4*y);
   Art.draw(ctx,sim);
   const f=parts[0].art.flex?.front;
   const fraction=Math.min(...parts.map(p=>p.mass))/mass;
-  el(id+'State').textContent=parts.length>1?
+  const dust=sim.particles.filter(p=>p.type==='sawdust').length;
+  el(id+'State').textContent=dust?
+   'Опилки · '+((1-solid/mass)*100).toFixed(1).replace('.',',')+' % массы':
+   parts.length>1?
    (fraction<.09?'Откололось ':'Меньший фрагмент · ')+(fraction*100).toFixed(1).replace('.',',')+' %':
    f?.advance?(parts[0].art.flex.pulse?'Трещина растёт':'Трещина остановилась'):step?'Без трещины':'До удара'
  }

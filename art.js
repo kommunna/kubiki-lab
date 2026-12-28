@@ -1852,6 +1852,10 @@ function draw(c,sim,preview,metal){
  for(let p of particles){
   const f=p.life/p.total,rad=p.r*(.28+f*.8);
   c.globalAlpha=Math.min(1,f*3)*.84;
+  if(p.type==='sawdust'){
+   c.fillStyle=p.spin<0?'#b96c2d':p.r<s*.026?'#e49542':'#f6bd6d';
+   c.beginPath();c.ellipse(p.x,p.y,rad*1.32,rad*.76,p.angle,0,Math.PI*2);c.fill();continue
+  }
   if(p.type==='splinter'){
    c.save();c.translate(p.x,p.y);c.rotate(p.angle);
    const length=p.r*(p.stretch||1)*(1.55+.33*Math.sin(p.spin)),edge=p.r*.45;
