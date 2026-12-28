@@ -294,7 +294,7 @@ const boons=[];
 const workshop=new Sandbox(900,600,60,k=>boons.push(k));
 assert.equal(workshop.add('coal',300,300),null);
 const board=workshop.add('wood',450,65);
-run(workshop,105);assert.ok(board.art.cracked);
+run(workshop,105);assert.ok(board.art.flex.front.advance>0&&board.art.flex.front.advance<1);
 function dropAgain(body,x){
  Matter.Body.setPosition(body,{x,y:65});Matter.Sleeping.set(body,false)
 }

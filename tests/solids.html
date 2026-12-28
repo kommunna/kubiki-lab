@@ -48,10 +48,10 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
 </style>
 <main>
 <header>
- <div><small>КУБИКИ &nbsp; / &nbsp; ЛАБОРАТОРИЯ МАТЕРИАЛОВ</small><h1>Как гнутся материалы</h1></div>
+ <div><small>КУБИКИ &nbsp; / &nbsp; ЛАБОРАТОРИЯ МАТЕРИАЛОВ</small><h1 id="heading">Как гнутся материалы</h1></div>
  <a href="../">Открыть игру ↗</a>
 </header>
-<p>Выберите два материала и потяните ползунок. Отпустите детали, чтобы увидеть, какие из них сохранят изгиб.</p>
+<p id="intro">Выберите два материала и потяните ползунок. Отпустите детали, чтобы увидеть, какие из них сохранят изгиб.</p>
 <section class="row" aria-label="Условия опыта">
  <div class="options" id="shapes" role="group" aria-label="Форма">
   <button id="bar" aria-pressed="true">Планка</button><button id="plate" aria-pressed="false">Пластина</button><button id="ring" aria-pressed="false">Кольцо</button>
@@ -61,18 +61,18 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
  </div>
 </section>
 <div class="grid">
- <article><div class="selects"><select id="left" aria-label="Первый материал"></select><span class="state" id="leftState"></span></div>
+ <article><div class="selects"><strong id="leftName" hidden></strong><select id="left" aria-label="Первый материал"></select><span class="state" id="leftState"></span></div>
  <canvas id="leftView" width="1080" height="520" aria-label="Первая деталь"></canvas>
  <div class="reading"><span id="leftValue"></span><b id="leftMeasure"></b></div><p class="desc" id="leftInfo"></p></article>
- <article><div class="selects"><select id="right" aria-label="Второй материал"></select><span class="state" id="rightState"></span></div>
+ <article><div class="selects"><strong id="rightName" hidden></strong><select id="right" aria-label="Второй материал"></select><span class="state" id="rightState"></span></div>
  <canvas id="rightView" width="1080" height="520" aria-label="Вторая деталь"></canvas>
  <div class="reading"><span id="rightValue"></span><b id="rightMeasure"></b></div><p class="desc" id="rightInfo"></p></article>
 </div>
 <section class="row" aria-label="Нагрузка">
  <label id="slider" for="pull">Ход вниз <input id="pull" type="range" min="0" max="120" value="52"><output id="distance" for="pull"></output></label>
- <div class="actions"><button id="go">Согнуть</button><button id="release">Отпустить</button><button id="reset">Сброс</button></div>
+ <div class="actions"><button id="go">Согнуть</button><button id="release">Отпустить</button><button id="repeat" hidden>Повторить нагрузку</button><button id="reset">Сброс</button></div>
 </section>
-<footer><span id="caption" aria-live="polite"></span><span id="legend" hidden>0% <i id="key"></i> 100%</span><a href="deformation.html">Опыты с железом ↗</a></footer>
+<footer><span id="caption" aria-live="polite"></span><span id="legend" hidden>0% <i id="key"></i> 100%</span><a id="other" href="wood.html">Дерево в v100 и v101 ↗</a><a href="deformation.html">Опыты с железом ↗</a></footer>
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../flip.js"></script>
@@ -87,9 +87,17 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
 <script src="../buoyancy.js"></script>
 <script src="../physics.js"></script>
 <script src="../art.js"></script>
+<!-- wood comparison -->
 <script>
 (()=>{
  const by=id=>document.getElementById(id);
+ const compare=typeof classic100!=='undefined';
+ if(compare){
+  by('heading').textContent='Как ломается дерево';
+  by('intro').textContent='Нажмите «Отпустить», затем «Повторить нагрузку». Для полного раскола нажмите «Согнуть». Попробуйте пластину, чтобы сравнить положение трещин.';
+  by('repeat').hidden=false;
+  by('other').textContent='Другие материалы ↗';by('other').href='materials.html'
+ }
  const catalog={
   wood:['Дерево','После небольшого изгиба появляется трещина. Повторный удар рядом с ней может расколоть деталь.'],
   iron:['Железо','Под нагрузкой остаётся изгиб. Повторные сильные сгибы накапливают усталость.'],
@@ -110,24 +118,28 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
  let shape='bar',map='normal',samples,step=0,free=0,frame=0;
  const num=x=>x.toFixed(1).replace('.',',');
  function sample(id){
-  const sim=new Sandbox(900,620,60),k=by(id).value;
+  const old=compare&&id==='left';
+  const sim=new (old?classic100.S:Sandbox)(900,620,60),k=by(id).value;
+  const A=sim.shapes,artist=old?classic100.Art:Art;
   sim.gravity(0,0);sim.space=true;
   const bar=shape==='bar',box=bar?{x:250,y:300,w:400,h:14}:{x:350,y:220,w:200,h:160};
-  const b=Shapes.create(sim,k,shape==='ring'?'ring':'rectangle',box);
-  const a={x:450,y:bar?307:230},g=Shapes.bendHandle(sim,b,a);
-  by(id+'Info').textContent=catalog[k][1];
-  return {id,sim,b,a,g,base:b.art.mesh,ctx:by(id+'View').getContext('2d'),cut:0}
+  const b=A.create(sim,k,shape==='ring'?'ring':'rectangle',box);
+  const a={x:450,y:bar?307:230},g=A.bendHandle(sim,b,a);
+  by(id+'Info').textContent=compare?(old?
+   'В исходной версии разные типы нагрузки могли вызвать разные способы раскола.':
+   'Края надлома сходятся после снятия нагрузки. Следующий сгиб может продвинуть трещину дальше.'):catalog[k][1];
+  return {id,sim,b,a,g,A,artist,age:0,base:b.art.mesh,ctx:by(id+'View').getContext('2d'),cut:0}
  }
  function draw(item){
-  const {id,sim,b,a,g,ctx:c,base,cut}=item;
+  const {id,sim,b,a,ctx:c,base,cut,A,artist}=item;
   const r=b.art.flex,bar=shape==='bar';
   const scale=bar?2.36:2.56;
   c.setTransform(scale,0,0,scale,540-450*scale,260-(bar?337:300)*scale);
   const overlay=map==='normal'?null:{mode:map,peak:0};
-  Art.draw(c,sim,null,overlay);
+  artist.draw(c,sim,null,overlay);
   c.save();c.lineWidth=1.2;c.strokeStyle='#62544b78';c.setLineDash([4,5]);
-  c.translate(450,bar?307:300);c.scale(60/Shapes.N,60/Shapes.N);
-  c.lineWidth=.34;c.setLineDash([1.2,1.3]);c.stroke(Shapes.outline(base));c.restore();
+  c.translate(450,bar?307:300);c.scale(60/A.N,60/A.N);
+  c.lineWidth=.34;c.setLineDash([1.2,1.3]);c.stroke(A.outline(base));c.restore();
   if(!free&&!cut){
    const x=a.x+(shape==='plate'?.5*step:0),y=a.y+step;
    c.save();c.strokeStyle='#234d51';c.fillStyle='#fffcf7';c.lineWidth=2;
@@ -136,19 +148,25 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
    c.fillStyle='#237963';c.beginPath();c.arc(x,y,2,0,Math.PI*2);c.fill();c.restore()
   }
   const state=by(id+'State'),n=sim.bodies.length;
-  const bend=r?Math.max(...r.q.map(Math.abs))*b.art.s/Shapes.N:0;
+  const bend=r?Math.max(...r.q.map(Math.abs))*b.art.s/A.N:0;
   state.dataset.broken=String(!!(cut||r?.front));
   state.textContent=cut?(n>1?n+' части':'Разрыв стенки'):r?.front?'Трещина':!step?'Без нагрузки':
    free?(bend<.05?'Исходная форма':free>=180?'Остаточный изгиб':'Восстановление'):'Под нагрузкой';
+  if(compare&&r?.front&&!cut){
+   state.textContent='Трещина · '+Math.round(r.front.advance*100)+'%';
+   by(id+'Info').textContent=free&&bend<.05?'Доска выпрямилась. След надлома остался.':
+    'Длина трещины указана в процентах от пути до противоположной стенки.'
+  }
   by(id+'Value').textContent=cut?'Разрыв при ходе':free?'Остаточное смещение':'Макс. смещение контура';
   by(id+'Measure').textContent=(cut||num(bend))+' пикс.';
  }
  function render(){
   by('distance').textContent=step+' пикс.';
   release.disabled=!step||!!free||samples.every(x=>x.cut);
+  if(compare)by('repeat').disabled=free!==180||samples.every(x=>x.cut);
   by('legend').hidden=map==='normal';
   by('caption').textContent=free?'Без нагрузки · '+free+' из 180 шагов. Пунктир показывает исходную форму.':
-   'Кружок показывает положение захвата. При разрыве образец останавливается.';
+   'Кружок показывает положение захвата. Пунктир отмечает исходный контур.';
   samples.forEach(draw)
  }
  function reset(){
@@ -158,9 +176,9 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
   step++;
   for(const item of samples){
    if(item.cut)continue;
-   const {sim,b,a,g}=item;
-   Shapes.pullHandle(sim,g,{x:a.x+(shape==='plate'?step*.5:0),y:a.y+step});
-   if(Shapes.stepBeam(sim,b,g.r,g)){
+   const {sim,b,a,g,A}=item;
+   A.pullHandle(sim,g,{x:a.x+(shape==='plate'?step*.5:0),y:a.y+step});
+   if(A.stepBeam(sim,b,g.r,g)){
     item.cut=step;
     // Show the actual initial separation, then freeze this specimen.
     if(sim.bodies.length>1)for(let f=0;f<5;f++)sim.tick()
@@ -177,7 +195,7 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
   while(step<target)advance();
   pull.value=step;render()
  }
- function animate(releasing){
+ function animate(releasing,limit=120){
   stop();go.textContent='Пауза';
   function tick(){
    if(releasing){
@@ -185,9 +203,15 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
      free++;
      for(const item of samples)if(!item.cut)item.sim.tick()
     }
-   }else{advance();pull.value=step}
+   }else if(step<limit&&!samples.every(x=>x.cut)){
+    advance();pull.value=step
+   }
+   let flying=false;
+   for(const item of samples)if(item.cut&&item.b.label==='wood'&&item.age<23){
+    item.sim.tick();item.age++;flying=true
+   }
    render();
-   if(releasing?free>=180:step>=120||samples.every(x=>x.cut))stop();
+   if(releasing?free>=180:!flying&&(step>=limit||samples.every(x=>x.cut)))stop();
    else frame=requestAnimationFrame(tick)
   }
   tick()
@@ -195,11 +219,16 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
  for(const [i,id] of ids.entries()){
   const menu=by(id);
   for(const [k,[name]] of Object.entries(catalog))menu.add(new Option(name,k));
-  menu.value=i?'rubber':'wood';
+  menu.value=compare?'wood':i?'rubber':'wood';
+  if(compare){
+   menu.hidden=true;by(id+'Name').hidden=false;
+   by(id+'Name').textContent=(i?'v101':'v100')+' · Дерево'
+  }
   menu.onchange=()=>{reset();seek(+pull.value)}
  }
  for(const name of shapes)by(name).onclick=()=>{
   shape=name;
+  if(compare)pull.value=shape==='plate'?22:31;
   for(const id of shapes)by(id).setAttribute('aria-pressed',String(id===shape));
   reset();seek(+pull.value)
  };
@@ -216,7 +245,14 @@ footer{margin:18px 4px;font-size:14px;color:#6b594a}
   animate(false)
  };
  release.onclick=()=>animate(true);
- seek(+pull.value)
+ if(compare)by('repeat').onclick=()=>{
+  const limit=step;
+  for(const item of samples)if(!item.cut){
+   item.g=item.A.bendHandle(item.sim,item.b,item.a)
+  }
+  step=0;free=0;animate(false,limit)
+ };
+ seek(compare?31:+pull.value)
 })()
 </script>
 </html>

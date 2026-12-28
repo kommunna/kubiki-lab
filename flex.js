@@ -4,11 +4,11 @@
 // q, pitch, and thickness are in material cells. Time is a 60 Hz tick.
 (function(root){
 const laws={
- iron:{bend:1.75,stretch:.11,yield:.044,flow:.18,rupture:.42,work:.31},
- wood:{bend:.58,stretch:.055,yield:.022,flow:0,rupture:.049,work:Infinity}
+ iron:{bend:1.75,stretch:.11,yield:.044,flow:.18,rupture:.42,work:.31}
 };
 const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
 function create(kind,width,thickness){
+ if(!Object.hasOwn(laws,kind))return;
  const n=clamp(Math.round(width/6),4,36);
  const vec=()=>new Float64Array(n+1);
  return {kind,width,n,pitch:width/n,thickness,q:vec(),v:vec(),rest:vec(),wear:vec(),

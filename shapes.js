@@ -1388,10 +1388,10 @@ function stripSkin(r){
 
 // Stock blocks share only their undeformed reference measurements.
 const restShapes=new Map();
-function materialState(b){
+function materialState(b,rest){
  const o=b.art,id=!o.mesh&&[b.label,o.width,o.height].join('/');
  const ref=id&&restShapes.get(id);
- const m=o.mesh||ref?.base||stock(b),vertical=m.bottom-m.top>m.right-m.left;
+ const m=rest||o.mesh||ref?.base||stock(b),vertical=m.bottom-m.top>m.right-m.left;
  const start=vertical?m.top:m.left,width=(vertical?m.bottom:m.right)-start;
  const bottom=vertical?m.left:m.top,depth=(vertical?m.right:m.bottom)-bottom;
  if(width<8||m.cells.size<24)return;
@@ -1580,6 +1580,9 @@ function pressBeams(sim){
     if(!(impulse>.001))continue;
     let drive=v*Math.min(.58,impulse*.024*(60/sim.size)**3)*Math.min(2,6/r.thickness);
     if(body.label!=='iron')drive*=Fracture.laws[body.label].compliance;
+    // A long thin board sags more under a sustained transverse load.
+    // Bound the lever gain to keep extreme aspect ratios stable.
+    if(body.label==='wood'&&r.strip)drive*=Math.min(5,Math.max(1,r.width/(6*r.thickness)));
     if(r.cloud){
      const at=ironPoint(body,r,local(body,p.vertex));Iron.load(r,at.x,at.y,0,drive)
     }else Flex.load(r,station(body,r,local(body,p.vertex)),drive)
@@ -1703,10 +1706,6 @@ function moveBeam(sim,b,r,cutting,faces){
    }
   }
   rekeyFields(o,r,delta);
-  if(o.fissure)for(const p of o.fissure){
-   const u=Math.floor(r.vertical?p.y:p.x)-r.start;
-   if(u>=0&&u<r.width)p[r.vertical?'x':'y']+=delta[u]
-  }
   for(let u=0;u<r.width;u++)r.offset[u]+=delta[u]
  }
  r.painted.set(r.q);
@@ -1722,6 +1721,51 @@ function moveBeam(sim,b,r,cutting,faces){
  Body.setMass(b,mass);inertia(b);
  for(const j of pins)sim.lab.bind(j,b);
  if(change>.15)wakeNearby(sim,[b])
+}
+// Chips are visual only. Use a deterministic fan and the local velocity
+// at the lip. Do not consume the random sequence of the simulation.
+function splinters(sim,point,angle,s,velocity,count){
+ const size=count>5?1:.64;
+ const speed=Math.hypot(velocity.x,velocity.y),carry=Math.min(60,s*5/(speed||1));
+ const seed=point.x*.031+point.y*.013;
+ for(let i=0;i<count&&sim.particles.length<2100;i++){
+  const t=(i*.61803399+.21)%1,h=Math.sin(seed+4.16*i);
+  const a=angle+(t-.5)*(count>5?5.4:2.55);
+  const v=(2.1+1.25*h+1.35*t)*size*s;
+  const radius=(.038+.043*t)*s*size;
+  sim.particle(point.x,point.y,Math.cos(a)*v+velocity.x*carry,Math.sin(a)*v+velocity.y*carry,
+   radius,(.44+.4*t)*size,'splinter');
+  const p=sim.particles.at(-1);
+  p.angle=angle+Math.PI*.5+h*.48;p.spin=(i%2?1:-1)*(6+13*t)
+ }
+}
+// A bend in a snapped board is still elastic. Give each sufficiently long
+// piece its own unloaded contour and transfer the local displacement into
+// the same solver. Keep the actual torn edge and the current world pose.
+function springBack(part,parent){
+ const m=part.art.mesh,v=parent.vertical;
+ if(m.scars||!m.loops||m.cells.size<24)return;
+ const start=v?m.top:m.left,width=(v?m.bottom:m.right)-start;
+ if(width<8||width*width<2.2*m.cells.size)return;
+ const shift=start-parent.start;
+ const at=x=>Flex.at(parent,x-parent.start);
+ let peak=0;
+ for(let i=0;i<width;i++)peak=Math.max(peak,Math.abs(at(start+i+.5)));
+ if(peak<1.25)return;
+ const paths=m.loops.map(loop=>loop.map(([x,y])=>v?[x-at(y),y]:[x,y-at(x)]));
+ const rest=contactSkin(paths,v);
+ if(!rest)return;
+ const cells=new Set();
+ for(const id of m.cells){
+  const u=(v?Y(id):X(id))-parent.start;
+  cells.add(id-parent.offset[u]*(v?1:stride))
+ }
+ const r=materialState(part,maskBounds(rest,cells));
+ if(!r?.strip||v!==r.vertical){delete part.art.flex;return}
+ for(let i=0;i<r.cloud.n;i++)r.cloud.dy[i]=at(start+r.cloud.x[i]);
+ for(let i=0;i<=r.n;i++)r.painted[i]=r.q[i]=at(start+r.pitch*i);
+ r.offset.set(parent.offset.subarray(shift,shift+r.width));
+ r.cloud.release=5
 }
 function tear(sim,b,r,cuts){
  const o=b.art,m=o.mesh||r.base;
@@ -1803,12 +1847,13 @@ function tear(sim,b,r,cuts){
   })
  }
  if((r.fronts?.length>1||r.front?.fork)&&contours)Fracture.carry(r,m.loops,contours);
- delete o.flex;o.cracked=false;o.fissure=null;o.impact=null;
+ delete o.flex;o.impact=null;
  const parts=replace(sim,b,m,groups,'edit',contours);
  for(let i=0;i<parts.length;i++){
   const part=parts[i],p=part.art;
   p.fractures=(p.fractures||0)+1;if(p.kind==='brick')p.stage=p.fractures;p.torn=true;p.ready=p.nextImpact=sim.t+.28;
   if(p.kind==='iron'&&!o.temper)p.heat=o.heat;
+  if(p.kind==='wood')springBack(part,r);
   Body.setMass(part,mass*groups[i].size/m.cells.size);inertia(part);
   const out=((speed[i].x-along)/r.width)*b.art.s*.08;
   const transverse=(speed[i].y-mean)*b.art.s/N*.5;
@@ -1818,10 +1863,16 @@ function tear(sim,b,r,cuts){
  for(const x of cuts){
   const u=x+r.start,v=r.lo[x]+r.offset[x]+r.thickness*.5;
   const dx=(r.vertical?v:u)-m.cx,dy=(r.vertical?u:v)-m.cy;
+  if(r.kind==='wood'){
+   const point={x:center.x+(dx*c-dy*s)*o.s/N,y:center.y+(dx*s+dy*c)*o.s/N};
+   const angle=a+(r.vertical?0:Math.PI*.5)+(Flex.at(r,x)<0?Math.PI:0);
+   splinters(sim,point,angle,o.s,{x:vel.x-spin*(point.y-center.y),y:vel.y+spin*(point.x-center.x)},12);
+   continue
+  }
   for(let i=-2;i<=2;i++){
    const vx=i*.86,vy=-(1.4+Math.sin(i*8)*1.3);
    sim.particle(center.x+(dx*c-dy*s)*o.s/N,center.y+(dx*s+dy*c)*o.s/N,
-    (vx*c-vy*s)*o.s,(vx*s+vy*c)*o.s,o.s*.034,.21,o.kind==='wood'?'splinter':'dust')
+    (vx*c-vy*s)*o.s,(vx*s+vy*c)*o.s,o.s*.034,.21,'dust')
   }
  }
  return true
@@ -1877,7 +1928,7 @@ function tearSheet(sim,b,r,m){
   o[name]=field
  }
  if(r.fronts?.length>1||r.front?.fork)Fracture.carry(r,m.loops,contours);
- delete o.flex;o.cracked=false;o.fissure=null;o.impact=null;
+ delete o.flex;o.impact=null;
  const pieces=replace(sim,b,m,groups,'edit',contours);
  let kick=0;
  if(pieces.length===2){
@@ -1893,7 +1944,15 @@ function tearSheet(sim,b,r,m){
   Body.setVelocity(part,{x:velocity.x-spin*(part.position.y-center.y)+(co*nx-si*ny)*dv,
    y:velocity.y+spin*(part.position.x-center.x)+(si*nx+co*ny)*dv})
  }
- for(let k=-2;k<=2;k++)sim.particle(mid.x,mid.y,k*o.s*.7,-o.s*1.35,o.s*.034,.21,b.label==='wood'?'splinter':'dust');
+ if(r.kind==='wood'){
+  const angle=a+Math.atan2(from[1]-to[1],from[0]-to[0]);
+  for(const [p,dir] of [[from,angle],[to,angle+Math.PI]]){
+   const u=(p[0]-m.cx)*o.s/N,v=(p[1]-m.cy)*o.s/N;
+   const dx=co*u-si*v,dy=si*u+co*v;
+   splinters(sim,{x:center.x+dx,y:center.y+dy},dir,o.s,
+    {x:velocity.x-spin*dy,y:velocity.y+spin*dx},7)
+  }
+ }else for(let k=-2;k<=2;k++)sim.particle(mid.x,mid.y,k*o.s*.7,-o.s*1.35,o.s*.034,.21,'dust');
  return true
 }
 // Releasing a reversible material restores its actual collision shape,
@@ -1920,7 +1979,7 @@ function stepIron(sim,b,r,handle,defer){
  const o=b.art,c=r.cloud,loaded=c.fy.some(Boolean);
  if(!handle&&!r.pulse&&r.idle>=4&&loaded===r.loaded){
   if(!loaded)return;
-  if(r.quiet&&c.fy.every((x,i)=>Math.abs(x-r.quiet[i])<.009)){c.fy.fill(0);return}
+  if(r.quiet&&c.fy.every((x,i)=>Math.abs(x-r.quiet[i])<.009)){c.fy.fill(0);if(r.kind==='wood')r.focus=null;return}
   r.idle=0
  }
  if(loaded){r.quiet??=new Float64Array(c.n);r.quiet.set(c.fy)}
@@ -1955,7 +2014,12 @@ function stepIron(sim,b,r,handle,defer){
   const front=Fracture.advance(r,surface,source,shock);
   if(r.strip&&front&&cuts.length===1)cuts[0]=front.x
  }
- if(r.kind==='wood'&&r.front?.advance>0)o.cracked=true;
+ if(r.kind==='wood'){
+  r.focus=null;
+  if(!driven&&!r.pulse&&r.idle>=4&&r.fronts){
+   for(const f of r.fronts)f.loss=.42*f.advance
+  }
+ }
  if(!r.strip){
   // The actual front must reach the far face before opening the contour.
   cuts.length=r.front?.advance===1?1:0
@@ -1971,7 +2035,16 @@ function fitIron(sim,b,r,cuts,defer,driven,surface){
   if(r.fronts&&!cuts.length){
    surface??=r.flat?stripSkin(r):materialSkin(r);
    const open=Fracture.open(r,surface,driven||r.pulse);
-   if(open!==surface)faces=open
+   if(open!==surface)faces=open;
+   if(r.kind==='wood'&&r.front){
+    const f=r.front,stage=f.advance>.55?2:f.advance>.09?1:0;
+    if(stage>(f.chips||0)){
+     f.chips=stage;
+     const trail=r.lines[r.fronts.indexOf(f)],p=trail[0],z=trail.at(-1);
+     const m=o.mesh||r.base,point=world(b,p[0]-m.cx,p[1]-m.cy);
+     splinters(sim,point,b.angle+Math.atan2(p[1]-z[1],p[0]-z[0]),o.s,b.velocity,stage+2)
+    }
+   }
   }
   if(r.flat){
    moveBeam(sim,b,r,cuts.length,faces);
@@ -2017,14 +2090,6 @@ function stepBeam(sim,b,r,handle,defer=false){
  }
  if(!defer||cuts.length)moveBeam(sim,b,r,cuts.length);
  if(cuts.length&&tear(sim,b,r,cuts))return true;
- if(o.kind==='wood'&&r.peak>.45&&!o.fissure){
-  const x=Math.min(r.width-1,Math.round(r.crack*r.pitch)),pts=[];
-  for(let i=0;i<(r.hi[x]-r.lo[x])*.68;i++){
-   const u=x+r.start+(i%2)*.38,v=r.lo[x]+r.offset[x]+i;
-   pts.push(r.vertical?{x:v,y:u}:{x:u,y:v})
-  }
-  o.fissure=pts
- }
 }
 
 // A collision may touch several sections in one tick. Keep one peak per
@@ -2263,15 +2328,12 @@ function fracture(sim,b,hit){
  const stage=o.stage||0;
  if(sim.t<o.ready||sim.t<o.nextImpact||b.isStatic)return;
  // Area is expressed in material cells, so camera zoom never changes brittleness.
- const minArea=({wood:24,coal:18,stone:40,brick:46})[k]||18;
+ const minArea=({coal:18,stone:40,brick:46})[k]||18;
  const mineral=k==='brick'||k==='stone';
  if(mineral&&((o.fractures||0)>=2||m.cells.size<minArea))return crumble(sim,b,m);
  if(m.cells.size<minArea)return;
  const q=world(b,hit.x,hit.y),s=sim.size;
  const cut=crack(b,hit),{points,vertical,depth,direction}=cut;
- if(k==='wood'&&!o.cracked){
-  o.cracked=true;o.ready=sim.t+.28;o.fissure=points.slice(0,Math.ceil(points.length*.62));return
- }
  const halves=[new Set(),new Set()];
  for(const i of m.cells){
   const u=X(i)+.5,v=Y(i)+.5;
@@ -2301,7 +2363,6 @@ function fracture(sim,b,hit){
  }
  if(groups.length+sim.bodies.length>301)return;
  const axis=b.angle+(vertical?0:Math.PI/2),vx=Math.cos(axis),vy=Math.sin(axis);
- o.fissure=null;o.cracked=false;
  for(const part of replace(sim,b,m,groups,'edit')){
   const art=part.art;
   art.fractures=(art.fractures||0)+1;art.nextImpact=art.ready=sim.t+.25;
@@ -2312,7 +2373,7 @@ function fracture(sim,b,hit){
   Body.setVelocity(part,{x:part.velocity.x*.74+vx*push,y:part.velocity.y*.74+vy*push});
   Body.setAngularVelocity(part,part.angularVelocity*.5+sign*.043)
  }
- for(let i=0;i<6;i++)sim.particle(q.x,q.y,(Math.random()-.5)*s*4,-Math.random()*s*2,s*.046,.38,k==='wood'?'chip':'dust')
+ for(let i=0;i<6;i++)sim.particle(q.x,q.y,(Math.random()-.5)*s*4,-Math.random()*s*2,s*.046,.38,'dust')
 }
 // Moisture and heat live in the same integer coordinates as the shape mask.
 // A stock block needs only one immutable mask, even under a continuous stream.
@@ -2618,11 +2679,6 @@ function scorch(c,b){
  c.save();c.scale(d,d);
  if(o.mesh)c.clip(outline(m),'evenodd');
  else{c.beginPath();c.roundRect(-m.cx,-m.cy,m.right,m.bottom,3);c.clip()}
- if(o.fissure){
-  c.strokeStyle='#7d4227';c.lineWidth=.68;c.lineJoin='round';c.beginPath();
-  for(const p of o.fissure)c.lineTo(p.x-m.cx,p.y-m.cy);
-  c.stroke()
- }
  if(o.temper||o.damp?.size||o.fire&&o.embers)thermalLayer(c,b,m);
  if(!o.fire&&o.focus&&o.heat>.01){
   const {x,y}=o.focus;
@@ -2636,7 +2692,11 @@ function step(sim,b){
  const o=b.art;
  if(o.broken)return;
  if(o.flex&&o.flex.kind!==b.label){delete o.flex;delete o.strikes}
- if(o.fracturing){const hit=o.fracturing;o.fracturing=null;fracture(sim,b,hit);if(!sim.bodies.includes(b))return}
+ if(o.fracturing){
+  const hit=o.fracturing;o.fracturing=null;
+  if(b.label==='coal'||b.label==='brick'||b.label==='stone')fracture(sim,b,hit);
+  if(!sim.bodies.includes(b))return
+ }
  if(o.relax?.elastic){
   if(sim.t>=o.relax.at)o.relax=null;
   return
@@ -2863,7 +2923,7 @@ function resize(sim,session,p,locked){
    mesh=geometry(cells)
   }
   const pos=at((mesh.cx-(sx<0?nx:0))*o.s/N,(mesh.cy-(sy<0?ny:0))*o.s/N);
-  o.custom=true;o.relax=o.impact=null;o.skin=o.embers=o.fissure=null;
+  o.custom=true;o.relax=o.impact=null;o.skin=o.embers=null;
   if(art.damp||art.embers||art.temper){
    for(const field of ['damp','embers','front','temper']){
     if(!art[field]?.size)continue;
@@ -2963,30 +3023,11 @@ function blastDamage(sim,b,center,small){
   const pressure={p:{x:hit.x-m.cx,y:hit.y-m.cy},x:hit.nx,y:hit.ny,intensity:(small?4.7:11)*power};
   const n=sim.bodies.length;
   if(onBeamImpact(sim,b,pressure,true)){
-   if(b.label==='wood'&&power>.36){
-    const q=world(b,pressure.p.x,pressure.p.y);
-    for(let i=0;i<5;i++)sim.particle(q.x,q.y,(Math.random()-.5)*s*3,-s*(1+Math.random()),s*.07,.45,'splinter')
-   }
    return sim.bodies.length>n
   }
   if(b.label==='iron'){bendMetal(sim,b,m,pressure);return false}
  }
- if(b.label!=='wood')return false;
- const radius=.76*N*(.68+power)*(small?.78:1);
- const result=new Set(),debris=[];
- for(const i of m.cells){
-  const x=X(i)+.5-hit.x,y=Y(i)+.5-hit.y;
-  if(sq(x)+sq(y)<radius*radius*(.75+Math.random()*.6))debris.push(i);else result.add(i)
- }
- for(let n=0;n<Math.min(32,Math.ceil(debris.length/6));n++){
-  const i=debris[Math.floor(n*debris.length/Math.min(32,Math.ceil(debris.length/6)))];
-  const q=world(b,X(i)+.5-m.cx,Y(i)+.5-m.cy);
-  const a=Math.atan2(q.y-center.y,q.x-center.x)+(Math.random()-.5)*2.6,k=sim.size*(2+Math.random()*7);
-  sim.particle(q.x,q.y,k*Math.cos(a),k*Math.sin(a)-sim.size*2,sim.size*(.07+.15*Math.random()),.65+Math.random()*.7,'splinter')
- }
- const groups=split(result).filter(group=>group.size>=14).slice(0,Math.min(8,301-sim.bodies.length));
- replace(sim,b,m,groups,'edit');
- return !groups.length||groups.length>1
+ return false
 }
 
 // Rasterise connected drops in world space, including the thin bridges

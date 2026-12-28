@@ -156,7 +156,7 @@ class Sandbox{
   b.art={kind,s,color,width,height,life:4.7,fire:false,heat:0,smoke:0};
   if(kind==='sponge')Object.assign(b.art,{water:0,capacity:216,dryUntil:0,drip:0,evaporation:0,warming:0});
   if(kind==='slime'){b.art.squash=0;this.configure(b,{strength:options.strength??50})}
-  if(kind==='wood')Object.assign(b.art,{stage,ready:0,cracked:false});
+  if(kind==='wood')b.art.stage=stage;
 
   if(kind==='coal')b.art.life=9;
   if(kind==='brick')Object.assign(b.art,{stage,ready:this.t+(stage?.23:0)});
@@ -489,9 +489,9 @@ class Sandbox{
   const o=b.art,{x,y}=b.position,s=o.s;
   if(o.charring){
    // Keep the original rigid body, pins, strings and momentum.
-   o.skin=o.fissure=o.embers=o.front=o.focus=o.spots=null;o.heat=0;
+   o.skin=o.embers=o.front=o.focus=o.spots=null;o.heat=0;
    delete o.flex;delete o.strikes;
-   b.label=o.kind='coal';o.life=9;o.fire=o.charring=o.cracked=false;
+   b.label=o.kind='coal';o.life=9;o.fire=o.charring=false;
    o.wetUntil=this.t+1.15;
    if(!this.space){this.space=true;this.notify('space')}
    return
@@ -663,8 +663,6 @@ class Sandbox{
    }
    if(obj.label==='sponge'&&other.label!=='balloon')this.squeeze(obj,speed);
    if(obj.label==='slime')obj.art.squash=Math.min(.25,speed/this.size);
-   if(obj.label==='wood'&&!obj.art.flex&&speed>1.3*Math.sqrt(this.size)&&
-      !['rubber','balloon','spring','sponge','slime','ash','glass'].includes(other.label))obj.art.fracturing=Shapes.strike(obj,pair);
    if(obj.label==='spring'&&!other.isStatic&&other.art&&other.label!=='spring'){
     const ux=Math.sin(obj.angle),uy=-Math.cos(obj.angle);
     const top=(other.position.x-obj.position.x)*ux+(other.position.y-obj.position.y)*uy;
@@ -1554,7 +1552,11 @@ class Sandbox{
    if(p.type==='flame'){
     p.vx*=.976;p.vy-=s*dt*2;
    }else if(p.type==='air'){p.vx*=.98;p.vy*=.98}
-   else if(p.type==='steam'){p.vy-=s*dt*.5}
+   else if(p.type==='splinter'){
+    const g=this.engine.gravity;
+    p.angle+=p.spin*dt;p.spin*=.984;
+    p.vx=.988*p.vx+g.x*s*dt*9;p.vy=.988*p.vy+g.y*s*dt*9
+   }else if(p.type==='steam'){p.vy-=s*dt*.5}
    else p.vy+=s*dt*7;
   }
   this.particles=this.particles.filter(p=>p.life>0);

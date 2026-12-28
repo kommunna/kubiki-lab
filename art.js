@@ -1355,6 +1355,12 @@ function shaped(c,b,t){
   for(const trail of cracks){
    if(trail.length<2)continue;
    c.save();c.translate(-m.cx,-m.cy);
+   if(k==='wood'){
+    c.translate(.14,.16);line('#fff4bd',.95,trail);c.translate(-.14,-.16);
+    line('#844321',.54,trail);
+    if(trail.length>2)line('#562918',.86,trail.slice(0,Math.ceil(trail.length*.42)));
+    c.restore();continue
+   }
    c.translate(.16,.18);line('#fff8e4de',.88,trail);
    c.translate(-.16,-.18);line('#374056',.6,trail);
    // The open mouth is wider than the advancing tip.
@@ -1477,7 +1483,7 @@ function draw(c,sim,preview,metal){
    c.save();c.scale(o.width*(1+wobble),o.height*(1-wobble));
    paint(c,o.kind,0,0,o.s,o.pair??o.color,sim.t);c.restore()
   }
-  if(o.temper||o.fissure||o.fire||o.focus||o.damp?.size)Shapes.scorch(c,b);
+  if(o.temper||o.fire||o.focus||o.damp?.size)Shapes.scorch(c,b);
   if(o.heat>.02&&!o.focus&&o.kind!=='iron'&&o.kind!=='ice'&&!o.fire){
    c.save();c.globalAlpha=.52*o.heat;c.fillStyle='#ff5a17';
    if(o.mesh){
@@ -1528,10 +1534,13 @@ function draw(c,sim,preview,metal){
   const f=p.life/p.total,rad=p.r*(.28+f*.8);
   c.globalAlpha=Math.min(1,f*3)*.84;
   if(p.type==='splinter'){
-   c.save();c.translate(p.x,p.y);c.rotate(Math.atan2(p.vy,p.vx)+p.life*9);
-   c.beginPath();c.moveTo(-rad*1.6,0);c.lineTo(-rad,-rad*.36);c.lineTo(rad*1.45,-rad*.1);c.lineTo(rad*.8,rad*.34);c.closePath();
-   c.fillStyle='#c37b37';c.fill();c.beginPath();c.moveTo(-rad,0);c.lineTo(rad,-rad*.08);
-   c.lineWidth=rad*.23;c.strokeStyle='#f7c972';c.stroke();c.restore();continue
+   c.save();c.translate(p.x,p.y);c.rotate(p.angle);
+   const length=p.r*(1.55+.33*Math.sin(p.spin)),edge=p.r*.45;
+   c.beginPath();c.moveTo(-length,edge*.7);c.lineTo(-length*.69,-edge);
+   c.lineTo(length*.5,-edge*.74);c.lineTo(length,0);c.lineTo(-length*.24,edge);
+   c.fillStyle=p.spin<0?'#ab5422':'#cf7726';c.fill();
+   c.beginPath();c.moveTo(-length,edge*.7);c.lineTo(-length*.69,-edge);c.lineTo(length,0);
+   c.fillStyle=p.spin<0?'#ffbf57':'#ffdd8a';c.fill();c.restore();continue
   }
   if(p.type==='shard'){
    c.save();c.translate(p.x,p.y);c.rotate(p.life*11+p.r);
@@ -1543,7 +1552,7 @@ function draw(c,sim,preview,metal){
    c.beginPath();c.moveTo(-rad*2,0);c.quadraticCurveTo(0,rad*.28,rad,0);
    c.strokeStyle='#459caa';c.lineWidth=Math.max(1.5,s*.037);c.lineCap='round';c.stroke();c.restore();continue
   }
-  c.fillStyle=p.type==='chip'?'#e1a34b':p.type==='dust'?'#c16945':p.type==='steam'?'#b3d9e7ae':p.type==='ash'?'#72544a':p.type==='spark'?'#ffae22':f>.75?'#ffcf36':f>.4?'#ff8024':'#e24631';
+  c.fillStyle=p.type==='dust'?'#c16945':p.type==='steam'?'#b3d9e7ae':p.type==='ash'?'#72544a':p.type==='spark'?'#ffae22':f>.75?'#ffcf36':f>.4?'#ff8024':'#e24631';
   c.beginPath();c.arc(p.x,p.y,rad,0,Math.PI*2);c.fill()
  }
  c.globalAlpha=1;

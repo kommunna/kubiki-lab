@@ -2,15 +2,16 @@
 // Time an actual world step with two impacts per strip, including contacts,
 // new bodies and constraints. The next step is timed separately.
 const path=require('node:path');
-if(!process.argv[2])throw Error('Supply a v98 checkout');
+if(!process.argv[2])throw Error('Supply a previous checkout');
+const wood=process.argv.includes('--wood');
 const versions=[path.resolve(process.argv[2]),path.resolve(__dirname,'..')].map(base=>
  [require(base+'/physics'),require(base+'/vendor/matter.min')]);
 function make([S,M],n){
  const sim=new S(900,620*n,60);sim.gravity(0,0);
  for(let i=0;i<n;i++){
-  const y=300+i*620,b=sim.shapes.create(sim,'iron','rectangle',{x:250,y,w:400,h:14});
+  const y=300+i*620,b=sim.shapes.create(sim,wood?'wood':'iron','rectangle',{x:250,y,w:400,h:14});
   sim.nail(b,{x:265,y:y+7});sim.nail(b,{x:635,y:y+7});
-  for(const x of [362,538])M.Body.setVelocity(sim.add('iron',x,y-31),{x:0,y:26})
+  for(const x of [362,538])M.Body.setVelocity(sim.add('iron',x,y-31),{x:0,y:wood?17:26})
  }
  return sim
 }

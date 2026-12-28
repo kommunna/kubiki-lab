@@ -23,7 +23,8 @@ function putty(flow,returnRate,impact){
 }
 const laws={
  iron:{onset:.60,stripOnset:.72,yield:.095,tension:.54,compression:.78,shock:.40,work:1.75,heat:.28,minArea:6},
- wood:brittle(.37,.105,.24,.68,.56,.48,.52),
+ wood:{...brittle(.46,.13,.24,.68,.79,.565,.72),timber:true,
+  stiffness:.92,damping:.73,returnRate:.105},
  glass:brittle(.135,.023,.13,.43,.155,.72,.19),
  ice:brittle(.24,.067,.165,.49,.42,.6,.28),
  brick:brittle(.21,.081,.26,.38,.53,.58,.36),
@@ -76,7 +77,7 @@ function remember(c,site){
 }
 // Translation and rotation preserve intersite distances. Keep a dead band
 // around the last yielded length, so holding still cannot accumulate wear.
-function measure(c,law){
+function measure(c,law,record=true){
  const {x,y,dx,dy,hot,rest,damage,gauges:{a,b,inv}}=c;
  let peak=0,best=-1;
  for(let k=0;k<a.length;k++){
@@ -84,7 +85,7 @@ function measure(c,law){
   const strain=sqrt(u*u+v*v)*inv[k]-1;
   const strength=1-law.heat*.5*(hot[i]+hot[j]);
   const change=strain-rest[k],flow=abs(change)-law.yield*strength;
-  if(flow>0){
+  if(record&&flow>0){
    rest[k]+=change>0?flow:-flow;
    damage[k]+=flow/(law.work*strength)
   }
@@ -190,7 +191,7 @@ function divide(loops,a,b,gap,law,trail){
  if(pieces.some(part=>part.reduce((sum,p)=>sum+area(p),0)<law.minArea))return;
  return pieces
 }
-function section(loops,x,y,ux,uy,step,law){
+function section(loops,x,y,ux,uy,step,law,focus){
  // Favour a short cross section transverse to the failing direction.
  // Penalize grazing cuts and midpoints far from the strained material.
  const choices=[];
@@ -204,7 +205,14 @@ function section(loops,x,y,ux,uy,step,law){
   // A glancing surface chip competes with the actual wall section.
   // Prefer opening a nearby void to shaving a thin slice off its rim.
   const penalty=a.ring===b.ring&&loops.length>1?1.65:1;
-  const cost=penalty*(d*(1+.58*Math.sin(turn)**2+.56*(2-a.s-b.s))+.42*abs(b.t+a.t));
+  let cost=penalty*(d*(1+.58*Math.sin(turn)**2+.56*(2-a.s-b.s))+.42*abs(b.t+a.t));
+  if(focus){
+   // A diagonal near a free corner must not steal an entire split.
+   // Encourage a crack that enters close to the stressed face and
+   // crosses the local wall instead of skimming off a paper-thin chip.
+   const near=min(length(a.p,focus),length(b.p,focus));
+   cost+=5*near+step*4*(2-a.s-b.s)+max(0,step*2.6-d)*4
+  }
   choices.push({a,b,cost})
  }
  choices.sort((a,b)=>a.cost-b.cost);
@@ -248,12 +256,29 @@ function seed(r,loops,source){
   const p=[c.x[i],c.y[i]],q=[c.x[j],c.y[j]];
   loops=r.paths;
   const find=(u,v)=>section(loops,u,v,p[0]-q[0],p[1]-q[1],c.step,law);
-  hits=find((p[0]+q[0])*.5,(p[1]+q[1])*.5);
+  if(law.timber&&r.focus){
+   // Work in rest coordinates. The strain gauges still decide whether
+   // the wood fails. Start the chord just inside the loaded region,
+   // so its two ends cannot span a void in a hollow part.
+   const u=r.focus.x,v=r.focus.y;
+   const near=nearest(loops,[u,v],Infinity);
+   if(near){
+    const edge=edgeAt(loops,near).p;
+    const deep=length(edge,[u,v])>c.step*.7&&inside(loops[0],u,v)&&!loops.slice(1).some(l=>inside(l,u,v));
+    const at=deep?[u,v]:edge;
+    for(const t of [.08,.32,.6]){
+     hits=section(loops,at[0]+(x-at[0])*t,at[1]+(y-at[1])*t,p[0]-q[0],p[1]-q[1],c.step,law,at);
+     if(hits)break
+    }
+    if(hits){x=u;y=v}
+   }
+  }
+  hits??=find((p[0]+q[0])*.5,(p[1]+q[1])*.5);
   if(!hits){
    const {id,to}=c.groups;
    for(const k of [i,j])for(let n=to[k];n<to[k+1]&&!hits;n++)hits=find(c.x[id[n]],c.y[id[n]])
   }
-  if(hits&&abs(hits[1].t)<abs(hits[0].t))hits.reverse()
+  if(hits&&(law.timber?length(hits[1].p,[x,y])<length(hits[0].p,[x,y]):abs(hits[1].t)<abs(hits[0].t)))hits.reverse()
  }
  if(!hits)return;
  const [start,end]=hits;
@@ -476,7 +501,13 @@ function advance(r,loops,source,shock){
  const x=r.strip?source.station:(c.x[c.gauges.a[c.critical]]+c.x[c.gauges.b[c.critical]])*.5;
  const y=r.strip?0:(c.y[c.gauges.a[c.critical]]+c.y[c.gauges.b[c.critical]])*.5;
  const reach=c.step*(law.brittle&&shock?3.9:2.7);
- const near=g=>abs(g.x-x)<max(reach,g.size*.65)&&(r.strip||abs(g.y-y)<max(reach,g.size*.65));
+ const near=g=>{
+  if(law.timber&&!r.strip&&r.focus){
+   const radius=c.step*(shock?3.9:2.1);
+   return (g.x-r.focus.x)**2+(g.y-r.focus.y)**2<radius*radius
+  }
+  return abs(g.x-x)<max(reach,g.size*.65)&&(r.strip||abs(g.y-y)<max(reach,g.size*.65))
+ };
  if(!f||!near(f)){
   f=r.fronts?.find(near);
   if(!f){
@@ -496,7 +527,10 @@ function advance(r,loops,source,shock){
  // Holding, unloading and repeat calls at the same load add no length.
  // A fresh blow near an existing brittle crack loads the remaining
  // ligament. Holding the handle still never applies this multiplier.
- const driving=law.brittle&&shock?r.peak*(1+.68*f.advance):r.peak;
+ // A new bend loads fewer intact fibres. Freeze this term for the
+ // whole stroke so holding still cannot amplify its own damage.
+ const loss=law.brittle&&shock?.68*f.advance:law.timber?f.loss||0:0;
+ const driving=r.peak*(1+loss);
  f.load=driving;
  const target=min(1,max(0,(driving*driving-onset*onset)/(1-onset*onset)));
  // A short impulse can deposit the fracture work in a single step.
@@ -557,8 +591,8 @@ function finish(r,loops){
 // A different cut can open a loop or detach a whole fragment. Reattach
 // unfinished fronts only when both of their edge anchors survived on the
 // same piece. No particle indices or parent references cross the break.
-function nearest(loops,p){
- let best=.16,anchor;
+function nearest(loops,p,best=.16){
+ let anchor;
  for(let loop=0;loop<loops.length;loop++){
   const path=loops[loop];
   for(let i=0;i<path.length;i++){
@@ -663,7 +697,8 @@ function mouth(r,f,driven){
  const active=local&&driven&&r.front===f&&!reverse;
  // Elastic opening is reversible. Plastic stretch retains a smaller
  // residual gap when unloaded, while the length is always irreversible.
- const opening=min(1,max(0,.085+min(.28,pull*1.35)+(active?.78*min(1,r.peak):0)));
+ const rest=r.kind==='wood'?0:.085;
+ const opening=min(1,max(0,rest+min(.28,pull*1.35)+(active?.78*min(1,r.peak):0)));
  return min(4.2,.46*f.size)*f.advance*opening
 }
 function notch(loop,anchor,trail,width,fork,sideLine){

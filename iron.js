@@ -195,7 +195,7 @@ function brush(r,x,y,radius,du,dv){
  if(d<1e-6)return;
  const baseX=c.dx.slice(),baseY=c.dy.slice();
  for(let i=0;i<c.n;i++)weight[i]=Math.sqrt(weight[i]/max(.28,peak));
- return {weight,baseX,baseY,ux:du/d,uy:dv/d,target:d*.56,brush:true}
+ return {x:r.strip?x:x-c.dx[seed],y:y-c.dy[seed],weight,baseX,baseY,ux:du/d,uy:dv/d,target:d*.56,brush:true}
 }
 function hit(r,x,y,dx,dy,power,slender=0,pressure=0){
  const c=r.cloud,k=coordinate(r,x,y);
@@ -205,6 +205,7 @@ function hit(r,x,y,dx,dy,power,slender=0,pressure=0){
  const sx=r.strip?0:dx*power,sy=dy*power;
  const around=r.strip?null:travel(c,k,radius);
  c.impact=true;
+ if(r.kind==='wood'&&(!r.focus||r.focus.strength<pressure))r.focus={x:u,y:v,strength:pressure};
  // Normalised shock in a brittle object is local even when the visible
  // displacement is tiny. Several simultaneous loads can seed several cuts.
  if(pressure)c.pressure??=vec(c.n);
@@ -225,6 +226,7 @@ function hit(r,x,y,dx,dy,power,slender=0,pressure=0){
 }
 function load(r,x,y,fx,fy){
  const c=r.cloud,k=coordinate(r,x,y),radius=c.step*1.6;
+ if(r.kind==='wood'&&(!r.focus||r.focus.strength<Math.abs(fy)))r.focus={x:x-c.dx[k],y:y-c.dy[k],strength:Math.abs(fy)};
  for(let i=0;i<c.n;i++){
   const d=((c.x[i]-x)**2+(r.strip?0:(c.y[i]-c.y[k])**2))/(radius*radius);
   if(d>=1)continue;
@@ -351,6 +353,8 @@ function solve(r,pins,grip){
  const law=Fracture.laws[r.kind],metal=r.kind==='iron';
  const c=r.cloud,{n,x,y,dx,dy,vx,vy,px,py,hot}=c,tmp=work(c),{a,b,fixed}=tmp;
  const t=r.thickness,strip=r.strip;
+ const working=!law.timber||!!grip||c.impact||r.loaded;
+ if(law.timber&&grip)r.focus={x:grip.x,y:grip.y};
  a.set(dx);b.set(dy);fixed.fill(0);
  if(strip){tmp.du.fill(0);tmp.dv.fill(0)}
  for(const p of pins){
@@ -438,7 +442,7 @@ function solve(r,pins,grip){
  if(r.idle>=4&&!grip&&!c.permanent&&!r.loaded){dx.fill(0);dy.fill(0);vx.fill(0);vy.fill(0)}
  if(strip){
   if(c.permanent)stripWork(c,tmp);
-  if(law.brittle)stripFatigue(c,law);
+  if(law.brittle&&working)stripFatigue(c,law);
   skin(c.skin,dy,r.q);skin(c.skin,vy,r.v);
   skin(c.skin,c.wear,r.wear);
   soften(r.q,0,r.q.length,false);
@@ -459,7 +463,7 @@ function solve(r,pins,grip){
   if(law.elastic){
    r.peak=reach/max(1,.36*r.depth);return []
   }
-  r.peak=Fracture.measure(c,law);
+  r.peak=Fracture.measure(c,law,working);
   return r.peak>=1?[c.critical]:[]
  }
  // The fast path for strips supports several simultaneous transverse cuts.
@@ -489,11 +493,16 @@ function solve(r,pins,grip){
    const w=(dx[j]**2+dy[j]**2)*(1-h*h);
    total+=w;local+=x[j]*w
   }
-  const pos=clamp(Math.round(total>1e-5?local/total:x[i]),1,r.width-1);
+  let axis=total>1e-5?local/total:x[i];
+  // At a held end the strain maximum can be a whole sample spacing
+  // away from the contact. Retain a contribution from nearby bend
+  // curvature, without drawing a second cut under the same grip.
+  if(law.timber&&grip)axis=grip.x+clamp(.15*(axis-grip.x),-radius*.45,radius*.45);
+  const pos=clamp(Math.round(axis),1,r.width-1);
   if(!cuts.length)r.station=pos;
   if(peak<1)break;
   if(!cuts.some(k=>Math.abs(k-pos)<max(3*radius,t)))cuts.push(pos);
-  if(cuts.length===5)break
+  if(cuts.length===5||law.timber&&grip)break
  }
  return cuts.sort((a,b)=>a-b)
 }

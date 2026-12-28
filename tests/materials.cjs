@@ -5,6 +5,18 @@ const {Body}=require('../vendor/matter.min.js');
 let seed=21;
 Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
 function run(sim,n){for(let i=0;i<n;i++)sim.tick()}
+// Exercise a real gesture through the current wooden specimen. No
+// pre-marked cracks or direct calls into the mineral fracture path.
+function splitWood(sim,b){
+ const A=sim.shapes,m=b.art.mesh;
+ const at=A.world(b,0,m.top+1-m.cy),g=A.bendHandle(sim,b,at);
+ if(!g)return;
+ const x=g.r.vertical?1:0;
+ for(let f=1;f<=160;f++){
+  A.pullHandle(sim,g,{x:at.x+x*f,y:at.y+(1-x)*f});
+  if(A.stepBeam(sim,b,g.r,g))return true
+ }
+}
 function plank(){
  const sim=new S(800,600,60);
  const board=sim.shapes.create(sim,'wood','rectangle',{x:200,y:540,w:300,h:60});
@@ -54,8 +66,7 @@ assert.ok(wet>dry+35);
  assert.ok(a.art.damp.size&&a.art.embers.size);
  const emberX=[...a.art.embers.keys()][0]%65536;
  assert.ok(emberX>a.art.mesh.cx+7);
- a.art.cracked=true;a.art.fracturing={x:0,y:-9,nx:0,ny:1};
- sim.shapes.step(sim,a);
+ assert(splitWood(sim,a));
  assert.equal(sim.bodies.length,2);
  const burning=sim.bodies.filter(b=>b.art.fire);
  assert.equal(burning.length,1);
@@ -70,7 +81,7 @@ for(const heat of [.5,1]){
 for(const kind of ['wood','coal','brick','stone']){
  const sim=new S(1200,600,60);sim.space=true;sim.gravity(0,0);
  const hit=b=>{
-  b.art.cracked=true;
+  if(kind==='wood')return splitWood(sim,b);
   b.art.fracturing={x:0,y:-9*b.art.height,nx:0,ny:1};
   sim.t+=1;sim.shapes.step(sim,b)
  };
