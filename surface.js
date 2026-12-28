@@ -172,9 +172,9 @@ function fibre(sheet,x,y,co,si){
 const bindings=new WeakMap();
 // Use exactly the strip displacement and the compact kernel of the physical
 // skin. A binding belongs to one rest shape. No grid or renderer is involved.
-function project(sheet,r,Iron,Flex){
+function project(sheet,r,Iron,Flex,owner=r){
  if(!r?.cloud)return sheet.xy;
- let state=bindings.get(r);
+ let state=bindings.get(owner);
  const {xy}=sheet,c=r.cloud,n=xy.length/2;
  if(state?.sheet!==sheet){
   state={sheet,out:new Float32Array(xy.length)};
@@ -193,7 +193,7 @@ function project(sheet,r,Iron,Flex){
    state.map=Iron.weights(c,points,c.step*2.12,r.single?null:visible);
    state.u=new Float64Array(n);state.v=new Float64Array(n)
   }
-  bindings.set(r,state)
+  bindings.set(owner,state)
  }
  const {map,u,v,out}=state;
  if(map){Iron.skin(map,c.dx,u);Iron.skin(map,c.dy,v)}

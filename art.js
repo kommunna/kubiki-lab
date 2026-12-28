@@ -695,7 +695,7 @@ function contactShade(c,sim){
   if((a.label!=='wood'&&b.label!=='wood'&&a.label!=='stone'&&b.label!=='stone')||!a.art||!b.art||!supportCount||a===lastA&&b===lastB)continue;
   lastA=a;lastB=b;
   const p=supports[0],q=supports[supportCount-1],s=Math.min(a.art.s,b.art.s);
-  c.save();c.translate((p.x+q.x)/2,(p.y+q.y)/2);
+  c.save();c.globalAlpha*=Math.min(a.art.fade??1,b.art.fade??1);c.translate((p.x+q.x)/2,(p.y+q.y)/2);
   c.rotate(Math.atan2(normal.x,-normal.y));
   c.scale(Math.max(.16*s,.64*Math.hypot(q.x-p.x,q.y-p.y)),s*.073);
   const fade=c.createRadialGradient(0,0,0,0,0,1);
@@ -1428,6 +1428,13 @@ function joints(c,sim){
  c.save();c.lineCap='round';
  for(const j of sim.lab.joints){
   const a=j.bodyA?.position||j.pointA,b=j.bodyB.position;
+  if(j.fibre){
+   const p=j.pointA,q=j.pointB;
+   const x=a.x+p.x,y=a.y+p.y;
+   c.beginPath();c.moveTo(x,y);c.lineTo(b.x+q.x,b.y+q.y);
+   c.lineWidth=Math.max(2,j.fibre.width*sim.size/Shapes.N);c.strokeStyle=j.bodyA.art.sheet.source.tones[1];c.stroke();
+   continue
+  }
   if(!j.bodyA){
    const r=sim.size*.11;
    c.save();c.translate(a.x,a.y);
@@ -1697,7 +1704,7 @@ function draw(c,sim,preview,metal){
  c.clearRect(0,0,w,h);
  for(let b of bodies){
   const {x,y}=b.position,s=b.art.s,dist=h-y-s/2;if(dist>s*2)continue;
-  c.save();c.translate(x,h);c.scale(s*1.35,Math.max(4,s*.17));c.globalAlpha=.22*Math.max(.1,1-dist/(s*2));
+  c.save();c.translate(x,h);c.scale(s*1.35,Math.max(4,s*.17));c.globalAlpha=(b.art.fade??1)*.22*Math.max(.1,1-dist/(s*2));
   const g=c.createRadialGradient(0,0,0,0,0,1);g.addColorStop(0,'#614528');g.addColorStop(1,'#61452800');c.fillStyle=g;c.fillRect(-1,-1,2,2);c.restore();
  }
  // The smoothed surface can extend slightly past the collision boundary.
@@ -1721,6 +1728,7 @@ function draw(c,sim,preview,metal){
   if(filled.has(b))c.globalAlpha=.44;
   if(o.kind==='ice')c.globalAlpha=1-o.heat*.14;
 
+  if(o.fade!=null)c.globalAlpha*=o.fade;
   if(o.relax?.elastic){
    const f=o.relax,t=Math.max(0,1-(f.at-sim.t)/f.duration);
    const strain=f.amount*(1-t)**2*Math.cos(t*6.6);
@@ -1748,7 +1756,7 @@ function draw(c,sim,preview,metal){
   }
   if(o.temper||o.fire||o.focus||o.damp?.size)Shapes.scorch(c,b);
   if(o.heat>.02&&!o.focus&&o.kind!=='iron'&&o.kind!=='ice'&&!o.fire){
-   c.save();c.globalAlpha=.52*o.heat;c.fillStyle='#ff5a17';
+   c.save();c.globalAlpha=.52*o.heat*(o.fade??1);c.fillStyle='#ff5a17';
    if(o.mesh){
     c.scale(o.s/Shapes.N,o.s/Shapes.N);c.fill(Shapes.outline(o.mesh),'evenodd')
    }else{

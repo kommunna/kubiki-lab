@@ -244,6 +244,14 @@ function divide(loops,a,b,gap,law,trail,lips){
  if(pieces.some(part=>part.reduce((sum,p)=>sum+area(p),0)<law.minArea))return;
  return pieces
 }
+function neck(loops,{x,y,u,v}){
+ const hits=chord(loops,x,y,u,v);
+ if(!hits||hits[0].ring!==hits[1].ring)return;
+ const [a,b]=hits,width=b.t-a.t;
+ if(width>3.1||width<.18)return;
+ const lips=[],parts=divide(loops,a,b,.30,{minArea:12},null,lips);
+ if(parts?.length===2)return {parts,lips,x,y,width}
+}
 function section(loops,x,y,ux,uy,step,law,focus,grain){
  // Favour a short cross section transverse to the failing direction.
  // Penalize grazing cuts and midpoints far from the strained material.
@@ -402,6 +410,87 @@ function timberImpact(r){
  // Prefer chipping that corner to cutting through the whole board.
  return flake()
 }
+// A hand tool can open a seam in the middle of a piece. Locate the
+// nearest visible strand through the strained region, then follow it in
+// BOTH directions, only up to the first free surface on each side.
+function toolSplit(r){
+ const {x,y}=r.focus,{x:u,y:v}=r.grain;
+ if(r.flat&&!r.paths){
+  // Same vertex order as stripSkin, before the section offsets.
+  const path=[];
+  for(let i=0;i<=r.n;i++)path.push([i*r.pitch,r.lo[0]]);
+  for(let i=r.n;i>=0;i--)path.push([i*r.pitch,r.hi[0]]);
+  r.paths=[path]
+ }
+ const i=min(r.width-1,max(0,Math.floor(x)));
+ const margin=min(1.65,(r.hi[i]-r.lo[i])*.4);
+ const cy=r.single?max(r.lo[i]+margin,min(r.hi[i]-margin,y)):y;
+ const cx=max(.25,min(r.width-.25,x)),side=r.vertical?-1:1;
+ const curve=Surface.fibre(r.timber,r.vertical?cy:cx+r.start,r.vertical?cx+r.start:cy,
+  r.vertical?v:u,r.vertical?u:v);
+ const offset=side*curve(0),limit=r.strip?min(r.thickness*.16,1.3):1.6;
+ const bound=max(-limit,min(limit,offset));
+ for(const gain of [1,.5,0]){
+  const h=gain*bound;
+  const hits=chord(r.paths,cx-v*h,cy+u*h,u,v);
+  if(!hits)continue;
+  const [a,b]=hits,d=b.t-a.t;
+  if(d<1.6)continue;
+  const n=min(96,max(8,Math.ceil(d/1.5))),points=[];
+  for(let k=1;k<n;k++){
+   const t=k/n,s=a.t+d*t;
+   const fall=min(1,min(k,n-k)/3);
+   const shift=gain*(side*curve(s)-offset)*fall;
+   points.push([cx+s*u-(h+shift)*v,cy+s*v+(h+shift)*u])
+  }
+  const f=guided(r,a,b,points,'split');
+  if(!f)continue;
+  f.center=max(.001,min(.999,-a.t/d));
+  f.tool=true;
+  f.rest={xy:new Float32Array(f.guide.length*2)};
+  for(let j=0;j<f.guide.length;j++){
+   const [t,h]=f.guide[j],[X,Y]=at(f.a,f.b,t,side*h);
+   f.rest.xy[j*2]=r.vertical?Y:X+r.start;
+   f.rest.xy[j*2+1]=r.vertical?X+r.start:Y
+  }
+  return f
+ }
+}
+function growTool(f,next){
+ const a=f.center*(1-next),b=a+next;
+ f.trail.length=0;
+ for(let i=1;i<f.guide.length;i++){
+  const [u,h]=f.guide[i-1],[v,k]=f.guide[i];
+  if(v<=a)continue;
+  if(!f.trail.length)f.trail.push([a,h+(k-h)*(a-u)/(v-u)]);
+  if(v>=b){f.trail.push([b,h+(k-h)*(b-u)/(v-u)]);break}
+  f.trail.push(f.guide[i])
+ }
+}
+// Project only the visible interval of the split. The same skinning as
+// the grain drawing keeps a long crack on its ribbon even in a bent bar.
+function placeTools(r,loops,Iron,Flex){
+ for(const f of r.fronts){
+  if(!f.tool)continue;
+  const xy=Surface.project(f.rest,r,Iron,Flex,f);
+  // An unfinished seam carried onto a child starts in its new rest
+  // coordinates, just like the parent's committed wood surface.
+  if(r.front?.advance===1&&r.front!==f)f.fixed={xy:xy.slice()};
+  const a=edgeAt(loops,f.from).p,b=edgeAt(loops,f.to).p;
+  const dx=b[0]-a[0],dy=b[1]-a[1],d=max(1e-8,dx*dx+dy*dy);
+  const out=f.placed??=[];
+  let j=1,i=0;
+  for(const [t] of f.trail){
+   while(j+1<f.guide.length&&f.guide[j][0]<t)j++;
+   const u=f.guide[j-1][0],p=(t-u)/(f.guide[j][0]-u);
+   const x=(1-p)*xy[j*2-2]+p*xy[j*2]-a[0],y=(1-p)*xy[j*2-1]+p*xy[j*2+1]-a[1];
+   const q=out[i++]??=[0,0];
+   if(t===0||t===1){q[0]=t;q[1]=0}
+   else{q[0]=(x*dx+y*dy)/d;q[1]=(y*dx-x*dy)/d}
+  }
+  out.length=i
+ }
+}
 function growGuide(f,next){
  if(f.partial)f.trail.pop();
  f.partial=false;
@@ -417,6 +506,10 @@ function growGuide(f,next){
  }
 }
 function seed(r,loops,source){
+ if(r.focus?.tool){
+  const front=toolSplit(r);
+  if(front)return front
+ }
  if(r.focus?.impact){
   const f=timberImpact(r);
   if(f)return f
@@ -616,7 +709,7 @@ function linkTable(r){
 // Only groups intersecting the newly opened segment lose weight.
 function weaken(r,f){
  const c=r.cloud;
- if(r.flat&&!f.links){
+ if(r.flat&&!f.tool&&!f.links){
   // The sites of a straight strip lie below its two surfaces. Up to
   // the first layer no segment between a site and a weighted centre
   // can be crossed. Avoid even allocating candidate links on a nick.
@@ -644,8 +737,10 @@ function weaken(r,f){
  const cross=path=>{
   for(let n=1;n<path.trail.length;n++){
    const [t,h]=path.trail[n];
-   if(t<=path.applied)continue;
    const [prev,height]=path.trail[n-1];
+   // A tool opens in both directions. Only the two growing tips can
+   // intersect fresh links. Skip the already processed interior.
+   if(path.tool?prev>=path.appliedFrom&&t<=path.appliedTo:t<=path.applied)continue;
    const a=at(f.a,f.b,prev,sign*height),b=at(f.a,f.b,t,sign*h);
    const u=b[0]-a[0],v=b[1]-a[1];
    const left=min(a[0],b[0]),right=max(a[0],b[0]),top=min(a[1],b[1]),bottom=max(a[1],b[1]);
@@ -662,7 +757,9 @@ function weaken(r,f){
     f.crossed.push(j/4);f.links[i]=f.links.at(-1);f.links.pop()
    }
   }
-  path.applied=path.advance;
+  if(path.tool){
+   path.appliedFrom=path.trail[0][0];path.appliedTo=path.trail.at(-1)[0]
+  }else path.applied=path.advance;
  };
  cross(f);
  if(f.fork)cross(f.fork);
@@ -686,6 +783,12 @@ function advance(r,loops,source,shock){
  const y=r.strip?0:(c.y[c.gauges.a[c.critical]]+c.y[c.gauges.b[c.critical]])*.5;
  const reach=c.step*(law.brittle&&shock?3.9:2.7);
  const near=g=>{
+  if(r.focus?.tool&&g.mode==='chip')return false;
+  if(g.tool&&r.focus?.tool){
+   const u=(g.b[0]-g.a[0])/g.size,v=(g.b[1]-g.a[1])/g.size;
+   const dx=r.focus.x-g.a[0],dy=r.focus.y-g.a[1],t=(dx*u+dy*v)/g.size;
+   return abs(dx*v-dy*u)<max(c.step*1.6,3)&&abs(t-g.center)<.22+g.advance*.65
+  }
   if(law.timber&&!r.strip&&r.focus){
    if(g.guide&&r.focus.impact&&g.transverse!==(r.focus.along<.36))return false;
    const radius=c.step*(shock?3.9:2.1);
@@ -727,6 +830,18 @@ function advance(r,loops,source,shock){
  }
  return grow(r,f,target)
 }
+// A crack that stops just short of the far face can leave a single
+// narrow load path. Keep that connection as an elastic pivot. A hole
+// cut or an interior split with two supported tips is still one body.
+function ligament(r){
+ const f=r.front;
+ if(!f?.guide||f.advance<.8||f.advance>=1||f.from.loop!==f.to.loop)return;
+ const left=f.trail[0][0]*f.size,right=(1-f.trail.at(-1)[0])*f.size;
+ if(min(left,right)>.42||max(left,right)>3.1)return;
+ f.bridge={width:max(left,right),end:right>=left};
+ grow(r,f,1);
+ return true
+}
 function propagate(r){
  const {target,rate}=r.pulse;
  const next=min(target,r.front.advance+rate);
@@ -735,7 +850,8 @@ function propagate(r){
 }
 function grow(r,f,next){
  if(next<=f.advance)return f;
- if(f.guide)growGuide(f,next);
+ if(f.tool)growTool(f,next);
+ else if(f.guide)growGuide(f,next);
  else growFree(r,f,next);
  f.advance=next;
  if(next<1&&next>=f.next&&next>.055){weaken(r,f);f.next=next+.08}
@@ -763,20 +879,21 @@ function growFree(r,f,next){
 }
 function line(loops,f){
  const a=edgeAt(loops,f.from).p,b=edgeAt(loops,f.to).p;
- return f.trail.map(([t,h])=>at(a,b,t,h))
+ return (f.placed||f.trail).map(([t,h])=>at(a,b,t,h))
 }
 function finish(r,loops){
  const f=r.front;
  if(!f||f.advance<1)return;
  const a=edgeAt(loops,f.from),b=edgeAt(loops,f.to);
+ const trail=f.placed||f.trail;
  const gap=r.strip?0:f.mode==='chip'?.09:a.ring===b.ring?min(.65,r.cloud.step*.17):min(2.35,max(1.22,r.cloud.step*.43));
  const law=laws[r.kind];
  const lips=law.timber||r.kind==='stone'?[]:undefined;
- let parts=divide(loops,a,b,gap,law,f.trail,lips);
+ let parts=divide(loops,a,b,gap,law,trail,lips);
  if(!parts&&law.brittle&&a.ring===b.ring){
   // Opening the lips can shave too much off a small chip. Keep the
   // anchors and first reduce the gap, then use the intact ligament.
-  parts=divide(loops,a,b,0,law,f.trail,lips)||divide(loops,a,b,0,law,null,lips)
+  parts=divide(loops,a,b,0,law,trail,lips)||divide(loops,a,b,0,law,null,lips)
  }
  if(parts)return {parts,from:a.p,to:b.p,lips}
 }
@@ -836,7 +953,7 @@ function carry(r,loops,meshes){
   const a=edgeAt(loops,f.from).p,b=edgeAt(loops,f.to).p;
   for(const m of meshes){
    if(!m.loops||!nearest(m.loops,a)||!nearest(m.loops,b))continue;
-   m.scars??=[];m.scars.push({a,b,...(f.guide?{guide:f.guide,mode:f.mode,transverse:f.transverse}:{}),advance:f.advance,turn:f.turn,partial:f.partial,step:f.step,trail:f.trail,daughter:f.daughter,fork:f.fork});
+   m.scars??=[];m.scars.push({a,b,...(f.tool?{tool:true,center:f.center,rest:f.fixed||f.rest}:{}),...(f.guide?{guide:f.guide,mode:f.mode,transverse:f.transverse}:{}),advance:f.advance,turn:f.turn,partial:f.partial,step:f.step,trail:f.trail,daughter:f.daughter,fork:f.fork});
    m.lines??=[];m.lines.push(line(loops,f));
    if(f.fork?.trail.length>1)m.lines.push(branchLine(loops,f));
    break
@@ -865,7 +982,8 @@ function mouth(r,f,driven){
  // Sample the local displacement jump across the crack. A rigid rotation
  // leaves distances unchanged. On load reversal the lips can touch again.
  if(!f.probe){
-  const [x,y]=f.a,nx=(f.b[1]-y)/f.size,ny=(x-f.b[0])/f.size;
+  const [x,y]=f.tool?at(f.a,f.b,f.center,0):f.a;
+  const nx=(f.b[1]-f.a[1])/f.size,ny=(f.a[0]-f.b[0])/f.size;
   const span=min(c.step*1.35,f.size*.65);
   let left=Infinity,right=Infinity,a=-1,b=-1;
   for(let i=0;i<c.n;i++){
@@ -955,6 +1073,12 @@ function open(r,loops,driven){
   // when springback has brought the flanks fully back into contact.
   const width=f.opening>target+.025?target+.58*(f.opening-target):target;
   f.opening=0;
+  if(f.tool){
+   // An interior split has two tips. It does not open a notch from
+   // either end of the board while the end fibres still hold.
+   f.opening=min(width,r.thickness*.22);
+   continue
+  }
   if(width<.14)continue;
   const loop=faces[j];
   let e=f.from;
@@ -969,6 +1093,6 @@ function open(r,loops,driven){
  if(branches)r.lines.push(...branches);
  return faces
 }
-const Fracture={stoneSites,Surface,open,propagate,carry,reattach,laws,gauges,init,remember,measure,advance,line,finish,inside,area};
+const Fracture={ligament,neck,placeTools,stoneSites,Surface,open,propagate,carry,reattach,laws,gauges,init,remember,measure,advance,line,finish,inside,area};
 if(typeof module!=='undefined')module.exports=Fracture;else root.Fracture=Fracture
 })(globalThis);

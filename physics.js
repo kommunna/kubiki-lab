@@ -730,7 +730,7 @@ class Sandbox{
   }
   this.remove(b)
  }
- remove(b){
+ remove(b,localWake=false){
   if(b.label==='jelly')for(const c of this.bodies)if(c.pocket?.host===b)this.unpack(c);
   this.lab.remove(b);
   if(b.art?.partner){b.art.partner.art.partner=null;b.art.partner=null}
@@ -741,7 +741,7 @@ class Sandbox{
    this[key].parts=this[key].parts.filter(part=>part.b!==b);
    if(!this[key].parts.length)this[key]=null
   }
-  Composite.remove(this.engine.world,b);let i=this.bodies.indexOf(b);if(i>=0){this.bodies.splice(i,1);this.wakeStack()}
+  Composite.remove(this.engine.world,b);let i=this.bodies.indexOf(b);if(i>=0){this.bodies.splice(i,1);if(!localWake)this.wakeStack()}
  }
  // Copy only the selected construction. A rope needs both endpoints, while
  // a nail, balloon or a piece inside jelly belongs to its owner.
@@ -801,6 +801,8 @@ class Sandbox{
    const o=b.art;
    o.flight=null;o.wallsHit=0;o.chain=null;
    o.laps=o.grabs=o.drops=o.rocketUntil=0;o.orbitTrack=o.liftTest=null;o.dropped=false;
+   // A pasted fragment is an intentional part of a construction.
+   if(o.chipAge!=null){delete o.chipAge;delete o.fade}
    if(b.label==='bomb')o.started=this.t;
    if(b.label==='rubber')this.countRubber();
    if(b.portalAt!=null)b.portalAt+=elapsed;

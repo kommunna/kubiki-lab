@@ -319,7 +319,15 @@ function wakeNearby(sim,parts){
 function replace(sim,b,source,groups,mode,contours){
  const prior={bounds:{min:{...b.bounds.min},max:{...b.bounds.max}}};
  const o=b.art,a=b.angle,v={...b.velocity},spin=b.angularVelocity,ratio=source.cells.size;
+ if(mode==='edit'&&o.chipAge!=null){delete o.chipAge;delete o.fade}
  if(!groups.length){sim.remove(b);return []}
+ // Keep the pivot on the side that still owns its material after editing.
+ const hinges=[];
+ if(b.label==='wood')for(const j of sim.lab.joints){
+  if(!j.fibre||j.bodyA!==b&&j.bodyB!==b)continue;
+  const side=j.bodyA===b?'A':'B',v=j['point'+side];
+  hinges.push({j,side,p:{x:b.position.x+v.x,y:b.position.y+v.y}})
+ }
  const anchors=sim.lab.nails(b).map(j=>{
   const q=local(b,j.pointA),at=key(Math.floor(q.x+source.cx),Math.floor(q.y+source.cy));
   let index=groups.findIndex(part=>part.has(at));
@@ -401,6 +409,12 @@ function replace(sim,b,source,groups,mode,contours){
  for(const {j,index} of anchors){
   if(result[index])sim.lab.bind(j,result[index]);else sim.lab.unhook(j)
  }
+ for(const {j,side,p} of hinges){
+  const part=result.find(q=>reaches(q,p,q.art.s*.08));
+  if(!part){sim.lab.unhook(j);continue}
+  j['body'+side]=part;j['angle'+side]=part.angle;
+  j['point'+side]={x:p.x-part.position.x,y:p.y-part.position.y}
+ }
  wakeNearby(sim,[prior,...result]);return result
 }
 function draw(sim,kind,points,width,solid=true,settings={}){
@@ -437,6 +451,10 @@ function erase(sim,a,z,r){
  }
  for(const f of [...sim.balloons])if(touches(f.orb.position,f.orb.circleRadius))sim.pop(f);
  for(const j of [...sim.lab.joints]){
+  if(j.fibre){
+   if(touches({x:j.bodyA.position.x+j.pointA.x,y:j.bodyA.position.y+j.pointA.y}))sim.lab.unhook(j);
+   continue
+  }
   if(!j.bodyA){
    if(touches(j.pointA,sim.size*.1))sim.lab.unhook(j);
    continue
@@ -475,7 +493,8 @@ function erase(sim,a,z,r){
   let groups=split(cells).filter(g=>g.size>=4);
 
   if(groups.length+sim.bodies.length>301){limited=true;continue}
-  replace(sim,b,m,groups,'edit')
+  const pieces=replace(sim,b,m,groups,'edit');
+  if(b.label==='wood')for(const p of pieces)p.art.inspectNeck=true
  }
  return limited
 }
@@ -1515,9 +1534,13 @@ function displace(sim,b,from,to,radius){
  if(!deformable(b)||b.isStatic||b.pocket||!sim.bodies.includes(b))return;
  const dist=Math.hypot(to.x-from.x,to.y-from.y);
  if(dist<.01)return;
- const existed=b.art.flex,r=beam(b);
+ const existed=b.art.flex;
+ const start=local(b,from),end=local(b,to);
+ const axial=Math.abs(end.x-start.x)>Math.abs(end.y-start.y);
+ const sheet=b.label==='wood'&&axial===(b.art.width>=b.art.height);
+ const r=beam(b,sheet);
  if(!r?.cloud)return;
- const a=ironPoint(b,r,local(b,from)),z=ironPoint(b,r,local(b,to));
+ const a=ironPoint(b,r,start),z=ironPoint(b,r,end);
  const size=radius*N/b.art.s,steps=Math.min(48,Math.ceil(dist/Math.max(1,radius*.068)));
  const du=(z.x-a.x)/steps,dv=(z.y-a.y)/steps;
  let moved=false;
@@ -1550,8 +1573,19 @@ function bendHandle(sim,b,point){
 }
 function pullHandle(sim,g,p){
  if(!g||g.b.art.flex!==g.r||!sim.bodies.includes(g.b))return false;
- const {r,b}=g;
+ let {r,b}=g;
  const a=local(b,g.start),z=local(b,p);
+ // A fresh lengthwise pull has no transverse component in a strip.
+ // Select the full sheet once before any strain or history exists.
+ if(r.strip&&r.kind==='wood'&&!g.existed&&!r.revision&&!r.front&&!g.target&&
+    Math.abs(r.vertical?z.y-a.y:z.x-a.x)>Math.abs(r.vertical?z.x-a.x:z.y-a.y)){
+  const sheet=materialState(b,r.base,true);
+  if(sheet){
+   r=g.r=sheet;
+   const at=ironPoint(b,r,a);
+   Object.assign(g,Iron.handle(r,at.x,at.y))
+  }else b.art.flex=r
+ }
  if(r.cloud&&!r.strip){
   const u=r.vertical?z.y-a.y:z.x-a.x,v=r.vertical?z.x-a.x:z.y-a.y;
   g.target=Math.hypot(u,v);
@@ -1763,7 +1797,7 @@ function moveBeam(sim,b,r,cutting,faces){
      cells.add(r.vertical?key(y+move,x):key(x,y+move))
     }
    }
-  }else if(cutting&&r.cloud&&r.flat&&sim.bodies.length+cutting<=300){
+  }else if(cutting&&r.cloud&&r.flat&&!r.front?.tool&&sim.bodies.length+cutting<=300){
    cells=breakingColumns(r)
   }else{
    cells=new Set();
@@ -1936,7 +1970,7 @@ function tear(sim,b,r,cuts){
  const parts=replace(sim,b,m,groups,'edit',contours);
  for(let i=0;i<parts.length;i++){
   const part=parts[i],p=part.art;
-  p.fractures=(p.fractures||0)+1;if(p.kind==='brick')p.stage=p.fractures;p.torn=true;p.ready=p.nextImpact=sim.t+.28;
+  p.fractures=(p.fractures||0)+1;if(p.kind==='brick')p.stage=p.fractures;p.torn=true;p.ready=p.nextImpact=sim.t+.28;afterCut(part);
   if(p.kind==='iron'&&!o.temper)p.heat=o.heat;
   if(p.kind==='wood')springBack(part,r);
   Body.setMass(part,mass*groups[i].size/m.cells.size);inertia(part);
@@ -1997,6 +2031,23 @@ function roundChip(masks,parts,minimum){
  }
  for(const m of masks)maskBounds(m,m.cells)
 }
+// A beam is an exact shear of its rest columns. Classify their centres
+// before rounding vertical offsets. Re-rasterising a curved 1-cell sliver
+// can leave isolated cells, preventing the next elastic springback.
+function stripMasks(r,first){
+ const edges=ironRows(r.vertical?first:first.map(path=>path.map(([x,y])=>[y,x])));
+ const sets=[new Set(),new Set()];
+ for(let u=0;u<r.width;u++){
+  const x=r.start+u,off=Flex.at(r,u+.5),row=edges.get(x);
+  for(let y=r.lo[u];y<r.hi[u];y++){
+   let odd=false;
+   if(row)for(const cut of row)if(cut>y+.5+off)odd=!odd;
+   const v=y+r.offset[u];
+   sets[odd?0:1].add(r.vertical?key(v,x):key(x,v))
+  }
+ }
+ return sets.map(cells=>maskBounds({},cells))
+}
 function tearSheet(sim,b,r,m){
  const o=b.art,c=r.cloud;
  const law=Fracture.laws[r.kind],cut=Fracture.finish(r,m.loops);
@@ -2012,7 +2063,7 @@ function tearSheet(sim,b,r,m){
   if(!cells)return;
   masks=[maskBounds({},cells)]
  }else{
-  masks=splitMask(m.cells,parts[0]);
+  masks=r.strip?stripMasks(r,parts[0]):splitMask(m.cells,parts[0]);
   if(masks.some(g=>g.cells.size<law.minArea)){
    if(law.timber||r.kind==='stone')roundChip(masks,parts,law.minArea);
    if(masks.some(g=>g.cells.size<law.minArea))return
@@ -2022,9 +2073,9 @@ function tearSheet(sim,b,r,m){
  for(let h=0;h<parts.length;h++){
   const skin=contactSkin(parts[h],r.vertical);
   if(!skin)return;
-  contours.push(Object.assign(skin,masks[h],{fatigue:[]}))
+  contours.push(Object.assign(skin,masks[h],r.strip?{}:{fatigue:[]}))
  }
- const history=Fracture.remember(c,k=>fractureSite(r,k));
+ const history=r.strip?[]:Fracture.remember(c,k=>fractureSite(r,k));
  if(parts.length===1)contours[0].fatigue=history;
  else for(const entry of history){
   const cell=nearCell(m,entry[0],entry[1]);
@@ -2045,16 +2096,20 @@ function tearSheet(sim,b,r,m){
  }
  if(r.fronts?.length>1||r.front?.fork)Fracture.carry(r,m.loops,contours);
  detachSkin(o,r,cut.lips);
+ const bridge=r.front.bridge;
+ const pivot=bridge&&(bridge.end?to:from);
+ const pin=bridge&&world(b,pivot[0]-m.cx,pivot[1]-m.cy);
  const pieces=replace(sim,b,m,groups,'edit',contours);
  let kick=0;
- if(pieces.length===2){
+ if(!bridge&&pieces.length===2){
   const [a,z]=contours;
   kick=Math.sign((a.cx-z.cx)*nx+(a.cy-z.cy)*ny)*o.s*.035/d
  }
  for(let h=0;h<pieces.length;h++){
   const part=pieces[h],p=part.art,f=groups[h].size/m.cells.size;
-  p.fractures=(p.fractures||0)+1;if(p.kind==='brick')p.stage=p.fractures;p.torn=true;p.ready=p.nextImpact=sim.t+.28;
+  p.fractures=(p.fractures||0)+1;if(p.kind==='brick')p.stage=p.fractures;p.torn=true;p.ready=p.nextImpact=sim.t+.28;afterCut(part);
   Body.setMass(part,mass*f);inertia(part);
+  if(r.strip)springBack(part,r);
   // A reused parent may now be a very small flake. Matter's cached
   // correction for the unsplit face would push it back into the cut.
   if(r.front.guide)part.positionImpulse.x=part.positionImpulse.y=0;
@@ -2063,7 +2118,9 @@ function tearSheet(sim,b,r,m){
   Body.setVelocity(part,{x:velocity.x-spin*(part.position.y-center.y)+(co*nx-si*ny)*dv,
    y:velocity.y+spin*(part.position.x-center.x)+(si*nx+co*ny)*dv})
  }
- if(r.kind==='wood'){
+ if(bridge&&pieces.length===2){
+  sim.lab.fibre(pieces[0],pieces[1],pin,bridge.width)
+ }else if(r.kind==='wood'){
   const angle=a+Math.atan2(from[1]-to[1],from[0]-to[0]);
   for(const [p,dir] of [[from,angle],[to,angle+Math.PI]]){
    const u=(p[0]-m.cx)*o.s/N,v=(p[1]-m.cy)*o.s/N;
@@ -2127,19 +2184,20 @@ function stepIron(sim,b,r,handle,defer){
  let surface;
  if(r.pulse){
   Fracture.propagate(r)
- }else if(driven&&(r.strip?r.station!=null&&(!cuts.length||r.fronts):r.peak>Fracture.laws[r.kind].onset)){
+ }else if(driven&&(r.strip?r.station!=null&&(!cuts.length||r.fronts||r.focus?.tool):r.peak>Fracture.laws[r.kind].onset)){
   if(r.strip)surface=r.flat?stripSkin(r):materialSkin(r);
   const source=r.strip?{station:r.station,offset:Flex.at(r,r.station)}:null;
   const front=Fracture.advance(r,surface,source,shock);
-  if(r.strip&&front&&cuts.length===1)cuts[0]=front.x
+  if(r.strip&&front&&cuts.length===1&&!front.tool)cuts[0]=front.x
  }
  if(r.kind==='wood'){
   r.focus=null;
   if(!driven&&!r.pulse&&r.idle>=4&&r.fronts){
-   for(const f of r.fronts)f.loss=.42*f.advance
+   for(const f of r.fronts)f.loss=.42*f.advance;
+   if(sim.bodies.length<300&&!r.strip)Fracture.ligament(r)
   }
  }
- if(!r.strip){
+ if(!r.strip||r.front?.tool){
   // The actual front must reach the far face before opening the contour.
   cuts.length=r.front?.advance===1?1:0
  }else if(!driven&&r.front&&r.front.advance<1)cuts.length=0;
@@ -2151,6 +2209,10 @@ function fitIron(sim,b,r,cuts,defer,driven,surface){
  if(!defer||cuts.length){
   r.revision=(r.revision||0)+1;
   let faces;
+  if(r.fronts&&r.kind==='wood'&&r.fronts.some(f=>f.tool)){
+   surface??=r.flat?stripSkin(r):materialSkin(r);
+   Fracture.placeTools(r,surface,Iron,Flex)
+  }
   if(r.fronts&&!cuts.length){
    surface??=r.flat?stripSkin(r):materialSkin(r);
    const open=Fracture.open(r,surface,driven||r.pulse);
@@ -2173,7 +2235,15 @@ function fitIron(sim,b,r,cuts,defer,driven,surface){
    if(moveIron(sim,b,r,cuts.length,surface,faces))return true
   }
  }
- if(cuts.length&&r.strip)return tear(sim,b,r,cuts)
+ if(cuts.length&&r.strip){
+  if(r.front?.tool){
+   // A longitudinal split divides rows within sections. Use the actual
+   // deformed seam rather than the beam's transverse cut bins.
+   const m=o.mesh||r.base;
+   return tearSheet(sim,b,r,{loops:surface,cells:m.cells,cx:m.cx,cy:m.cy})
+  }
+  return tear(sim,b,r,cuts)
+ }
 }
 function stepBeam(sim,b,r,handle,defer=false){
  const o=b.art;
@@ -2824,9 +2894,106 @@ function scorch(c,b){
  }
  c.restore()
 }
+// Only pieces produced by a physical fracture are candidates. A timer
+// lives on the body so pause, cloning, undo and sleeping share one clock.
+function looseChip(sim,b){
+ const o=b.art;
+ if(!o.mesh||o.mesh.cells.size>54||Math.max(o.width,o.height)>1.25){
+  delete o.chipAge;delete o.fade;return false
+ }
+ if(sim.links.size)for(const link of sim.links.values()){
+  if(link.a===b||link.b===b){o.chipAge=0;delete o.fade;return false}
+ }
+ if(b.isStatic||b.pocket||o.fire||o.jet||o.motor||o.bubble||o.strikes||o.flex?.pulse||
+    sim.grab?.members?.has(b)||sim.lab.joints.some(j=>j.bodyA===b||j.bodyB===b)||
+    sim.balloons.some(f=>f.owner===b)){
+  o.chipAge=0;delete o.fade;return false
+ }
+ // Stagger removal during a burst, especially close to the scene limit.
+ const wait=(sim.bodies.length>=200?90:240)+(b.id%37);
+ if(o.fade!=null||++o.chipAge>wait){
+  o.fade=Math.max(0,(o.fade??1)-1/72);
+  if(o.fade<.0001){sim.remove(b,true);wakeNearby(sim,[b]);return true}
+ }
+ return false
+}
+// Look for a neck only after a cut, never on every stationary piece.
+// Check both local axes. Both banks must widen again, so the end of a
+// tapered chip or a uniformly thin plank is not mistaken for a joint.
+function findNeck(loops){
+ let best;
+ for(const turn of [false,true]){
+  const rows=ironRows(turn?loops.map(path=>path.map(([x,y])=>[y,x])):loops);
+  for(const row of rows.values())row.sort((a,b)=>a-b);
+  for(const [i,row] of rows)for(let k=1;k<row.length;k+=2){
+   const w=row[k]-row[k-1],mid=(row[k]+row[k-1])*.5;
+   if(w<.18||w>3.1)continue;
+   function bank(dir){
+    let x=mid;
+    for(let n=1;n<=20;n++){
+     const next=rows.get(i+dir*n);
+     if(!next)return;
+     let j=1;
+     while(j<next.length&&(next[j]<x-1||next[j-1]>x+1))j+=2;
+     if(j>=next.length)return;
+     const span=next[j]-next[j-1];
+     if(span<w-.3)return;
+     if(span>Math.max(3.35,w*1.52))return n;
+     x=(next[j]+next[j-1])*.5
+    }
+   }
+   const a=bank(-1),b=bank(1);
+   if(!a||!b)continue;
+   const cost=w+.035*Math.abs(a-b);
+   if(best&&best.cost<=cost)continue;
+   best=turn?{x:i+.5,y:mid,u:0,v:1,cost}:{x:mid,y:i+.5,u:1,v:0,cost}
+  }
+ }
+ return best&&Fracture.neck(loops,best)
+}
+function inspectNeck(sim,b){
+ const o=b.art,m=o.mesh;
+ if(o.flex||o.strikes||b.pocket||b.isStatic||sim.grab?.members?.has(b)||sim.bodies.length>=300)return;
+ delete o.inspectNeck;
+ if(!m||m.cells.size<48||m.scars||sim.lab.joints.some(j=>j.fibre&&(j.bodyA===b||j.bodyB===b)))return;
+ const loops=m.loops||ironPaths({base:m,start:0,vertical:false,width:m.right-m.left});
+ const cut=findNeck(loops);
+ if(!cut)return;
+ const mask=cutMask(loops,m.cells.size);
+ if(!mask)return;
+ const masks=splitMask(mask,cut.parts[0]);
+ if(masks.some(q=>q.cells.size<12))return;
+ const shapes=cut.parts.map(p=>contactSkin(p,false));
+ if(shapes.some(p=>!p))return;
+ const {cx,cy}=m,at=world(b,cut.x-cx,cut.y-cy),mass=b.mass;
+ const {x,y}=b.position,{x:vx,y:vy}=b.velocity,spin=b.angularVelocity;
+ o.sheet=Surface.commit(o.sheet,null,Iron,Flex,cut.lips);
+ const parts=replace(sim,b,m,masks.map(q=>q.cells),'edit',shapes.map((q,i)=>Object.assign(q,masks[i])));
+ for(let i=0;i<parts.length;i++){
+  const p=parts[i];
+  Body.setMass(p,mass*masks[i].cells.size/m.cells.size);inertia(p);
+  p.positionImpulse.x=p.positionImpulse.y=0;
+  Body.setVelocity(p,{x:vx-spin*(p.position.y-y),y:vy+spin*(p.position.x-x)});
+  p.art.nextImpact=sim.t+.18;
+  p.art.torn=true;
+  if(p.art.mesh.cells.size<=54)p.art.chipAge=0
+ }
+ sim.lab.fibre(parts[0],parts[1],at,cut.width)
+}
+function afterCut(part){
+ const o=part.art;
+ delete o.fade;
+ if(o.kind==='wood'){
+  o.inspectNeck=true;
+  if(o.mesh.cells.size<=54&&Math.max(o.width,o.height)<=1.25)o.chipAge=0;
+  else delete o.chipAge
+ }
+}
 function step(sim,b){
  const o=b.art;
  if(o.broken)return;
+ if(o.chipAge!=null&&looseChip(sim,b))return;
+ if(o.inspectNeck&&b.label==='wood')inspectNeck(sim,b);
  if(o.flex&&o.flex.kind!==b.label){delete o.flex;delete o.strikes}
  if(o.fracturing){
   const hit=o.fracturing;o.fracturing=null;
@@ -3034,6 +3201,7 @@ function startResize(sim,b,sx,sy){
 }
 function resize(sim,session,p,locked){
  const {b,sx,sy,box,anchor,fixed,pins,angle,art,mask}=session;
+ if(b.art.chipAge!=null){delete b.art.chipAge;delete b.art.fade}
  const co=Math.cos(angle),si=Math.sin(angle),dx=p.x-anchor.x,dy=p.y-anchor.y;
  const min=sim.size*.17;
  let w=Math.max(min,Math.min(sim.w,sx*(dx*co+dy*si))),h=Math.max(min,Math.min(sim.h,sy*(dy*co-dx*si)));
@@ -3311,6 +3479,6 @@ function ironField(b,kind,visit){
  }
  return peak
 }
-const Shapes={initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={splinters,initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

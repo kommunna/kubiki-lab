@@ -183,6 +183,44 @@ class Lab{
   if(o.motor&&!b.isStatic){Sleeping.set(b,false);Body.setAngularVelocity(b,o.motor*.025)}
   return false
  }
+ // An intact sliver is a short flexure. Matter handles the pivot, body
+ // weights, contacts and gravity. Only relative rotation stores energy.
+ fibre(a,b,point,width){
+  const offset=p=>({x:point.x-p.position.x,y:point.y-p.position.y});
+  const j=Constraint.create({bodyA:a,bodyB:b,pointA:offset(a),pointB:offset(b),
+   length:0,stiffness:.86,damping:.09});
+  j.fibre={width:clamp(width,.65,3.1),rest:b.angle-a.angle,wear:0};
+  this.joints.push(j);Composite.add(this.sim.engine.world,j);
+  return j
+ }
+ flexure(j){
+  const {bodyA:a,bodyB:b,fibre:f}=j;
+  if(a.isSleeping&&b.isSleeping)return true;
+  const angle=b.angle-a.angle-f.rest,omega=b.angularVelocity-a.angularVelocity;
+  const inv=a.inverseInertia+b.inverseInertia;
+  if(!inv)return true;
+  // Bending stiffness scales with the cube of the surviving thickness.
+  // Limit the frequency for very light chips. Equal opposite torques
+  // preserve angular momentum even when the parent is free to rotate.
+  const k=Math.min(.11,3.1*f.width**3*(this.sim.size/60)**4*inv);
+  const impulse=clamp(k*angle+.48*Math.sqrt(k)*omega,-.12,.12)/inv;
+  const bend=Math.abs(angle);
+  f.wear+=Math.max(0,bend-.18)*Math.abs(omega)*.8;
+  const dx=a.position.x+j.pointA.x-b.position.x-j.pointB.x;
+  const dy=a.position.y+j.pointA.y-b.position.y-j.pointB.y;
+  if(bend+f.wear>.48||Math.hypot(dx,dy)>this.sim.size*.14){
+   Composite.remove(this.sim.engine.world,j);
+   Sleeping.set(a,false);Sleeping.set(b,false);
+   this.sim.shapes.splinters(this.sim,{x:a.position.x+j.pointA.x,y:a.position.y+j.pointA.y},
+    a.angle,this.sim.size,a.velocity,6,a.angle+this.sim.shapes.grainAngle(a));
+   return false
+  }
+  if(Math.abs(impulse)*inv>.00001){
+   if(!a.isStatic)Body.setAngularVelocity(a,a.angularVelocity+impulse*a.inverseInertia);
+   if(!b.isStatic)Body.setAngularVelocity(b,b.angularVelocity-impulse*b.inverseInertia)
+  }
+  return true
+ }
  connect(a,b,opt={}){
   if(!a||!b||a===b||!this.sim.bodies.includes(a)||!this.sim.bodies.includes(b))return;
   const s=this.sim.size;
@@ -231,6 +269,7 @@ class Lab{
   this.queue=[];
   this.joints=this.joints.filter(j=>{
    if(!j.bodyA)return true;
+   if(j.fibre)return this.flexure(j);
    const d=dist(j.bodyA.position,j.bodyB.position);
    if(j.limit<100&&d>j.reach+s*(.05+j.limit*.025)){
     Composite.remove(sim.engine.world,j);return false

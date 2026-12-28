@@ -81,6 +81,7 @@ function pull(s,b,at,n,dx=0){
 }
 for(const type of ['rectangle','ring','ellipse']){
  const s=world(),b=A.create(s,'wood',type,{x:350,y:220,w:200,h:160},{seed:15});
+ if(type==='ring')A.setGrain(b,90);
  const {r,rest,cut}=pull(s,b,p(450,230),130,type==='rectangle'?.5:0);
  assert(cut&&!r.strip);
  const final=Surface.project(rest,r,Iron,Flex);

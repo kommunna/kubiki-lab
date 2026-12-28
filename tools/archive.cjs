@@ -99,3 +99,17 @@ if(process.argv.includes('--impact')){
   .replace(matter,()=>matter+font);
  fs.writeFileSync(path.join(folder,'impact.html'),demo)
 }
+if(process.argv.includes('--tools')){
+ // Pin all code specific to wood in the control. Only the unchanged
+ // libraries, fluids, buoyancy and strip integrator can be shared.
+ const old=[...read('versions/v110/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ if(!old[5].includes('class Lab')||!old[10].includes('function stepBeam')||!old[13].includes('const Art='))throw Error('Missing v110 reference');
+ const reference='const classic110=((globalThis)=>{\n'+[old[5],old[7],old[8],old[9],old[10],old[12],
+  'const {Lab,Shapes,Fracture,Iron,Surface}=globalThis;',old[13]].join('\n;\n')+
+  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Flex,Water,Grains,PBDSand,Buoyancy});';
+ new vm.Script(reference);
+ const demo=buildStudy('tests/wood-tools.html').replace('<!-- archived tools -->',()=>'<script>'+reference+'</script>')
+  .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
+  .replace(matter,()=>matter+font);
+ fs.writeFileSync(path.join(folder,'wood-tools.html'),demo)
+}

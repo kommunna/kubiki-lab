@@ -1,6 +1,6 @@
 # Кубики · Лаборатория
 
-[Играть в v110](https://kommunna.github.io/kubiki-lab/versions/v110/) · [Удар по дереву](https://kommunna.github.io/kubiki-lab/versions/v110/impact.html) · [Структура камня и сравнение с v108](https://kommunna.github.io/kubiki-lab/versions/v109/stone.html) · [Волокна дерева и сравнение с v107](https://kommunna.github.io/kubiki-lab/versions/v108/timber.html) · [Материалы и доставка](https://kommunna.github.io/kubiki-lab/versions/v110/parcels.html) · [Захват и бросок в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/drag.html) · [Сравнить направление волокон](https://kommunna.github.io/kubiki-lab/versions/v103/wood.html) · [Сравнить материалы](https://kommunna.github.io/kubiki-lab/versions/v103/materials.html) · [Сравнить железо в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/deformation.html) · [Сравнить сухой и влажный песок](https://kommunna.github.io/kubiki-lab/versions/v103/contact.html) · [Измерить скорость](https://kommunna.github.io/kubiki-lab/versions/v103/test.html)
+[Играть в v111](https://kommunna.github.io/kubiki-lab/versions/v111/) · [Раскол и перемычки в v110 и v111](https://kommunna.github.io/kubiki-lab/versions/v111/wood-tools.html) · [Удар по дереву](https://kommunna.github.io/kubiki-lab/versions/v111/impact.html) · [Структура камня и сравнение с v108](https://kommunna.github.io/kubiki-lab/versions/v109/stone.html) · [Волокна дерева и сравнение с v107](https://kommunna.github.io/kubiki-lab/versions/v108/timber.html) · [Материалы и доставка](https://kommunna.github.io/kubiki-lab/versions/v111/parcels.html) · [Захват и бросок в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/drag.html) · [Сравнить направление волокон](https://kommunna.github.io/kubiki-lab/versions/v103/wood.html) · [Сравнить материалы](https://kommunna.github.io/kubiki-lab/versions/v103/materials.html) · [Сравнить железо в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/deformation.html) · [Сравнить сухой и влажный песок](https://kommunna.github.io/kubiki-lab/versions/v103/contact.html) · [Измерить скорость](https://kommunna.github.io/kubiki-lab/versions/v103/test.html)
 
 Отдельный прототип физической песочницы. Откройте index.html в современном браузере. В репозитории находятся все зависимости, сервер и установка пакетов не требуются.
 
@@ -139,6 +139,14 @@
 - Когда на поле есть сыпучие материалы, панель показывает плотность их укладки. Для оценки суммируем площади песчинок и делим на площадь участка. Если получилось 150%, песчинкам нужно в полтора раза больше места, чем есть на участке. Это признак перекрытия. Силу давления этот показатель не измеряет.
 - «Пик плотности» показывает самый плотный участок поля. Сторона ячейки примерно равна половине стандартного кубика. Для горизонтального или вертикального бруска в руке дополнительно проверяем узкие полосы вдоль двух длинных граней. Полоса заканчивается у края поля, даже если зазор уже одной ячейки. «У грани» показывает среднее по полосе с самым высоким пиком. Если брусок наклонён или выделено несколько предметов, остаётся только замер по сетке.
 - При закрытой панели игра пропускает замер по всему полю. При открытой время этого замера входит в «Интерфейс».
+
+### Раскол дерева по волокнам · версия 111
+
+[Играть](https://kommunna.github.io/kubiki-lab/versions/v111/) · [Сравнить с v110](https://kommunna.github.io/kubiki-lab/versions/v111/wood-tools.html) · [Опыты и результаты](tests/wood-v111.md)
+
+- «Сгиб» и «Деформация» начинают трещину у инструмента. Она расходится в обе стороны вдоль волокон и доходит до края или ближайшего отверстия.
+- Если после откола остаётся узкая перемычка, свободная часть может провиснуть, покачаться и оторваться. На стенде выберите «Перемычка» и поменяйте длину свободного конца.
+- Свободные щепки площадью до 1/6 стандартного кубика и длиной до 1,25 его стороны плавно исчезают. Ожидание длится 4–4,6 секунды игрового времени, при 200 телах и более — 1,5–2,1 секунды. Само исчезновение занимает 1,2 секунды. Соединения, захват и горение защищают щепку. Мелкие детали, которые вы нарисовали или вставили из буфера, сохраняются.
 
 ### Удар по дереву · версия 110
 

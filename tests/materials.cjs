@@ -66,6 +66,8 @@ assert.ok(wet>dry+35);
  assert.ok(a.art.damp.size&&a.art.embers.size);
  const emberX=[...a.art.embers.keys()][0]%65536;
  assert.ok(emberX>a.art.mesh.cx+7);
+ // The vertical split keeps the wet patch and ember on the right.
+ sim.shapes.setGrain(a,90);
  assert(splitWood(sim,a));
  assert.equal(sim.bodies.length,2);
  const burning=sim.bodies.filter(b=>b.art.fire);

@@ -8,6 +8,14 @@ function world(Engine=S){
 }
 const bar=s=>s.shapes.create(s,'wood','rectangle',{x:250,y:300,w:400,h:14});
 function tick(s,n){for(let i=0;i<n;i++)s.tick()}
+// The old front grew from an exterior anchor. A tool now starts an
+// interior crack. Measure the first visible segment, not a future exit.
+function origin(f){
+ if(!f.tool)return f.a;
+ const [t,h]=f.trail[Math.floor(f.trail.length/2)];
+ const u=f.b[0]-f.a[0],v=f.b[1]-f.a[1];
+ return [f.a[0]+t*u-h*v,f.a[1]+t*v+h*u]
+}
 function stroke(s,b,at,steps,diagonal=0){
  const a=s.shapes,g=a.bendHandle(s,b,at);
  let first,where,peak=0,cut;
@@ -17,7 +25,7 @@ function stroke(s,b,at,steps,diagonal=0){
   peak=Math.max(peak,...r.q.map(v=>Math.abs(v)*60/a.N));
   if(!first&&r.front){
    first=f;
-   const [x,y]=r.front.a;
+   const [x,y]=origin(r.front);
    where=Math.hypot(x-g.x,y-g.y)*60/a.N
   }
   if(split){cut=f;break}
@@ -32,7 +40,7 @@ function measurements(Engine){
   const values=[];
   for(const x of [390,420,450,480,510]){
    s.clear();
-   const b=a.create(s,'wood',shape,{x:350,y:220,w:200,h:160});
+   const b=a.create(s,'wood',shape,{x:350,y:220,w:200,h:160},shape==='ring'?{settings:{grain:90}}:{});
    const y=shape==='rectangle'?230:310-80*Math.sqrt(1-((x-450)/100)**2);
    const v=stroke(s,b,p(x,y),90,shape==='rectangle'?.5:0);
    assert(v.cut&&v.first<v.cut);
@@ -48,7 +56,7 @@ function measurements(Engine){
   a.displace(s,plate,p(450,230+f),p(450,232+f),34);
   const r=plate.art.flex;
   if(r?.front){
-   const [x,y]=r.front.a;
+   const [x,y]=origin(r.front);
    brush=Math.hypot((x+r.start-m.cx)*60/a.N,70+(y-m.cy)*60/a.N);
    break
   }
@@ -101,13 +109,15 @@ assert(!Flex.create('wood',120,4));
  assert(stroke(s,s.bodies[0],at,60).cut<values.cut);
  assert.equal(s.bodies.length,2);
  assert(s.particles.length>=12&&s.particles.every(q=>q.type==='splinter'&&Number.isFinite(q.spin+q.angle)));
- assert(s.particles.every(q=>Math.abs(q.x-450)<8));
+ // A lengthwise split sheds chips along the opening and at both ends.
+ assert(s.particles.some(q=>q.x<265)&&s.particles.some(q=>q.x>635));
  assert(s.bodies.every(q=>q.art.flex?.cloud));
  const q=s.particles[0],a=q.angle;
  tick(s,3);assert(q.angle!==a&&Math.abs(q.x-450)+Math.abs(q.y-307)>1);
  tick(s,85);
  assert(!s.particles.length);
- assert(s.bodies.every(q=>!q.art.flex&&q.art.mesh.bottom-q.art.mesh.top===4));
+ assert(s.bodies.every(q=>!q.art.flex&&q.art.mesh.right-q.art.mesh.left===120));
+ assert(s.bodies.every(q=>q.art.mesh.bottom-q.art.mesh.top<4));
  assert(Math.abs(s.bodies.reduce((n,q)=>n+q.mass,0)-mass)<1e-6);
  assert.equal(s.bodies.reduce((n,q)=>n+q.art.mesh.cells.size,0),480)
 }
@@ -122,7 +132,7 @@ console.log('OK: wood loading, crack location, recovery, repeat, hold, chips, sn
   assert(cut>first&&s.bodies.length===2);
   assert(s.bodies.every(q=>A.grainAngle(q)===grain*Math.PI/180));
   assert(s.particles.every(q=>Math.abs(q.angle-grain*Math.PI/180)<.25));
-  trials.push({first,cut,tip:g.r.front.trail[2][1]});
+  trials.push({first,cut,tip:(g.r.front.b[0]-g.r.front.a[0])/g.r.front.size});
   A.setGrain(s.bodies[0],'auto');
   assert.equal(s.bodies[1].art.settings.grain,grain)
  }

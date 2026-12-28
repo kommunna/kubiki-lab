@@ -363,7 +363,7 @@ function solve(r,pins,grip){
  const c=r.cloud,{n,x,y,dx,dy,vx,vy,px,py,hot}=c,tmp=work(c),{a,b,fixed}=tmp;
  const t=r.thickness,strip=r.strip;
  const working=!law.timber||!!grip||c.impact||r.loaded;
- if(law.timber&&grip)r.focus={x:grip.x,y:grip.y};
+ if(law.timber&&grip)r.focus={x:grip.x,y:grip.y,tool:true};
  a.set(dx);b.set(dy);fixed.fill(0);
  if(strip){tmp.du.fill(0);tmp.dv.fill(0)}
  for(const p of pins){

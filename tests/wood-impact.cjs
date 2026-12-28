@@ -82,7 +82,9 @@ if(require.main===module){
  assert(ring.front.size<ring.r.depth*.4&&ring.parts[0].art.torn);
  // A second impact on the same spot completes the stored path.
  for(const grain of [0,90]){
-  const s=new S(900,600,60),b=s.add('wood',450,65,0,0,{seed:12,settings:{grain}});
+  // The higher drop at 90° leaves only a thin hinge in v111 (tested
+  // separately in wood-debris). Leave a wider support for this case.
+  const s=new S(900,600,60),b=s.add('wood',450,grain===90?110:65,0,0,{seed:12,settings:{grain}});
   for(let i=0;i<105;i++)s.tick();
   const f=b.art.flex.front,initial=f.advance;
   const saved=structuredClone(f.guide);assert(initial>0&&initial<1);
@@ -93,4 +95,19 @@ if(require.main===module){
   assert.equal(s.bodies.length,2);assert.deepEqual(restored.trail,saved)
  }
  console.log('OK: impact, grain, rotation, reverse, chips, end splits, holes, repeat, undo, texture, mass')
+}
+if(require.main===module&&process.argv.includes('--sweep')){
+ const counts={along:0,across:0,diagonal:0,corner:0};
+ for(const [w,h,speed] of [[60,60,21],[340,32,22],[200,160,29],[30,330,21]]){
+  for(const grain of [0,90,45,135])for(let i=0;i<12;i++){
+   const offset=[.43,.30,.15,.02][i%4]*w*(i%3?-1:1);
+   const {front,parts}=trial(grain,speed,{w,h,seed:i+1,angle:[0,.4,-.92][i%3],offset});
+   assert.equal(parts.length,2);
+   if(grain===90){assert.equal(front.mode,'split');counts.along++}
+   else if(grain===0){assert.equal(front.mode,'chip');counts.across++}
+   else if(front.mode==='split')counts.diagonal++;
+   else{assert.equal(front.mode,'chip');counts.corner++}
+  }
+ }
+ console.log(counts)
 }

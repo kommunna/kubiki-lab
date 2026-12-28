@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Кубики · Раскол по волокнам</title>
+<link rel="stylesheet" href="../style.css?v=106">
+<style>
+body,body *{touch-action:pan-y}
+main{width:min(94%,990px);margin:clamp(18px,4vw,48px) auto}
+header,.controls,footer,section,.rail{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header,a{color:var(--red);font-size:14px}
+header{letter-spacing:.07em}
+a{letter-spacing:normal;text-underline-offset:4px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.13;letter-spacing:-.03em}
+h2{font-size:clamp(18px,2.4vw,25px)}
+p{font-weight:650;line-height:1.5}
+.controls{margin:22px 0 14px;flex-wrap:wrap}
+button,select{cursor:pointer;background:#fffaf4;border:1px solid #e8dac7;border-radius:12px;padding:8px 14px;color:inherit;font:inherit;box-shadow:0 2px #dfcfb9}
+button:hover,select:hover{color:var(--red)}
+#play{background:#b54236;color:white;border:1px solid #aa382c;box-shadow:0 2px #802b22;min-width:132px}
+section{align-items:stretch}
+article{width:50%;border:1px solid #e9ded1;background:#fffaf4;border-radius:24px;padding:18px 20px;box-shadow:0 4px #e9ded1}
+canvas{display:block;width:100%;margin:6px 0 12px}
+article p{color:#92572d;font-weight:800;font-variant-numeric:tabular-nums}
+.rail{flex:1}
+input{width:100%;accent-color:var(--red);touch-action:none;cursor:ew-resize}
+footer{margin:20px 0 16px}
+#step{white-space:nowrap;min-width:96px;font-variant-numeric:tabular-nums}
+label select{margin-left:5px}
+@media(max-width:680px){
+ main{margin:16px auto}body{font-size:14px}header,a{font-size:12px}
+ .controls{gap:9px;margin:12px 0}article{padding:10px;border-radius:16px;width:100%}
+ section{flex-direction:column;gap:12px}canvas{width:78%;margin:-8px auto 0}
+ footer{margin:14px 0;gap:8px}#play{min-width:102px}#step{min-width:76px}
+ button,select{padding:7px 10px}
+}
+[hidden]{display:none!important}.controls{justify-content:flex-start}.heading{justify-content:space-between}#step{min-width:120px}footer{flex-wrap:wrap}
+</style>
+<main>
+<header>КУБИКИ &nbsp; / &nbsp; МАТЕРИАЛЫ <a href="../">Открыть игру ↗</a></header>
+<div class="controls heading"><h1>Раскол по волокнам</h1><button id="pattern">Другой рисунок</button></div>
+<p id="info"></p>
+<div class="controls">
+<label>Опыт<select id="action"><option value="G">Сгиб</option><option value="D">Деформация</option><option value="hinge">Перемычка</option></select></label>
+<label id="form">Деталь<select id="shape"><option value="rectangle">Пластина</option><option value="bar">Планка</option><option value="ring">Кольцо</option><option value="ellipse">Овал</option></select></label>
+<label id="direction">Волокна<select id="grain"><option value="0">0°</option><option value="45">45°</option><option value="90">90°</option><option value="135">135°</option></select></label>
+<label id="load" hidden>Свободный конец<select id="arm"><option value="30">Лёгкий</option><option value="60">Тяжёлый</option></select></label>
+</div>
+<section>
+<article><h2>Версия 110</h2><canvas width="840" height="660" id="left" aria-label="Образец v110"></canvas><p id="leftState"></p></article>
+<article><h2>Версия 111</h2><canvas width="840" height="660" id="right" aria-label="Образец v111"></canvas><p id="rightState"></p></article>
+</section>
+<footer><button id="play">Повторить</button><div class="rail"><input id="frame" aria-label="Кадр" type="range" min="0" max="60" value="60"><span id="step"></span></div></footer>
+<p>Потяните ползунок, чтобы рассмотреть момент раскола. Оба образца используют одинаковый рисунок дерева.</p>
+</main>
+<script src="../vendor/matter.min.js"></script>
+<script src="../flip.js"></script>
+<script src="../water.js"></script>
+<script src="../grains.js"></script>
+<script src="../pbd.js"></script>
+<script src="../lab.js"></script>
+<script src="../flex.js"></script>
+<script src="../surface.js"></script>
+<script src="../fracture.js"></script>
+<script src="../iron.js"></script>
+<script src="../shapes.js"></script>
+<script src="../buoyancy.js"></script>
+<script src="../physics.js"></script>
+<script src="../art.js"></script>
+<!-- archived tools -->
+<script>
+'use strict';
+(()=>{
+ const el=id=>document.getElementById(id);
+ const frame=el('frame'),play=el('play'),action=el('action'),shape=el('shape'),grain=el('grain'),arm=el('arm');
+ const point=(x,y)=>({x,y});
+ const bar=()=>shape.value==='bar',hinge=()=>action.value==='hinge';
+ let seed=12,step=0,timer,scenes;
+ function scene(id,{S,Art}){
+  const sim=new S(1120,900,60),A=sim.shapes;
+  const s={id,sim,Art,A,ctx:el(id).getContext('2d')};
+  if(hinge()){
+   const w=130+Number(arm.value);
+   const b=A.create(sim,'wood','rectangle',{x:320,y:300,w,h:60},{seed});
+   A.erase(sim,point(450,277),point(450,318),9);A.erase(sim,point(450,385),point(450,342),9);
+   sim.nail(b,point(340,330));sim.nail(b,point(410,330));
+   sim.gravity(9.81,0);
+   return Object.assign(s,{x:320+w*.5,y:350,k:3.5})
+  }
+  sim.gravity(0,0);
+  const w=bar()?400:200,h=bar()?14:160;
+  const b=A.create(sim,'wood',bar()?'rectangle':shape.value,{x:540-w/2,y:320,w,h},{seed,settings:{grain:+grain.value}});
+  const start=point(540,bar()?327:330);
+  const g=action.value==='G'?A.bendHandle(sim,b,start):null;
+  return Object.assign(s,{b,g,start,p:start,x:540,y:bar()?338:400,k:bar()?1.85:2.8})
+ }
+ function advance(s){
+  const {sim,A,b,g,start,p}=s;
+  if(hinge()||s.cut){sim.tick();return}
+  const i=(step+1)*(g?1:2);
+  const next=point(start.x+(shape.value==='rectangle'?i*.5:0),start.y+i);
+  if(g){A.pullHandle(sim,g,next);s.cut=A.stepBeam(sim,b,g.r,g)}
+  else s.cut=A.displace(sim,b,p,next,34)==='torn';
+  s.p=next
+ }
+ function paint({sim,id,ctx,x,y,k,Art,p,cut,b}){
+  ctx.resetTransform();ctx.clearRect(0,0,840,660);
+  ctx.setTransform(k,0,0,k,420-k*x,330-k*y);
+  Art.draw(ctx,sim);
+  let caption;
+  if(hinge()){
+   const j=sim.lab.joints.find(j=>j.fibre);
+   caption=j?'Прогиб · '+Math.round(Math.abs(j.bodyB.angle-j.bodyA.angle)*180/Math.PI)+'°':
+    sim.bodies.length===1?'Цельная деталь':'Перемычка лопнула'
+  }else if(cut)caption=sim.bodies.length===1?'Стенка раскрылась':'Две отдельные части';
+  else{
+   ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);ctx.strokeStyle='white';ctx.lineWidth=1.5;
+   ctx.fillStyle='#be4c36';ctx.fill();ctx.stroke();
+   const f=b.art.flex?.front;
+   caption=f?'Раскол · '+Math.round(f.advance*100)+' %':step?'Под нагрузкой':'Точка приложения силы'
+  }
+  el(id+'State').textContent=caption
+ }
+ function seek(target,reset=false){
+  if(reset||!scenes||target<step){
+   scenes=[scene('left',classic110),scene('right',{S:Sandbox,Art})];step=0
+  }
+  while(step<target){for(const s of scenes)advance(s);step++}
+  // Keep the same framing on both sides, including detached tips.
+  let {x,y,k}=scenes[0];
+  let x0=x-370/k,x1=x+370/k,y0=y-290/k,y1=y+290/k;
+  for(const s of scenes)for(const b of s.sim.bodies){
+   const {min,max}=b.bounds;
+   x0=Math.min(x0,min.x);x1=Math.max(x1,max.x);
+   y0=Math.min(y0,min.y);y1=Math.max(y1,max.y)
+  }
+  x=(x0+x1)/2;y=(y0+y1)/2;k=Math.min(k,740/(x1-x0),580/(y1-y0));
+  for(const s of scenes)paint({...s,x,y,k});
+  frame.value=step;el('step').textContent='Кадр '+step+' / '+frame.max
+ }
+ function pause(){
+  clearInterval(timer);timer=null;
+  play.textContent=step===0?'Начать':step===+frame.max?'Повторить':'Продолжить'
+ }
+ function replay(){
+  pause();seek(0,true);resume()
+ }
+ function resume(){
+  play.textContent='Пауза';
+  timer=setInterval(()=>{seek(step+1);if(step>=+frame.max)pause()},hinge()?32:70)
+ }
+ function configure(){
+  el('form').hidden=el('direction').hidden=hinge();el('load').hidden=!hinge();
+  el('info').textContent=hinge()?'Два гвоздя держат левую часть. Измените длину свободного конца и посмотрите, выдержит ли перемычка его вес.':
+   'Красная точка показывает движение инструмента. Сравните, куда пойдёт трещина при разном направлении волокон.';
+  frame.max=hinge()?(+arm.value===60?55:95):action.value==='D'?36:55
+ }
+ play.onclick=()=>{
+  if(timer){pause();return}
+  if(step>=+frame.max)return replay();
+  resume()
+ };
+ frame.oninput=()=>{seek(+frame.value);pause()};
+ el('pattern').onclick=()=>{seed=Surface.nextSeed();replay()};
+ arm.onchange=shape.onchange=grain.onchange=action.onchange=()=>{configure();replay()};
+ configure();seek(+frame.max);pause()
+})();
+</script>
+</html>

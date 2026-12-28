@@ -30,6 +30,8 @@ function check(s,mass,count){
 }
 function bend(s,k,type,steps){
  const b=body(s,k,type),origin=pt(450,type==='bar'?307:230);
+ // A radial crack opens the ring. Tangential grain can instead split a cap.
+ if(k==='wood'&&type==='ring')A.setGrain(b,90);
  const mass=b.mass,mesh=b.art.mesh,count=mesh.cells.size;
  assert(!b.art.flex);
  for(const name of ['stress','fatigue'])assert.equal(A.ironField(b,name,()=>{}),0);
