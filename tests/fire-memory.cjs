@@ -35,7 +35,7 @@ try{
  {
   const {s,b}=cube(),initial=b.mass;
   for(let j=0;j<60;j++){s.flame(450,570,3);s.tick()}
-  tick(s,65);
+  tick(s,350);
   const mass=b.mass,strength=b.art.strength;
   assert(mass<initial*.95&&b.art.fire&&!b.art.charred?.size);
   soak(s,b);tick(s,655);
@@ -50,7 +50,7 @@ try{
    if(burns.has(id))assert(age>=Math.round(burns.get(id)*A.Ash.lifetime(b.art)))
   }
   console.log('Dry and relit mass:',print(mass),print(b.mass));
-  tick(s,360);
+  tick(s,1950);
   assert(b.art.brittle&&!b.art.quenched.size);
   s.restore(old);
   const original=s.bodies[0];

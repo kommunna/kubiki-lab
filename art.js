@@ -1890,6 +1890,24 @@ function firelight(c,particles,s,time,sim){
   a[i+3]=Math.min(248,(v-.083)*970)
  }
  f.ctx.putImageData(f.img,0,0,0,0,w,h);
+ // Let the incandescent seams show through the sheet of flame. Mask
+ // only its overlap with burning solids, leaving the free tips bright.
+ const mask=f.ctx;
+ mask.save();mask.globalCompositeOperation='destination-out';
+ mask.translate(-l,-t);mask.scale(1/step,1/step);
+ for(const body of sim.bodies){
+  const o=body.art;
+  if(!o.fire||!o.fuelBase||o.strength>=.96)continue;
+  mask.save();mask.translate(body.position.x,body.position.y);mask.rotate(body.angle);
+  mask.globalAlpha=Math.min(.76,(.96-o.strength)*4.7);
+  if(o.mesh){
+   mask.scale(o.s/Shapes.N,o.s/Shapes.N);mask.clip(Shapes.outline(o.mesh),'evenodd')
+  }else{
+   mask.beginPath();mask.roundRect(-o.s/2,-o.s/2,o.s,o.s,o.s*.18);mask.clip()
+  }
+  mask.resetTransform();mask.fillRect(0,0,w,h);mask.restore()
+ }
+ mask.restore();
  c.save();c.imageSmoothingEnabled=true;c.globalAlpha=1;
  c.drawImage(f.canvas,0,0,w,h,l*step,t*step,w*step,h*step);c.restore()
 }

@@ -8,7 +8,7 @@ function reset(){
  Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
 }
 function tick(s,n=1){while(n-->0)s.tick()}
-function plank(Engine,burnTicks,loose=false){
+function plank(Engine,burnTicks,loose=false,heavy=false){
  reset();
  const s=new Engine(540,282,60),a=s.shapes,b=a.create(s,'wood','rectangle',{x:70,y:175,w:400,h:14},{seed:349});
  if(loose){
@@ -22,7 +22,8 @@ function plank(Engine,burnTicks,loose=false){
  tick(s,60);
  const mass=b.mass;
  s.add('iron',270,144);
- if(loose)s.add('iron',270,84);
+ if(loose||heavy)s.add('iron',270,84);
+ if(heavy)s.add('iron',270,24);
  let sag=0;
  for(let t=1;t<=105;t++){
   s.tick();
@@ -38,11 +39,15 @@ function plank(Engine,burnTicks,loose=false){
  return {sag,split:0}
 }
 try{
- const before=plank(old,95),sound=plank(S,0),warm=plank(S,55),mid=plank(S,95),after=plank(S,140);
+ const before=plank(old,95),sound=plank(S,0),warm=plank(S,200),mid=plank(S,420);
+ // With earlier thermal cracks we have less time to load an intact
+ // span. Apply the same three-block load to dry and quenched controls.
+ const dryHeavy=plank(S,0,false,true),after=plank(S,590,false,true);
+ assert.equal(dryHeavy.split,0);
  assert.equal(before.split+sound.split+warm.split,0);
  assert(warm.sag>sound.sag&&mid.sag>warm.sag&&after.split>0);
- console.log('beam', {before,sound,warm,mid,after});
- const piers=plank(S,95,true);
+ console.log('beam', {before,sound,warm,mid,dryHeavy,after});
+ const piers=plank(S,670,true);
  assert(piers.split>0);
  console.log('two supports',piers)
  {

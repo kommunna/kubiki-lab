@@ -2,7 +2,7 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Кубики · От огня до золы</title>
+<title>Кубики · Как прогорает дерево</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;color:#433932;background:#f4efe7;font:16px/1.5 system-ui,sans-serif}
@@ -36,11 +36,12 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
 }
 </style>
 <main>
-<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v135 ↗</a></header>
-<h1>От огня до золы</h1>
+<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v136 ↗</a></header>
+<h1>Как прогорает дерево</h1>
 <p>Одинаковые условия в двух версиях игры. Перетащите предмет в любом окне, и вторая сцена повторит ваш жест.</p>
 <nav aria-label="Выберите опыт">
 <button id="free" aria-pressed="true">Горение</button>
+<button id="residue" aria-pressed="false">Сколько золы</button>
 <button id="motion" aria-pressed="false">Движение и гравитация</button>
 <button id="lift" aria-pressed="false">Перенос угля</button>
 <button id="drop" aria-pressed="false">Удар железом</button>
@@ -48,13 +49,13 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
 </nav>
 <p id="info"></p>
 <div id="compare">
-<section><h2>v134</h2><canvas width="1080" height="564" id="a" aria-label="Предыдущая версия"></canvas>
+<section><h2>v135</h2><canvas width="1080" height="564" id="a" aria-label="Предыдущая версия"></canvas>
 <div class="facts"><span id="sa"></span><b id="ma"></b></div></section>
-<section><h2>v135</h2><canvas width="1080" height="564" id="b" aria-label="Новая версия"></canvas>
+<section><h2>v136</h2><canvas width="1080" height="564" id="b" aria-label="Новая версия"></canvas>
 <div class="facts"><span id="sb"></span><b id="mb"></b></div></section>
 </div>
-<div class="controls"><button id="restart">Заново</button><button id="pause">Пауза</button><button id="slow" aria-pressed="false">×0,25</button><span id="event"></span><span id="time"></span></div>
-<footer><a href="ash.html">Попробовать на трёх кубиках ↗</a> Опыты не меняют прогресс игры.<a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/fire-v135.md">Проверки и замеры ↗</a></footer>
+<div class="controls"><button id="restart">Заново</button><button id="pause">Пауза</button><button id="slow" aria-pressed="false">×0,25</button><button id="fast" aria-pressed="false">×4</button><span id="event"></span><span id="time"></span></div>
+<footer><a href="ash.html">Попробовать на трёх кубиках ↗</a> Опыты не меняют прогресс игры.<a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/fire-v136.md">Проверки и замеры ↗</a></footer>
 </main>
 <!-- fire engines -->
 <script>
@@ -62,13 +63,14 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
 (()=>{
  const el=id=>document.getElementById(id);
  const notes={
-  free:'Оба кубика подожжены в центре. Сравните, как быстро огонь добирается до краёв и когда появляются отдельные кусочки угля.',
+  free:'Кубики подожжены одновременно. Следите за трещинами и числом частей. Включите ×4, чтобы увидеть весь процесс примерно за восемь секунд.',
+  residue:'Два одинаковых прогоревших кубика получат одинаковую ударную волну. Сравните число крупинок и сдвиньте их пальцем.',
   motion:'Дерево движется вправо, затем влево. В середине опыта гравитация повернётся на 90°, затем на 180°. Присмотритесь к направлению огня.',
   lift:'Дадим углю разделиться. Через полторы секунды попробуем поднять верхний кусочек и аккуратно перенести его вправо. Повторите жест в любом окне.',
   drop:'На прогоревшее дерево упадёт железный кубик. Посмотрите, какая часть угля останется целой. Груз можно поднять и уронить ещё раз.',
   wet:'Через секунду смочим поверхность. Дождёмся высыхания на ускоренной перемотке, затем подожжём дерево ещё раз.'
  };
- let mode,lanes,frame=0,slow=false,paused=false,prev,acc=0,drag,manual;
+ let mode,lanes,frame=0,speed=1,paused=false,prev,acc=0,drag,manual;
  const elTime=el('time');
  const cursor={x:270,y:201};
  function setup(engine,id){
@@ -76,7 +78,7 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
   const c=el(id),g=c.getContext('2d'),size=mode==='drop'?72:mode==='motion'?84:120;
   const s=new engine.Sandbox(540,282,size),a=s.shapes,b=s.add('wood',270,mode==='motion'?155:282-size/2);
   a.initWood(b,349);
-  if(mode==='lift'||mode==='drop')s.burnout(b);
+  if(mode==='lift'||mode==='drop'||mode==='residue')s.burnout(b);
   else s.ignite(b);
   if(mode==='motion')s.hold(b,{...b.position},[b],0);
   return {s,a,b,c,g,id,art:engine.Art,mass:b.mass}
@@ -106,14 +108,17 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
    }
    if(frame===204)s.release()
   }else if(mode==='drop'&&frame===100)s.add('iron',267,37);
+  else if(mode==='residue'&&frame===120)s.blast(270,222,false,false);
   s.tick()
  }
  function paint(){
-  for(const {s,g,mass,id,art} of lanes){
+  for(const {s,g,mass,id,art,a} of lanes){
    g.setTransform(2,0,0,2,0,0);art.draw(g,s);
    const wood=s.bodies.filter(b=>b.label==='wood');
-   const stage=!wood.length?'Осталась зола':wood.some(b=>b.art.ashWave?.size)?'Осыпается':
-    wood.length>1?'Частей угля · '+wood.length:wood[0].art.fire?'Горит':
+   const burning=wood.some(b=>b.art.fire);
+   const seam=wood[0]?.art.carbon;
+   const stage=!wood.length?'Осталась зола':wood.length>1?(burning?'Горит · частей ':'Частей угля · ')+wood.length:
+    burning?(seam?.node&&seam.score>a.Ash.config.crackAt?'Растёт трещина':'Горит'):
     wood[0].art.brittle?'Хрупкий уголь':wood[0].art.damp?.size?'Тушение':wood[0].art.quenched?.size?'Подпалина':'Дерево';
    el('s'+id).textContent=stage;
    el('m'+id).textContent=s.pbd.items.length?'Крупинок · '+s.pbd.items.length:
@@ -128,7 +133,8 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
    mode==='lift'?(frame<=90?'Ожидание':frame<=204?'Захват':'Отпустили'):
    mode==='drop'?(frame<=100?'Ожидание':'Падение груза'):
    mode==='wet'?(frame<=60?'Поджиг':frame<=125?'Вода':frame<=680?'Сушка ×6':frame<=755?'Высохло':'Повторный розжиг'):
-   frame>340?'Можно брать уголь':'Горение'
+   mode==='residue'?(frame<=120?'Ожидание':'После удара'):
+   lanes.some(l=>l.s.bodies.some(b=>b.art.fire))?'Горение':'Можно брать уголь'
  }
  function reset(next){
   mode=next;drag=null;manual=false;frame=acc=0;prev=undefined;paused=false;
@@ -169,7 +175,7 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
  function loop(now){
   if(!paused){
    const fast=mode==='wet'&&frame>125&&frame<=680;
-   acc+=Math.min(80,now-(prev??now))*(slow?.25:1)*(fast?6:1);
+   acc+=Math.min(80,now-(prev??now))*(fast?6:speed);
    if(acc>=1000/60){
     while(acc>=1000/60){for(const lane of lanes)advance(lane);frame++;acc-=1000/60}
     paint()
@@ -180,7 +186,13 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
  for(const id of Object.keys(notes))el(id).onclick=()=>reset(id);
  el('restart').onclick=()=>reset(mode);
  el('pause').onclick=()=>{paused=!paused;release();el('pause').textContent=paused?'Продолжить':'Пауза'};
- el('slow').onclick=()=>{slow=!slow;el('slow').setAttribute('aria-pressed',String(slow))};
+ function playback(rate){
+  speed=speed===rate?1:rate;
+  el('slow').setAttribute('aria-pressed',String(speed===.25));
+  el('fast').setAttribute('aria-pressed',String(speed===4))
+ }
+ el('slow').onclick=()=>playback(.25);
+ el('fast').onclick=()=>playback(4);
  reset('free');requestAnimationFrame(loop)
 })();
 </script>

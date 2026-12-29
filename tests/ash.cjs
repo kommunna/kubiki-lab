@@ -19,19 +19,22 @@ function single(){
 }
 {
  const s=new S(900,600,60),b=s.add('wood',450,570,0,0,{seed:349}),mass=b.mass,area=b.area;
- const changes=[];let ignition,cover,complete,last=1,cracks=false;
- for(let t=1;t<=260;t++){
+ const changes=[];let ignition,cover,complete,last=1,cracks=0;
+ for(let t=1;t<=2120;t++){
   if(t<=18)s.flame(450,570,3);
   s.tick();
   if(!ignition&&b.art.fire)ignition=t;
   if(!cover&&b.art.embers?.size>=.75*312)cover=t;
   if(!complete&&ignition&&!s.bodies.some(q=>q.art.fire))complete=t;
-  if(last===1&&b.art.carbon?.node&&b.art.carbon.score>A.Ash.config.crackAt)cracks=true;
+  if(!cracks&&b.art.carbon?.node&&b.art.carbon.score>A.Ash.config.crackAt)cracks=t;
+  if(last!==s.bodies.length)assert(s.bodies.every(q=>q.art.fire&&!q.art.brittle),'splits must precede burnout');
   if(s.bodies.length!==last){last=s.bodies.length;changes.push(t)}
  }
  assert(ignition>=9&&ignition<=18&&cover>=24&&cover<=48);
- assert(complete-ignition>=120&&complete-ignition<=240);
- assert(cracks&&changes.length>=4&&last>=6&&last<=12);
+ assert(complete-ignition>=1750&&complete-ignition<=2000);
+ assert(cracks>cover&&cracks<complete*.23&&changes.length>=4&&last>=6&&last<=12);
+ assert(changes[0]>cracks+100&&changes[0]<complete*.45);
+ assert(changes.at(-1)-changes[0]>complete*.45&&changes.at(-1)<complete-60);
  assert(s.bodies.every(q=>q.art.brittle&&!q.art.fire&&q.art.mesh.carbonCut&&q.art.sheet.source===b.art.sheet.source));
  const cells=s.bodies.flatMap(p=>[...p.art.mesh.cells]);
  assert.equal(cells.length,312);assert.equal(new Set(cells).size,312);
@@ -42,11 +45,11 @@ function single(){
  assert.equal(s.pbd.items.length,0);
  tick(s,600);
  assert.equal(s.bodies.length,last);assert(s.bodies.every(b=>b.isSleeping)&&!s.pbd.items.length);
- console.log('ignition, 75%, burnout, split ticks',ignition,cover,complete,changes)
+ console.log('ignition, 75%, crack, burnout, split ticks',ignition,cover,cracks,complete,changes)
 }
 {
  const s=new S(1100,600,60),b=A.create(s,'wood','rectangle',{x:160,y:570,w:440,h:30},{seed:11});
- s.ignite(b);tick(s,450);
+ s.ignite(b);tick(s,2250);
  assert(s.bodies.length>=12&&s.bodies.length<=25);
  assert.equal(s.bodies.reduce((n,b)=>n+b.art.mesh.cells.size,0),132*9);
  assert(!s.pbd.items.length);
@@ -92,7 +95,7 @@ function strike(speed){
  assert.equal(strike(1).s.bodies.length,1);
  assert.equal(strike(6).s.bodies.length,2);
  const {s,b}=strike(16);
- assert(!s.bodies.length&&s.pbd.items.length>1&&!s.engine.world.bodies.includes(b));
+ assert(!s.bodies.length&&s.pbd.items.length>=1&&!s.engine.world.bodies.includes(b));
  assert(!s.engine.pairs.list.some(p=>p.collision.parentA===b||p.collision.parentB===b));
  assert(s.pbd.items.every(p=>p.kind==='ash'&&p.r>=2.61&&p.r<=3.33&&p.loadFactor===.26));
  console.log('soft, medium and hard drop',s.pbd.items.length,'grains')
@@ -122,7 +125,7 @@ for(const side of [false,true]){
  const s=new S(900,600,60);sample(s,270);sample(s,780);tick(s,260);
  const far=s.bodies.filter(b=>b.position.x>600);
  s.blast(270,570,true,false);tick(s,1);
- assert(s.pbd===s.grains&&s.pbd.items.length>=15&&s.pbd.items.length<=32);
+ assert(s.pbd===s.grains&&s.pbd.items.length>=5&&s.pbd.items.length<=8);
  assert(far.every(b=>s.bodies.includes(b)));for(const b of far)s.remove(b);
  const control=new S(900,600,60);
  const initial=s.snapshot();
@@ -173,6 +176,6 @@ for(const side of [false,true]){
  assert(s.bodies.every(b=>b.art.coalBlow&&s.engine.world.bodies.includes(b)));
  tick(s,Math.ceil(total/cap));
  assert(!s.bodies.length&&!s.engine.world.bodies.some(b=>b.label==='wood'));
- assert(s.pbd.items.length>60);
+ assert(s.pbd.items.length>=20&&s.pbd.items.length<=30);
  console.log('batched impacts',total,cap,s.pbd.items.length)
 }

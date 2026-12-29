@@ -71,7 +71,9 @@ console.log('OK: sand melt, cooling to shaped glass, snapshots, immersion heatin
  assert.ok(board.art.fire);
  const state=sim.snapshot();
  assert([...board.art.embers.keys()].every(id=>id%65536<75));
- run(sim,210);
+ run(sim,940);
+ assert(sim.bodies.length>1&&sim.bodies.every(b=>b.art.fire));
+ run(sim,900);
  assert(sim.bodies.some(b=>b.art.charred?.size));
  assert(sim.bodies.some(b=>!b.art.brittle));
  run(sim,240);

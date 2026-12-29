@@ -1577,7 +1577,7 @@ class Sandbox{
   this.particles.push(p);
   if(this.particles.length>2200)this.particles.splice(0,100);
  }
- flame(x,y,n=6,spread=.14,secondary=false,source=null){
+ flame(x,y,n=6,spread=.14,secondary=false,source=null,burn=0){
   const s=this.size,g=this.engine.gravity,mag=Math.hypot(g.x,g.y);
   const ux=mag?-g.x/mag:0,uy=mag?-g.y/mag:0;
   // Rigid bodies store displacement per 60 Hz tick. The air field uses
@@ -1593,7 +1593,11 @@ class Sandbox{
    f.weakAt=secondary?f.life+1:f.life-(n>=6?.245:.14);
    f.flux=secondary?.01:.011;f.phase=t;f.curl=(source?.angularVelocity||0)*60;
    f.sx=sx;f.sy=sy;f.dx=vx-sx;f.dy=vy-sy;
-   f.width=s*(.166+.048*Math.sin(t*7));f.intensity=secondary?.89:1
+   // Reveal growing seams behind the fire. Cooling the visual plume
+   // does not change the radius, flux or lifetime used for heat transfer.
+   const taper=clamp(burn*1.1,0,1);
+   f.width=s*(.166+.048*Math.sin(t*7))*(1-.49*taper);
+   f.intensity=secondary?.89-.53*taper:1
   }
  }
  heatAt(x,y,reach,power,weak=false){

@@ -3078,16 +3078,18 @@ function advanceFire(sim,b,m,life,interval,ageFuel=true){
 // Only numbers and Maps on art are persistent. Transient draw caches are weak.
 const Ash=(()=>{
  const config={
-  woodLife:76,coalLife:110,woodInterval:2/60,coalInterval:2/60,
+  // Fuel ages at 30 Hz. Calibrated against v135 ignition-to-last-ember
+  // times, including the initial spread that still runs at full speed.
+  woodLife:960,coalLife:1300,woodInterval:2/60,coalInterval:2/60,
   ignition:3.08,coalIgnition:1.55,spread:.55,wick:.014,
   stages:[0,.15,.45,.75,.95,1],partialLoss:.82,brittleAt:.95,smokeRate:.55,flakeRate:.23,
-  localSoftening:.88,sectionLoss:.94,crackAt:.52,openAt:.78,splitDelay:.088,
+  localSoftening:.88,sectionLoss:.94,crackAt:.14,openAt:.34,lastCut:.92,splitDelay:.088,
   maxBodies:274,fragmentBudget:122,maxCuts:4,maxDeposits:16,shock:4.7,shatter:8.6,crush:1.42,
   burnout:1, residualStrength:.045, density:.19, restitution:.08,
   glow:3.2,
   // Diameters at a 60 px world unit. Only the fine residue enters PBD.
   sizes:[[4,9],[2,5],[1,2.7],[.9,2.3],[4,9]],
-  rates:[.046,.125,.18,.029], ashFraction:.23, maxAsh:4600, limit:1152,
+  rates:[.028,.065,.092,.029], ashFraction:.055, maxAsh:4600, limit:1152,
   scatter:1, drag:[.012,.086,.056,.032,.031], gravity:[.21,.026,-.017,-.047,-.021], swirl:.046, dustLife:[.55,1.82]
  };
  const sat=x=>Math.max(0,Math.min(1,x));
@@ -3250,7 +3252,7 @@ const Ash=(()=>{
  }
  // Internal nodes are load-bearing bonds between connected subtrees.
  // No collision geometry is allocated until a bond is actually severed.
- function plan(paths,count,seed,depth=0){
+ function plan(paths,count,seed,start=config.crackAt){
   if(count<2)return null;
   let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
   for(const loop of paths)for(const [x,y] of loop){
@@ -3268,8 +3270,13 @@ const Ash=(()=>{
    const f=contourArea(cut.halves[0])/area;
    if(Math.min(f,1-f)<Math.max(.16,6/area))continue;
    const n=Math.max(1,Math.min(count-1,Math.round(count*f)));
-   return {count,nx,ny,d,seams:cut.seams,at:Math.min(.988,config.openAt+noise(seed,97)*.084+depth*.035),
-    children:[plan(cut.halves[0],n,seed*33+17|0,depth+1),plan(cut.halves[1],count-n,seed*33+51|0,depth+1)]}
+   // Each new seam starts growing as its parent opens. Reserve some
+   // of the remaining fuel for deeper cuts, even on an asymmetric board.
+   const jitter=noise(seed,97);
+   const at=start===config.crackAt?config.openAt+.065*jitter:
+    start+(config.lastCut-start)*(.61+.38*jitter)/Math.log2(count);
+   return {count,nx,ny,d,seams:cut.seams,start,at,
+    children:[plan(cut.halves[0],n,seed*33+17|0,at),plan(cut.halves[1],count-n,seed*33+51|0,at)]}
   }
   return null
  }
@@ -3282,18 +3289,15 @@ const Ash=(()=>{
   return o.carbon={node,seed,after:sim.t+.07,score:0,revision:-1}
  }
  function cracks(c,b,m){
-  const a=b.art.carbon,fade=sat((a.score-config.crackAt)/.32);
+  const {node,score}=b.art.carbon;
+  const fade=sat((score-node.start)/(node.at-node.start));
   if(!fade)return;
-  const draw=(node,f)=>{
-   if(!node||f<=0)return;
-   for(const [p,q] of node.seams){
-    const x=p[0]-m.cx,y=p[1]-m.cy;
-    c.moveTo(x,y);c.lineTo(x+(q[0]-p[0])*f,y+(q[1]-p[1])*f)
-   }
-   for(const child of node.children)draw(child,Math.max(0,1.14*f-.32))
-  };
-  c.save();c.lineJoin='round';c.lineCap='round';c.globalAlpha*=Math.min(1,fade*2);
-  c.beginPath();draw(a.node,fade);
+  c.save();c.lineJoin='round';c.lineCap='round';c.globalAlpha*=Math.min(1,fade*3);
+  c.beginPath();
+  for(const [p,q] of node.seams){
+   const x=p[0]-m.cx,y=p[1]-m.cy;
+   c.moveTo(x,y);c.lineTo(x+(q[0]-p[0])*fade,y+(q[1]-p[1])*fade)
+  }
   c.lineWidth=.11+fade*.52;c.strokeStyle='#ff793c87';c.stroke();
   c.lineWidth=.085+fade*.32;c.strokeStyle='#19151c';c.stroke();c.restore()
  }
@@ -3439,8 +3443,11 @@ const Ash=(()=>{
   }
   const area=(o.mesh?contourArea(o.mesh.loops||skin(b,m)):m.cells.size)*sq(o.s/N);
   const amount=area*config.ashFraction/(Math.PI*sq(.05*s))+sim.ashCarry;
-  let goal=Math.min(config.maxAsh-bed.count,Math.floor(amount));
-  sim.ashCarry=amount-Math.floor(amount);
+  // Give the first small impact a grain. Carry its fractional cost to
+  // later impacts so many tiny chips cannot each inflate the pile.
+  const quota=Math.ceil(amount);
+  let goal=Math.min(config.maxAsh-bed.count,quota);
+  sim.ashCarry=amount-quota;
   const ids=Array.from(m.cells),start=Math.floor(noise(o.carbon.seed,62)*ids.length);
   const spread=u*config.scatter,limit=s*.042;
   const bins=bed.bins;
@@ -3472,7 +3479,7 @@ const Ash=(()=>{
  function advance(sim,b){
   const o=b.art;
   if(o.charring||b.pocket||b.isSensor)return;
-  if(!o.brittle&&!o.carbon&&(!o.fuelBase||o.strength>.77))return;
+  if(!o.brittle&&!o.carbon&&(!o.fuelBase||o.strength>1-config.crackAt*.55))return;
   const m=fuelMask(b);
   if(!o.carbon||o.carbon.mesh!==m&&o.mesh&&o.flex){
    const prior=o.carbon?.after;
@@ -3620,7 +3627,7 @@ function burn(sim,b){
  for(let j=0;j<Math.min(coal?2:3,Math.ceil(active.length/85));j++){
   const i=active[Math.floor(Math.random()*active.length)];
   const p=world(b,X(i)+.5-m.cx,Y(i)+.5-m.cy);
-  sim.flame(p.x,p.y,1,.05,true,b)
+  sim.flame(p.x,p.y,1,.05,true,b,o.embers.get(i)/Ash.lifetime(o))
  }
  Ash.spent(sim,b,m,spent);
  Ash.smoulder(sim,b,m)

@@ -60,7 +60,7 @@ for(const angle of [0,90,180]){
  const duplicate=s.pasteSelection(s.copySelection([b]),140,0).bodies[0];
  assert.deepEqual(duplicate.art.embers,source);
  assert.notEqual(duplicate.art.embers,b.art.embers);
- const shot=s.snapshot();tick(s,140);assert(s.bodies.length>2);
+ const shot=s.snapshot();tick(s,810);assert(s.bodies.length>2);
  s.restore(shot);assert.deepEqual(s.bodies[0].art.embers,source);
  const id=source.keys().next().value;
  const hot=A.Ash.state(s.bodies[0],id,s.t);assert(hot.ignition&&hot.temperature===1);

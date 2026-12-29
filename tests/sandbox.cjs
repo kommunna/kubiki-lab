@@ -19,7 +19,7 @@ assert.equal(bomb.art.fuse,3);
 assert.equal(sim.count,0);
 sim.paused=false;
 run(sim,1);
-assert.equal(sim.count,0);assert.ok(row.every(b=>b.art.heat>0));run(sim,14);
+assert.equal(sim.count,0);assert.ok(row.every(b=>b.art.heat>0));run(sim,6);
 assert.equal(sim.count,0);
 for(let i=0;i<50;i++){for(const b of row)sim.flame(b.position.x,b.position.y,3);sim.tick()}
 assert.equal(sim.count,3);
@@ -29,7 +29,7 @@ assert.equal(notices,1);
 assert.ok(sim.bodies.includes(bomb));
 sim.paused=true;run(sim,300);assert.ok(sim.bodies.includes(bomb));
 sim.paused=false;run(sim,70);assert.ok(!sim.bodies.includes(bomb));
-run(sim,360);
+run(sim,2150);
 // A nearby explosion during ignition is not a delayed hit after burnout.
 assert(sim.bodies.length>0&&sim.bodies.every(b=>b.art.brittle));
 const settled=sim.bodies.length,deposit=sim.pbd.items.length;
@@ -316,7 +316,7 @@ assert.equal(workshop.bodies.length,2);
 workshop.clear();
 const log=workshop.add('wood',400,570);
 workshop.flame(400,570);
-torch(workshop,log,58);workshop.gravity(0,0);run(workshop,380);
+torch(workshop,log,58);workshop.gravity(0,0);run(workshop,2150);
 assert(log.art.brittle&&workshop.bodies.includes(log));
 assert(workshop.bodies.length>=6&&!workshop.pbd.items.length);workshop.blast(400,570,false,false);run(workshop,60);
 assert.equal(workshop.bodies.length,0);assert.ok(workshop.grains.items.length>0&&workshop.grains.items.every(g=>g.kind==='ash'));
@@ -331,7 +331,7 @@ torch(workshop,workshop.bodies[0],95);run(workshop,50);assert.ok(workshop.bodies
 const loose=workshop.grains.items.length;
 assert.equal(loose,0);
 assert(workshop.bodies[0].art.s===60&&workshop.bodies[0].art.embers.size>10);
-run(workshop,240);
+run(workshop,2700);
 assert(workshop.bodies[0].art.brittle);
 assert(workshop.bodies.length>=6);workshop.blast(300,300,false,false);run(workshop,60);
 assert.ok(workshop.grains.items.length>loose);assert.equal(workshop.bodies.length,0);assert.ok(workshop.grains.items.length>0&&workshop.grains.items.every(g=>g.kind==='ash'));
