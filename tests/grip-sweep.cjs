@@ -93,13 +93,13 @@ function matrix(id,api,release=false){
  }
 }
 if(process.argv.includes('--compare')){
- const base=reference(130);
- matrix('v130',base);
- matrix('v130 release',base,true);
+ const base=reference(131);
+ matrix('v131',base);
+ matrix('v131 release',base,true);
  matrix('Matter.js',{Matter:reference(121).Matter})
 }
-matrix('v131',current);
-matrix('v131 release',current,true);
+matrix('v132',current);
+matrix('v132 release',current,true);
 for(const [name,peak] of [['flick',10],['rush',30],['burst',120],['push',8],['228',9]]){
  const test=scene(current,name);
  let max=0,passes=0;

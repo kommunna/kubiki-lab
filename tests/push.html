@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Кубики · Толчок курсором</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4efe8;color:#524437;font:16px/1.45 system-ui,sans-serif}
+main{width:min(1020px,94%);margin:clamp(14px,3vw,34px) auto}
+header,nav,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+a,header{color:#a63c30;font-weight:700;text-decoration:none}
+header{font-size:14px;letter-spacing:.04em}
+h1{font-size:clamp(26px,4vw,36px);line-height:1.15;letter-spacing:-.04em;margin:16px 0 6px}
+p{margin:6px 0 14px}
+nav{justify-content:flex-start;gap:8px;margin-bottom:12px}
+button,select{font:inherit;color:inherit;background:#fffcf8;border:1px solid #e6d9c7;border-radius:12px;padding:8px 14px;cursor:pointer}
+button{font-weight:650;background:#a73b30;color:white}
+button:hover{background:#882d24}
+button:disabled,select:disabled{opacity:.68;cursor:progress}
+progress{accent-color:#217967;width:120px}
+#status{font-size:14px;font-weight:600}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article{background:#fffcf8;border-radius:20px;padding:12px 16px 14px;box-shadow:0 3px #e6dac9}
+h2{font-size:21px;margin:0 0 6px}
+canvas{display:block;width:100%;height:clamp(140px,23vw,245px);object-fit:contain;background:#f6f1ea;border-radius:12px;margin-bottom:6px}
+.row{font-size:15px;line-height:1.3;padding:6px 0;border-bottom:1px solid #ede5dc}
+.row:last-child{border:0}
+b{font-size:18px;font-variant-numeric:tabular-nums}
+article:last-child b,article:last-child h2{color:#17695f}
+#result{margin:18px 0 8px;font-weight:650}
+small,footer{font-size:14px;color:#786858}
+footer{margin-top:16px}
+@media(max-width:670px){section{gap:7px}article{padding:9px;border-radius:14px}.row{display:grid;gap:2px;font-size:12px}b{font-size:16px}canvas{height:27vw}select,button{padding:7px 10px;font-size:14px}progress{width:90px}}
+.legend{font-size:14px;color:#786858}
+.tag{color:#a63c30;font-weight:700}
+article+article h2{color:#217967}
+canvas{height:auto;aspect-ratio:13/7}
+@media(max-width:670px){section{grid-template-columns:1fr}article{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}canvas,h2{grid-column:span 2}canvas{max-height:24vh}.row{display:flex}}
+</style>
+<main>
+<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v132 ↗</a></header>
+<h1>Толчок кубиком в кучу</h1>
+<p>Курсор ведёт кубик сбоку через нижние ряды 96 предметов, задерживается и отпускает его. <span class="tag">Красное кольцо</span> показывает цель курсора. Обе версии получают одни и те же движения.</p>
+<nav>
+<select id="scene" aria-label="Предметы в куче">
+<option value="metal">Осколки железа</option><option value="rock">Осколки камня</option><option value="timber">Щепки</option>
+<option value="wood">Деревянные кубики</option><option value="iron">Железные кубики</option><option value="stone">Каменные кубики</option><option value="cube">Обычные кубики</option>
+</select>
+<select id="speed" aria-label="Скорость курсора"><option>6</option><option>18</option><option selected>24</option><option>42</option><option>72</option></select>
+<span class="legend">px за такт</span>
+<button id="run">Сравнить</button>
+<progress max="165" value="0" aria-label="Ход сравнения"></progress>
+<span id="status" role="status"></span>
+</nav>
+<section></section>
+<p id="result" role="status"></p>
+<small>Показаны только такты толкания после разгона. Время измеряется без отрисовки. Промежуточные расчёты дальних тел можно пропустить до общего шага. Кеш контактов хранит опоры до повторной проверки. Все счётчики приведены в среднем за такт, кроме максимального отставания. Для повторной проверки запустите сравнение ещё раз.</small>
+<footer><a href="grip.html">Захват и броски ↗</a><a href="fragments.html">Вытягивание снизу ↗</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/local-v132.md">Все замеры ↗</a></footer>
+</main>
+<script src="contour-scene.js"></script>
+<script src="push-scene.js"></script>
+<!-- engines -->
+<script>
+'use strict';
+if(typeof FragmentEngines==='undefined')location.replace('../versions/v132/push.html');
+else{
+ const el=k=>document.querySelector(k),scene=el('#scene'),speed=el('#speed'),run=el('#run'),statusLine=el('#status'),progress=el('progress');
+ const result=el('#result'),fmt=(x,n=1)=>x.toLocaleString('ru-RU',{maximumFractionDigits:n,minimumFractionDigits:n});
+ const labels=['Физика за такт','Пик отставания','Шаги физики','Обработано контактов','Пропущено расчётов тел','Сохранено контактов'];
+ const engines=FragmentEngines.map((api,i)=>{
+  const panel=document.createElement('article');
+  panel.innerHTML='<h2>v'+(131+i)+'</h2><canvas aria-label="Сцена v'+(131+i)+'"></canvas>'+labels.map(v=>'<div class="row">'+v+'<b>—</b></div>').join('');
+  el('section').appendChild(panel);
+  const c=panel.querySelector('canvas').getContext('2d'),out=panel.querySelectorAll('b');
+  c.canvas.width=1560;c.canvas.height=840;
+  return ()=>{
+   let seed=100;
+   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+   function seeded(f){
+    const original=Math.random;Math.random=rand;
+    try{return f()}finally{Math.random=original}
+   }
+   const a=seeded(()=>pushScene(api,contourScenes,scene.value,+speed.value)),s=a.s;
+   let elapsed=0,steps=0,hits=0,saved=0,retained=0,peak=0,n=0,track=false;
+   out.forEach(b=>b.textContent='—');
+   api.KubikiWorld.Events.on(s.engine,'afterUpdate',()=>{
+    if(!track)return;
+    const z=s.engine.local;
+    steps++;hits+=s.engine.detector.collisions.length;
+    if(z&&!z.join){saved+=z.slow.length;retained+=z.deferred.length}
+   });
+   return {stop:a.stop,step:i=>seeded(()=>{
+    if(i<=0){s.tick();return}
+    if(i===1)a.hold();
+    track=i>2&&i<=a.stop;
+    const t=performance.now();a.advance(i);
+    if(track){elapsed+=performance.now()-t;n++;peak=Math.max(peak,a.lag)}
+   }),paint(){
+    c.setTransform(1,0,0,1,0,0);api.Art.draw(c,s);
+    if(s.grab){
+     const {x,y}=s.grab,p=a.driver.position;
+     c.save();c.beginPath();c.moveTo(p.x,p.y);c.lineTo(x,y);c.strokeStyle='#ac2b24';c.lineWidth=5;c.stroke();
+     c.beginPath();c.arc(x,y,16,0,Math.PI*2);c.fillStyle='#fffcf8';c.fill();c.stroke();c.restore()
+    }
+    if(n)[fmt(elapsed/n,2)+' мс',fmt(peak)+' px',fmt(steps/n),fmt(hits/n,0),fmt(saved/n,0),fmt(retained/n,0)].forEach((v,j)=>out[j].textContent=v)
+   },cost:()=>elapsed/n}
+  }
+ });
+ function start(){
+  run.disabled=scene.disabled=speed.disabled=true;progress.value=0;
+  result.textContent='';statusLine.textContent='Подготовка';
+  requestAnimationFrame(()=>{
+   const pair=engines.map(create=>create()),stop=pair[0].stop;
+   progress.max=130+stop+18;
+   let i=-130;
+   function frame(){
+    const end=i<0?Math.min(0,i+5):i+1;
+    while(i<end){i++;pair[i&1].step(i);pair[1-(i&1)].step(i)}
+    for(const a of pair)a.paint();
+    progress.value=130+i;
+    statusLine.textContent=i<=0?'Укладка · '+(130+i)+' / 130':i<=2?'Разгон':i<=stop?'Толчок · '+(i-2)+' / '+(stop-2):i<=stop+9?'Удержание':'Кубик отпущен';
+    if(i<stop+18){requestAnimationFrame(frame);return}
+    const diff=pair[1].cost()-pair[0].cost();
+    result.textContent='В этом прогоне за '+(stop-2)+' тактов толкания v132 в среднем затратила на '+fmt(Math.abs(diff),2)+' мс '+(diff>0?'больше':'меньше')+' за такт.';
+    statusLine.textContent='Готово';run.textContent='Повторить';
+    run.disabled=scene.disabled=speed.disabled=false
+   }
+   requestAnimationFrame(frame)
+  })
+ }
+ scene.onchange=speed.onchange=run.onclick=start;
+ start()
+}
+</script>

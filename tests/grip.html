@@ -40,7 +40,7 @@ td,th{padding:7px 4px;text-align:right}td:first-child,th:first-child{text-align:
 <p>Потяните любой кубик или нажмите «Сравнить все». Красный кубик повторит один и тот же путь в каждом движке. Сравните максимальное отставание от курсора и число проходов сквозь соседние кубики.</p>
 <nav>
 <div id="versions" aria-label="Движок">
-<button data-key="A">A · v130</button><button data-key="B">B · Matter.js</button><button data-key="C" aria-pressed="true">C · v131</button>
+<button data-key="A">A · v131</button><button data-key="B">B · Matter.js</button><button data-key="C" aria-pressed="true">C · v132</button>
 </div>
 <select id="scene" aria-label="Сцена">
 <option value="flick">Резкий рывок · 450 px за 9 тактов</option>
@@ -87,12 +87,12 @@ td,th{padding:7px 4px;text-align:right}td:first-child,th:first-child{text-align:
 <script src="../shapes.js?v=125"></script>
 <script src="../buoyancy.js?v=120"></script>
 <script src="../contours.js?v=131"></script>
-<script src="../rigid.js?v=131"></script>
+<script src="../rigid.js?v=132"></script>
 <script src="../physics.js?v=130"></script>
 <script src="grip-scene.js?v=127"></script>
 <script>
 'use strict';
-if(typeof OldGrip==='undefined')location.replace('../versions/v131/grip.html');
+if(typeof OldGrip==='undefined')location.replace('../versions/v132/grip.html');
 const byId=id=>document.getElementById(id),canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
 const table=document.querySelector('table'),summary=document.querySelector('tbody');
 let comparison=false;
@@ -186,7 +186,7 @@ function show(fps){
 function record(){
  const row=summary.insertRow(),peak=Math.max(...stats.map(r=>r.ms));
  const passes=trial.track?stats.reduce((n,r)=>n+r.passes,0):'—';
- for(const value of [{A:'v130',B:'Matter.js',C:'v131'}[version],...['fps','cost','tail'].map(k=>byId(k).textContent),decimal(peak),byId('lag').textContent,decimal(Math.max(...stats.map(a=>a.lag))),passes]){
+ for(const value of [{A:'v131',B:'Matter.js',C:'v132'}[version],...['fps','cost','tail'].map(k=>byId(k).textContent),decimal(peak),byId('lag').textContent,decimal(Math.max(...stats.map(a=>a.lag))),passes]){
   row.insertCell().textContent=value
  }
  table.hidden=false

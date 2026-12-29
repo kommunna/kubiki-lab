@@ -1,7 +1,7 @@
 'use strict';
-// Compare the actual v130 engine with the current one. No tolerance for a
+// Compare the actual v131 engine with the current one. No tolerance for a
 // changed lever arm, impulse, sleep state or contact order after grouping.
-const assert=require('node:assert/strict'),ref=require('../tools/reference.cjs')(130);
+const assert=require('node:assert/strict'),ref=require('../tools/reference.cjs')(131);
 const now={Sandbox:require('../physics'),Shapes:require('../shapes'),
  RigidBodies:require('../bodies'),Contacts:require('../contacts'),Contours:require('../contours')};
 const make=require('./contour-scene');
@@ -75,9 +75,9 @@ console.log({ticks,points,groups,duplicates,reused});
  ref.Contours.attach(fresh);
  assert.deepEqual(after,ref.Contours.search(fresh).map(c=>[c.bodyA.id,c.bodyB.id,c.depth,c.normal.x,c.normal.y]))
 }
-console.log('OK: v130 motion, pressure, contact points, undo and interior refit')
+console.log('OK: v131 motion, pressure, contact points, undo and interior refit')
 if(process.argv.includes('--grid')){
- console.log('shape rows pressure_groups same_depth reused rebuilt tested130 tested131 exact130 exact131 cached indexed pruned');
+ console.log('shape rows pressure_groups same_depth reused rebuilt tested131 tested132 exact131 exact132 cached indexed pruned');
  for(const name of ['metal','timber','rock','arc','ring','iron']){
   const pair=builds.map(v=>v.grid(name)),at=[],totals=new Float64Array(12);
   for(let i=1;i<=105;i++){

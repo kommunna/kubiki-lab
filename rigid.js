@@ -151,12 +151,15 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
  state.pressures=groups;state.duplicates=duplicates;
  state.end=state.rows*stride
 }
-function solvePosition(state){
- const r=state.points,f=state.faces,A=state.a,B=state.b,end=state.rows*4,runs=state.runs;
+function projectPressure(state){
+ const f=state.faces,A=state.a,B=state.b;
  for(let i=0,j=0;j<state.manifolds*8;j+=8,i++){
   const a=A[i],b=B[i];
   f[j+6]=f[j]*(b.x-a.x);f[j+7]=f[j+1]*(b.y-a.y)
  }
+}
+function distributePressure(state){
+ const r=state.points,f=state.faces,A=state.a,B=state.b,end=state.rows*4,runs=state.runs;
  for(let k=0;k<end;){
   const j=r[k+1],i=j/8,stop=runs[k>>2];
   const a=A[i],b=B[i],ma=f[j+2],mb=f[j+3];
@@ -174,6 +177,10 @@ function solvePosition(state){
    }while(k<stop&&r[k+2]===depth)
   }while(k<stop)
  }
+}
+function solvePosition(state){
+ projectPressure(state);
+ distributePressure(state)
 }
 function prepareVelocities(state,list,dt){
  const ratio=dt/Runtime.delta,drag=ratio*ratio*ratio;
@@ -287,6 +294,45 @@ function storeImpulses(state,list){
 function notify(engine,name,pairs,event){
  if(pairs.length)Events.emit(engine,name,{pairs,timestamp:event.timestamp,delta:event.delta})
 }
+// Grow the swept neighbourhood by one layer of load-bearing contacts.
+// Both the normal and the centre line must face into the push. Flooding
+// every resting contact (including the floor) would take the whole pile.
+// This is a scheduling hint only: never apply a cached depth or normal.
+function pressurePath(z,engine,count,left,dx,dy){
+ const {boxes,queue,far}=z,lookup=z.lookup??=new Map();
+ const force=Math.hypot(dx,dy)*.7;
+ for(let i=0;i<count+left;i++){
+  const box=boxes[i];
+  lookup.set(box.b,box);
+  box.next??=[];box.next.length=0;box.mark=false
+ }
+ for(let i=0;i<count;i++)queue[i].mark=true;
+ for(const p of engine.pairs.list){
+  if(!p.isActive||p.isSensor)continue;
+  const c=p.collision,a=c.parentA,b=c.parentB;
+  if(a.isStatic||b.isStatic)continue;
+  const dot=c.normal.x*dx+c.normal.y*dy;
+  if(Math.abs(dot)<force)continue;
+  const from=lookup.get(dot<0?a:b),to=lookup.get(dot<0?b:a);
+  if(!from?.mark||!to||to.mark)continue;
+  const x=to.b.position.x-from.b.position.x,y=to.b.position.y-from.b.position.y;
+  if(x*dx+y*dy<=force*Math.hypot(x,y))continue;
+  const next=from.next;
+  if(next[next.length-1]!==to)next.push(to)
+ }
+ lookup.clear();
+ const start=count;
+ for(let i=0;i<start;i++){
+  const next=queue[i].next;
+  for(let j=0;j<next.length;j++){
+   const box=next[j];
+   if(!box.mark){box.mark=true;queue[count++]=box}
+  }
+ }
+ z.chain=count-start;
+ if(z.chain)for(let i=left-1;i>=0;i--)if(far[i].mark)far[i]=far[--left];
+ return count
+}
 // A slice advances the driven bodies and all their potential neighbours.
 // The rest keep their own full tick, including sleep, gravity, friction and
 // impact speed. Static walls are available to both sets but never connect them.
@@ -295,11 +341,15 @@ function partition(engine,seeds,grip,dx,dy,steps,driveSteps=1){
  const z=engine.region??={boxes:[],queue:[],far:[],fast:[],slow:[],sweep:[],
   deferred:[],coarse:new Set(),finePairs:[],coarsePairs:[],solver:{a:[],b:[],data:new Float64Array(0)}};
  const {boxes,queue,far,fast,slow,coarse}=z;
- let count=0,left=0,fragments=0;
+ const heldMass=grip?.parts.length===1?grip.parts[0].b.mass:0;
+ const lightLimit=heldMass*.8,heavyLimit=heldMass*5;
+ let count=0,left=0,fragments=0,light=0,heavy=0;
  for(let i=0;i<n;i++){
   const b=bodies[i];
   if(b.isStatic)continue;
   if(b.parts.length>1||b.art?.chipAge!=null)fragments++;
+  if(b.mass<lightLimit)light++;
+  if(b.mass>heavyLimit||b.parts.length>64)heavy++;
   const box=boxes[count+left]??={};
   const v=b.velocity,drive=grip?.members.has(b);
   const x=drive?dx:0,y=drive?dy:0;
@@ -321,8 +371,7 @@ function partition(engine,seeds,grip,dx,dy,steps,driveSteps=1){
  // possible fast impact are already seeds. Keep a buffer of neighbours
  // around those seeds and the complete path of the grip. Coupled scenes
  // and small islands retain the full flood.
- // Reserve this for long bursts. Short strokes and incoming hits that
- // already need the full rate for the grip keep their pressure chain.
+ // The projectile case needs an actual fast pair and a long burst.
  // Outside a drag, only separate an isolated projectile and its target.
  // Keep several concurrent unassisted impacts on the same clock.
  z.buffered=fragments>=32&&steps>driveSteps&&steps>4&&seeds.size>0&&
@@ -334,6 +383,30 @@ function partition(engine,seeds,grip,dx,dy,steps,driveSteps=1){
   const b=far[i].b,v=b.velocity,limit=(b.art?.s||60)*.1;
   if(!b.isSleeping&&v.x*v.x+v.y*v.y>limit*limit){z.buffered=false;break}
  }
+ // A sustained push can itself request every slice. Keep the original
+ // full chain for flicks beyond 1.5 units, thin high-rate crossings,
+ // stationary holds, multiple handles, hard stops and linked bodies.
+ z.push=!!(grip&&driveSteps>1&&steps===driveSteps&&grip.parts.length===1&&
+  !grip.safe&&!grip.sealed&&grip.throwScale==null&&grip.touch&&grip.pending&&grip.travel<=1.5*grip.span&&
+  grip.lastTravel>grip.span*.2&&steps<=4&&(dx||dy)&&count+left>=32&&
+  !engine.world.constraints.length&&engine.pairs.list.length>=16);
+ // A light pile accelerates as a whole. Splitting it repeatedly wakes
+ // and deforms its outer layers, costing more than the complete solve.
+ // Large inertial differences and intricate shapes can lock the
+ // handle between layers. Keep those stacks on a single clock too.
+ if(light*2>=count+left||heavy*4>=count+left)z.push=false;
+ z.chain=0;
+ if(z.push){
+  z.buffered=true;
+  // Include other moving fronts and spinning neighbours even when
+  // they have not yet reached the normal projectile threshold.
+  for(let i=left-1;i>=0;i--){
+   const q=far[i],b=q.b,v=b.velocity;
+   const span=Math.min(q.d-q.u,q.r-q.l,grip.span);
+   if(b.isSleeping||(v.x*v.x+v.y*v.y<span*span*.0144&&Math.abs(b.angularVelocity)<.14))continue;
+   queue[count++]=q;far[i]=far[--left]
+  }
+ }
  z.roots=count;
  for(let i=0;i<count&&left;i++){
   if(z.buffered&&i===z.roots)break;
@@ -343,6 +416,11 @@ function partition(engine,seeds,grip,dx,dy,steps,driveSteps=1){
    if(a.r<b.l||a.l>b.r||a.d<b.u||a.u>b.d)continue;
    queue[count++]=b;far[j]=far[--left]
   }
+ }
+ if(z.push&&left&&count>z.roots){
+  const total=count+left;
+  count=pressurePath(z,engine,count,left,dx,dy);
+  left=total-count
  }
  if(!count||!left){for(let i=0;i<count+left;i++)boxes[i].b=null;return}
  queue.length=count;far.length=left;
@@ -381,7 +459,7 @@ function approaching(z,engine){
     const span=Math.min(o.s*Math.min(o.width,o.height),t.s*Math.min(t.width,t.height));
     const turn=Math.abs(b.angularVelocity)*o.s*Math.max(o.width,o.height)*ratio+
      Math.abs(q.b.angularVelocity)*t.s*Math.max(t.width,t.height);
-    const safe=span*.4-turn;
+    const safe=span*(z.push?.1:.4)-turn;
     if(safe>0&&(x-v.x)**2+(y-v.y)**2<safe*safe)continue
    }
    if(!z.buffered)return true;
@@ -410,26 +488,31 @@ function promote(z,first,engine){
  let count=0;
  for(const b of z.slow)if(z.coarse.has(b))z.slow[count++]=b;
  z.slow.length=count;
- const list=engine.pairs.list;
- count=0;
- for(const p of z.deferred){
-  const c=p.collision;
-  if(z.coarse.has(c.parentA)||z.coarse.has(c.parentB))z.deferred[count++]=p;
+ // Test the owner pair once per run, even for hundreds of strip
+ // contacts. Reactivate its original records in insertion order.
+ parkContacts(engine.pairs.list,z,true)
+}
+// A quiet contact keeps its exact Pair, vertices and warm impulses in
+// the pair store, outside the short-step detector and solver lists.
+// Only the lists move. Active contacts re-enter through live collision
+// detection on promotion or on the common closing step.
+function parkContacts(list,z,promoting){
+ const waiting=z.deferred,source=promoting?waiting:list;
+ let a,b,parked,n=0;
+ for(let i=0;i<source.length;i++){
+  const p=source[i],c=p.collision;
+  if(c.parentA!==a||c.parentB!==b){
+   a=c.parentA;b=c.parentB;
+   parked=z.coarse.has(a)||z.coarse.has(b)
+  }
+  if(parked===promoting)source[n++]=p;
+  else if(parked)waiting.push(p);
   else list.push(p)
  }
- z.deferred.length=count
+ source.length=n
 }
 function defer(engine,z){
- const list=engine.pairs.list;
- // Keep cached impulses and the pair index intact. A skipped contact is
- // neither a collisionEnd nor a fresh impact when it comes back.
- let k=0;
- for(let i=0;i<list.length;i++){
-  const p=list[i],c=p.collision;
-  if(z.coarse.has(c.parentA)||z.coarse.has(c.parentB))z.deferred.push(p);
-  else list[k++]=p
- }
- list.length=k;
+ parkContacts(engine.pairs.list,z,false);
  for(const b of engine.detector.bodies)if(!z.coarse.has(b))z.sweep.push(b);
  z.first=false
 }
@@ -509,7 +592,7 @@ function advance(engine,bodies,links,event,stamp,grip,z){
  }
  // Always keep all raw hits for material events. Only thin out the
  // interior of redundant contact patches between synchronisations.
- detector.contours.reduce=z?.buffered&&!join&&grip?grip.members:null;
+ detector.contours.reduce=z?.buffered&&!z.push&&!join&&grip?grip.members:null;
  const hits=moving?Contours.search(detector,frame,z&&!join?z.sweep:detector.bodies):detector.collisions;
  detector.contours.reduce=null;
  pairs.update(hits,stamp);
@@ -542,11 +625,20 @@ function advance(engine,bodies,links,event,stamp,grip,z){
    if(!body.isStatic&&!body.isSleeping)boundary.add(body)
   }
  }
- preparePositions(state,fine,dt,grip,Math.min(1,20/engine.positionIterations),list.length);
- if(state.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(state);
- if(join){
-  preparePositions(z.solver,z.coarsePairs,full,null,Math.min(1,20/engine.positionIterations),list.length);
-  if(z.solver.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(z.solver)
+ const damping=Math.min(1,20/engine.positionIterations);
+ preparePositions(state,fine,dt,grip,damping,list.length);
+ if(join)preparePositions(z.solver,z.coarsePairs,full,null,damping,list.length);
+ if(join&&z.push){
+  // Sample both sides before accumulating either. Each iteration now
+  // propagates pressure through the boundary, in both directions. The
+  // two clocks keep their own slop, friction and velocity time scales.
+  for(let i=0;i<engine.positionIterations;i++){
+   projectPressure(state);projectPressure(z.solver);
+   distributePressure(state);distributePressure(z.solver)
+  }
+ }else{
+  if(state.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(state);
+  if(join&&z.solver.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(z.solver)
  }
  applyPositions(bodies,frame);
  engine.joints.solve(bodies,links,dt,engine.constraintIterations,undefined,grip);

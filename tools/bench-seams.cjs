@@ -1,10 +1,10 @@
 'use strict';
 // Diagnostic only. Identify contact normals we cannot simply delete from
-// v130 without changing the response. Use original material coordinates
+// the reference engine without changing the response. Use original material coordinates
 // to tag strips between two completely covered vertical cuts. At runtime
 // check the direction of their local x-axis and rule out the same normal
 // on the opposing part. This is a count of rows, not distinct contacts.
-const {Sandbox,Shapes,RigidBodies:{Body},Contacts:{Sleeping}}=require('./reference.cjs')(130);
+const {Sandbox,Shapes,RigidBodies:{Body},Contacts:{Sleeping}}=require('./reference.cjs')(Number(process.argv[2]||132));
 const {grid}=require('../tests/contour-scene')(Sandbox,Shapes,{Body,Sleeping});
 const hidden=new WeakSet();
 function interior(b){

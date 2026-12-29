@@ -4,18 +4,19 @@
 // snapshot copies in the timer. Reverse order each round. Discard round zero.
 const assert=require('node:assert/strict'),reference=require('./reference.cjs');
 const scenes=require('../tests/contour-scene'),specimens=require('./bench-pile.cjs');
-const verify=process.argv.includes('--verify'),cpu=process.argv.includes('--cpu');
+const audit=process.argv.includes('--audit');
+const verify=audit||process.argv.includes('--verify'),cpu=process.argv.includes('--cpu');
 const now=cpu?()=>{
  const t=process.threadCpuUsage();
  return (t.user+t.system)/1000
 }:()=>performance.now();
-const rounds=verify?0:Number(process.argv[2]||3),filter=process.argv.slice(3).filter(k=>k!=='--verify'&&k!=='--cpu');
+const rounds=verify?0:Number(process.argv[2]||3),filter=process.argv.slice(3).filter(k=>k!=='--verify'&&k!=='--cpu'&&k!=='--audit');
 const active=name=>!filter.length||filter.includes(name);
 const results=new Map();
 // The verification pass is separate. Comparing all bodies inside a
 // timing run would change allocation and garbage collection pressure.
 const controls=new Map();
-let checked=0,poses=0;
+let checked=0,poses=0,local=0,diverged=0;
 function compare(key,sim,c){
  const split=key.lastIndexOf(' '),scene=key.slice(0,split),tag=key.slice(split+1);
  let test=controls.get(scene);
@@ -28,10 +29,21 @@ function compare(key,sim,c){
   frame[i++]=b.velocity.x;frame[i++]=b.velocity.y;frame[i++]=b.angularVelocity;
   frame[i++]=+b.isSleeping;frame[i++]=b.parts.length
  }
+ if(audit){
+  assert(frame.every(Number.isFinite)&&!sim.engine.local);
+  assert.equal(sim.engine.pairs.size,sim.engine.pairs.list.length);
+  frame.pushed=!!c.pushed
+ }
  if(test.tag===tag)test.frames.push(frame);
  else{
-  assert.deepEqual(frame,test.frames[test.at++],scene+' step '+test.at);
-  checked++;poses+=sim.bodies.length
+  const expected=test.frames[test.at++];
+  if(audit&&(frame.pushed||expected.pushed)){
+   local++;
+   if(expected.length!==frame.length||frame.some((value,j)=>value!==expected[j]))diverged++
+  }else{
+   assert.deepEqual(frame,expected,scene+' step '+test.at);
+   checked++;poses+=sim.bodies.length
+  }
  }
 }
 let seed=100;
@@ -58,6 +70,7 @@ function monitor(sim,chip){
   c.indexed+=w.indexed||0;c.pruned+=w.pruned||0;
   const z=engine.local;
   if(z&&!z.join)c.saved+=z.slow.length;
+  if(audit&&z?.push)c.pushed=true;
   const list=engine.detector.collisions;
   if(!chip)c.hits+=list.length;
   else for(const h of list){
@@ -157,7 +170,7 @@ function report(){
  }
  results.clear()
 }
-const runs=[suite(130),suite(131)];
+const runs=[suite(131),suite(132)];
 if(!verify)console.log('scene version n median_ms p95_ms mean_ms mean_bodies peak_bodies steps hits chip_hits skipped_body_steps solved_rows lag peak_lag grains pressure_groups peak_hits peak_rows tested exact cached indexed pruned');
 try{
  if(active('lane')){
@@ -199,6 +212,7 @@ try{
  if(verify){
   assert(checked>0);
   for(const test of controls.values())assert.equal(test.at,test.frames.length);
-  console.log('Exact v130 / v131 comparison OK',{checked,poses})
+  console.log('Exact v131 / v132 checks',{checked,poses});
+  if(audit)console.log('From first local push in each affected scene',{local,diverged})
  }
 }finally{Math.random=random}
