@@ -292,9 +292,16 @@ function collide(p,q,det,depth=measure(p,q,det.contours),u,i,v,j){
  if(!depth)return null;
  const a=p.id<q.id?p:q,b=p.id<q.id?q:p;
  const pair=det.pairs?.find(a.id,b.id);
- const c=pair?pair.collision:{pair:null,bodyA:a,bodyB:b,parentA:a.parent,parentB:b.parent,
+ let c=pair?.collision;
+ if(!c){
+  c=det.pairs?.freeHits?.pop();
+  if(c){
+   c.bodyA=a;c.bodyB=b;c.parentA=a.parent;c.parentB=b.parent;
+   c.collided=true;c.face=0
+  }else c={pair:null,bodyA:a,bodyB:b,parentA:a.parent,parentB:b.parent,
   collided:true,depth:0,face:0,normal:{x:0,y:0},tangent:{x:0,y:0},penetration:{x:0,y:0},
-  supports:[null,null],supportCount:0};
+  supports:[null,null],supportCount:0}
+ }
  let {x,y}=work.axis;
  if(x*(b.position.x-a.position.x)+y*(b.position.y-a.position.y)>=0){x=-x;y=-y}
  c.depth=depth;

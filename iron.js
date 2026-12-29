@@ -157,20 +157,25 @@ function create(r,inside){
  }
  return dynamic(r,c)
 }
-function coordinate(r,x,y){
- const c=r.cloud;
+function nearest(x,y,X,Y,dx,dy){
  let d=Infinity,j=0;
- for(let i=0;i<c.n;i++){
-  const t=(x-c.x[i]-c.dx[i])**2+(y-c.y[i]-c.dy[i])**2;
+ for(let i=0;i<X.length;i++){
+  const t=(x-X[i]-dx[i])**2+(y-Y[i]-dy[i])**2;
   if(t<d){j=i;d=t}
  }
  return j
+}
+function coordinate(r,x,y){
+ const c=r.cloud;
+ return nearest(x,y,c.x,c.y,c.dx,c.dy)
 }
 // A finger near a slit must be able to move just one lip. Measure the
 // shortest path through visible neighbours once per grip or impact. Only
 // use the extra distance around a void, not the sub-sample finger offset.
 function travel(c,seed,radius){
- const {n,x,y,groups:{id,to}}=c,dist=vec(n).fill(Infinity),seen=new Uint8Array(n);
+ // Consumers finish reading the path before the next synchronous query.
+ const {n,x,y,groups:{id,to}}=c,{dist,seen}=work(c);
+ dist.fill(Infinity);seen.fill(0);
  dist[seed]=0;
  for(let j=seed;j>=0;){
   seen[j]=1;
@@ -273,18 +278,38 @@ function load(r,x,y,fx,fy){
 }
 // 2D orthogonal Procrustes fit per neighbourhood. The rotation comes
 // directly from dot and cross sums (no SVD). Blend all votes together.
-function match(c,tmp,stiffness,stretch,first){
- const {n,dx,dy,x,y,px,py,groups:{id,w,to},sum,hot}=c;
- // The plastic reference stays fixed through all three projections.
- const {u,v,rx,ry}=tmp;u.fill(0);v.fill(0);
- if(first)for(let i=0;i<n;i++){rx[i]=x[i]+px[i];ry[i]=y[i]+py[i]}
+// A material neighbourhood keeps its rest centroid for all three
+// projections. Undeformed templates also share it between bodies. Never
+// cache mutable plastic displacements or retain a body through a template.
+const centroids=new WeakMap();
+function reference(c,tmp){
+ const {n,x,y,px,py,groups}=c,{id,w,to}=groups;
+ const {rx,ry}=tmp;
+ // Fracture.weaken mutates the copied weights on every advance.
+ const shared=!c.permanent&&!c.intact;
+ let center=shared?centroids.get(groups):null;
+ for(let i=0;i<n;i++){rx[i]=x[i]+px[i];ry[i]=y[i]+py[i]}
+ if(center)return center;
+ center=shared?vec(2*(to.length-1)):tmp.center;
  for(let g=0;g<to.length-1;g++){
-  const start=to[g],end=to[g+1];
-  let ax=0,ay=0,bx=0,by=0,dot=0,cross=0;
+  let ax=0,ay=0;
+  for(let k=to[g];k<to[g+1];k++){
+   const i=id[k],f=w[k];ax+=f*rx[i];ay+=f*ry[i]
+  }
+  center[g*2]=ax;center[g*2+1]=ay
+ }
+ if(shared)centroids.set(groups,center);
+ return center
+}
+// Keep the arithmetic kernel independent of the many optional body
+// fields added by grips, cracks, heat and material-specific rules.
+function project(id,w,to,center,rx,ry,tx,ty,x,y,u,v){
+ for(let g=0;g<to.length-1;g++){
+  const start=to[g],end=to[g+1],ax=center[2*g],ay=center[2*g+1];
+  let bx=0,by=0,dot=0,cross=0;
   for(let k=start;k<end;k++){
-   const i=id[k],f=w[k],X=rx[i],Y=ry[i];
-   const U=x[i]+dx[i],V=y[i]+dy[i];
-   ax+=f*X;ay+=f*Y;bx+=f*U;by+=f*V;
+   const i=id[k],f=w[k],X=rx[i],Y=ry[i],U=tx[i],V=ty[i];
+   bx+=f*U;by+=f*V;
    dot+=f*(X*U+Y*V);cross+=f*(X*V-Y*U)
   }
   dot-=ax*bx+ay*by;cross-=ax*by-ay*bx;
@@ -296,12 +321,23 @@ function match(c,tmp,stiffness,stretch,first){
    v[i]+=w[k]*(by+b*X+a*Y-y[i])
   }
  }
- for(let i=0;i<n;i++){
-  if(first)c.res[i]=Math.sqrt((u[i]*sum[i]-dx[i])**2+(v[i]*sum[i]-dy[i])**2);
+}
+function blend(dx,dy,u,v,sum,hot,stiffness,stretch,res){
+ for(let i=0;i<dx.length;i++){
+  const x=u[i]*sum[i]-dx[i],y=v[i]*sum[i]-dy[i];
+  if(res)res[i]=Math.sqrt(x*x+y*y);
   const alpha=stiffness*(1-.38*hot[i]);
-  dx[i]+=alpha*(u[i]*sum[i]-dx[i]);dy[i]+=alpha*(v[i]*sum[i]-dy[i]);
+  dx[i]+=alpha*x;dy[i]+=alpha*y;
   dx[i]*=stretch
  }
+}
+function match(c,tmp,center,stiffness,stretch,first){
+ const {n,dx,dy,x,y,groups:{id,w,to},sum,hot}=c;
+ const {u,v,rx,ry,tx,ty}=tmp;u.fill(0);v.fill(0);
+ // A site usually contributes to several overlapping neighbourhoods.
+ for(let i=0;i<n;i++){tx[i]=x[i]+dx[i];ty[i]=y[i]+dy[i]}
+ project(id,w,to,center,rx,ry,tx,ty,x,y,u,v);
+ blend(dx,dy,u,v,sum,hot,stiffness,stretch,first?c.res:null)
 }
 // A fit is synchronous. Only scratch data is shared: every lane is
 // reset or overwritten before use, no references to a body or its skin
@@ -311,9 +347,10 @@ function work(c){
  const n=c.n;
  let tmp=buffers[n];
  if(!tmp){
-  const data=vec(6*n),slice=i=>data.subarray(i*n,(i+1)*n);
+  const data=vec(12*n),slice=i=>data.subarray(i*n,(i+1)*n);
   tmp={u:slice(0),v:slice(1),a:slice(2),b:slice(3),rx:slice(4),ry:slice(5),
-   fixed:new Uint8Array(n)};
+   tx:slice(6),ty:slice(7),dist:slice(8),ratios:slice(9),center:data.subarray(10*n),
+   fixed:new Uint8Array(n),seen:new Uint8Array(n),order:new Uint16Array(n)};
   if(n<=200)buffers[n]=tmp
  }
  return tmp
@@ -399,6 +436,7 @@ function solve(r,pins,grip){
   const cap=strip?max(6,r.width*.32):max(3,min(c.step*4,.55*r.depth));
   amount=clamp(amount*gain,-cap,cap)
  }
+ const center=reference(c,tmp);
  for(let it=0;it<3;it++){
   if(grip)for(let i=0;i<n;i++){
    const w=grip.weight[i];
@@ -406,7 +444,7 @@ function solve(r,pins,grip){
    dx[i]+=.72*w*(grip.baseX[i]+grip.ux*amount*w-dx[i]);
    dy[i]+=.72*w*(grip.baseY[i]+grip.uy*amount*w-dy[i])
   }
-  match(c,tmp,stiffness,strip?.71:1,it===0);
+  match(c,tmp,center,stiffness,strip?.71:1,it===0);
   for(let i=0;i<n;i++)if(fixed[i]){dx[i]=a[i];dy[i]=b[i]}
  }
  if(!pins.length&&!grip)rigid(c,r);
@@ -466,7 +504,8 @@ function solve(r,pins,grip){
  // Bending a narrow board stretches its long axis. Splitting between
  // fibres needs less work than breaking through them.
  const strength=r.grain?1-.33*r.grain.y*r.grain.y:1;
- const candidates=[],radius=c.step,limit=metal?max(3.55,radius*.57):law.limit*strength;
+ let count=0;
+ const {ratios,order}=tmp,radius=c.step,limit=metal?max(3.55,radius*.57):law.limit*strength;
  if(law.elastic){
   for(let i=0;i<n;i++)peak=max(peak,Math.hypot(dx[i],dy[i])/limit);
   r.peak=peak;return []
@@ -476,14 +515,21 @@ function solve(r,pins,grip){
   const ratio=metal?max(c.res[i]/limit,d/max(18,radius*3.1))/(c.sectionScale?c.sectionScale[i]:1):
    max((c.pressure?.[i]||0)/strength,c.res[i]/limit,d/(limit*max(4.5,radius*.95)))/(c.rims?c.rims[i]:1);
   if(ratio>peak){peak=ratio;site=i}
-  if(ratio>=1&&x[i]>1&&x[i]<r.width-1)candidates.push({i,ratio})
+  if(ratio>=1&&x[i]>1&&x[i]<r.width-1){
+   ratios[i]=ratio;order[count++]=i
+  }
  }
  r.peak=peak;
  r.station=null;
- if(peak>Fracture.laws[r.kind].stripOnset&&peak<1)candidates.push({i:site,ratio:peak});
+ if(peak>law.stripOnset&&peak<1)order[count++]=site;
  const cuts=[];
- candidates.sort((a,b)=>b.ratio-a.ratio);
- for(const {i} of candidates){
+ // Select the strongest remaining site in original order. Ties are
+ // stable and the cut limit avoids sorting every site on a heavy hit.
+ for(let step=0;step<count;step++){
+  let best=step;
+  for(let j=step+1;j<count;j++)if(ratios[order[j]]>ratios[order[best]])best=j;
+  const i=order[best];
+  for(let j=best;j>step;j--)order[j]=order[j-1];
   let total=0,local=0;
   // Refine the crack centre over the neighbouring moving material.
   for(let j=0;j<n;j++){
@@ -500,7 +546,9 @@ function solve(r,pins,grip){
   const pos=clamp(Math.round(axis),1,r.width-1);
   if(!cuts.length)r.station=pos;
   if(peak<1)break;
-  if(!cuts.some(k=>Math.abs(k-pos)<max(3*radius,t)))cuts.push(pos);
+  let near=false;
+  for(let k=0;k<cuts.length;k++)if(Math.abs(cuts[k]-pos)<max(3*radius,t)){near=true;break}
+  if(!near)cuts.push(pos);
   if(cuts.length===5||law.timber&&grip)break
  }
  return cuts.sort((a,b)=>a-b)

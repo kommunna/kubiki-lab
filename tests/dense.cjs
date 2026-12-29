@@ -2,7 +2,7 @@
 // In addition to comparing trajectories, check the exact inputs to
 // the following step: expanded bounds, contacts and warm-start values.
 const assert=require('node:assert/strict');
-const old=require('../tools/reference.cjs')(122);
+const old=require('../tools/reference.cjs')(123);
 const current={Sandbox:require('../physics'),RigidBodies:require('../bodies'),
  Contacts:require('../contacts'),Shapes:require('../shapes')};
 const make=require('./contour-scene');

@@ -59,13 +59,15 @@ function support(){
  return {vertex:null,normalImpulse:0,tangentImpulse:0}
 }
 class Pair{
- constructor(c,stamp){
+ constructor(){
+  this.contacts=[support(),support()]
+ }
+ bind(c,stamp){
   const a=c.bodyA,b=c.bodyB;
   // Refitting a fragment can change its id while its previous end
   // event is still pending. Never derive the stored keys from live ids.
   this.left=a.id;this.right=b.id;
   this.bodyA=a;this.bodyB=b;this.collision=c;
-  this.contacts=[support(),support()];
   this.isSensor=a.isSensor||b.isSensor;
   this.timeCreated=stamp;
   c.pair=this
@@ -92,7 +94,11 @@ function refresh(p,c,stamp){
 // narrow-phase lookups. No string keys in the frame loop. Backward shifts
 // on deletion preserve probe chains without leaving tombstones behind.
 class PairStore{
- constructor(){
+ constructor(reuse=false){
+  // The sandbox consumes its contact events synchronously. Separate
+  // public PairStore clients can retain event objects indefinitely.
+  this.reuse=reuse;
+  this.freePairs=[];this.freeHits=[];
   this.list=[];this.collisionStart=[];this.collisionActive=[];this.collisionEnd=[];
   this.slots=new Array(32).fill(null);this.size=0;
   this.held=null
@@ -109,7 +115,29 @@ class PairStore{
   }
   return this.held
  }
+ // Retire last step's end events only after the next search. Dormant
+ // supports remain in list. Never retain a fragment through the pool.
+ recycle(){
+  const end=this.collisionEnd;
+  for(let i=0;i<end.length;i++){
+   const p=end[i],c=p.collision;
+   if(this.freeHits.length<1024){
+    c.bodyA=c.bodyB=c.parentA=c.parentB=c.pair=null;
+    c.supports[0]=c.supports[1]=null;
+    this.freeHits.push(c)
+   }
+   if(this.freePairs.length<1024){
+    p.bodyA=p.bodyB=p.collision=null;
+    for(let k=0;k<2;k++){
+     const v=p.contacts[k];v.vertex=null;v.normalImpulse=v.tangentImpulse=0
+    }
+    this.freePairs.push(p)
+   }
+   if(this.freePairs.length===1024&&this.freeHits.length===1024)break
+  }
+ }
  clear(){
+  this.freePairs.length=this.freeHits.length=0;
   this.held=null;
   this.list.length=this.collisionStart.length=this.collisionActive.length=this.collisionEnd.length=0;
   this.slots.fill(null);this.size=0
@@ -152,13 +180,14 @@ class PairStore{
  update(hits,stamp){
   this.held=null;
   const list=this.list,start=this.collisionStart,active=this.collisionActive,end=this.collisionEnd;
+  if(this.reuse&&end.length)this.recycle();
   let ns=0,na=0,ne=0,keep=0;
   for(let i=0;i<hits.length;i++){
    const c=hits[i];
    let p=c.pair;
    if(!p){
     if(this.size*2>=this.slots.length)this.grow();
-    p=new Pair(c,stamp);
+    p=this.freePairs.pop()||new Pair();p.bind(c,stamp);
     this.insert(p);
     start[ns++]=p;list.push(p)
    }else if(p.isActive)active[na++]=p;

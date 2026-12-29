@@ -62,7 +62,7 @@ function fingerContact(body,start,ux,uy,length,r,left,top,right,bottom){
 }
 class Sandbox{
  constructor(w,h,size,notify=()=>{}){
-  this.engine=Rigid.create({enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
+  this.engine=Rigid.create({reuseContacts:true,enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
   this.engine.gravity.y=.9;
   this.rebounds=new Map();
   this.rubberTotal=0;this.restless=this.oppenheimer=this.fifty=false;
@@ -595,7 +595,8 @@ class Sandbox{
    pair.isSensor=true;return
   }
   const speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y)*(this.flightRate||1);
-  for(const [obj,other] of [[a,b],[b,a]]){
+  for(let side=0;side<2;side++){
+   const obj=side?b:a,other=side?a:b;
    if((obj.label==='sponge'||obj.label==='rubber')&&!obj.isStatic&&other.isStatic&&
       speed>Math.sqrt(this.size)*.24&&!this.lab.nails(obj).length&&!this.grab?.parts.some(p=>p.b===obj)){
     const dir=obj===a?1:-1,nx=dir*n.x,ny=dir*n.y;

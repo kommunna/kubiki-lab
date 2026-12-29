@@ -92,13 +92,15 @@ async function run(){
 // collection. Keep ArrayBuffer storage separate from the JavaScript heap.
 async function growth(){
  const {PerformanceObserver}=require('node:perf_hooks');
- if(!global.gc)throw Error('Use node --expose-gc --max-semi-space-size=64');
+ const natural=process.argv.includes('--natural');
+ if(!natural&&!global.gc)throw Error('Use node --expose-gc --max-semi-space-size=64');
  const events=[],runs=[],observer=new PerformanceObserver(list=>events.push(...list.getEntries()));
  observer.observe({entryTypes:['gc']});
- const warmup=process.argv.includes('--warm')?80:12;
- for(let i=-warmup;i<30;i++)for(let j=0;j<2;j++){
+ const warmup=natural||process.argv.includes('--warm')?80:12;
+ const samples=natural?100:30;
+ for(let i=-warmup;i<samples;i++)for(let j=0;j<2;j++){
   const k=(i+j)&1,scene=setup(versions[k],false);
-  if(i>=0)global.gc();
+  if(i>=0&&!natural)global.gc();
   const t=performance.now(),before=process.memoryUsage();
   fractureStep(scene);
   const after=process.memoryUsage(),end=performance.now();
@@ -109,11 +111,11 @@ async function growth(){
  await new Promise(resolve=>setImmediate(resolve));
  observer.disconnect();
  for(let k=0;k<2;k++){
-  const valid=runs.filter(r=>r.k===k&&!events.some(e=>e.startTime<r.end&&e.startTime+e.duration>r.t));
+  const valid=runs.filter(r=>r.k===k&&r.heap>=0&&!events.some(e=>e.startTime<r.end&&e.startTime+e.duration>r.t));
   assert(valid.length>0);
   const median=key=>valid.map(r=>r[key]).sort((a,b)=>a-b)[Math.floor(valid.length/2)];
   console.log(k?'current':'base','retained samples',valid.length,'heap growth',median('heap'),'array buffers',median('buffers'))
  }
 }
-if(process.argv.includes('--growth'))growth();
+if(process.argv.includes('--growth')||process.argv.includes('--natural'))growth();
 else run().finally(()=>session.disconnect());

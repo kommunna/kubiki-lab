@@ -284,7 +284,7 @@ function advance(engine,bodies,links,event,stamp){
 function create(options={}){
  const gravity={x:0,y:1,scale:.001,...options.gravity};
  const timing={timestamp:0,timeScale:1,lastDelta:0,lastElapsed:0,...options.timing};
- const pairs=new PairStore(),detector={bodies:[],collisions:[],pairs};
+ const pairs=new PairStore(options.reuseContacts),detector={bodies:[],collisions:[],pairs};
  Contours.attach(detector);
  return {
   world:new World(gravity),gravity,timing,pairs,detector,joints:new Joints.Solver(),

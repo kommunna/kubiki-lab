@@ -144,12 +144,12 @@ if(process.argv.includes('--resize')){
  fs.writeFileSync(path.join(folder,'resize.html'),demo)
 }
 if(process.argv.includes('--contours')){
- const ref=[...read('versions/v122/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
- if(!ref[17].includes('new PairStore()')||!ref[18].includes('class Sandbox'))throw Error('Missing v122 reference');
- const reference='const Legacy122='+frozen(ref.slice(0,19))+';';
+ const ref=[...read('versions/v123/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ if(!ref[17].includes('new PairStore()')||!ref[18].includes('class Sandbox'))throw Error('Missing v123 reference');
+ const reference='const Legacy123='+frozen(ref.slice(0,19))+';';
  new vm.Script(reference);
  const demo=buildStudy('tests/contours.html')
-  .replace('<!-- v122 reference -->',()=>'<script>'+reference+'</script>')
+  .replace('<!-- v123 reference -->',()=>'<script>'+reference+'</script>')
   .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
   .replace(matter,()=>matter+font);
  if(/<script [^>]*src=/.test(demo))throw Error('Unresolved contours script');

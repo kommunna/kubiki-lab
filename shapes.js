@@ -1745,11 +1745,13 @@ function rekeyFields(o,r,delta){
 }
 // Exact piecewise-affine image of a solid rectangle. Preserve area and
 // avoid stair-step contacts. Compact spans whose deviation is sub-pixel.
+// These indices and interpolated samples are read synchronously. Only
+// copied coordinates escape to the child masks. The solver caps n at 96.
+const stripSpans=[],cutProfile=new Float64Array(97);
 function stripMesh(r,cells,opened=false){
  const {width:w,vertical:v,start:u,thickness:t,q,pitch:h,n}=r;
- const rects=[],rim=[],far=[];
  let avg=0,lo=Infinity,hi=-Infinity;
- const spans=[0];
+ const spans=stripSpans;spans.length=1;spans[0]=0;
  for(let i=0;i<n;){
   let j=i+1;
   for(;j<n;j++){
@@ -1780,21 +1782,23 @@ function stripMesh(r,cells,opened=false){
   spans.sort((a,b)=>a-b)
  }
  const mid=r.lo[0]+t/2+avg;
- const pt=(a,b)=>v?[b,a]:[a,b];
- for(const i of spans){
+ // Fill the two sides in opposite directions directly in the final rim.
+ const count=spans.length,rects=new Array(count-1),rim=new Array(count*2);
+ for(let k=0;k<count;k++){
+  const i=spans[k],last=2*count-1-k;
   const gap=gaps?.get(i),depth=gap?gap.advance*t:0;
   const y=r.lo[0]+(q[i]??Flex.at(r,i*h)),lower=gap&&gap.a[1]>gap.b[1];
-  const p=pt(u+i*h,y+(lower?0:depth)),z=pt(u+i*h,y+t-(lower?depth:0));
+  const x=u+i*h,top=y+(lower?0:depth),bottom=y+t-(lower?depth:0);
+  const p=rim[k]=v?[top,x]:[x,top],z=rim[last]=v?[bottom,x]:[x,bottom];
   lo=Math.min(lo,y);hi=Math.max(hi,y+t);
-  if(i){
-   const a=rim.at(-1),d=far.at(-1),points=v?[a,d,z,p]:[a,p,z,d];
+  if(k){
+   const a=rim[k-1],d=rim[last+1],points=v?[a,d,z,p]:[a,p,z,d];
    const x0=Math.min(a[0],p[0]),y0=Math.min(a[1],p[1]);
-   rects.push({x:x0,y:y0,w:Math.max(d[0],z[0])-x0,h:Math.max(d[1],z[1])-y0,points})
+   rects[k-1]={x:x0,y:y0,w:Math.max(d[0],z[0])-x0,h:Math.max(d[1],z[1])-y0,points}
   }
-  rim.push(p);far.push(z)
  }
- const [cx,cy]=pt(u+w/2,mid),[left,top]=pt(u,Math.floor(lo+.5)),[right,bottom]=pt(u+w,Math.ceil(hi-.5));
- return {cells,rects,left,top,right,bottom,cx,cy,rim:rim.concat(far.reverse())}
+ const low=Math.floor(lo+.5),high=Math.ceil(hi-.5),center=u+w/2;
+ return {cells,rects,left:v?low:u,top:v?u:low,right:v?high:u+w,bottom:v?u+w:high,cx:v?mid:center,cy:v?center:mid,rim}
 }
 // A first-stroke break in flat iron has ordered, solid columns.
 // They remain readable through the split (notably for pin ownership),
@@ -1974,9 +1978,10 @@ function tear(sim,b,r,cuts){
  if(!contours&&r.flat)contours=groups.map((cells,i)=>{
   const start=edges[i],width=edges[i+1]-start;
   const n=Math.max(1,Math.round(width/r.pitch)),pitch=width/n;
-  const q=new Float64Array(n+1);
+  const q=n<cutProfile.length?cutProfile:new Float64Array(n+1);
   for(let k=0;k<=n;k++)q[k]=Flex.at(r,start+k*pitch);
-  return stripMesh({...r,start:r.start+start,width,n,pitch,q},cells)
+  return stripMesh({start:r.start+start,width,n,pitch,q,vertical:r.vertical,thickness:r.thickness,
+   cloud:r.cloud,lo:r.lo},cells)
  });
  if(!contours&&r.cloud&&!r.flat&&groups.length===bins.length&&m.loops?.length===1){
   const axis=r.vertical?1:0;
@@ -2305,7 +2310,10 @@ function fitIron(sim,b,r,cuts,defer,driven,surface){
   }
   if(r.flat){
    moveBeam(sim,b,r,cuts.length,faces);
-   if(o.mesh&&o.mesh!==r.base)setSkin(o.mesh,surface||stripSkin(r),faces)
+   // On a direct multi-cut the transient column mask will immediately
+   // be replaced with individual rims. No shared skin can reach a frame.
+   if(o.mesh&&o.mesh!==r.base&&!(o.mesh.cells.columns&&cuts.length>1&&!r.fronts&&!o.sheet))
+    setSkin(o.mesh,surface||stripSkin(r),faces)
   }
   else if(driven?.weight||o.mesh||r.cloud.permanent||cuts.length||r.kind!=='iron'){
    if(moveIron(sim,b,r,cuts.length,surface,faces))return true
@@ -2366,8 +2374,11 @@ function constrainHit(b,hit,pair){
   const r=b.art.flex,axis=r.vertical?'y':'x';
   const otherPart=parentA===b?pair.collision.bodyB:pair.collision.bodyA;
   let min=Infinity,max=-Infinity;
-  for(const v of otherPart.vertices){
-   const u=local(b,v)[axis];min=Math.min(min,u);max=Math.max(max,u)
+  const vs=otherPart.vertices,co=Math.cos(b.angle),si=Math.sin(b.angle);
+  for(let i=0;i<vs.length;i++){
+   const v=vs[i],x=(v.x-b.position.x)*N/b.art.s,y=(v.y-b.position.y)*N/b.art.s;
+   const u=r.vertical?co*y-si*x:co*x+si*y;
+   min=Math.min(min,u);max=Math.max(max,u)
   }
   if(r.cloud&&!r.strip){
    const m=b.art.mesh||r.base;
@@ -2381,13 +2392,14 @@ function loadImpact(sim,b,other,pair){
  const dir=parentA===b?1:-1,nx=dir*n.x,ny=dir*n.y;
  const mass=1/(b.inverseMass+other.inverseMass);
  if(!Number.isFinite(mass))return;
- const soft=['slime','jelly','sponge','rubber'].includes(other.label);
+ const label=other.label,soft=label==='slime'||label==='jelly'||label==='sponge'||label==='rubber';
  let peak=0,point=null;
  for(let j=0;j<supportCount;j++){
   const p=supports[j];
-  const arm=r=>(p.x-r.position.x)*ny-(p.y-r.position.y)*nx;
+  const armA=(p.x-b.position.x)*ny-(p.y-b.position.y)*nx;
+  const armB=(p.x-other.position.x)*ny-(p.y-other.position.y)*nx;
   const speed=(other.velocity.x-b.velocity.x)*nx+(other.velocity.y-b.velocity.y)*ny+
-   other.angularVelocity*arm(other)-b.angularVelocity*arm(b);
+   other.angularVelocity*armB-b.angularVelocity*armA;
   if(speed<=0)continue;
   if(peak&&Math.abs(speed-peak)<peak*.035){
    point={x:(point.x+p.x)/2,y:(point.y+p.y)/2}

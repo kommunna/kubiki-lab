@@ -2,7 +2,7 @@
 // Time only scene membership changes and preparing the next sweep.
 // No drawing, physics, body creation or assertions in the timed region.
 const assert=require('node:assert/strict');
-const old=require('./reference.cjs')(122);
+const old=require('./reference.cjs')(123);
 const make=require('../tests/contour-scene');
 const scenes=[make(old.Sandbox,old.Shapes,old.RigidBodies),
  make(require('../physics'),require('../shapes'),require('../bodies'))];

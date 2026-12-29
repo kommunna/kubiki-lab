@@ -5,7 +5,7 @@
 const assert=require('node:assert/strict');
 const {Events}=require('../world'),A=require('../shapes');
 const make=require('../tests/contour-scene');
-const old=require('./reference.cjs')(122);
+const old=require('./reference.cjs')(123);
 const engines=[old.Sandbox,require('../physics')];
 const api=[{Body:old.RigidBodies.Body,Sleeping:old.Contacts.Sleeping},{Body:require('../bodies').Body,Sleeping:require('../contacts').Sleeping}];
 const scenes=[make(old.Sandbox,old.Shapes,api[0]),make(engines[1],A,api[1])];
@@ -96,7 +96,7 @@ if(process.argv[2]==='--wall-gc'){
     w.gc=0;
     for(const e of events)w.gc+=Math.max(0,Math.min(w.t+w.ms,e.startTime+e.duration)-Math.max(w.t,e.startTime))
    }
-   console.log('v'+(122+k),'steps with GC',rows.filter(w=>w.gc).length,'slowest [step ms, GC overlap ms]',
+   console.log('v'+(123+k),'steps with GC',rows.filter(w=>w.gc).length,'slowest [step ms, GC overlap ms]',
     JSON.stringify(rows.slice(0,4).map(w=>[+w.ms.toFixed(3),+w.gc.toFixed(3)])))
   }
  },120);
@@ -107,8 +107,9 @@ if(process.argv[2]==='--wall'){
  console.log('Verified body steps',verified);
  return
 }
-if(process.argv[2]==='--wood'){
- impacts('wood',12,12,80);
+if(process.argv[2]==='--wood'||process.argv[2]==='--strips'){
+ if(process.argv[2]==='--wood')impacts('wood',12,12,80);
+ else impacts('strip',30,12,80);
  console.log('Verified body steps',verified);
  return
 }
