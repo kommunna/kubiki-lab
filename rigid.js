@@ -78,7 +78,7 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
  let k=0,g=0,lastA,lastB,outerDepth,outerAxis,first=0,groups=0,duplicates=0;
  for(let i=0;i<list.length;i++){
   const p=list[i];
-  if(!p.isActive||p.isSensor)continue;
+  if(!p.isActive||p.isSensor||p.collision.interior)continue;
   const c=p.collision,a=c.parentA,b=c.parentB;
   let depth=c.depth,axis=null;
   // Only after a real contact: the active triangles of the same solid
@@ -97,9 +97,13 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
    }
    if(outerDepth){depth=outerDepth;axis=outerAxis}
   }
-  let j=index[c.face];
+  // Once projected onto the parent face, distinct part normals share
+  // one pressure constraint. Its depth and both lever arms still reach
+  // the velocity pass in the original order.
+  const key=axis&&c.patch>=0?c.patch:c.face;
+  let j=index[key];
   if(j===-1){
-   j=index[c.face]=g;
+   j=index[key]=g;
    state.a[g/8]=a.positionImpulse;state.b[g/8]=b.positionImpulse;
    f[g]=c.normal.x;f[g+1]=c.normal.y;
    if(axis){
@@ -286,15 +290,16 @@ function notify(engine,name,pairs,event){
 // A slice advances the driven bodies and all their potential neighbours.
 // The rest keep their own full tick, including sleep, gravity, friction and
 // impact speed. Static walls are available to both sets but never connect them.
-function partition(engine,seeds,grip,dx,dy,steps){
+function partition(engine,seeds,grip,dx,dy,steps,driveSteps=1){
  const bodies=engine.world.bodies,n=bodies.length;
  const z=engine.region??={boxes:[],queue:[],far:[],fast:[],slow:[],sweep:[],
   deferred:[],coarse:new Set(),finePairs:[],coarsePairs:[],solver:{a:[],b:[],data:new Float64Array(0)}};
  const {boxes,queue,far,fast,slow,coarse}=z;
- let count=0,left=0;
+ let count=0,left=0,fragments=0;
  for(let i=0;i<n;i++){
   const b=bodies[i];
   if(b.isStatic)continue;
+  if(b.parts.length>1||b.art?.chipAge!=null)fragments++;
   const box=boxes[count+left]??={};
   const v=b.velocity,drive=grip?.members.has(b);
   const x=drive?dx:0,y=drive?dy:0;
@@ -311,9 +316,27 @@ function partition(engine,seeds,grip,dx,dy,steps){
   box.u=u+Math.min(0,y,v.y)-pad;box.d=d+Math.max(0,y,v.y)+pad;
   if(drive||seeds.has(b))queue[count++]=box;else far[left++]=box
  }
- // Flood through the whole chain, including sleepers. A neighbour can
- // transmit a push across many objects within a single pointer stroke.
+ // In a dense pile the transitive closure of swept boxes can span the
+ // whole table, even when only one chip is fast. Both ends of every
+ // possible fast impact are already seeds. Keep a buffer of neighbours
+ // around those seeds and the complete path of the grip. Coupled scenes
+ // and small islands retain the full flood.
+ // Reserve this for long bursts. Short strokes and incoming hits that
+ // already need the full rate for the grip keep their pressure chain.
+ // Outside a drag, only separate an isolated projectile and its target.
+ // Keep several concurrent unassisted impacts on the same clock.
+ z.buffered=fragments>=32&&steps>driveSteps&&steps>4&&seeds.size>0&&
+  (!!grip||seeds.size<=2)&&engine.world.constraints.every(j=>j.fibre);
+ // A falling pile can have a single CCD pair while other pieces are
+ // still travelling quickly. Keep the whole settling chain together
+ // if any bystander crosses a tenth of a block in one ordinary tick.
+ if(z.buffered&&!grip)for(let i=0;i<left;i++){
+  const b=far[i].b,v=b.velocity,limit=(b.art?.s||60)*.1;
+  if(!b.isSleeping&&v.x*v.x+v.y*v.y>limit*limit){z.buffered=false;break}
+ }
+ z.roots=count;
  for(let i=0;i<count&&left;i++){
+  if(z.buffered&&i===z.roots)break;
   const a=queue[i];
   for(let j=left-1;j>=0;j--){
    const b=far[j];
@@ -332,24 +355,69 @@ function partition(engine,seeds,grip,dx,dy,steps){
  engine.local=z
 }
 // A ricochet or a solver push may change the direction after partitioning.
-// If its new corridor approaches a deferred body, synchronise on the very
-// next slice and do all remaining slices together.
-function approaching(z,g){
+// In a buffered pile promote threatened neighbours to the fast group.
+// In a disconnected island keep the original full synchronisation.
+function approaching(z,engine){
+ if(!z.far.length)return false;
+ const g=engine.gravity;
  const ratio=z.remaining/(z.remaining+z.elapsed);
- for(let i=0;i<z.queue.length;i++){
+ const adopted=z.queue.length;
+ for(let i=0;i<adopted;i++){
   const a=z.queue[i],b=a.b;
   if(b.isSleeping)continue;
   const p=b.bounds,x=b.velocity.x*ratio,y=b.velocity.y*ratio;
   const pad=Contours.flightMargin(b,g);
   const l=p.min.x+Math.min(x,0)-pad,r=p.max.x+Math.max(x,0)+pad;
   const u=p.min.y+Math.min(y,0)-pad,d=p.max.y+Math.max(y,0)+pad;
-  if(l>=a.l&&r<=a.r&&u>=a.u&&d<=a.d)continue;
-  for(let j=0;j<z.far.length;j++){
+  if((!z.buffered||i<z.roots)&&l>=a.l&&r<=a.r&&u>=a.u&&d<=a.d)continue;
+  for(let j=z.far.length-1;j>=0;j--){
    const q=z.far[j];
-   if(l<=q.r&&r>=q.l&&u<=q.d&&d>=q.u)return true
+   if(l>q.r||r<q.l||u>q.d||d<q.u)continue;
+   // The outer buffer is deliberately allowed to rest on slow
+   // neighbours. Synchronise early for a kick that could carry a
+   // feature through one of them before their normal update.
+   if(z.buffered&&i>=z.roots&&b.art&&q.b.art){
+    const o=b.art,t=q.b.art,v=q.b.velocity;
+    const span=Math.min(o.s*Math.min(o.width,o.height),t.s*Math.min(t.width,t.height));
+    const turn=Math.abs(b.angularVelocity)*o.s*Math.max(o.width,o.height)*ratio+
+     Math.abs(q.b.angularVelocity)*t.s*Math.max(t.width,t.height);
+    const safe=span*.4-turn;
+    if(safe>0&&(x-v.x)**2+(y-v.y)**2<safe*safe)continue
+   }
+   if(!z.buffered)return true;
+   z.queue.push(q);
+   z.far[j]=z.far[z.far.length-1];z.far.pop()
   }
  }
+ if(z.queue.length>adopted)promote(z,adopted,engine);
  return false
+}
+function promote(z,first,engine){
+ const added=z.added??=[];
+ for(let i=first;i<z.queue.length;i++){
+  const b=z.queue[i].b;
+  added.push(b);z.fast.push(b);z.sweep.push(b);z.coarse.delete(b)
+ }
+ // Catch up to the end of the current slice exactly once. These bodies
+ // had no earlier high-speed hit and cannot be constraint endpoints.
+ const h=Runtime.delta*z.elapsed/(z.elapsed+z.remaining);
+ if(engine.enableSleeping)Sleeping.update(added,h);
+ integrate(added,h,engine.gravity,Geometry.begin());
+ for(const b of added){
+  Body.updateVelocities(b);b.force.x=b.force.y=b.torque=0
+ }
+ added.length=0;
+ let count=0;
+ for(const b of z.slow)if(z.coarse.has(b))z.slow[count++]=b;
+ z.slow.length=count;
+ const list=engine.pairs.list;
+ count=0;
+ for(const p of z.deferred){
+  const c=p.collision;
+  if(z.coarse.has(c.parentA)||z.coarse.has(c.parentB))z.deferred[count++]=p;
+  else list.push(p)
+ }
+ z.deferred.length=count
 }
 function defer(engine,z){
  const list=engine.pairs.list;
@@ -378,6 +446,14 @@ function finishLocal(engine){
  z.fast.length=z.slow.length=z.sweep.length=z.finePairs.length=z.coarsePairs.length=0;
  z.coarse.clear();engine.local=null
 }
+// A support on the boundary can be solved on the long clock while its
+// other body has just taken a short step. Convert its Verlet displacement
+// (including spin) only for that solve, then return to the short clock.
+function retime(b,ratio){
+ const p=b.position,q=b.positionPrev;
+ q.x=p.x-(p.x-q.x)*ratio;q.y=p.y-(p.y-q.y)*ratio;
+ b.anglePrev=b.angle-(b.angle-b.anglePrev)*ratio
+}
 function step(engine,millis,grip){
  const start=now(),{timing,detector,world}=engine;
  const stamp=timing.timestamp,dt=millis*timing.timeScale;
@@ -397,7 +473,7 @@ function step(engine,millis,grip){
   advance(engine,z&&!z.join?z.fast:world.readBodies,world.readLinks,event,stamp,grip,z);
   if(z){
    if(z.join)finishLocal(engine);
-   else if(z.remaining>1)z.join=world.isModified||approaching(z,engine.gravity)
+   else if(z.remaining>1)z.join=world.isModified||approaching(z,engine)
   }
  }finally{
   world.end()
@@ -430,7 +506,12 @@ function advance(engine,bodies,links,event,stamp,grip,z){
   detector.collisions.length=0;
   const w=detector.contours;w.possible=w.tested=w.exact=w.reused=w.rebuilt=0
  }
- pairs.update(moving?Contours.search(detector,frame,z&&!join?z.sweep:detector.bodies):detector.collisions,stamp);
+ // Always keep all raw hits for material events. Only thin out the
+ // interior of redundant contact patches between synchronisations.
+ detector.contours.reduce=z?.buffered&&!join&&grip?grip.members:null;
+ const hits=moving?Contours.search(detector,frame,z&&!join?z.sweep:detector.bodies):detector.collisions;
+ detector.contours.reduce=null;
+ pairs.update(hits,stamp);
  const list=pairs.list;
  if(engine.enableSleeping)Sleeping.afterCollisions(list);
  notify(engine,'collisionStart',pairs.collisionStart,event);
@@ -439,14 +520,26 @@ function advance(engine,bodies,links,event,stamp,grip,z){
  for(let i=0;i<list.length;i++){
   const p=list[i];
   if(!p.isActive)continue;
+  if(p.collision.interior){
+   for(let j=0;j<p.contactCount;j++){
+    const point=p.contacts[j];point.normalImpulse=point.tangentImpulse=0
+   }
+   continue
+  }
   p.collision.parentA.totalContacts+=p.contactCount;
   p.collision.parentB.totalContacts+=p.contactCount
  }
  const fine=join?z.finePairs:list;
+ const boundary=join&&z.buffered?(z.boundary??=new Set()):null;
  if(join)for(let i=0;i<list.length;i++){
   const p=list[i],c=p.collision;
-  if(z.coarse.has(c.parentA)||z.coarse.has(c.parentB))z.coarsePairs.push(p);
-  else fine.push(p)
+  const a=z.coarse.has(c.parentA),b=z.coarse.has(c.parentB);
+  if(!a&&!b){fine.push(p);continue}
+  z.coarsePairs.push(p);
+  if(boundary&&a!==b&&p.isActive&&!p.isSensor){
+   const body=a?c.parentB:c.parentA;
+   if(!body.isStatic&&!body.isSleeping)boundary.add(body)
+  }
  }
  preparePositions(state,fine,dt,grip,Math.min(1,20/engine.positionIterations),list.length);
  if(state.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(state);
@@ -464,10 +557,13 @@ function advance(engine,bodies,links,event,stamp,grip,z){
  if(join){
   const other=z.solver;
   if(other.end){
+   if(boundary)for(const b of boundary)retime(b,z.elapsed);
    prepareVelocities(other,z.coarsePairs,full);
    for(let i=0;i<engine.velocityIterations;i++)solveVelocity(other);
-   storeImpulses(other,z.coarsePairs)
+   storeImpulses(other,z.coarsePairs);
+   if(boundary)for(const b of boundary)retime(b,1/z.elapsed)
   }
+  boundary?.clear();
   state.rows+=other.rows;state.manifolds+=other.manifolds;state.batches+=other.batches
   state.pressures+=other.pressures;state.duplicates+=other.duplicates
  }

@@ -33,7 +33,7 @@ footer{margin-top:16px}
 @media(max-width:670px){section{gap:7px}article{padding:9px;border-radius:14px}.row{display:grid;gap:2px;font-size:12px}b{font-size:16px}canvas{height:27vw}select,button{padding:7px 10px;font-size:14px}progress{width:90px}}
 </style>
 <main>
-<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v129 ↗</a></header>
+<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v130 ↗</a></header>
 <h1>Как движутся 96 осколков</h1>
 <p>Обе версии укладывают одинаковые фигуры. Затем курсор тянет нижнюю деталь на 135 пикселей вправо и на 90 вверх.</p>
 <nav>
@@ -48,14 +48,14 @@ footer{margin-top:16px}
 </nav>
 <section></section>
 <p id="result" role="status"></p>
-<small>Медиана за 45 тактов после 60 тактов прогрева. Указано время работы процессора, включая передачу команд Canvas. Отрисовка на видеокарте может завершиться позже. Контакты и группы давления усреднены за такт. В v129 общая грань позволяет обработать несколько соседних контактов вместе.</small>
-<footer><a href="grip.html">Захват и броски ↗</a><a href="local.html">Локальные шаги ↗</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/local-v129.md">Все замеры ↗</a></footer>
+<small>Медиана за 45 тактов после 60 тактов прогрева. Указано время работы процессора, включая передачу команд Canvas. Отрисовка на видеокарте может завершиться позже. Контакты и группы давления усреднены за такт. Когда несколько частей захваченного предмета опираются на одну внешнюю грань, v130 объединяет расчёт давления и сохраняет точки приложения сил.</small>
+<footer><a href="grip.html">Захват и броски ↗</a><a href="local.html">Локальные шаги ↗</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/local-v130.md">Все замеры ↗</a></footer>
 </main>
 <script src="contour-scene.js"></script>
 <!-- engines -->
 <script>
 'use strict';
-if(typeof FragmentEngines==='undefined')location.replace('../versions/v129/fragments.html');
+if(typeof FragmentEngines==='undefined')location.replace('../versions/v130/fragments.html');
 else{
  const el=key=>document.querySelector(key),scene=el('#scene'),run=el('#run'),statusLine=el('#status');
  const result=el('#result'),progress=el('progress');
@@ -65,7 +65,7 @@ else{
   const {Sandbox,Shapes,Art,RigidBodies:{Body},Contacts:{Sleeping}}=api;
   const create=contourScenes(Sandbox,Shapes,{Body,Sleeping});
   const root=document.createElement('article');
-  root.innerHTML='<h2>v'+(128+i)+'</h2><canvas aria-label="Сцена v'+(128+i)+'"></canvas>'+
+  root.innerHTML='<h2>v'+(129+i)+'</h2><canvas aria-label="Сцена v'+(129+i)+'"></canvas>'+
    ['Физика','Отрисовка','Контакты','Группы давления'].map(key=>'<div class="row">'+key+'<b>—</b></div>').join('');
   el('section').appendChild(root);
   const canvas=root.querySelector('canvas'),out=root.querySelectorAll('b'),c=canvas.getContext('2d');

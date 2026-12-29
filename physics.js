@@ -618,13 +618,20 @@ class Sandbox{
   const region=this.engine.local;
   const rate=region?.join&&(region.coarse.has(a)||region.coarse.has(b))
    ?this.flightRate/region.elapsed:this.flightRate||1;
-  let speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y)*rate;
+  // On the boundary of the fast group each displacement may represent
+  // a different elapsed time. Compare velocities in the same units.
+  const mixed=region?.buffered&&region.join&&!a.isStatic&&!b.isStatic&&
+   region.coarse.has(a)!==region.coarse.has(b);
+  const ra=mixed&&!region.coarse.has(a)?this.flightRate:rate;
+  const rb=mixed&&!region.coarse.has(b)?this.flightRate:rate;
+  let speed=mixed?Math.abs((a.velocity.x*ra-b.velocity.x*rb)*n.x+(a.velocity.y*ra-b.velocity.y*rb)*n.y):
+   Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y)*rate;
   // A projection that only pays off target error is not a new blow.
   // Preserve the actual incoming speed of a free striking body.
   const g=this.grab||this.finalSweep;
   if(g&&(g.members.has(a)||g.members.has(b))){
    const other=g.members.has(a)?b:a;
-   const incoming=Math.abs(other.velocity.x*n.x+other.velocity.y*n.y)*rate;
+   const incoming=Math.abs(other.velocity.x*n.x+other.velocity.y*n.y)*(other===a?ra:rb);
    const stroke=g.pending?Math.abs(g.vx*n.x+g.vy*n.y):0;
    speed=Math.min(speed,incoming+Math.min(stroke,this.size*.25))
   }
@@ -1375,13 +1382,13 @@ class Sandbox{
   }
   return steps
  }
- startSlices(steps,g,dx,dy){
+ startSlices(steps,g,dx,dy,drive=1){
   if(steps>1&&this.localSteps&&this.bodies.length>2){
    for(const j of this.engine.world.constraints){
     if(j.bodyA)this.fastBodies.add(j.bodyA);
     if(j.bodyB)this.fastBodies.add(j.bodyB)
    }
-   Rigid.partition(this.engine,this.fastBodies,g,dx,dy,steps)
+   Rigid.partition(this.engine,this.fastBodies,g,dx,dy,steps,drive)
   }
   this.fastBodies.clear();
   this.flightRate=steps
@@ -1451,8 +1458,9 @@ class Sandbox{
    for(const {b} of g.parts)this.water.motion.set(b,{x:dx*k,y:dy*k})
   }
   this.buoyancy.prepare(this);
-  const steps=Math.max(this.flightSteps(),incoming,split?Math.min(9,Math.ceil(budget/g.pitch)):1);
-  this.startSlices(steps,g,dx,dy);
+  const drive=Math.max(incoming,split?Math.min(9,Math.ceil(budget/g.pitch)):1);
+  const steps=Math.max(this.flightSteps(),drive);
+  this.startSlices(steps,g,dx,dy,drive);
   for(const part of g.parts){
    const b=part.b;
    part.mask=b.collisionFilter.mask;

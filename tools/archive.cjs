@@ -157,7 +157,7 @@ if(process.argv.includes('--contours')){
 }
 if(process.argv.includes('--grip')){
  const scriptsOf=v=>Array.from(read('versions/v'+v+'/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1]);
- const old=scriptsOf(128),vendor=scriptsOf(121)[0];
+ const old=scriptsOf(129),vendor=scriptsOf(121)[0];
  if(!old[18].includes('class Sandbox')||!vendor.includes('0.20.0'))throw Error('Missing capture controls');
  const reference='const OldGrip='+frozen(old.slice(0,19))+',ReferenceGrip='+frozen([vendor])+';';
  new vm.Script(reference);
@@ -165,7 +165,7 @@ if(process.argv.includes('--grip')){
  fs.writeFileSync(path.join(folder,'grip.html'),demo)
 }
 if(process.argv.includes('--local')){
- const runtimes=[128,129].map(v=>{
+ const runtimes=[129,130].map(v=>{
   const code=Array.from(read('versions/v'+v+'/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1]);
   if(!code[18].includes('class Sandbox'))throw Error('Missing local reference '+v);
   return frozen(code.slice(0,19))
@@ -176,7 +176,7 @@ if(process.argv.includes('--local')){
  fs.writeFileSync(path.join(folder,'local.html'),demo)
 }
 if(process.argv.includes('--fragments')){
- const builds=[128,129].map(v=>{
+ const builds=[129,130].map(v=>{
   const code=Array.from(read('versions/v'+v+'/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1]);
   if(!code[18].includes('class Sandbox')||!code[19].includes('const Art='))throw Error('Missing fragment engine '+v);
   return frozen([...code.slice(0,19),'globalThis.Art=(()=>{const {Shapes,Fracture,Iron,Flex,Grains,Water,Lab}=globalThis;\n'+code[19]+'\nreturn Art})();'])

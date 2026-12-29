@@ -304,7 +304,7 @@ function collide(p,q,det,depth=measure(p,q,det.contours),u,i,v,j){
  }
  let {x,y}=work.axis;
  if(x*(b.position.x-a.position.x)+y*(b.position.y-a.position.y)>=0){x=-x;y=-y}
- c.depth=depth;
+ c.depth=depth;c.interior=false;c.patch=-1;
  c.normal.x=x;c.normal.y=y;
  c.tangent.x=-y;c.tangent.y=x;
  c.penetration.x=x*depth;c.penetration.y=y*depth;
@@ -559,9 +559,16 @@ function stable(b){
 // Bound the per-hit scan even for a deeply interlocked complex outline.
 function group(hits,first,end,work){
  const faces=work.faces;
- let n=0;
+ let n=0,reverse=-1;
  for(let i=first;i<end;i++){
   const c=hits[i],normal=c.normal;
+  // Convex part IDs may interleave after a refit. Never share a
+  // projected pressure with the reversed ordering of the same parents.
+  if(c.parentA===hits[first].parentA)c.patch=first;
+  else{
+   if(reverse<0)reverse=i;
+   c.patch=reverse
+  }
   let j=0;
   for(;j<n;j++){
    const h=hits[faces[j]];
@@ -573,6 +580,41 @@ function group(hits,first,end,work){
    c.face=i;
    if(n<16)faces[n++]=i
   }
+ }
+}
+// A row of neighbouring cut cells can touch the same face several
+// times. Keep the two outside levers and the deepest support on each
+// normal. A row is a whole pair of convex parts, with up to two points.
+// Only mark solver rows: the original supports still drive impact events.
+function supportsOfFace(hits,first,end,work){
+ const patches=work.patches;
+ const {parentA:left,parentB:right}=hits[first];
+ const unit=Math.min(left.art?.s||60,right.art?.s||60);
+ for(let i=first;i<end;i++){
+  const c=hits[i],key=c.face-first,n=c.normal,a=c.supports[0];
+  if(c.bodyA.isSensor||c.bodyB.isSensor)return;
+  const x=n.x*a.y-n.y*a.x,b=c.supportCount===2?c.supports[1]:a;
+  const y=n.x*b.y-n.y*b.x,lo=Math.min(x,y),hi=Math.max(x,y);
+  const p=patches[key]??={};
+  if(c.face===i){
+   p.low=p.high=p.deep=i;p.min=lo;p.max=hi;
+   p.plane=n.x*a.x+n.y*a.y;
+   p.count=Math.abs(n.x*b.x+n.y*b.y-p.plane)<=unit*.05?1:0;
+   continue
+  }
+  // Don't bridge a notch or substitute a corner on a different ledge.
+  if(!p.count||lo>p.max+unit*2/15||hi<p.min-unit*2/15||
+     Math.abs(n.x*a.x+n.y*a.y-p.plane)>unit*.05||Math.abs(n.x*b.x+n.y*b.y-p.plane)>unit*.05){
+   p.count=0;continue
+  }
+  p.count++;
+  if(lo<p.min){p.min=lo;p.low=i}
+  if(hi>p.max){p.max=hi;p.high=i}
+  if(c.depth>hits[p.deep].depth)p.deep=i
+ }
+ for(let i=first;i<end;i++){
+  const c=hits[i],p=patches[c.face-first];
+  if(p&&p.count>=3&&p.low!==i&&p.high!==i&&p.deep!==i)c.interior=true
  }
 }
 function search(det,frame=Geometry.begin(),bodies=det.bodies){
@@ -601,7 +643,11 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
    const begin=n;
    n=x>2&&y>2&&x*y>=36&&x*y<40000?compound(a,b,det,work,n):contacts(a,b,det,work,n,x*y>=48);
    if(n===begin+1)out[begin].face=begin;
-   else if(n>begin)group(out,begin,n,work)
+   else if(n>begin){
+    group(out,begin,n,work);
+    if(n>=begin+3&&work.reduce&&!work.reduce.has(a)&&!work.reduce.has(b)&&!a.isStatic&&!b.isStatic&&!a.isSensor&&!b.isSensor)
+     supportsOfFace(out,begin,n,work)
+   }
   }
  }
  out.length=n;
@@ -762,6 +808,7 @@ function clearFlight(a,b,dx,dy,engine){
 function attach(det,limit=threshold){
  det.contours={limit,axis:null,vector:{x:0,y:0},blocks:[],possible:0,tested:0,exact:0,frame:0,faces:[],left:[],right:[],spans:[],local:[],flight:{t:1,body:null},hints:new WeakMap()}
  det.contours.nearby=new Uint16Array(512)
+ det.contours.patches=[]
 }
 // An already detected contact on a compact solid can span many internal seams.
 function compact(b){
