@@ -33,7 +33,7 @@ function buildStudy(source){
   .replace(/<script src="([^"?]+)[^"]*"><\/script>/g,(_,src)=>inline(source,src))
 }
 const study=buildStudy(test);
-if(scripts.length!==18||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
+if(scripts.length!==19||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
 fs.mkdirSync(folder);
 fs.writeFileSync(path.join(folder,game),page);
 fs.writeFileSync(path.join(folder,'test.html'),study);
@@ -136,4 +136,11 @@ if(process.argv.includes('--resize')){
   .replace(matter,()=>matter+font);
  if(/<script [^>]*src=/.test(demo))throw Error('Unresolved resize script');
  fs.writeFileSync(path.join(folder,'resize.html'),demo)
+}
+if(process.argv.includes('--contours')){
+ const demo=buildStudy('tests/contours.html')
+  .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
+  .replace(matter,()=>matter+font);
+ if(/<script [^>]*src=/.test(demo))throw Error('Unresolved contours script');
+ fs.writeFileSync(path.join(folder,'contours.html'),demo)
 }

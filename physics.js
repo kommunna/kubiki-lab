@@ -1,5 +1,6 @@
 'use strict';
 (function(root,M,Water,Grains){
+const Contours=typeof require==='function'?require('./contours.js'):root.Contours;
 const PBDSand=typeof require==='function'?require('./pbd.js'):root.PBDSand;
 const Shapes=typeof require==='function'?require('./shapes.js'):root.Shapes;
 const Buoyancy=typeof require==='function'?require('./buoyancy.js'):root.Buoyancy;
@@ -96,6 +97,7 @@ function fingerContact(body,start,ux,uy,length,r,left,top,right,bottom){
 class Sandbox{
  constructor(w,h,size,notify=()=>{}){
   this.engine=Engine.create({enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
+  Contours.attach(this.engine.detector);
   this.engine.gravity.y=.9;
   this.rebounds=new Map();
   this.rubberTotal=0;this.restless=this.oppenheimer=this.fifty=false;
