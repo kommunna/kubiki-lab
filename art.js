@@ -1823,93 +1823,339 @@ function drawCinders(c,sim){
  }
  c.globalAlpha=1
 }
-// Merge tapered, curved traces into a low resolution density field.
-// Heat transfer never samples this buffer. Reuse it across frames and
-// grow only in tile increments, even with a rapidly changing plume.
+// Display-only plume. Field positions are measured in texels, flow in
+// standard blocks/second. No simulation writes, wall clock or gameplay RNG.
 const flames=new WeakMap();
-function firelight(c,particles,s,time,sim){
- let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity,n=0;
- for(const p of particles)if(p.type==='flame'){
-  l=Math.min(l,p.x);t=Math.min(t,p.y);r=Math.max(r,p.x);b=Math.max(b,p.y);n++
+const plume={pixels:45500,mobile:30000,wide:31700,detail:36,grid:.43,lift:3.85,pull:3.15,cooling:1.55,
+ point:.36,wind:1.22,rise:.65,fade:.355};
+const plumeBudget=typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches?plume.mobile:plume.pixels;
+const fireLUT=(()=>{
+ const c=new Uint8ClampedArray(1024);
+ const stops=[[0,244,62,20,0],[.045,249,73,4,0],[.1,251,79,6,130],
+ [.16,254,96,5,195],[.23,255,124,3,231],[.30,255,150,4,245],
+ [.39,255,185,12,249],[.55,255,207,31,249],[.69,255,222,72,250],
+ [.835,255,239,125,252],[.94,255,249,189,252],[1,255,253,218,253]];
+ let k=1;
+ for(let i=0;i<256;i++){
+  const t=i/255;while(stops[k][0]<t)k++;
+  const a=stops[k-1],b=stops[k],z=(t-a[0])/(b[0]-a[0]);
+  for(let j=0;j<4;j++)c[4*i+j]=a[1+j]+z*(b[1+j]-a[1+j])
  }
- if(!n)return;
- const step=Math.max(1/pixelScale,Math.min(1.65,s/62),Math.floor(s*Math.sqrt(n)/407*2)*.5,
-  Math.sqrt((r-l+s*3)*(b-t+s*3)/315000));
- l=Math.floor((l-s*1.65)/step);t=Math.floor((t-s*1.65)/step);
- const w=Math.ceil((r+s*1.65)/step)-l,h=Math.ceil((b+s*1.65)/step)-t;
- if(!Number.isFinite(w+h)||w<1||h<1||w*h>850000)return;
- let f=flames.get(sim);
- if(!f||w>f.w||h>f.h){
-  // Do not thrash between a tall and a wide plume after a gravity turn.
-  let W=Math.max(f?.w||0,Math.ceil(w/64)*64),H=Math.max(f?.h||0,Math.ceil(h/64)*64);
-  if(W*H>930000){W=Math.ceil(w/64)*64;H=Math.ceil(h/64)*64}
-  const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(W,H):document.createElement('canvas');
-  canvas.width=W;canvas.height=H;
-  const ctx=canvas.getContext('2d');
-  f={w:W,h:H,canvas,ctx,buf:new Float32Array(W*H),img:ctx.createImageData(W,H)};
-  flames.set(sim,f)
+ return new Uint32Array(c.buffer)
+})();
+const fireSine=Float32Array.from({length:1024},(_,i)=>Math.sin(i*2*Math.PI/1024));
+function makePlume(sim,W,H,step,s,time){
+ const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(W,H):document.createElement('canvas');
+ canvas.width=W;canvas.height=H;
+ const ctx=canvas.getContext('2d'),img=ctx.createImageData(W,H);
+ const unit=s/step,grid=Math.max(3,unit*plume.grid);
+ const nx=Math.ceil(W/grid)+3,ny=Math.ceil(H/grid)+3,n=nx*ny;
+ const tw=Math.ceil(W/8),th=Math.ceil(H/8);
+ return {W,H,step,unit,grid,nx,ny,tw,th,bodies:sim.bodies,canvas,ctx,img,rgba:new Uint32Array(img.data.buffer),
+  prev:new Float32Array(W*H),next:new Float32Array(W*H),mask:new Uint8Array(W*H),
+  live:new Uint8Array(tw*th),work:new Uint8Array(tw*th),fed:new Uint8Array(tw*th),
+  fx:new Float32Array(n),fy:new Float32Array(n),weight:new Float32Array(n),area:new Float32Array(n),
+  stamps:new WeakMap(),epoch:0,roots:new Float32Array(512),t:time-1/60,on:false}
+}
+// Scan the existing convex pieces once. Never test a particle or trace
+// a ray against the physics engine. Concave outlines retain their holes.
+function shield(f,body){
+ const {step,W,H,mask}=f;
+ const parts=body.parts;
+ for(let a=parts.length>1?1:0;a<parts.length;a++){
+  const p=parts[a],vs=p.vertices;
+  const top=Math.max(1,Math.ceil(p.bounds.min.y/step+.5));
+  const bottom=Math.min(H-2,Math.floor(p.bounds.max.y/step+.5));
+  for(let j=top;j<=bottom;j++){
+   let l=Infinity,r=-Infinity,v=vs[vs.length-1];
+   const y=(j-.5)*step;
+   for(let i=0;i<vs.length;i++){
+    const u=vs[i];
+    if((v.y<=y)!==(u.y<=y)){
+     const x=v.x+(u.x-v.x)*(y-v.y)/(u.y-v.y);
+     if(l>x)l=x;if(r<x)r=x
+    }
+    v=u
+   }
+   if(l<r)mask.fill(1,j*W+Math.max(1,Math.ceil(l/step+.5)),j*W+Math.min(W-1,Math.ceil(r/step+.5)))
+  }
  }
- const field=f.buf,a=f.img.data;
- field.fill(0,0,w*h);
- for(const p of particles){
-  if(p.type!=='flame')continue;
-  const life=p.life/p.total,heat=life*(p.intensity||1);
-  if(heat<.06)continue;
-  const speed=Math.hypot(p.dx,p.dy)||1;
-  const dx=p.dx/speed,dy=p.dy/speed,x=p.x/step-l,y=p.y/step-t;
-  const phase=p.phase+time*11;
-  const width=Math.max(1,p.width*(.38+.96*life)/step);
-  const length=width*(1.72+Math.min(3.3,speed/s*.67)+.39*Math.sin(phase));
-  const bow=width*(.58*Math.sin(phase*.75)+.68*Math.tanh(p.curl*.4));
-  const power=(.23+heat*.86)*Math.min(1,heat*3);
-  const samples=Math.ceil(length/width*(step>2.6?2.23:3.15));
-  for(let i=0;i<samples;i++){
-   const k=i/samples,v=k*length,z=bow*k*(2.5*k-1.6);
-   const cx=x+dx*v+dy*z,cy=y+dy*v-dx*z,rad=width*(1-k*k*.92),inv=1/(rad*rad);
-   const x0=Math.max(0,Math.floor(cx-rad)),x1=Math.min(w-1,Math.ceil(cx+rad));
-   const y0=Math.max(0,Math.floor(cy-rad)),y1=Math.min(h-1,Math.ceil(cy+rad));
-   const strength=power*(1-k*.63);
-   for(let j=y0;j<=y1;j++){
-    const row=j*w,d=1-(j-cy)*(j-cy)*inv;
-    for(let i=x0;i<=x1;i++){
-     const v=d-(i-cx)*(i-cx)*inv;
-     if(v>0){
-      const add=v*strength,old=field[row+i];
-      field[row+i]=Math.max(old,add)+.054*Math.min(old,add)
+}
+// Between ignition and taper the fuel multiplier is identically one.
+// Reuse only the coverage and exposed points, never a rendered frame.
+// Check exact pose, cell membership and the next possible age boundary.
+function steady(f,sim,gx,gy){
+ if(!(sim.t<f.until&&f.gx===gx&&f.gy===gy))return false;
+ let n=0;
+ for(const b of sim.bodies){
+  const o=b.art;
+  if(!o.fire||b.pocket)continue;
+  const a=f.stamps.get(b);
+  if(!a||a.epoch!==f.epoch||a.embers!==o.embers||a.size!==o.embers?.size||a.mesh!==o.mesh||
+     a.charred!==(o.charred?.size||0)||o.damp?.size||a.x!==b.position.x||a.y!==b.position.y||
+     a.angle!==b.angle||a.s!==o.s||b.velocity.x||b.velocity.y||b.angularVelocity)return false;
+  n++
+ }
+ return n===f.sources
+}
+function fireSources(f,sim,particles,gx,gy,time){
+ const {W,H,grid,nx,ny,unit,step,weight,area,fx,fy,mask,next:out,fed,tw}=f;
+ const s=sim.size,tab=fireSine;
+ let roots=f.roots,count=0,primary=false;
+ fx.fill(0);fy.fill(0);weight.fill(0);fed.fill(0);
+ if(steady(f,sim,gx,gy)){
+  count=f.count;mask.set(f.warm)
+ }else{
+  f.epoch++;f.gx=gx;f.gy=gy;f.sources=0;f.until=time+.4;
+  area.fill(0);mask.fill(0);
+  // Sum physical cell areas across *all* burning pieces before selecting
+  // exposed emitters. A cut does not create a new source of energy.
+  for(const b of sim.bodies){
+   const o=b.art,embers=o.embers;
+   if(!o.fire||b.pocket)continue;
+   f.sources++;
+   if(!embers?.size||o.charring||o.charPiece||o.torn||o.chipAge!=null||o.damp?.size||
+      b.velocity.x||b.velocity.y||b.angularVelocity)f.until=0;
+   if(f.until){
+    let a=f.stamps.get(b);if(!a)f.stamps.set(b,a={});
+    a.epoch=f.epoch;a.embers=embers;a.size=embers.size;a.mesh=o.mesh;a.charred=o.charred?.size||0;
+    a.x=b.position.x;a.y=b.position.y;a.angle=b.angle;a.s=o.s
+   }
+   // The zero-gravity recipe has a timer instead of an ember map.
+   if(o.charring){
+    const heat=Math.min(1,(1.64-o.charTime)*3,o.charTime*2.7);
+    const v=b.vertices;
+    for(let j=0;j<v.length;j++){
+     const a=v[j],z=v[(j+1)%v.length],n=Math.ceil(Math.hypot(z.x-a.x,z.y-a.y)/(.115*s));
+     for(let i=0;i<n;i++){
+      const x=a.x+(z.x-a.x)*i/n,y=a.y+(z.y-a.y)*i/n;
+      feed(x/step+.5,y/step+.5,unit*.15,heat*(.52+.22*tab[(time*1210+x*8+y*12)&1023]))
      }
     }
+    continue
+   }
+   if(!embers?.size)continue;
+   const ca=Math.cos(b.angle),sa=Math.sin(b.angle),sc=o.s/Shapes.N/step;
+   const cx=o.mesh?.cx??Math.round(o.width*Shapes.N)/2,cy=o.mesh?.cy??Math.round(o.height*Shapes.N)/2;
+   const dx=b.position.x/step+.5,dy=b.position.y/step+.5;
+   const up=Math.round(gx*ca+gy*sa)+65536*Math.round(gy*ca-gx*sa);
+   const life=Shapes.Ash.lifetime(o),end=Shapes.Ash.config.brittleAt;
+   const interval=o.kind==='coal'?Shapes.Ash.config.coalInterval:Shapes.Ash.config.woodInterval;
+   const vx=b.velocity.x*60/s,vy=b.velocity.y*60/s,omega=b.angularVelocity*60/unit;
+   const mass=sc*sc/(grid*grid);
+   if(o.damp?.size)for(const id of o.damp.keys()){
+    const row=Math.round(id/65536),x=id-65536*row+.5-cx,y=row+.5-cy;
+    const px=dx+sc*(ca*x-sa*y),py=dy+sc*(sa*x+ca*y);
+    for(let j=Math.max(1,Math.ceil(py-.7*sc));j<=Math.min(H-2,py+.7*sc);j++)
+     for(let i=Math.max(1,Math.ceil(px-.7*sc));i<=Math.min(W-2,px+.7*sc);i++)mask[j*W+i]=1
+   }
+   for(const [id,age] of embers){
+    const t=age/life;
+    if(f.until&&(.37+age*interval/plume.rise<1||t+(1+.4/interval)/life>=end-plume.fade))f.until=0;
+    if(t>=end||o.damp?.has(id))continue;
+    const row=Math.round(id/65536),x=id-65536*row+.5-cx,y=row+.5-cy;
+    const px=dx+sc*(ca*x-sa*y),py=dy+sc*(sa*x+ca*y);
+    if(px<.5||px>=W-1||py<.5||py>=H-1)continue;
+    const u=px/grid,v=py/grid,ix=u|0,iy=v|0,k=ix+iy*nx;
+    const ax=u-ix,ay=v-iy;
+    const fuel=Math.min(1,(end-t)/plume.fade);
+    const vol=mass*fuel;
+    area[k]+=vol*(1-ax)*(1-ay);area[k+1]+=vol*ax*(1-ay);
+    area[k+nx]+=vol*(1-ax)*ay;area[k+nx+1]+=vol*ax*ay;
+    // Interior cells mark warm wood, not outlets through an internal seam.
+    const mx=Math.round(px),my=Math.round(py);
+    if(!mask[my*W+mx])mask[my*W+mx]=2;
+    if(o.charPiece&&sc>1.3){
+     const l=Math.max(1,Math.ceil(px-.55*sc)),r=Math.min(W-2,Math.floor(px+.55*sc));
+     for(let j=Math.max(1,Math.ceil(py-.55*sc));j<=Math.min(H-2,py+.55*sc);j++)
+      for(let i=l;i<=r;i++)if(!mask[j*W+i])mask[j*W+i]=2
+    }
+    if(up?embers.has(id+up):embers.has(id-1)&&embers.has(id+1)&&embers.has(id-65536)&&embers.has(id+65536))continue;
+    if(count+6>roots.length){
+     const more=new Float32Array(roots.length*2);more.set(roots);f.roots=roots=more
+    }
+    roots[count++]=px;roots[count++]=py;roots[count++]=sc;
+    roots[count++]=Math.min(1,.37+age*interval/plume.rise)*fuel;
+    roots[count++]=vx-omega*(py-dy);roots[count++]=vy+omega*(px-dx)
+   }
+  }
+  if(f.sources&&f.until){
+   f.count=count;(f.warm??=new Uint8Array(mask.length)).set(mask)
+  }else f.until=0
+ }
+ // The solver has already consumed gusts. Sample the moving air locally.
+ function flow(x,y,vx,vy,power,wind=false){
+  const px=x/grid,py=y/grid,r=wind?2.3:4;
+  const x0=Math.max(0,Math.ceil(px-r)),x1=Math.min(nx-1,Math.floor(px+r));
+  const y0=Math.max(0,Math.ceil(py-r)),y1=Math.min(ny-1,Math.floor(py+r));
+  for(let j=y0;j<=y1;j++)for(let i=x0;i<=x1;i++){
+   const k=j*nx+i,dx=px-i,dy=py-j;
+   if(wind){
+    const t=1-(dx*dx+dy*dy)/5;
+    if(t>0){const w=power*t*t;fx[k]+=vx*w;fy[k]+=vy*w;weight[k]+=w}
+    continue
+   }
+   const side=(-gy*dx+gx*dy)*grid/unit,h=-(gx*dx+gy*dy)*grid/unit;
+   const w=1-side*side*.45-(h-.59)*(h-.59)*1.04;
+   if(w<=0)continue;
+   const z=w*power,drag=Math.max(.035,plume.point-h*.31);
+   const pull=side*Math.min(plume.pull,Math.max(.15,.83+2.6*h));
+   fx[k]+=(vx*drag-gy*pull)*z;fy[k]+=(vy*drag+gx*pull)*z;weight[k]+=z
+  }
+ }
+ function feed(x,y,r,power){
+  if(power<.033)return;
+  const x0=Math.max(1,Math.ceil(x-r)),x1=Math.min(W-2,Math.floor(x+r));
+  const y0=Math.max(1,Math.ceil(y-r)),y1=Math.min(H-2,Math.floor(y+r)),inv=1/(r*r);
+  for(let j=y0;j<=y1;j++){
+   const h=1-(y-j)*(y-j)*inv;
+   for(let i=x0;i<=x1;i++){
+    const v=power*(h-(x-i)*(x-i)*inv),k=j*W+i;
+    if(v>out[k]){if(primary&&mask[k]===1)mask[k]=3;out[k]=v;fed[(j>>3)*tw+(i>>3)]=1}
    }
   }
  }
- for(let y=0;y<h;y++)for(let x=0,i=y*f.w*4;x<w;x++,i+=4){
-  const v=field[y*w+x];
-  if(v<.083){a[i+3]=0;continue}
-  const hot=Math.min(1,Math.max(0,(v-.585)*9)),core=Math.min(1,Math.max(0,(v-.87)*7));
-  a[i]=Math.min(255,215+v*88);a[i+1]=Math.min(139,36+v*173)+hot*64+core*39;
-  a[i+2]=Math.max(16,54-v*72)+hot*32+core*113;
-  a[i+3]=Math.min(248,(v-.083)*970)
- }
- f.ctx.putImageData(f.img,0,0,0,0,w,h);
- // Let the incandescent seams show through the sheet of flame. Mask
- // only its overlap with burning solids, leaving the free tips bright.
- const mask=f.ctx;
- mask.save();mask.globalCompositeOperation='destination-out';
- mask.translate(-l,-t);mask.scale(1/step,1/step);
- for(const body of sim.bodies){
-  const o=body.art;
-  if(!o.fire||!o.fuelBase||o.strength>=.96)continue;
-  mask.save();mask.translate(body.position.x,body.position.y);mask.rotate(body.angle);
-  mask.globalAlpha=Math.min(.76,(.96-o.strength)*4.7);
-  if(o.mesh){
-   mask.scale(o.s/Shapes.N,o.s/Shapes.N);mask.clip(Shapes.outline(o.mesh),'evenodd')
-  }else{
-   mask.beginPath();mask.roundRect(-o.s/2,-o.s/2,o.s,o.s,o.s*.18);mask.clip()
+ for(let a=0;a<count;a+=6){
+  const x=roots[a],y=roots[a+1],sc=roots[a+2],reach=Math.max(1.2,sc*1.12);
+  if(gx||gy){
+   const i=Math.round(x+reach*gx),j=Math.round(y+reach*gy);
+   if(i>0&&i<W-1&&j>0&&j<H-1&&mask[j*W+i]===2)continue
   }
-  mask.resetTransform();mask.fillRect(0,0,w,h);mask.restore()
+  const u=x/grid,v=y/grid,ix=u|0,iy=v|0,k=ix+iy*nx,ax=u-ix,ay=v-iy;
+  const fill=(area[k]*(1-ax)+area[k+1]*ax)*(1-ay)+(area[k+nx]*(1-ax)+area[k+nx+1]*ax)*ay;
+  const burn=roots[a+3],volume=Math.min(1.06,Math.sqrt(fill*2.35));
+  const power=(.26+.74*volume)*burn;
+  const along=(gx||gy?(-gy*x+gx*y):x+y*.52)/unit;
+  const z=tab[(1024*along*1.52+time*2080+140*tab[(time*1080+along*762)&1023])&1023];
+  const q=tab[(1024*along*2.94-time*3050+z*109)&1023];
+  const slow=tab[(along*922+time*830+z*131)&1023];
+  const strength=power*(.78+.22*z+.145*q+.095*slow);
+  feed(x,y,Math.max(1.34,.86*sc,unit*(.066+.079*power)),strength);
+  flow(x,y,roots[a+4],roots[a+5],.26*power)
  }
- mask.restore();
+ // Rasterise cold obstacles before adding independent sparks. A torch
+ // touching a cold plate is visible on the plate but cannot flow through it.
+ for(const body of sim.bodies){
+  if(!body.pocket&&!body.isSensor&&!body.art.fire)shield(f,body)
+ }
+ for(const p of particles){
+  if(p.type==='air'){
+   flow(p.x/step+.5,p.y/step+.5,p.vx/s,p.vy/s,plume.wind*p.life/p.total,true);continue
+  }
+  // Body emissions have weakAt above their birth lifetime. Physical
+  // particles still transfer heat, but would double-light their own cells.
+  if(p.type!=='flame'||p.weakAt>p.total)continue;
+  primary=true;
+  const k=p.life/p.total;
+  if(k>.62)feed(p.x/step+.5,p.y/step+.5,Math.max(1.6,p.r*.98/step),.83*k*k*k)
+ }
+ for(let i=0;i<weight.length;i++)if(weight[i]){
+  const q=1/Math.max(.48+weight[i],Math.sqrt(fx[i]*fx[i]+fy[i]*fy[i])/5);
+  fx[i]*=q;fy[i]*=q
+ }
+}
+function firelight(c,particles,s,time,sim){
+ let f=flames.get(sim);
+ const active=sim.bodies.some(b=>b.art.fire)||particles.some(p=>p.type==='flame');
+ if(!active&&!f?.on)return;
+ if(!active&&!sim.bodies.length&&!particles.length){flames.delete(sim);return}
+ if(!(s>0&&sim.w>0&&sim.h>0&&Number.isFinite(s+sim.w+sim.h+time)))return;
+ // World coordinates keep the texture stable under camera zoom.
+ const budget=sim.w*sim.h>s*s*125?Math.min(plume.wide,plumeBudget):plumeBudget;
+ const step=Math.max(s/plume.detail,Math.sqrt(sim.w*sim.h/budget),1);
+ const W=Math.ceil(sim.w/step)+2,H=Math.ceil(sim.h/step)+2,unit=s/step;
+ if(!f||f.W!==W||f.H!==H||f.step!==step||f.unit!==unit||time<f.t||time-f.t>.2||f.bodies!==sim.bodies){
+  f=makePlume(sim,W,H,step,s,time);flames.set(sim,f)
+ }
+ if(time-f.t>1/60-1e-6){
+  const dt=Math.min(.05,time-f.t);f.t=time;
+  const g=sim.engine.gravity,gm=Math.hypot(g.x,g.y),gx=-g.x/(gm||1),gy=-g.y/(gm||1);
+  const old=f.prev,out=f.next;
+  out.fill(0);
+  fireSources(f,sim,particles,gx,gy,time);
+  const {mask,tw,th,work,live,fed,rgba,grid,nx,fx,fy}=f;
+  // Cool the field locally, including the wake left by doused wood.
+  for(const p of sim.water.drops)if(!p.fluid){
+   const x=p.x/step+.5,y=p.y/step+.5,r=Math.max(1,unit*.076);
+   for(let j=Math.max(1,Math.ceil(y-r));j<=Math.min(H-2,y+r);j++){
+    const dx=Math.sqrt(Math.max(0,r*r-(j-y)*(j-y)));
+    mask.fill(1,j*W+Math.max(1,Math.ceil(x-dx)),j*W+Math.min(W-1,Math.floor(x+dx)+1))
+   }
+  }
+  // Grow only occupied tiles by the maximum back-trace distance.
+  // Empty space between two fires never runs the transport kernel.
+  const vel=unit*dt,pad=Math.ceil((vel*14+1)/8);
+  work.fill(0);
+  if(f.on)for(let y=0;y<th;y++)for(let x=0;x<tw;x++)if(live[y*tw+x]){
+   const a=Math.max(0,x-pad),b=Math.min(tw,x+pad+1);
+   for(let j=Math.max(0,y-pad);j<=Math.min(th-1,y+pad);j++)work.fill(1,j*tw+a,j*tw+b)
+  }
+  const tab=fireSine,T=time*1024,a=1024/unit;
+  const ux=gm?gx:0,uy=gm?gy:-1;
+  const follow=f.on?1-Math.exp(-dt*12):1;
+  f.bx=(f.bx||0)*(1-follow)+gx*Math.min(1,gm*1.25)*follow;
+  f.by=(f.by||0)*(1-follow)+gy*Math.min(1,gm*1.25)*follow;
+  const bx=f.bx,by=f.by;
+  let l=W,r=0,top=H,bottom=0;
+  live.fill(0);rgba.fill(0);
+  for(let ty=0;ty<th;ty++)for(let tx=0;tx<tw;tx++){
+   const tile=ty*tw+tx;
+   if(!work[tile]&&!fed[tile])continue;
+   const x0=Math.max(1,8*tx),x1=Math.min(W-1,8*tx+8);
+   const y0=Math.max(1,8*ty),y1=Math.min(H-1,8*ty+8);
+   for(let j=y0;j<y1;j++){
+    const v=j/grid,iy=v|0,ay=v-iy,row=iy*nx;
+    let h=(ux*x0+uy*j)*a,d=(-uy*x0+ux*j)*a;
+    for(let i=x0,k=j*W+i;i<x1;i++,k++,h+=ux*a,d-=uy*a){
+     if(mask[k]&1){
+      if(mask[k]===3){rgba[k]=fireLUT[Math.min(255,out[k]*240)|0];live[tile]=1}
+      out[k]=0;continue
+     }
+     if(work[tile]){
+      const roll=tab[(d*.67+h*.49-T*1.83)&1023];
+      const wave=tab[(d*.31-h*1.17+T*3.1+roll*112)&1023];
+      const small=tab[(d*2.35+h*1.74-T*4.85+wave*190)&1023];
+      const fast=tab[(d*3.16-h*.64+T*1.33+roll*204)&1023];
+      const speed=plume.lift+.75*roll+.78*fast+.48*small+old[k];
+      const bend=.8*wave+.58*roll+.3*small;
+      const u=i/grid,ix=u|0,ax=u-ix,r0=row+ix,r1=r0+nx;
+      const p=(1-ax)*(1-ay),q=ax*(1-ay),z=(1-ax)*ay,w=ax*ay;
+      const dx=vel*(bx*speed+(gm?-by*bend:roll)+p*fx[r0]+q*fx[r0+1]+z*fx[r1]+w*fx[r1+1]);
+      const dy=vel*(by*speed+(gm?bx*bend:wave)+p*fy[r0]+q*fy[r0+1]+z*fy[r1]+w*fy[r1+1]);
+      const x=i-dx,y=j-dy;
+      if(x>0&&x<W-1&&y>0&&y<H-1){
+       const xx=x|0,yy=y|0,n=yy*W+xx,m=x-xx,t=y-yy;
+       const energy=(old[n]*(1-m)+old[n+1]*m)*(1-t)+(old[n+W]*(1-m)+old[n+W+1]*m)*t;
+       if(energy>.03){
+        const value=energy-dt*(plume.cooling+.54*wave+.54*fast+.24*roll+.46*energy);
+        if(value>out[k]){
+         // Intermediate samples catch a thin shield during a fast sweep.
+         let blocked=false;
+         for(let e=Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))),v=1;v<e;v++)
+          if(mask[Math.round(j-dy*v/e)*W+Math.round(i-dx*v/e)]&1){blocked=true;break}
+         if(!blocked)out[k]=value
+        }
+       }
+      }
+     }
+     if(out[k]<.031){out[k]=0;continue}
+     live[tile]=1;
+     rgba[k]=fireLUT[Math.min(255,out[k]*240)|0]
+    }
+   }
+   if(live[tile]){
+    if(l>x0)l=x0;if(r<x1)r=x1;if(top>y0)top=y0;if(bottom<y1)bottom=y1
+   }
+  }
+  f.prev=out;f.next=old;f.on=l<r;
+  if(f.on){
+   f.l=l-1;f.u=top-1;f.w=r-l+2;f.h=bottom-top+2;
+   f.ctx.putImageData(f.img,0,0,f.l,f.u,f.w,f.h)
+  }
+ }
+ if(!f.on)return;
  c.save();c.imageSmoothingEnabled=true;c.globalAlpha=1;
- c.drawImage(f.canvas,0,0,w,h,l*step,t*step,w*step,h*step);c.restore()
+ c.drawImage(f.canvas,f.l,f.u,f.w,f.h,(f.l-1)*step,(f.u-1)*step,f.w*step,f.h*step);c.restore()
 }
 function draw(c,sim,preview,metal){
  const {w,h,bodies,particles,rings,size:s}=sim;
@@ -2017,7 +2263,7 @@ function draw(c,sim,preview,metal){
   c.beginPath();c.arc(r.x,r.y,s*(.42+7*r.t),0,Math.PI*2);c.stroke()
  }
  if(sim.ashFx?.length)drawCinders(c,sim);
- if(particles.length)firelight(c,particles,s,sim.t,sim);
+ firelight(c,particles,s,sim.t,sim);
  for(let p of particles){
   if(p.type==='flame')continue;
   const f=p.life/p.total,rad=p.r*(.28+f*.8);
