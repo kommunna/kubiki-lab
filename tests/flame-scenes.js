@@ -2,8 +2,10 @@
 // Share a single physical world for visual studies. Only breakup replays both engines.
 const FlameScenes=(()=>{
  const modes={
-  breakup:['Обломки','Оба бруска горят примерно 30 секунд игрового времени. Сравните число кусков и крупинок золы после остывания.',2650],
-  large:['Большой брусок','Сравните высоту боковых языков и движение самой светлой области. Можно потянуть брусок в любом окне.',420],
+  large:['Большой брусок','Проследите за светлой полосой от нижнего угла через верхнюю кромку. Брусок можно потянуть в любом окне.',420],
+  drag:['Рывок и остановка','Брусок дважды тянут за середину и резко останавливают. Следите за изгибом у основания.',258],
+  corner:['Поворот за угол','Левый угол закреплён. Дальний край проходит длинную дугу и движется быстрее ближнего.',285],
+  turn:['Поворот тяги','Брусок закреплён. Гравитация повернётся влево, затем вверх, затем исчезнет.',407],
   one:['Кубик','Огонь поднимается от дерева. Дождитесь первых трещин или включите ускорение.',2120],
   pair:['Два очага','Сначала встречаются верхушки. При расхождении кубиков между ними снова виден просвет.',355],
   plank:['Доска','Поджиг в центре. Огонь расширяется по мере распространения по доске.',2050],
@@ -14,6 +16,7 @@ const FlameScenes=(()=>{
   split:['Раскол','Опыт начинается за секунду до первого откола. Посмотрите на яркость вдоль нового шва.',570],
   smoke:['Дым','Короткий контакт с огнём. Древесина нагревается ниже порога воспламенения, затем остывает.',225],
   hit:['Опилки','Двенадцать ударов железом поперёк волокон. Выберите долю видимых опилок или запустите замер ниже.',104],
+  breakup:['Обломки','Оба бруска горят примерно 30 секунд игрового времени. Ускорьте опыт, чтобы увидеть оставшиеся куски угля.',2650],
   many:['24 кубика','Один шаг физики на оба окна. Все 24 кубика подожжены одновременно.',390]
  };
  function create(engine,key,bench=false){
@@ -21,7 +24,7 @@ const FlameScenes=(()=>{
   const {Sandbox,RigidBodies:{Body},Shapes}=engine;
   const many=key==='many',big=bench||key==='hit',breakup=key==='breakup';
   const w=breakup?960:big?1280:many?840:540,h=breakup?600:big?720:many?462:297;
-  const u=key==='large'?48:breakup||key==='hit'?60:many?Math.floor(h/11):bench?68:key==='smoke'?100:key==='plank'||key==='water'?86:key==='gravity'?51:key==='spin'?62:82;
+  const u=key==='turn'?41:key==='drag'||key==='corner'?54:key==='large'?48:breakup||key==='hit'?60:many?Math.floor(h/11):bench?68:key==='smoke'?100:key==='plank'||key==='water'?86:key==='gravity'?51:key==='spin'?62:82;
   const s=new Sandbox(w,h,u),x=w*.5,objects=[];
   function add(b,fixed){
    objects.push(b);
@@ -32,6 +35,12 @@ const FlameScenes=(()=>{
    for(const x of [40,520])add(Shapes.create(s,'wood','rectangle',{x,y:359,w:360,h:240},{seed:349}))
   }else if(key==='large'){
    add(Shapes.create(s,'wood','rectangle',{x:x-150,y:h-146,w:300,h:146},{seed:349}))
+  }else if(key==='drag'){
+   add(Shapes.create(s,'wood','rectangle',{x:46,y:h-86,w:178,h:86},{seed:349}))
+  }else if(key==='corner'){
+   add(Shapes.create(s,'wood','rectangle',{x:163,y:149,w:167,h:74},{seed:349}),true)
+  }else if(key==='turn'){
+   add(Shapes.create(s,'wood','rectangle',{x:x-80,y:h/2-36,w:160,h:72},{seed:349}),true)
   }else if(key==='hit'){
    s.gravity(0,0);
    for(let j=0;j<3;j++)for(let i=0;i<4;i++){
@@ -63,7 +72,25 @@ const FlameScenes=(()=>{
  function step(scene){
   const {s,key,w,h,u,objects,Body}=scene,t=scene.t++,b=objects[0];
   if(key==='smoke'&&t===7)s.flame(w*.5,h-.88*u,3,.14);
-  if(key==='pair'){
+  if(key==='drag'){
+   const ms=t*1000/60;
+   if(t===48)s.hold(b,{...b.position},[b],ms);
+   if(t>=48&&t<=210){
+    const ramp=(start,n)=>Math.max(0,Math.min(1,(t-start)/n));
+    s.move({x:135+267*ramp(64,27)-241*ramp(142,25),y:h-43-64*ramp(48,16)},ms)
+   }
+   if(t===211)s.release(ms)
+  }else if(key==='corner'){
+   // Prescribed rotation around the upper left corner. Record the
+   // centre's motion as well as omega, in the engine's tick units.
+   const a=t<55?0:-.16+.16*Math.cos((t-55)*.060)+.41*Math.sin((t-55)*.069);
+   Body.setAngle(b,a,true);
+   Body.setPosition(b,{x:163+83.5*Math.cos(a)-37*Math.sin(a),y:149+83.5*Math.sin(a)+37*Math.cos(a)},true)
+  }else if(key==='turn'){
+   if(t===85)s.gravity(9.81,90);
+   if(t===177)s.gravity(9.81,180);
+   if(t===269)s.gravity(0,0)
+  }else if(key==='pair'){
    const k=Math.max(0,Math.min(1,(t-42)/93,(303-t)/97));
    const span=u*(1.48-.936*(.5-.5*Math.cos(k*Math.PI)));
    for(let i=0;i<2;i++)Body.setPosition(objects[i],{x:w*.5+(i?span:-span),y:h-u*.5},true)

@@ -195,13 +195,16 @@ if(process.argv.includes('--fragments')){
 if(process.argv.includes('--fire')){
  // Run the two complete engines with private global objects and independent,
  // reproducible streams of random numbers. No patching of window.Math.
- const lanes=[read('versions/v140/test.html'),study].map(html=>{
+ const lanes=[read('versions/v141/test.html'),study].map(html=>{
   const code=Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1]);
   if(!code[18].includes('class Sandbox')||!code[19].includes('const Art='))throw Error('Missing fire reference');
   const seed='const Math=Object.create(globalThis.math);let value;globalThis.resetSeed=()=>value=175;globalThis.resetSeed();Math.random=()=>((value=Math.imul(value,1664525)+1013904223>>>0)/4294967296);';
   // Only instrument the comparison page. Both painters receive the
   // same sandbox and the clock is sampled just around the flame pass.
-  const source=code[19].replace('function firelight(', 'function firePass(');
+  const source=code[19].replace('function firelight(', 'function firePass(')
+   .replace('const plumeBudget=', 'let plumeBudget=')
+   .replace('return {badge,draw,range', 'return {flames,plume,'+(code[19].includes('function fireTone(')?'present,fireTone,':'')+'setProfile(mobile){plumeBudget=mobile?plume.mobile:plume.pixels},badge,draw,range');
+  if(!source.includes('setProfile(mobile)'))throw Error('Missing fire instrumentation');
   const timed='function firelight(c,p,s,t,sim){if(!globalThis.track)return firePass(c,p,s,t,sim);const start=performance.now();firePass(c,p,s,t,sim);globalThis.ms=performance.now()-start}';
   const art='globalThis.Art=(()=>{const {Shapes,Fracture,Iron,Flex,Grains,Water,Lab}=globalThis;\n'+source.replace('function firePass(',timed+'\nfunction firePass(')+'\nreturn Art})();';
   return frozen([seed,...code.slice(0,19),art]).replace(/\(\{\}\)$/,'({math:Math})')
