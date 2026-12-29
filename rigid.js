@@ -65,15 +65,17 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
   state.data=new Float64Array(stride*n);
   state.faces=new Float64Array(8*n);
   state.points=new Float64Array(4*n);
+  state.runs=new Uint32Array(n);
   state.index=new Int32Array(n)
  }
- const r=state.points,f=state.faces,index=state.index;
+ const r=state.points,f=state.faces;
  // Face numbers refer to the unpartitioned detector output.
  if(list.length){
-  if(index.length<faces)state.index=new Int32Array(faces);
+  if(state.index.length<faces)state.index=new Int32Array(faces);
   state.index.fill(-1,0,faces)
  }
- let k=0,g=0,lastA,lastB,outerDepth,outerAxis;
+ const index=state.index,runs=state.runs;
+ let k=0,g=0,lastA,lastB,outerDepth,outerAxis,first=0,groups=0,duplicates=0;
  for(let i=0;i<list.length;i++){
   const p=list[i];
   if(!p.isActive||p.isSensor)continue;
@@ -95,9 +97,9 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
    }
    if(outerDepth){depth=outerDepth;axis=outerAxis}
   }
-  let j=state.index[c.face];
+  let j=index[c.face];
   if(j===-1){
-   j=state.index[c.face]=g;
+   j=index[c.face]=g;
    state.a[g/8]=a.positionImpulse;state.b[g/8]=b.positionImpulse;
    f[g]=c.normal.x;f[g+1]=c.normal.y;
    if(axis){
@@ -133,25 +135,40 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
    f[g+5]=a.isStatic||b.isStatic?2:1;
    g+=8
   }
+  // Only fold adjacent rows of the very same face. A later support on
+  // the other side of a joint must keep its place in the impulse order.
+  if(!k||r[k-3]!==j){first=k>>2;groups++}
+  else if(r[k-2]===depth)duplicates++;
+  runs[first]=k+4;
   r[k]=i;r[k+1]=j;r[k+2]=depth;
   k+=4
  }
  state.rows=k/4;state.manifolds=g/8;state.batches=0;
+ state.pressures=groups;state.duplicates=duplicates;
  state.end=state.rows*stride
 }
 function solvePosition(state){
- const r=state.points,f=state.faces,A=state.a,B=state.b,end=state.rows*4;
+ const r=state.points,f=state.faces,A=state.a,B=state.b,end=state.rows*4,runs=state.runs;
  for(let i=0,j=0;j<state.manifolds*8;j+=8,i++){
   const a=A[i],b=B[i];
   f[j+6]=f[j]*(b.x-a.x);f[j+7]=f[j+1]*(b.y-a.y)
  }
- for(let k=0;k<end;k+=4){
-  const j=r[k+1],i=j/8;
-  const gap=r[k+3]=r[k+2]+f[j+6]+f[j+7];
-  const p=(gap-f[j+4])*f[j+5],x=f[j]*p,y=f[j+1]*p;
-  const ma=f[j+2],mb=f[j+3];
-  if(ma){const a=A[i];a.x+=x*ma;a.y+=y*ma}
-  if(mb){const b=B[i];b.x-=x*mb;b.y-=y*mb}
+ for(let k=0;k<end;){
+  const j=r[k+1],i=j/8,stop=runs[k>>2];
+  const a=A[i],b=B[i],ma=f[j+2],mb=f[j+3];
+  const nx=f[j],ny=f[j+1],slop=f[j+4],factor=f[j+5],dx=f[j+6],dy=f[j+7];
+  // Share one pressure calculation for coincident seams. Do not multiply
+  // by the count: the original floating-point addition order matters.
+  do{
+   const depth=r[k+2],gap=depth+dx+dy;
+   const p=(gap-slop)*factor,x=nx*p,y=ny*p;
+   do{
+    r[k+3]=gap;
+    if(ma){a.x+=x*ma;a.y+=y*ma}
+    if(mb){b.x-=x*mb;b.y-=y*mb}
+    k+=4
+   }while(k<stop&&r[k+2]===depth)
+  }while(k<stop)
  }
 }
 function prepareVelocities(state,list,dt){
@@ -213,7 +230,7 @@ function solveVelocity(state){
   let xa=a.positionPrev.x,ya=a.positionPrev.y,ra=a.anglePrev;
   let xb=b.positionPrev.x,yb=b.positionPrev.y,rb=b.anglePrev;
   for(;k<stop;k+=stride){
-   const nx=r[k+1],ny=r[k+2];
+   const nx=r[k+1],ny=r[k+2],stickScale=r[k+3],drag=r[k+4],bounce=r[k+5],gap=r[k+6];
    const ax=xA-xa,ay=yA-ya,alpha=a.angle-ra;
    const bx=xB-xb,by=yB-yb,beta=b.angle-rb;
    const end=k+8+7*(r[k+7]|0);
@@ -221,12 +238,11 @@ function solveVelocity(state){
     const u=ax-r[j+1]*alpha-(bx-r[j+3]*beta);
     const v=ay+r[j]*alpha-(by+r[j+2]*beta);
     const speed=nx*u+ny*v,slide=-ny*u+nx*v,abs=Math.abs(slide);
-    const stick=Math.max(0,Math.min(1,r[k+6]+speed))*r[k+3];
-    const slipping=abs>stick;
-    const limit=slipping?abs:Number.MAX_VALUE;
+    const load=gap+speed;
+    const slipping=abs>(load>1?1:load>0?load:0)*stickScale;
     const mass=r[j+4];
-    let normal=r[k+5]*speed*mass;
-    let tangent=(slipping?(slide>0?1:-1)*Math.min(abs,r[k+4]):slide)*mass;
+    let normal=bounce*speed*mass;
+    let tangent=(slipping?(slide>0?1:-1)*Math.min(abs,drag):slide)*mass;
     if(speed<threshold)r[j+5]=0;
     else{
      const before=r[j+5];
@@ -235,8 +251,8 @@ function solveVelocity(state){
     }
     if(abs>tangentLimit)r[j+6]=0;
     else{
-     const before=r[j+6];
-     r[j+6]=Math.max(-limit,Math.min(limit,before+tangent));
+     const before=r[j+6],sum=before+tangent;
+     r[j+6]=slipping?Math.max(-abs,Math.min(abs,sum)):sum;
      tangent=r[j+6]-before
     }
     const x=nx*normal-ny*tangent,y=ny*normal+nx*tangent;
@@ -412,7 +428,7 @@ function advance(engine,bodies,links,event,stamp,grip,z){
  }
  if(!moving){
   detector.collisions.length=0;
-  const w=detector.contours;w.possible=w.tested=w.exact=0
+  const w=detector.contours;w.possible=w.tested=w.exact=w.reused=w.rebuilt=0
  }
  pairs.update(moving?Contours.search(detector,frame,z&&!join?z.sweep:detector.bodies):detector.collisions,stamp);
  const list=pairs.list;
@@ -453,6 +469,7 @@ function advance(engine,bodies,links,event,stamp,grip,z){
    storeImpulses(other,z.coarsePairs)
   }
   state.rows+=other.rows;state.manifolds+=other.manifolds;state.batches+=other.batches
+  state.pressures+=other.pressures;state.duplicates+=other.duplicates
  }
  for(let i=0;i<bodies.length;i++)Body.updateVelocities(bodies[i]);
  notify(engine,'collisionActive',pairs.collisionActive,event);

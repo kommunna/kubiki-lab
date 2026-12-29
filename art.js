@@ -611,19 +611,21 @@ function surfaceLoad(c,b){
  const stone=b.label==='stone';
  tint(state.stress,stone?'#fffbef':'#fff2bb',.33);
 }
-// Bounded pools of 1024² atlases. At most five pages for square blocks
-// and one for narrow boards. No body references survive in the pools.
+// Bounded pools of 1024² atlases. No body references survive in the pools.
 const stamps=new WeakMap(),stableFrames=new WeakMap();
 function pool(cols,rows,count){
- return {cols,rows,side:1024/cols,pages:[],owners:new Uint32Array(count),sequence:0}
+ return {cols,rows,side:1024/cols,pages:[],owners:new Uint32Array(count),sequence:0,cursor:0,full:0,
+  touched:new Float64Array(count)}
 }
-const squares=pool(8,8,320),planks=pool(4,16,64);
-let paintBudget=0;
-function stamped(c,b,m,path,detail,w,h,cx,cy){
+const squares=pool(8,8,320),planks=pool(4,16,64),large=pool(4,4,32);
+let paintBudget=0,paintFrame=0;
+function stamped(c,b,m,path,detail,w,h,cx,cy,bake=false){
  if(!b||typeof OffscreenCanvas==='undefined')return false;
  const o=b.art,r=o.flex,scale=o.s/18,span=Math.max(w,h);
- const atlas=w>=4.2*h?planks:squares;
- if(span*scale*pixelScale>atlas.side-6)return false;
+ let atlas=w>=4.2*h?planks:squares;
+ const pixels=span*scale*pixelScale;
+ if(pixels>atlas.side-6&&bake)atlas=large;
+ if(pixels>atlas.side-6)return false;
  // Animated or zooming faces must not churn the atlas. Wait for three
  // matching draws before promoting a deformed face or a fractional LOD.
  if(r||detail>0&&detail<1){
@@ -636,30 +638,55 @@ function stamped(c,b,m,path,detail,w,h,cx,cy){
  }
  let item=stamps.get(b);
  if(!item||item.atlas!==atlas||atlas.owners[item.slot]!==item.ticket||item.path!==path||item.sheet!==o.sheet||
-    item.detail!==detail||item.r!==r||item.revision!==r?.revision){
-  if(paintBudget<=0)return false;
-  paintBudget--;
-  const {pages,owners,cols,rows,side}=atlas;
-  const ticket=++atlas.sequence,slot=(ticket-1)%owners.length,page=slot>>6;
+    item.detail!==detail||item.r!==r||item.revision!==r?.revision||item.bake!==bake||
+    bake&&(item.f<scale*pixelScale||item.skin!==o.skin||item.kind!==b.label||item.color!==o.color||item.size!==o.patternSize||
+           item.lines!==m.lines||item.count!==m.lines?.length)){
+  if(paintBudget<=0||atlas.full===paintFrame)return false;
+  const {pages,owners,cols,rows,side,touched}=atlas;
+  let slot=atlas.cursor;
+  // Never repaint a full atlas every frame when the visible set is larger
+  // than the pool. Leave overflow on the vector path.
+  while(owners[slot]&&paintFrame-touched[slot]<2){
+   slot=(slot+1)%owners.length;
+   if(slot===atlas.cursor){atlas.full=paintFrame;return false}
+  }
+  const height=1024/rows;
+  let left=(m?m.left:0)-cx,top=(m?m.top:0)-cy,sw=w,sh=h;
+  if(bake){
+   // A bent rim can extend beyond the material grid. Bound all of its
+   // Bezier controls, including disconnected loops and hole boundaries.
+   let right=left+w,bottom=top+h;
+   const loops=m.faces||m.loops||(m.rim?[m.rim]:[]);
+   for(const loop of loops)for(const p of loop){
+    const u=p[0]-cx,v=p[1]-cy;
+    left=Math.min(left,u);right=Math.max(right,u);top=Math.min(top,v);bottom=Math.max(bottom,v)
+   }
+   sw=right-left;sh=bottom-top
+  }
+  const f=Math.min((side-4)/sw,(height-4)/sh);
+  if(bake&&f<scale*pixelScale)return false;
+  const page=Math.floor(slot/(cols*rows)),x=(slot%cols)*side,y=Math.floor(slot/cols)%rows*height;
   if(!pages[page]){
    const canvas=new OffscreenCanvas(1024,1024),g=canvas.getContext('2d');
    if(!g)return false;
    pages[page]={canvas,g}
   }
-  const {g,canvas}=pages[page];
-  const height=1024/rows,x=(slot%cols)*side,y=Math.floor((slot%64)/cols)*height;
-  const f=Math.min((side-4)/w,(height-4)/h);
-  const left=(m?m.left:0)-cx,top=(m?m.top:0)-cy;
+  paintBudget--;atlas.cursor=(slot+1)%owners.length;
+  const ticket=++atlas.sequence,{g,canvas}=pages[page];
   g.setTransform(1,0,0,1,0,0);g.clearRect(x,y,side,height);
   g.save();g.beginPath();g.rect(x,y,side,height);g.clip();
   g.setTransform(f,0,0,f,x+2-f*left,y+2-f*top);
-  surfaceFace(g,b,m,path,detail,w,h,cx,cy,o.sheet);
+  if(bake&&b.label!=='wood'&&b.label!=='stone')tile(g,b.label,o.color,b,m);
+  else surfaceFace(g,b,m,path,detail,w,h,cx,cy,o.sheet);
+  if(bake&&m.lines?.length)crackLayer(g,b,m,path,m.lines);
   g.restore();
   owners[slot]=ticket;
-  item={atlas,ticket,slot,path,sheet:o.sheet,detail,r,revision:r?.revision,canvas,x,y,
-   sw:4+w*f,sh:4+h*f,u:left-2/f,v:top-2/f,dw:w+4/f,dh:h+4/f};
+  item={atlas,ticket,slot,path,sheet:o.sheet,detail,r,revision:r?.revision,canvas,x,y,bake,f,
+   skin:o.skin,kind:b.label,color:o.color,size:o.patternSize,lines:m?.lines,count:m?.lines?.length,
+   sw:4+sw*f,sh:4+sh*f,u:left-2/f,v:top-2/f,dw:sw+4/f,dh:sh+4/f};
   stamps.set(b,item)
  }
+ atlas.touched[item.slot]=paintFrame;
  c.drawImage(item.canvas,item.x,item.y,item.sw,item.sh,item.u,item.v,item.dw,item.dh);
  return true
 }
@@ -1646,17 +1673,32 @@ function shaped(c,b,t){
  const o=b.art,k=b.label,m=o.mesh,d=o.s/Shapes.N;
  const path=Shapes.outline(m);
  c.save();c.scale(d,d);
+ // Only completed, opaque faces are baked. Live cracks, stress, elastic
+ // distortion, translucency and heat keep their original drawing order.
+ if(!o.flex&&c.globalAlpha===1&&!o.relax?.elastic&&
+    (k==='iron'||k==='coal'||k==='brick'||k==='plastic'||k==='rubber'||
+     (k==='wood'||k==='stone')&&o.sheet&&m.lines?.length)){
+  const w=m.right-m.left,h=m.bottom-m.top,px=pixelScale*d*Math.min(w,h);
+  const detail=k==='stone'?Math.min(1,Math.max(0,(px-19)/16)):
+   k==='wood'?Math.min(1,Math.max(0,(px-15)/17)):1;
+  if(stamped(c,b,m,path,detail,w,h,m.cx,m.cy,true)){c.restore();return}
+ }
  if(inks[k]||k==='cube')tile(c,k,o.color,b,m);
  else{
   c.clip(path,'evenodd');
   c.scale(1/d,1/d);paint(c,k,0,0,o.s,k==='spring'?0:o.color,t);c.restore();return
  }
+ const cracks=o.flex?.lines||m.lines;
+ if(cracks?.length)crackLayer(c,b,m,path,cracks);
+ c.restore()
+}
+function crackLayer(c,b,m,path,cracks){
+ const o=b.art,k=b.label;
  c.lineCap=c.lineJoin='round';
  function line(col,width,points){
   c.strokeStyle=col;c.lineWidth=width;c.beginPath();c.moveTo(...points[0]);for(const p of points.slice(1))c.lineTo(...p);c.stroke()
  }
- const cracks=o.flex?.lines||m.lines;
- if(cracks){
+ {
   c.clip(path,'evenodd');
   for(let i=0;i<cracks.length;i++){
    const trail=cracks[i];
@@ -1682,7 +1724,6 @@ function shaped(c,b,t){
    c.restore()
   }
  }
- c.restore()
 }
 
 // A small, body-local raster keeps the diagnostic overlay independent of
@@ -1747,7 +1788,7 @@ function metalMap(ctx,b,view){
 }
 function draw(c,sim,preview,metal){
  const {w,h,bodies,particles,rings,size:s}=sim;
- pixelScale=Math.abs(c.getTransform?.()?.a)||1;paintBudget=24;
+ pixelScale=Math.abs(c.getTransform?.()?.a)||1;paintBudget=24;paintFrame++;
  c.clearRect(0,0,w,h);
  for(let b of bodies){
   const {x,y}=b.position,s=b.art.s,dist=h-y-s/2;if(dist>s*2)continue;

@@ -32,7 +32,7 @@ footer{margin-top:16px}
 @media(max-width:670px){section{grid-template-columns:1fr}button{padding:7px 10px;font-size:14px}article{padding:12px}canvas{max-height:230px;object-fit:contain}}
 </style>
 <main>
-<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v128 ↗</a></header>
+<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v129 ↗</a></header>
 <h1>Сколько раз движок пересчитает кучу?</h1>
 <p>Щепка движется на 20 пикселей за такт. Внизу лежат 96 железных осколков. Выберите траекторию и сравните работу двух движков за один и тот же такт.</p>
 <nav aria-label="Траектория">
@@ -42,14 +42,14 @@ footer{margin-top:16px}
 </nav>
 <section id="compare"></section>
 <p id="note" role="status">Готовлю две одинаковые сцены…</p>
-<small>Сверху увеличена зона полёта. Пунктир показывает начальное положение щепки. Каждая точка под кучей обозначает один её пересчёт. Контакты считаются по частям осколков, включая повторные проверки с контактом на каждом шаге.</small>
-<footer><a href="grip.html">Сравнение захвата ↗</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/local-v128.md">Все замеры ↗</a></footer>
+<small>Сверху увеличена зона полёта. Пунктир показывает начальное положение щепки. Каждая точка под кучей обозначает один её пересчёт. Контакты считаются по частям осколков, включая повторные проверки с контактом на каждом шаге. В v129 соседние контакты с общей нормалью рассчитываются группой. Нижняя строка включает и удар щепки.</small>
+<footer><a href="grip.html">Сравнение захвата ↗</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/local-v129.md">Все замеры ↗</a></footer>
 </main>
 <script src="contour-scene.js"></script>
 <!-- local engines -->
 <script>
 'use strict';
-if(typeof LocalEngines==='undefined')location.replace('../versions/v128/local.html');
+if(typeof LocalEngines==='undefined')location.replace('../versions/v129/local.html');
 else{
  const root=document.getElementById('compare'),note=document.getElementById('note');
  const buttons=Array.from(document.querySelectorAll('button'));
@@ -60,7 +60,7 @@ else{
   for(let i=0;i<40;i++)initial.tick();
   const snap=initial.snapshot(),panel=document.createElement('article');
   panel.innerHTML='<h2>v'+id+'<span></span></h2><canvas width="840" height="652" aria-label="Полёт щепки и куча железа в версии '+id+'"></canvas>'+
-   ['Шаги щепки','Шаги кучи','Контакты в куче'].map(k=>'<div class="metric">'+k+'<b></b></div>').join('');
+   ['Шаги щепки','Шаги кучи','Контакты в куче','Группы давления за такт'].map(k=>'<div class="metric">'+k+'<b></b></div>').join('');
   root.appendChild(panel);
   const c=panel.querySelector('canvas').getContext('2d');
   function shape(v,color,line){
@@ -73,9 +73,11 @@ else{
    const a=Shapes.create(s,'wood','rectangle',{x:200,y:40,w:10,h:38},{seed:11});
    const b=Shapes.create(s,'iron','ellipse',{x:mode===0?305:224,y:mode===2?30:74,w:60,h:60},{seed:11});
    Body.setVelocity(a,{x:20,y:0});
-   let steps=0,local=0,contacts=0,impact=false;
+   let packets=0,steps=0,local=0,contacts=0,impact=false;
    Events.on(s.engine,'afterUpdate',()=>{
     steps++;
+    const solver=s.engine.detector.contours.solver;
+    packets+=solver.pressures??solver.rows;
     if(!s.engine.local||s.engine.local.join)local++;
     for(const h of s.engine.detector.collisions){
      if(h.parentA===a||h.parentB===a)impact=true;
@@ -84,7 +86,7 @@ else{
    });
    s.tick();
    panel.querySelector('span').textContent=impact?'Есть касание':'Без касания';
-   panel.querySelectorAll('b').forEach((el,k)=>el.textContent=[steps,local,contacts][k].toLocaleString('ru-RU'));
+   panel.querySelectorAll('b').forEach((el,k)=>el.textContent=[steps,local,contacts,packets][k].toLocaleString('ru-RU'));
    c.setTransform(2,0,0,2,0,0);c.clearRect(0,0,420,326);
    c.save();c.translate(202,60);c.scale(1.05,1.05);c.translate(-242,-82);
    c.lineWidth=1.6;c.setLineDash([3,3]);c.strokeStyle='#bd8960';c.strokeRect(200,40.67,10,36.66);c.setLineDash([]);
@@ -102,20 +104,20 @@ else{
    }
    c.restore();
    for(let i=0;i<local;i++){
-    c.fillStyle=id===128?'#247567':'#a47854';c.beginPath();c.arc(210+(i-(local-1)/2)*15,313,4.2,0,7);c.fill()
+    c.fillStyle=id===129?'#247567':'#a47854';c.beginPath();c.arc(210+(i-(local-1)/2)*15,313,4.2,0,7);c.fill()
    }
    return {local,steps,contacts}
   }
  }
- const pair=LocalEngines.map((api,i)=>build(api,127+i));
+ const pair=LocalEngines.map((api,i)=>build(api,128+i));
  function show(k){
   buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(j===k)));
   const [a,b]=pair.map(run=>run(k));
   note.textContent=[
    'Путь свободен. Для обеих сцен хватает одного шага.',
-   'Щепка проходит рядом с шаром. В v127 пересекаются прямоугольные границы, и движок запускает лишние шаги. В v128 проверка формы исключает касание.',
-   'Щепка попадает в шар. Обе версии сохраняют четыре шага удара. В v128 удалённая куча движется независимо.'
-  ][k]+' Контактов в куче за такт — '+a.contacts+' в v127 и '+b.contacts+' в v128.'
+   'Щепка проходит рядом с шаром. Обе версии проверяют форму и исключают касание.',
+   'Щепка попадает в шар. Обе версии сохраняют четыре шага удара. В обоих случаях удалённая куча движется независимо.'
+  ][k]+' Контактов в куче за такт — '+a.contacts+' в v128 и '+b.contacts+' в v129.'
  }
  buttons.forEach((button,k)=>button.onclick=()=>show(k));
  show(1)

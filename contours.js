@@ -365,7 +365,12 @@ function packedDepth(a,i,ae,b,j,be,work){
    const x=h[m],y=h[m+1];
    const u=ax0*x+ay0*y,v=ax1*x+ay1*y,w=ax2*x+ay2*y,z=ax3*x+ay3*y;
    const r=bx0*x+by0*y,s=bx1*x+by1*y,t=bx2*x+by2*y,o=bx3*x+by3*y;
-   const overlap=Math.min(Math.max(u,v,w,z)-Math.min(r,s,t,o),Math.max(r,s,t,o)-Math.min(u,v,w,z));
+   // Compare each pair of finite projections once for both extrema.
+   const hi0=u>v?u:v,lo0=u>v?v:u,hi1=w>z?w:z,lo1=w>z?z:w;
+   const hi2=r>s?r:s,lo2=r>s?s:r,hi3=t>o?t:o,lo3=t>o?o:t;
+   const left=(hi0>hi1?hi0:hi1)-(lo2<lo3?lo2:lo3);
+   const right=(hi2>hi3?hi2:hi3)-(lo0<lo1?lo0:lo1);
+   const overlap=left<right?left:right;
    if(overlap<=0)return 0;
    if(overlap<best){best=overlap;ax=x;ay=y}
   }
@@ -374,11 +379,98 @@ function packedDepth(a,i,ae,b,j,be,work){
  work.vector.x=nx;work.vector.y=ny;work.axis=work.vector;
  return depth
 }
+// A short neighbour list for repeatedly touching, finely split contours.
+// Validate every tight box once per live geometry frame. A change to an
+// interior span can invalidate the list even with identical parent poses.
+// The envelope is only a negative filter, never a cached contact or normal.
+function envelope(g){
+ let e=g.envelope;
+ if(e&&e.frame===g.frame)return e;
+ const n=g.used,data=g.data,offset=g.offsets;
+ if(!e)e=g.envelope={links:new WeakMap(),version:0};
+ e.frame=g.frame;
+ let box=e.box;
+ if(e.count===n){
+  let i=1;
+  for(;i<n;i++){
+   const j=4*i,k=offset[i];
+   if(data[k]<box[j]||data[k+1]>box[j+1]||data[k+2]<box[j+2]||data[k+3]>box[j+3])break
+  }
+  if(i===n)return e
+ }else{
+  e.count=n;e.box=box=new Float64Array(4*n)
+ }
+ e.version++;
+ let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
+ for(let i=1;i<n;i++){
+  const j=4*i,k=offset[i];
+  l=Math.min(l,box[j]=data[k]-.85);r=Math.max(r,box[j+1]=data[k+1]+.85);
+  t=Math.min(t,box[j+2]=data[k+2]-.85);b=Math.max(b,box[j+3]=data[k+3]+.85)
+ }
+ box[0]=l;box[1]=r;box[2]=t;box[3]=b;
+ return e
+}
+function neighbours(a,b,work){
+ const left=envelope(a),right=envelope(b);
+ let pair=left.links.get(right);
+ if(pair&&pair.l===left.version&&pair.r===right.version){
+  work.reused++;
+  return pair
+ }
+ const x=left.box,y=right.box,candidates=work.spans,out=work.nearby;
+ let count=0,end=0;
+ for(let j=4;j<y.length;j+=4){
+  if(y[j]>x[1]||y[j+1]<x[0]||y[j+2]>x[3]||y[j+3]<x[2])continue;
+  candidates[count++]=j
+ }
+ let possible=0;
+ for(let i=4;i<x.length;i+=4){
+  const l=x[i],r=x[i+1],u=x[i+2],d=x[i+3];
+  if(l>y[1]||r<y[0]||u>y[3]||d<y[2])continue;
+  possible+=count;
+  for(let k=0;k<count;k++){
+   const j=candidates[k];
+   if(l>y[j+1]||r<y[j]||u>y[j+3]||d<y[j+2])continue;
+   // Dense overlaps use the ordinary block walk. Cap both storage and
+   // the cost of constructing a list for a deeply interlocked pair.
+   if(end===out.length)return null;
+   out[end++]=i/4;out[end++]=j/4
+  }
+ }
+ if(!pair){
+  pair={indices:new Uint16Array(Math.max(32,end))};
+  left.links.set(right,pair)
+ }
+ if(pair.indices.length<end)pair.indices=new Uint16Array(Math.min(out.length,2*end));
+ for(let i=0;i<end;i++)pair.indices[i]=out[i];
+ pair.length=end;pair.possible=possible;pair.l=left.version;pair.r=right.version;
+ work.rebuilt++;
+ return pair
+}
 function compound(a,b,det,work,n){
  const left=a.parts,right=b.parts,out=det.collisions,candidates=work.spans;
  const ga=Geometry.read(a,work.frame),gb=Geometry.read(b,work.frame);
  const x=ga.data,y=gb.data,aa=ga.offsets,bb=gb.offsets;
  const min=a.bounds.min,max=a.bounds.max;
+ if(left.length*right.length>=1024&&a.speed<1.5&&b.speed<1.5&&
+    Math.abs(a.angularVelocity)<.035&&Math.abs(b.angularVelocity)<.035){
+  const pair=neighbours(ga,gb,work);
+  if(pair){
+   const ids=pair.indices,lo=b.bounds.min,hi=b.bounds.max;
+   work.possible+=pair.possible;work.tested+=pair.length/2;
+   for(let h=0;h<pair.length;h+=2){
+    const i=ids[h],j=ids[h+1],k=aa[i],m=bb[j];
+    if(x[k]>y[m+1]||x[k+1]<y[m]||x[k+2]>y[m+3]||x[k+3]<y[m+2])continue;
+    if(x[k]>hi.x||x[k+1]<lo.x||x[k+2]>hi.y||x[k+3]<lo.y||
+       y[m]>max.x||y[m+1]<min.x||y[m+2]>max.y||y[m+3]<min.y)continue;
+    work.exact++;
+    const depth=x[k+4]<=4&&y[m+4]<=4?packedDepth(x,k,aa[i+1],y,m,bb[j+1],work)
+     :measure(left[i],right[j],work);
+    if(depth)out[n++]=collide(left[i],right[j],det,depth,x,k,y,m)
+   }
+   return n
+  }
+ }
  let count=0;
  for(let j=1;j<right.length;j++){
   const k=bb[j];
@@ -487,7 +579,7 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
  const work=det.contours;
  const out=det.collisions;
  let n=0;
- work.frame=frame;work.possible=work.tested=work.exact=0;
+ work.frame=frame;work.possible=work.tested=work.exact=work.reused=work.rebuilt=0;
  bodies.sort(byLeftEdge);
  for(let i=0;i<bodies.length;i++){
   const a=bodies[i],box=a.bounds,fixed=a.isStatic||a.isSleeping;
@@ -669,6 +761,7 @@ function clearFlight(a,b,dx,dy,engine){
 }
 function attach(det,limit=threshold){
  det.contours={limit,axis:null,vector:{x:0,y:0},blocks:[],possible:0,tested:0,exact:0,frame:0,faces:[],left:[],right:[],spans:[],local:[],flight:{t:1,body:null},hints:new WeakMap()}
+ det.contours.nearby=new Uint16Array(512)
 }
 // An already detected contact on a compact solid can span many internal seams.
 function compact(b){
