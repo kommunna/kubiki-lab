@@ -6,15 +6,21 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
 const M=require('../vendor/matter.min'),{Body}=M,A=require('../shapes');
 const make=require('../tests/contour-scene');
 const read=f=>fs.readFileSync(f,'utf8');
-const src=[...read('versions/v115/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1].trim());
+const src=[...read('versions/v116/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1].trim());
 const deps=['vendor/matter.min','flip','water','grains','pbd','lab','flex','surface','fracture','iron','shapes','buoyancy'];
-deps.forEach((f,i)=>assert(src[i]===read(f+'.js').trim(),'Changed v115 dependency '+f));
-function engine(code){
+deps.forEach((f,i)=>assert(src[i]===read(f+'.js').trim(),'Changed v116 dependency '+f));
+// Keep the reference physics and detector together. Matter's original
+// search must remain the fallback for a v116 world of simple bodies.
+function load(code,imports={}){
  const module={};
- new Function('module','require',code)(module,ref=>require('../'+ref));
+ new Function('module','require',code)(module,ref=>imports[ref]||require('../'+ref));
  return module.exports
 }
-const engines=[engine(src[12]),engine(read('physics.js'))];
+// v116 installs its detector on Matter. v117 calls its own step
+// directly and leaves the reference engine completely alone.
+const old=load(src[12]);
+const v116=load(src[13],{'./contours.js':old});
+const engines=[v116,require('../physics')];
 const scenes=engines.map(S=>make(S,A,M));
 const times=new Map(),now=()=>performance.now();
 let verified=0;
@@ -57,6 +63,11 @@ function output(){
  }
  times.clear()
 }
+if(process.argv[2]==='--wood'){
+ impacts('wood',12,12,80);
+ console.log('Verified body steps',verified);
+ return
+}
 const runs=Number(process.argv[2]||3);
 for(const name of ['iron','metal','ring','arc'])trial(0,k=>scenes[k].grid(name,'pile',24),35,()=>null);
 for(const name of ['iron','wood','ring','rock','timber','metal','mixed','arc']){
@@ -85,13 +96,14 @@ function strike(k,kind,n){
  }
  return s
 }
-for(const [kind,n] of [['strip',1],['strip',30],['wood',1],['wood',12]]){
- for(let pass=-5;pass<16;pass++){
+function impacts(kind,n,warmup,samples){
+ for(let pass=-warmup;pass<samples;pass++){
   const [s]=trial(pass,k=>strike(k,kind,n),kind==='strip'?2:3,i=>pass>=0&&kind+n+'-'+i);
   assert.equal(s.bodies.filter(b=>b.art.torn).length,n*(kind==='strip'?3:1))
  }
  output()
 }
+for(const [kind,n] of [['strip',1],['strip',30],['wood',1],['wood',12]])impacts(kind,n,5,16);
 for(const kind of ['iron','metal'])for(const hit of [false,true]){
  for(let pass=-3;pass<11;pass++){
   trial(pass,k=>{
@@ -103,6 +115,37 @@ for(const kind of ['iron','metal'])for(const hit of [false,true]){
    assert.equal(s.flightSteps(),hit?11:1);
    return s
   },1,()=>pass>=0&&kind+(hit?'-hit':'-miss'))
+ }
+ output()
+}
+// A real strike must retain four substeps. A clear path in a fixed
+// ring is the one intentional change of timestep: check collisions
+// and actual step counts separately, not bitwise integration equality.
+for(const hit of [false,true]){
+ const label=hit?'ring-wall':'ring-hole';
+ const data=[[],[]];times.set(label,data);
+ for(let pass=-3;pass<11;pass++){
+  const pair=[];
+  for(let j=0;j<2;j++){
+   const k=(pass+j)&1,s=pair[k]=scenes[k].grid('metal');
+   for(let i=0;i<30;i++)s.tick();
+   const ring=A.create(s,'iron','ring',{x:200,y:15,w:170,h:170});
+   Body.setStatic(ring,true);
+   const chip=A.create(s,'iron','rectangle',{x:hit?310:265,y:95,w:20,h:10});
+   Body.setVelocity(chip,{x:22,y:0});
+   let touches=0,steps=0;
+   M.Events.on(s.engine,'beforeUpdate',()=>steps++);
+   M.Events.on(s.engine,'collisionStart',({pairs})=>{
+    for(const {collision:c} of pairs)
+     if(c.parentA===chip||c.parentB===chip)touches++
+   });
+   const start=now();s.tick();const ms=now()-start;
+   if(pass>=0)data[k].push(ms);
+   assert.equal(steps,hit||k===0?4:1);
+   assert.equal(touches>0,hit);
+   assert.equal(s.bodies.length,98)
+  }
+  if(hit)compare(...pair)
  }
  output()
 }

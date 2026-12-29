@@ -1,10 +1,8 @@
 'use strict';
-// Collision search for Kubiki. The solver still owns pairs, contact impulses
-// and supporting vertices. Never install a second physics step or a second set
-// of bodies. Unregistered Matter worlds keep their original detector.
+// Material boundaries, convex contacts and continuous translation tests.
+// Operate on the same live geometry as the tools and deformation system.
 (function(root,M){
 const {Detector,Collision}=M;
-const original=Detector.collisions;
 const skins=new WeakMap();
 // Small convex decompositions cost less to test directly. A forced pass
 // is useful on the comparison bench for inspecting small cut pieces.
@@ -65,10 +63,70 @@ function boundary(b){
 // Include near-touching edges conservatively. Only the contact adapter
 // decides whether a tangency has positive penetration.
 const eps=1e-7;
-function windowEdges(edges,box,out){
+// A flat bounding volume hierarchy (BVH) over consecutive material
+// spans or contour segments. Spans are already ordered by the material
+// sweep. Visiting the left child first keeps identical solver tie breaks.
+// Boxes are stored in the pose at construction. Transform the query once
+// instead of refitting the entire tree for every rotation/substep.
+const trees=new WeakMap();
+const leafSize=6;
+function hierarchy(body,edges){
+ const parts=body.parts,key=edges||body;
+ const n=edges?edges.length/2:parts.length-1;
+ const rects=body.art.mesh?.rects,scale=body.art.s;
+ let t=trees.get(key);
+ if(t&&t.rects===rects&&t.first===parts[1].vertices&&t.n===n&&t.scale===scale)return t;
+ let base=1;
+ while(base*leafSize<n)base*=2;
+ const box=new Float64Array(8*base);
+ for(let j=base;j<2*base;j++){
+  const start=(j-base)*leafSize,end=Math.min(n,start+leafSize);
+  let l=Infinity,r=-Infinity,u=Infinity,d=-Infinity;
+  for(let i=start;i<end;i++){
+   const vs=edges||parts[i+1].vertices,lo=edges?2*i:0,hi=edges?lo+2:vs.length;
+   for(let k=lo;k<hi;k++){
+    const v=vs[k];l=Math.min(l,v.x);r=Math.max(r,v.x);
+    u=Math.min(u,v.y);d=Math.max(d,v.y)
+   }
+  }
+  box[4*j]=l;box[4*j+1]=u;box[4*j+2]=r;box[4*j+3]=d
+ }
+ for(let i=base-1;i>0;i--){
+  const j=8*i;
+  box[4*i]=Math.min(box[j],box[j+4]);box[4*i+1]=Math.min(box[j+1],box[j+5]);
+  box[4*i+2]=Math.max(box[j+2],box[j+6]);box[4*i+3]=Math.max(box[j+3],box[j+7])
+ }
+ t={n,base,box,rects,scale,first:parts[1].vertices,x:body.position.x,y:body.position.y,angle:body.angle};
+ trees.set(key,t);
+ return t
+}
+function visit(t,node,l,u,r,d,out,count){
+ const b=t.box,j=4*node;
+ if(l>b[j+2]||r<b[j]||u>b[j+3]||d<b[j+1])return count;
+ if(node<t.base){
+  count=visit(t,node*2,l,u,r,d,out,count);
+  return visit(t,node*2+1,l,u,r,d,out,count)
+ }
+ const start=(node-t.base)*leafSize,end=Math.min(start+leafSize,t.n);
+ for(let i=start;i<end;i++)out[count++]=i;
+ return count
+}
+function range(body,edges,l,u,r,d,out){
+ const t=hierarchy(body,edges);
+ const angle=t.angle-body.angle,c=Math.cos(angle),s=Math.sin(angle);
+ const x=(l+r)*.5-body.position.x,y=(u+d)*.5-body.position.y;
+ const cx=t.x+x*c-y*s,cy=t.y+x*s+y*c;
+ const rx=(Math.abs(c)*(r-l)+Math.abs(s)*(d-u))*.5+1e-5;
+ const ry=(Math.abs(c)*(d-u)+Math.abs(s)*(r-l))*.5+1e-5;
+ return visit(t,1,cx-rx,cy-ry,cx+rx,cy+ry,out,0)
+}
+function windowEdges(body,edges,box,out){
  const l=box.min.x-eps,t=box.min.y-eps,r=box.max.x+eps,b=box.max.y+eps;
+ const indexed=edges.length>=128&&body.parts.length>2;
+ const count=indexed?range(body,edges,l,t,r,b,out):edges.length/2;
  let n=0;
- for(let i=0;i<edges.length;i+=2){
+ for(let k=0;k<count;k++){
+  const i=2*(indexed?out[k]:k);
   const u=edges[i],v=edges[i+1];
   if(u.x<l&&v.x<l||u.x>r&&v.x>r||u.y<t&&v.y<t||u.y>b&&v.y>b)continue;
   out[n++]=i
@@ -113,7 +171,7 @@ function overlaps(a,b,work){
  const pair=prior?.get(y);
  if(pair&&crosses(x[pair.i],x[pair.i+1],y[pair.j],y[pair.j+1]))return true;
  const left=work.left,right=work.right;
- const nx=windowEdges(x,b.bounds,left),ny=windowEdges(y,a.bounds,right);
+ const nx=windowEdges(a,x,b.bounds,left),ny=windowEdges(b,y,a.bounds,right);
  // If no boundary enters a whole box, material occupancy is constant
  // throughout that box. One ray covers a fully nested body or a hole.
  if(!nx)return !!ny&&inside(y[0].x,y[0].y,x);
@@ -137,15 +195,139 @@ function overlaps(a,b,work){
 function separated(a,b){
  return a.min.x>b.max.x||a.max.x<b.min.x||a.min.y>b.max.y||a.max.y<b.min.y
 }
-// Supply Matter's existing resolver with its exact supports in the same
-// order as v115. Only visit spans in the common window of the two bodies.
+// Separating axes for all convex contacts and proximity tests. Triangles
+// and four-corner spans dominate a fracture. Project their first three
+// vertices directly, without allocating per-axis vectors or intervals.
+// Keep the axis order, ties and support convention of Matter.js 0.20
+// (Liam Brummitt, MIT, vendor/Matter-LICENSE.txt) for its impulse cache.
+function measure(p,q,hit,gap=0){
+ const a=p.vertices,b=q.vertices,an=a.length,bn=b.length;
+ const a0=a[0],a1=a[1],a2=a[2],b0=b[0],b1=b[1],b2=b[2];
+ let depth=Infinity,normal=null;
+ for(let side=0;side<2;side++){
+  const axes=side?q.axes:p.axes;
+  let best=Infinity,axis;
+  for(let i=0;i<axes.length;i++){
+   const h=axes[i],x=h.x,y=h.y;
+   const u=a0.x*x+a0.y*y,v=a1.x*x+a1.y*y,w=a2.x*x+a2.y*y;
+   let lo=Math.min(u,v,w),hi=Math.max(u,v,w);
+   for(let j=3;j<an;j++){
+    const z=a[j].x*x+a[j].y*y;
+    if(z<lo)lo=z;else if(z>hi)hi=z
+   }
+   const r=b0.x*x+b0.y*y,s=b1.x*x+b1.y*y,t=b2.x*x+b2.y*y;
+   let low=Math.min(r,s,t),high=Math.max(r,s,t);
+   for(let j=3;j<bn;j++){
+    const z=b[j].x*x+b[j].y*y;
+    if(z<low)low=z;else if(z>high)high=z
+   }
+   if(gap){
+    if(hi+gap<low||high+gap<lo)return 0;
+    continue
+   }
+   const overlap=Math.min(hi-low,high-lo);
+   if(overlap<=0)return 0;
+   if(overlap<best){best=overlap;axis=h}
+  }
+  if(best<=depth){depth=best;normal=axis}
+ }
+ if(hit)hit.axis=normal;
+ return gap?1:depth
+}
+function insideConvex(vertices,p){
+ let u=vertices[vertices.length-1];
+ for(let i=0;i<vertices.length;i++){
+  const v=vertices[i];
+  if((p.x-u.x)*(v.y-u.y)+(p.y-u.y)*(u.x-v.x)>0)return false;
+  u=v
+ }
+ return true
+}
+// Put up to two features in the solver's live support array. On a
+// crossing without enclosed vertices, use the last tested face’s deepest vertex.
+function supports(a,b,nx,ny,out,count){
+ const vertices=b.vertices,c=a.position,len=vertices.length;
+ let top=0,best=Infinity;
+ for(let i=0;i<len;i++){
+  const v=vertices[i],d=nx*(c.x-v.x)+ny*(c.y-v.y);
+  if(d<best){best=d;top=i}
+ }
+ const first=vertices[top],prev=vertices[top?top-1:len-1],next=vertices[top+1===len?0:top+1];
+ const neighbour=nx*(c.x-next.x)+ny*(c.y-next.y)<nx*(c.x-prev.x)+ny*(c.y-prev.y)?next:prev;
+ if(!count)out[0]=first;
+ if(insideConvex(a.vertices,first))out[count++]=first;
+ if(count<2&&insideConvex(a.vertices,neighbour))out[count++]=neighbour;
+ return count
+}
+// Cache only the *key*. A refit can recycle a part and change its id
+// while the old pair is still awaiting its end event. The live table
+// remains the sole authority on whether an impulse may be reused.
+function pairKey(work,a,b){
+ const cache=work.keys;
+ if(!cache)return M.Pair.id(a,b);
+ const i=(Math.imul(a.id,73856093)^Math.imul(b.id,19349663))&cache.mask;
+ const j=2*i;
+ if(cache.ids[j]===a.id&&cache.ids[j+1]===b.id)return cache.text[i];
+ cache.ids[j]=a.id;cache.ids[j+1]=b.id;
+ return cache.text[i]=M.Pair.id(a,b)
+}
+function collide(p,q,det){
+ const work=det.contours,depth=measure(p,q,work);
+ if(!depth)return null;
+ const a=p.id<q.id?p:q,b=p.id<q.id?q:p;
+ const pair=det.pairs&&det.pairs.table[pairKey(work,a,b)];
+ const c=pair?pair.collision:Collision.create(a,b);
+ let {x,y}=work.axis;
+ if(x*(b.position.x-a.position.x)+y*(b.position.y-a.position.y)>=0){x=-x;y=-y}
+ c.collided=true;c.depth=depth;
+ c.normal.x=x;c.normal.y=y;
+ c.tangent.x=-y;c.tangent.y=x;
+ c.penetration.x=x*depth;c.penetration.y=y*depth;
+ let count=supports(a,b,x,y,c.supports,0);
+ if(count<2)count=supports(b,a,-x,-y,c.supports,count);
+ c.supportCount=count||1;
+ return c
+}
+function contains(b,p){
+ const {x,y}=p,box=b.bounds;
+ if(x<box.min.x||x>box.max.x||y<box.min.y||y>box.max.y)return false;
+ for(let i=b.parts.length>1?1:0;i<b.parts.length;i++){
+  const part=b.parts[i],r=part.bounds;
+  if(x>=r.min.x&&x<=r.max.x&&y>=r.min.y&&y<=r.max.y&&insideConvex(part.vertices,p))return true
+ }
+ return false
+}
+// Picking and jelly packing use the same material tests. For a hinge
+// return the first intersecting span per obstacle, in its original order.
+function firstDepth(part,b){
+ if(separated(part.bounds,b.bounds))return 0;
+ for(let i=b.parts.length>1?1:0;i<b.parts.length;i++){
+  const q=b.parts[i];
+  if(separated(part.bounds,q.bounds))continue;
+  const depth=measure(q,part,null);
+  if(depth)return depth
+ }
+ return 0
+}
+function near(a,b,gap){
+ for(let i=a.parts.length>1?1:0;i<a.parts.length;i++)
+  for(let j=b.parts.length>1?1:0;j<b.parts.length;j++)
+   if(measure(a.parts[i],b.parts[j],null,gap))return true;
+ return false
+}
+// Preserve support order for warm-starting the contact solver.
+// Only visit spans in the common window of the two bodies.
 function contacts(a,b,det,work,n,trim){
  const left=a.parts,right=b.parts,out=det.collisions;
  const candidates=work.spans;
  let start=right.length>1?1:0,count=right.length;
  if(trim){
+  const tree=right.length>32&&stable(b);
+  const win=a.bounds;
+  const total=tree?range(b,null,win.min.x,win.min.y,win.max.x,win.max.y,candidates):right.length-start;
   count=0;
-  for(let j=start;j<right.length;j++){
+  for(let i=0;i<total;i++){
+   const j=tree?candidates[i]+1:start+i;
    const p=right[j];
    if(!separated(a.bounds,p.bounds))candidates[count++]=j
   }
@@ -155,10 +337,12 @@ function contacts(a,b,det,work,n,trim){
  for(let i=left.length>1?1:0;i<left.length;i++){
   const p=left[i],box=p.bounds;
   if(trim&&separated(box,b.bounds))continue;
-  for(let j=start;j<count;j++){
-   const q=right[trim?candidates[j]:j];
+  const narrow=trim&&count>18&&right.length>32&&stable(b);
+  const end=narrow?range(b,null,box.min.x,box.min.y,box.max.x,box.max.y,work.local):count;
+  for(let j=start;j<end;j++){
+   const q=right[narrow?1+work.local[j]:trim?candidates[j]:j];
    if(separated(box,q.bounds))continue;
-   const contact=Collision.collides(p,q,det.pairs);
+   const contact=collide(p,q,det);
    if(contact)out[n++]=contact
   }
  }
@@ -169,13 +353,13 @@ function stable(b){
 }
 function search(det){
  const work=det.contours;
- if(!work)return original(det);
  const bodies=det.bodies,out=det.collisions;
- // For simple shapes Matter already has a cheaper direct convex test.
- let complexScene=false;
- for(let i=0;i<bodies.length;i++)if(bodies[i].parts.length>work.limit&&stable(bodies[i])){complexScene=true;break}
- if(!complexScene)return original(det);
  let n=0;
+ const active=det.pairs?.list.length||0;
+ if(active>=64&&(!work.keys||work.keys.mask+1<Math.min(8192,active*2))){
+  const size=Math.min(8192,2**Math.ceil(Math.log2(active*3)));
+  work.keys={mask:size-1,ids:new Float64Array(2*size),text:[]}
+ }
  bodies.sort(Detector._compareBoundsX);
  for(let i=0;i<bodies.length;i++){
   const a=bodies[i],box=a.bounds,fixed=a.isStatic||a.isSleeping;
@@ -186,7 +370,7 @@ function search(det){
       !Detector.canCollide(a.collisionFilter,b.collisionFilter))continue;
    const x=a.parts.length,y=b.parts.length;
    if(x===1&&y===1){
-    const c=Collision.collides(a,b,det.pairs);
+    const c=collide(a,b,det);
     if(c)out[n++]=c;
     continue
    }
@@ -194,18 +378,86 @@ function search(det){
    // every time. Keep that short-lived shape on the direct contact path.
    const complex=(x>work.limit||y>work.limit)&&stable(a)&&stable(b);
    if(complex&&!overlaps(a,b,work))continue;
-   n=contacts(a,b,det,work,n,complex)
+   n=contacts(a,b,det,work,n,x*y>=48)
   }
  }
  out.length=n;
  return out
 }
-function attach(det,limit=threshold){
- det.contours={limit,left:[],right:[],spans:[],hints:new WeakMap()}
+// Sweep one convex part along a translation. Each separating axis gives a
+// time interval of overlap. Intersect them to catch even a thin moving edge.
+// The offset is virtual so that testing a group never mutates its members.
+function sweepPart(a,b,x,y,dx,dy,hit){
+ const left=a.bounds.min,right=a.bounds.max,lo=b.bounds.min,hi=b.bounds.max;
+ if(right.x+x+Math.max(0,dx)<lo.x||left.x+x+Math.min(0,dx)>hi.x||
+    right.y+y+Math.max(0,dy)<lo.y||left.y+y+Math.min(0,dy)>hi.y)return;
+ let enter=-Infinity,exit=1,nx=0,ny=0,depth=Infinity,px=0,py=0;
+ for(let i=0;i<2;i++)for(const axis of (i?b:a).axes){
+  const u=axis.x,v=axis.y,speed=dx*u+dy*v;
+  let amin=Infinity,amax=-Infinity,bmin=Infinity,bmax=-Infinity;
+  for(const p of a.vertices){
+   const q=p.x*u+p.y*v;amin=Math.min(amin,q);amax=Math.max(amax,q)
+  }
+  for(const p of b.vertices){
+   const q=p.x*u+p.y*v;bmin=Math.min(bmin,q);bmax=Math.max(bmax,q)
+  }
+  const shift=x*u+y*v,l=bmin-amax-shift,r=bmax-amin-shift;
+  if(Math.abs(speed)<1e-8){
+   if(l>=-1e-6||r<=1e-6)return
+  }else{
+   const t=(speed>0?l:r)/speed;
+   exit=Math.min(exit,(speed>0?r:l)/speed);
+   if(t>enter){enter=t;nx=speed>0?-u:u;ny=speed>0?-v:v}
+   if(enter>=exit||enter>=hit.t||exit<=0)return
+  }
+  if(-l<depth){depth=-l;px=-u;py=-v}
+  if(r<depth){depth=r;px=u;py=v}
+ }
+ // Matter allows a tiny initial overlap. Always allow separating motion.
+ if(enter<0){
+  if(dx*px+dy*py>=-1e-7)return;
+  nx=px;ny=py;enter=0
+ }
+ hit.overlap=enter===0?Math.max(0,depth):0;hit.t=enter;hit.x=nx;hit.y=ny;hit.body=b.parent
 }
-// Matter exposes a single static entry point. Register per detector so a
-// reference world and the prototype can coexist in the same process.
-Detector.collisions=search;
-const api={attach,boundary,overlaps};
+
+// Sweep the same spans for a pointer, a push chain and an actual throw.
+// Only the flight test may stop at the first positive hit.
+function sweep(a,b,x,y,dx,dy,hit,work,any=false){
+ const tree=b.parts.length>32&&stable(b),first=b.parts.length>1?1:0;
+ for(let i=a.parts.length>1?1:0;i<a.parts.length;i++){
+  const p=a.parts[i],box=p.bounds;
+  const n=tree?range(b,null,box.min.x+x+Math.min(0,dx),box.min.y+y+Math.min(0,dy),
+    box.max.x+x+Math.max(0,dx),box.max.y+y+Math.max(0,dy),work.local):b.parts.length-first;
+  for(let j=0;j<n;j++){
+   sweepPart(p,b.parts[first+(tree?work.local[j]:j)],x,y,dx,dy,hit);
+   if(any&&hit.t<1)return
+  }
+ }
+}
+// A free splinter may be well inside a hole in a stationary compound.
+// Only reject if the entire padded corridor misses every solid span.
+// Leave linked, driven and fluid-loaded scenes on the conservative path.
+function clearFlight(a,b,dx,dy,engine){
+ if(!stable(b)||a.timeScale!==1||engine.timing.timeScale!==1||b.velocity.x||b.velocity.y)return false;
+ const box=a.bounds,g=engine.gravity,h2=M.Common._baseDelta**2;
+ const radius=Math.hypot(box.max.x-box.min.x,box.max.y-box.min.y);
+ const margin=1+h2*(Math.hypot(g.x,g.y)*g.scale+Math.hypot(a.force.x,a.force.y)*a.inverseMass)
+  +radius*(Math.abs(a.angularVelocity)+Math.abs(a.torque*a.inverseInertia)*h2)
+  +Math.hypot(a.positionImpulse.x,a.positionImpulse.y);
+ const l=box.min.x+Math.min(0,dx)-margin,u=box.min.y+Math.min(0,dy)-margin;
+ const r=box.max.x+Math.max(0,dx)+margin,d=box.max.y+Math.max(0,dy)+margin;
+ const tree=b.parts.length>32,out=engine.detector.contours.local;
+ const count=tree?range(b,null,l,u,r,d,out):b.parts.length-1;
+ for(let i=0;i<count;i++){
+  const bounds=b.parts[1+(tree?out[i]:i)].bounds;
+  if(bounds.max.x>=l&&bounds.min.x<=r&&bounds.max.y>=u&&bounds.min.y<=d)return false
+ }
+ return true
+}
+function attach(det,limit=threshold){
+ det.contours={limit,axis:null,left:[],right:[],spans:[],local:[],flight:{t:1,body:null},hints:new WeakMap()}
+}
+const api={attach,search,boundary,overlaps,contains,insideConvex,near,firstDepth,sweep,clearFlight};
 if(typeof module!=='undefined')module.exports=api;else root.Contours=api
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

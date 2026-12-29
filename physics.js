@@ -1,51 +1,16 @@
 'use strict';
 (function(root,M,Water,Grains){
 const Contours=typeof require==='function'?require('./contours.js'):root.Contours;
+const Rigid=typeof require==='function'?require('./rigid.js'):root.Rigid;
 const PBDSand=typeof require==='function'?require('./pbd.js'):root.PBDSand;
 const Shapes=typeof require==='function'?require('./shapes.js'):root.Shapes;
 const Buoyancy=typeof require==='function'?require('./buoyancy.js'):root.Buoyancy;
 const Lab=typeof require==='function'?require('./lab.js'):root.Lab;
-const {Bodies,Body,Composite,Engine,Query,Sleeping}=M;
+const {Bodies,Body,Composite,Engine,Sleeping}=M;
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const rand=(a,b)=>a+(b-a)*Math.random();
 const dt=1/60;
 const matterFills=['#f19648','#f5d259','#f55a3c','#063e7b','#ececd1'];
-// Sweep one convex part along a translation. Each separating axis gives a
-// time interval of overlap. Intersect them to catch even a thin moving edge.
-// The offset is virtual so that testing a group never mutates its members.
-function sweepPart(a,b,x,y,dx,dy,hit){
- const left=a.bounds.min,right=a.bounds.max,lo=b.bounds.min,hi=b.bounds.max;
- if(right.x+x+Math.max(0,dx)<lo.x||left.x+x+Math.min(0,dx)>hi.x||
-    right.y+y+Math.max(0,dy)<lo.y||left.y+y+Math.min(0,dy)>hi.y)return;
- let enter=-Infinity,exit=1,nx=0,ny=0,depth=Infinity,px=0,py=0;
- for(const part of [a,b])for(const axis of part.axes){
-  const u=axis.x,v=axis.y,speed=dx*u+dy*v;
-  let amin=Infinity,amax=-Infinity,bmin=Infinity,bmax=-Infinity;
-  for(const p of a.vertices){
-   const q=p.x*u+p.y*v;amin=Math.min(amin,q);amax=Math.max(amax,q)
-  }
-  for(const p of b.vertices){
-   const q=p.x*u+p.y*v;bmin=Math.min(bmin,q);bmax=Math.max(bmax,q)
-  }
-  const shift=x*u+y*v,l=bmin-amax-shift,r=bmax-amin-shift;
-  if(Math.abs(speed)<1e-8){
-   if(l>=-1e-6||r<=1e-6)return
-  }else{
-   const t=(speed>0?l:r)/speed;
-   exit=Math.min(exit,(speed>0?r:l)/speed);
-   if(t>enter){enter=t;nx=speed>0?-u:u;ny=speed>0?-v:v}
-   if(enter>=exit||enter>=hit.t||exit<=0)return
-  }
-  if(-l<depth){depth=-l;px=-u;py=-v}
-  if(r<depth){depth=r;px=u;py=v}
- }
- // Matter allows a tiny initial overlap. Always allow separating motion.
- if(enter<0){
-  if(dx*px+dy*py>=-1e-7)return;
-  nx=px;ny=py;enter=0
- }
- hit.overlap=enter===0?Math.max(0,depth):0;hit.t=enter;hit.x=nx;hit.y=ny;hit.body=b.parent
-}
 // Compare the normal impact energy with the pane's capacity. Area and
 // the shorter side both matter: a long thin shard is still fragile.
 // Use the reference glass density for a fixed pane (Matter mass = Infinity).
@@ -70,7 +35,7 @@ function fingerContact(body,start,ux,uy,length,r,left,top,right,bottom){
   const part=parts[i],{min,max}=part.bounds;
   if(max.x<left||min.x>right||max.y<top||min.y>bottom)continue;
   const vertices=part.vertices;
-  if(M.Vertices.contains(vertices,start))return start;
+  if(Contours.insideConvex(vertices,start))return start;
   for(let j=0;j<vertices.length;j++){
    const a=vertices[j],b=vertices[(j+1)%vertices.length];
    const dx=a.x-start.x,dy=a.y-start.y;
@@ -595,24 +560,9 @@ class Sandbox{
     }else if(Math.abs(dx)>1.65*s||Math.abs(dy)>1.65*s)continue;
     const key=a.id+':'+b.id;
     if(this.links.has(key))continue;
-    if(a.art.mesh||b.art.mesh){
-     const parts=p=>p.parts.length>1?p.parts.slice(1):[p];
-     const fits=(p,q)=>![...p.axes,...q.axes].some(({x,y})=>{
-      const proj=v=>x*v.x+y*v.y,A=p.vertices.map(proj),B=q.vertices.map(proj);
-      return Math.max(...A)+gap<Math.min(...B)||Math.max(...B)+gap<Math.min(...A)
-     });
-     if(parts(a).some(p=>parts(b).some(q=>fits(p,q))))this.links.set(key,{a,b,rest:Math.hypot(dx,dy)});
-     continue
-    }
-    const separated=axis=>{
-     const x=axis.x,y=axis.y;
-     let l1=Infinity,l2=Infinity,r1=-Infinity,r2=-Infinity;
-     for(const v of a.vertices){const u=x*v.x+y*v.y;l1=Math.min(u,l1);r1=Math.max(u,r1)}
-     for(const v of b.vertices){const u=x*v.x+y*v.y;l2=Math.min(u,l2);r2=Math.max(u,r2)}
-     return r1+gap<l2||r2+gap<l1
-    };
-    if(a.axes.some(separated)||b.axes.some(separated))continue;
-    this.links.set(key,{a,b,rest:Math.max(s*.64,Math.hypot(dx,dy))})
+    if(!Contours.near(a,b,gap))continue;
+    const dist=Math.hypot(dx,dy);
+    this.links.set(key,{a,b,rest:a.art.mesh||b.art.mesh?dist:Math.max(s*.64,dist)})
    }
   }
   for(const [key,link] of this.links){
@@ -859,7 +809,7 @@ class Sandbox{
  fits(j,b){
   const a=j.bounds,r=b.bounds;
   if(r.min.x>a.max.x||r.max.x<a.min.x||r.min.y>a.max.y||r.max.y<a.min.y)return false;
-  const inside=p=>Query.point([j],p).length>0;
+  const inside=p=>Contours.contains(j,p);
   if(!inside(b.position))return false;
   // Sample just inside the rim to allow a snug fit at a shared boundary.
   return b.vertices.every(v=>inside({x:v.x*.97+b.position.x*.03,y:v.y*.97+b.position.y*.03}))
@@ -882,7 +832,7 @@ class Sandbox{
    for(const b of this.bodies){
     if(b.pocket||b.label==='jelly'||b.isStatic||b.isSensor||this.grab?.parts.some(p=>p.b===b))continue;
     if(!this.fits(j,b)||this.lab.joints.some(c=>c.bodyA===b||c.bodyB===b)||this.balloons.some(f=>f.owner===b))continue;
-    if(Query.collides(b,contents).length)continue;
+    if(contents.some(other=>Contours.firstDepth(b,other)))continue;
     b.pocket={host:j,...Shapes.local(j,b.position),angle:b.angle-j.angle,mask:b.collisionFilter.mask};
     b.collisionFilter.mask=0;contents.push(b);
     b.art.impact=null;j.art.impact=null;
@@ -925,8 +875,15 @@ class Sandbox{
   this.w=w;this.h=h;this.size=size;
  }
  pick(p){
-  const hits=Query.point(this.bodies,p);
-  return hits.findLast(b=>b.pocket)||hits.at(-1)
+  let top;
+  for(let i=this.bodies.length-1;i>=0;i--){
+   const b=this.bodies[i];
+   if((!top||b.pocket)&&Contours.contains(b,p)){
+    if(b.pocket)return b;
+    top=b
+   }
+  }
+  return top
  }
  // Use the rotated shape, not Matter's velocity-expanded broadphase bounds.
  contain(b,cull=false){
@@ -1012,7 +969,7 @@ class Sandbox{
    let max=0;
    for(const v of b.vertices)max=Math.max(max,-v.x,v.x-this.w,-v.y,v.y-this.h);
    for(let i=b.parts.length>1?1:0;i<b.parts.length;i++){
-    for(const c of Query.collides(b.parts[i],obstacles))max=Math.max(max,c.depth)
+    for(const other of obstacles)max=Math.max(max,Contours.firstDepth(b.parts[i],other))
    }
    return max
   };
@@ -1121,11 +1078,7 @@ class Sandbox{
     if(b.label==='jelly'&&a.label!=='jelly'||a.label==='plastic'&&b.label==='plastic')continue;
     if(!M.Detector.canCollide(a.collisionFilter,b.collisionFilter))continue;
     hit.t=1;
-    for(let i=a.parts.length>1?1:0;i<a.parts.length;i++){
-     for(let j=b.parts.length>1?1:0;j<b.parts.length;j++){
-      sweepPart(a.parts[i],b.parts[j],0,0,dx,dy,hit)
-     }
-    }
+    Contours.sweep(a,b,0,0,dx,dy,hit,this.engine.detector.contours);
     if(hit.t>=1)continue;
     const d=-(dx*hit.x+dy*hit.y)*(1-hit.t);
     if(d<=(lift?this.size*.011:slop))continue;
@@ -1180,13 +1133,9 @@ class Sandbox{
      if(preview&&!b.isStatic&&!this.lab.nails(b).length)continue;
      if(b.label==='jelly'&&a.label!=='jelly'||a.label==='plastic'&&b.label==='plastic')continue;
      if(!M.Detector.canCollide(a.collisionFilter,b.collisionFilter))continue;
-     for(let i=a.parts.length>1?1:0;i<a.parts.length;i++){
-      for(let j=b.parts.length>1?1:0;j<b.parts.length;j++){
-       const before=hit.t;
-       sweepPart(a.parts[i],b.parts[j],x,y,dx,dy,hit);
-       if(hit.t<before)hit.source=a
-      }
-     }
+     const before=hit.t;
+     Contours.sweep(a,b,x,y,dx,dy,hit,this.engine.detector.contours);
+     if(hit.t<before)hit.source=a
     }
    }
    if(approach)return hit;
@@ -1305,12 +1254,14 @@ class Sandbox{
      // A fast throw can cross even a full block. Verify the actual
      // swept parts before splitting time for the rest of the world.
      if(!M.Detector.canCollide(a.collisionFilter,b.collisionFilter))continue;
-     const hit={t:1};
-     for(let i=a.parts.length>1?1:0;i<a.parts.length&&hit.t===1;i++)
-      for(let j=b.parts.length>1?1:0;j<b.parts.length&&hit.t===1;j++)
-       sweepPart(a.parts[i],b.parts[j],0,0,dx,dy,hit);
+     const work=this.engine.detector.contours,hit=work.flight;
+     hit.t=1;
+     Contours.sweep(a,b,0,0,dx,dy,hit,work,true);
+     hit.body=null;
      if(hit.t===1)continue
-    }
+    }else if(b.isStatic&&b.parts.length>2&&!this.grab&&!this.finalSweep&&
+             !this.lab.joints.length&&!this.balloons.length&&!this.water.drops.length&&!this.links.size&&
+             Contours.clearFlight(a,b,dx,dy,this.engine))continue;
     const n=Math.ceil(Math.hypot(dx,dy)/((a.art.thrown?.44:.55)*span));
     steps=Math.max(steps,Math.min(a.art.thrown?16:10,n));
     if(steps>=16)return 16
@@ -1325,7 +1276,7 @@ class Sandbox{
    this.buoyancy.prepare(this);
    const n=this.flightSteps();
    this.flightRate=n;
-   for(let i=0;i<n;i++)Engine.update(this.engine,1000*dt/n);
+   for(let i=0;i<n;i++)Rigid.step(this.engine,1000*dt/n);
    this.flightRate=1;
    return
   }
@@ -1392,7 +1343,7 @@ class Sandbox{
     Sleeping.set(b,false);
     Body.setVelocity(b,{x:mx*steps,y:my*steps})
    }
-   Engine.update(this.engine,1000*dt/steps);
+   Rigid.step(this.engine,1000*dt/steps);
    this.anchor(g,x,y);
    if(dx||dy){
     // Only the handle and the objects in its way need further work.
