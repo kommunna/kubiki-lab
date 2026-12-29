@@ -192,3 +192,18 @@ if(process.argv.includes('--fragments')){
  const push=buildStudy('tests/push.html').replace('<!-- engines -->',()=>'<script>'+scene+'</script>');
  fs.writeFileSync(path.join(folder,'push.html'),push)
 }
+if(process.argv.includes('--fire')){
+ // Run the two complete engines with private global objects and independent,
+ // reproducible streams of random numbers. No patching of window.Math.
+ const lanes=[read('versions/v133/test.html'),study].map(html=>{
+  const code=Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1]);
+  if(!code[18].includes('class Sandbox')||!code[19].includes('const Art='))throw Error('Missing fire reference');
+  const seed='const Math=Object.create(globalThis.math);let value;globalThis.resetSeed=()=>value=175;globalThis.resetSeed();Math.random=()=>((value=Math.imul(value,1664525)+1013904223>>>0)/4294967296);';
+  const art='globalThis.Art=(()=>{const {Shapes,Fracture,Iron,Flex,Grains,Water,Lab}=globalThis;\n'+code[19]+'\nreturn Art})();';
+  return frozen([seed,...code.slice(0,19),art]).replace(/\(\{\}\)$/,'({math:Math})')
+ });
+ const source='const FireEngines=['+lanes.join(',')+'];';
+ new vm.Script(source);
+ const demo=buildStudy('tests/fire.html').replace('<!-- fire engines -->',()=>'<script>'+source+'</script>');
+ fs.writeFileSync(path.join(folder,'fire.html'),demo)
+}

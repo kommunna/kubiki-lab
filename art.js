@@ -636,8 +636,14 @@ function stamped(c,b,m,path,detail,w,h,cx,cy,bake=false){
   }
   if(++last.count<2)return false
  }
+ // Composite a dry scorch into the existing bounded face atlas. Wet
+ // or relit faces immediately go back to the live overlay. Revision and
+ // water stamp also cover changes to a reused map between two renders.
+ const stain=o.quenched?.size&&!o.charred?.size&&!r&&!o.fire&&!o.heat&&!o.focus&&
+  !o.damp?.size&&!o.temper&&!o.ashWave?.size?o.quenched:null;
  let item=stamps.get(b);
  if(!item||item.atlas!==atlas||atlas.owners[item.slot]!==item.ticket||item.path!==path||item.sheet!==o.sheet||
+    item.stain!==stain||stain&&(item.scorchRevision!==o.burnRevision||item.wetFrame!==o.wetFrame)||
     item.detail!==detail||item.r!==r||item.revision!==r?.revision||item.bake!==bake||
     bake&&(item.f<scale*pixelScale||item.skin!==o.skin||item.kind!==b.label||item.color!==o.color||item.size!==o.patternSize||
            item.lines!==m.lines||item.count!==m.lines?.length)){
@@ -679,13 +685,16 @@ function stamped(c,b,m,path,detail,w,h,cx,cy,bake=false){
   if(bake&&b.label!=='wood'&&b.label!=='stone')tile(g,b.label,o.color,b,m);
   else surfaceFace(g,b,m,path,detail,w,h,cx,cy,o.sheet);
   if(bake&&m.lines?.length)crackLayer(g,b,m,path,m.lines);
+  if(stain)Shapes.scorch(g,b,0,true);
   g.restore();
   owners[slot]=ticket;
   item={atlas,ticket,slot,path,sheet:o.sheet,detail,r,revision:r?.revision,canvas,x,y,bake,f,
+   stain,scorchRevision:o.burnRevision,wetFrame:o.wetFrame,
    skin:o.skin,kind:b.label,color:o.color,size:o.patternSize,lines:m?.lines,count:m?.lines?.length,
    sw:4+sw*f,sh:4+sh*f,u:left-2/f,v:top-2/f,dw:sw+4/f,dh:sh+4/f};
   stamps.set(b,item)
  }
+ if(stain)item.dryPaint=paintFrame;
  atlas.touched[item.slot]=paintFrame;
  c.drawImage(item.canvas,item.x,item.y,item.sw,item.sh,item.u,item.v,item.dw,item.dh);
  return true
@@ -1801,11 +1810,15 @@ function drawCinders(c,sim){
    if(!k){c.fillStyle='#ffffff2e';c.beginPath();c.moveTo(-1,-.38);c.lineTo(-.12,-1);c.lineTo(.73,-.52);c.lineTo(-.12,-.49);c.fill()}
    c.restore()
   }else if(k===2){
-   c.globalAlpha=.35*life;c.fillStyle=flakeInks[p.shade];
+   c.globalAlpha=.31*life;c.fillStyle=flakeInks[p.shade];
    c.beginPath();c.arc(p.x,p.y,r*(1.9-life),0,6.29);c.fill()
   }else{
-   c.globalAlpha=life;c.fillStyle='#ff692830';c.beginPath();c.arc(p.x,p.y,3.2*r,0,6.29);c.fill();
-   c.fillStyle='#ff883a';c.beginPath();c.arc(p.x,p.y,r,0,6.29);c.fill()
+   if(k===4){
+    c.globalAlpha=.15*life;c.fillStyle='#79685f';
+    c.beginPath();c.arc(p.x,p.y,r*(2.1-1.42*life),0,6.29);c.fill();continue
+   }
+   c.globalAlpha=life*life;c.fillStyle='#ff692830';c.beginPath();c.arc(p.x,p.y,3.2*r,0,6.29);c.fill();
+   c.fillStyle=life>.6?'#ffad51':'#e35529';c.beginPath();c.arc(p.x,p.y,r*(.5+.5*life),0,6.29);c.fill()
   }
  }
  c.globalAlpha=1
@@ -1866,7 +1879,8 @@ function draw(c,sim,preview,metal){
    c.save();c.scale(o.width*(1+wobble),o.height*(1-wobble));
    paint(c,o.kind,0,0,o.s,o.pair??o.color,sim.t);c.restore()
   }
-  if(o.charred?.size||o.temper||o.fire||o.focus||o.damp?.size)Shapes.scorch(c,b,sim.t);
+  if(o.charred?.size||o.temper||o.fire||o.focus||o.damp?.size||
+     o.quenched?.size&&stamps.get(b)?.dryPaint!==paintFrame)Shapes.scorch(c,b,sim.t);
   if(o.heat>.02&&!o.focus&&o.kind!=='iron'&&o.kind!=='ice'&&!o.fire){
    c.save();c.globalAlpha=.52*o.heat*(o.fade??1);c.fillStyle='#ff5a17';
    if(o.mesh){

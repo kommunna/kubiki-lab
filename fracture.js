@@ -111,7 +111,7 @@ function measure(c,law,grain){
   // Contact pressure is scalar, so do not project it onto each gauge.
   const load=excess+(grain?max(impulse,abs(strain)/((strain>0?law.tension:law.compression)*strength)):
    max(impulse,abs(strain)/(strain>0?law.tension:law.compression))/strength);
-  const ratio=sectionScale?load/sectionScale[k]:load;
+  const ratio=c.loss?load/(1-.5*(c.loss[i]+c.loss[j])):sectionScale?load/sectionScale[k]:load;
   if(ratio>peak){peak=ratio;best=k}
  }
  c.critical=best;

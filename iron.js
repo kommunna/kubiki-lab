@@ -513,7 +513,7 @@ function solve(r,pins,grip){
  for(let i=0;i<n;i++){
   const d=Math.sqrt(dx[i]*dx[i]+dy[i]*dy[i]);
   const ratio=metal?max(c.res[i]/limit,d/max(18,radius*3.1))/(c.sectionScale?c.sectionScale[i]:1):
-   max((c.pressure?.[i]||0)/strength,c.res[i]/limit,d/(limit*max(4.5,radius*.95)))/(c.rims?c.rims[i]:1);
+   max((c.pressure?.[i]||0)/strength,c.res[i]/limit,d/(limit*max(4.5,radius*.95)))/((c.rims?c.rims[i]:1)*(c.loss?1-c.loss[i]:1));
   if(ratio>peak){peak=ratio;site=i}
   if(ratio>=1&&x[i]>1&&x[i]<r.width-1){
    ratios[i]=ratio;order[count++]=i
@@ -542,7 +542,8 @@ function solve(r,pins,grip){
   // At a held end the strain maximum can be a whole sample spacing
   // away from the contact. Retain a contribution from nearby bend
   // curvature, without drawing a second cut under the same grip.
-  if(law.timber&&grip)axis=grip.x+clamp(.15*(axis-grip.x),-radius*.45,radius*.45);
+  if(c.loss?.[i]>.1)axis=x[i]+.18*(axis-x[i]);
+  else if(law.timber&&grip)axis=grip.x+clamp(.15*(axis-grip.x),-radius*.45,radius*.45);
   const pos=clamp(Math.round(axis),1,r.width-1);
   if(!cuts.length)r.station=pos;
   if(peak<1)break;

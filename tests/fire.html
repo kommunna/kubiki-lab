@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Кубики · Огонь и зола</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#433932;background:#f4efe7;font:16px/1.5 system-ui,sans-serif}
+main{width:min(1070px,93%);margin:clamp(18px,5vh,58px) auto}
+header,footer,.facts,.controls,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+a,header{font-weight:730;font-size:14px;color:#ab402e;text-decoration:none}
+a:hover{text-decoration:underline}
+h1{font-size:clamp(30px,5vw,52px);letter-spacing:-.048em;line-height:1.04;margin:32px 0 16px}
+p{margin:10px 0 20px;max-width:780px}
+nav{justify-content:flex-start;gap:8px;margin:26px 0 12px}
+button{color:inherit;background:#fffcf8;border:1px solid #e3d8c8;box-shadow:0 2px #ddcdbb78;padding:10px 16px;border-radius:13px;font:inherit;font-weight:650;cursor:pointer}
+button:hover{background:#fff5e0}button:active{transform:translateY(2px);box-shadow:none}
+button[aria-pressed=true]{color:white;background:#ad3e33;border-color:#ad3e33}
+#compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+section{position:relative;background:#fffbf5;overflow:hidden;border-radius:23px;border:1px solid #e6d9c8;box-shadow:0 4px #dfcebb85}
+canvas{display:block;width:100%;height:auto;background:linear-gradient(#fffdf9,#f8f2ea);touch-action:none;cursor:crosshair}
+h2{position:absolute;top:15px;left:16px;color:#796b5e;background:#eee7dd;padding:5px 13px;border-radius:16px;font-size:15px;line-height:1.5;margin:0;pointer-events:none}
+section+section h2{color:#97432b;background:#ffdfbf}
+.facts{border-top:5px solid #e7d4be;padding:13px 18px;font-size:14px}
+b{font-variant-numeric:tabular-nums}.facts b{color:#8e3828}
+.controls{margin:22px 0 13px;justify-content:flex-start}
+#time{margin-left:auto;font-variant-numeric:tabular-nums}
+#event{font-weight:700;color:#9e3b2b}
+footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16px}
+@media(max-width:680px){
+ #compare{grid-template-columns:1fr;gap:12px}main{width:min(94%,440px)}
+ h1{margin-top:16px}nav{display:grid;grid-template-columns:repeat(2,1fr);margin:16px 0 8px}
+ button{padding:9px;font-size:14px}p{font-size:14px;margin-bottom:12px}
+ .facts{padding:8px 12px;font-size:13px}h2{font-size:13px;top:9px;left:10px}
+ .controls{gap:7px;margin:16px 0}#event{order:5;width:100%}#time{font-size:14px}
+}
+</style>
+<main>
+<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v134 ↗</a></header>
+<h1>Огонь и зола</h1>
+<p>Один опыт в двух версиях игры. Размеры предметов, гравитация и моменты воздействий одинаковы. Коснитесь угля в любом окне, чтобы повторить жест в обоих.</p>
+<nav aria-label="Выберите опыт">
+<button id="wet" aria-pressed="true">Тушение и розжиг</button>
+<button id="span" aria-pressed="false">Доска под грузом</button>
+<button id="ends" aria-pressed="false">Два касания</button>
+<button id="free" aria-pressed="false">Горение кубика</button>
+</nav>
+<p id="info"></p>
+<div id="compare">
+<section><h2>v133</h2><canvas width="1080" height="564" id="a" aria-label="Предыдущая версия"></canvas>
+<div class="facts"><span id="sa"></span><b id="ma"></b></div></section>
+<section><h2>v134</h2><canvas width="1080" height="564" id="b" aria-label="Новая версия"></canvas>
+<div class="facts"><span id="sb"></span><b id="mb"></b></div></section>
+</div>
+<div class="controls"><button id="restart">Заново</button><button id="pause">Пауза</button><button id="slow" aria-pressed="false">×0,25</button><span id="event"></span><span id="time"></span></div>
+<footer>Масса показана в процентах от начала опыта. Обе сцены работают отдельно от игры.<a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/fire-v134.md">Проверки и замеры ↗</a></footer>
+</main>
+<!-- fire engines -->
+<script>
+'use strict';
+(()=>{
+ const el=id=>document.getElementById(id);
+ const notes={
+  wet:'Дадим огню разгореться и смочим поверхность. Чтобы не ждать, во время сушки часы ускорятся в шесть раз. Сравните подпалину и массу после нового розжига.',
+  span:'Подожжём середину доски между двумя гвоздями, потушим и поставим железный кубик. Следите за местом прогиба.',
+  ends:'Одинаковая прогоревшая планка. Сначала коснёмся левого края, затем правого. Чтобы рассмотреть встречу волн, включите замедление.',
+  free:'Подождите, пока дерево прогорит, и проведите пальцем по любой из двух фигур. Кнопка «Заново» повторяет опыт.'
+ };
+ let mode,lanes,frame=0,slow=false,paused=false,prev,acc=0;
+ const drags=new Map();
+ function setup(engine,id){
+  engine.resetSeed();
+  const c=el(id),g=c.getContext('2d'),s=new engine.Sandbox(540,282,mode==='span'?60:mode==='ends'?72:126),a=s.shapes;
+  let b;
+  if(mode==='span'){
+   b=a.create(s,'wood','rectangle',{x:70,y:175,w:400,h:14});
+   for(const x of [85,455])s.nail(b,{x,y:182})
+  }else if(mode==='ends'){
+   b=a.create(s,'wood','rectangle',{x:90,y:210,w:360,h:72});
+   s.burnout(b)
+  }else b=s.add('wood',270,219);
+  a.initWood(b,349);
+  const mass=b.mass;
+  if(mode!=='ends')s.ignite(b);
+  return {s,a,b,c,g,mass,id,art:engine.Art}
+ }
+ function advance({s,a,b}){
+  if(mode==='wet'){
+   if(frame===79){
+    for(let x=208;x<334;x+=17)for(let y=158;y<283;y+=17)a.wetFuel(s,b,{x,y})
+   }
+   if(frame===775)s.ignite(b)
+  }else if(mode==='span'){
+   if(frame===95)for(let x=75;x<472;x+=12)a.wetFuel(s,b,{x,y:182});
+   if(frame===155)s.add('iron',270,144)
+  }else if(mode==='ends'){
+   if(frame===36)s.touchAsh({x:95,y:246});
+   if(frame===54)s.touchAsh({x:445,y:246})
+  }
+  s.tick()
+ }
+ function paint(){
+  for(const {s,g,mass,id,art} of lanes){
+   g.setTransform(2,0,0,2,0,0);art.draw(g,s);
+   const wood=s.bodies.filter(b=>b.label==='wood');
+   const stage=!wood.length?'Осталась зола':wood.some(b=>b.art.ashWave?.size)?'Осыпается':
+    wood.length>1?'Разлом':wood[0].art.fire?'Горит':wood[0].art.brittle?'Хрупкий уголь':
+    wood[0].art.damp?.size?'Тушение':wood[0].art.quenched?.size?'Подпалина':'Дерево';
+   el('s'+id).textContent=stage;
+   el('m'+id).textContent=wood.length?'Масса '+(100*wood.reduce((sum,b)=>sum+b.mass,0)/mass).toFixed(1).replace('.',',')+'%':'Зола · '+s.pbd.items.length;
+   if(mode==='ends')for(const [at,x] of [[36,95],[54,445]]){
+    const t=(frame-at)/28;if(t<0||t>=1)continue;
+    g.save();g.strokeStyle='#c44829';g.lineWidth=3;g.globalAlpha=1-t;g.beginPath();g.arc(x,246,9+22*t,0,Math.PI*2);g.stroke();g.restore()
+   }
+  }
+  el('time').textContent=(frame/60).toFixed(2).replace('.',',')+' с';
+  el('event').textContent=mode==='ends'?(frame<=36?'Ожидание':frame<=54?'Левый край':'Правый край'):
+   mode==='wet'?(frame<=79?'Поджиг':frame<=145?'Вода':frame<=700?'Сушка ×6':frame<=775?'Высохло':'Повторный розжиг'):
+   mode==='span'?(frame<=95?'Поджиг':frame<=155?'Вода':'Нагрузка'):'Свободный опыт'
+ }
+ function reset(next){
+  mode=next;drags.clear();frame=acc=0;prev=undefined;paused=false;
+  el('pause').textContent='Пауза';el('info').textContent=notes[mode];
+  for(const id of Object.keys(notes))el(id).setAttribute('aria-pressed',String(id===mode));
+  lanes=FireEngines.map((engine,i)=>setup(engine,i?'b':'a'));paint()
+ }
+ function point(e,c){
+  const r=c.getBoundingClientRect();return {x:(e.clientX-r.left)*540/r.width,y:(e.clientY-r.top)*282/r.height}
+ }
+ for(const id of ['a','b']){
+  const c=el(id);
+  c.onpointerdown=e=>{
+   if(paused||e.button!==0)return;
+   c.setPointerCapture(e.pointerId);
+   const p=point(e,c);drags.set(e.pointerId,{p,t:e.timeStamp});
+   for(const {s} of lanes)s.touchAsh(p,p,4)
+  };
+  c.onpointermove=e=>{
+   const drag=drags.get(e.pointerId);
+   if(paused||!drag)return;
+   const p=point(e,c);
+   if(p.x!==drag.p.x||p.y!==drag.p.y)for(const {s} of lanes)s.pushFinger(drag.p,p,7,e.timeStamp-drag.t);
+   drag.p=p;drag.t=e.timeStamp
+  };
+  c.onpointerup=c.onpointercancel=c.onlostpointercapture=e=>{drags.delete(e.pointerId)}
+ }
+ function loop(now){
+  if(!paused){
+   const fast=mode==='wet'&&frame>145&&frame<=700;
+   acc+=Math.min(80,now-(prev??now))*(slow?.25:1)*(fast?6:1);
+   if(acc>=1000/60){
+    while(acc>=1000/60){for(const lane of lanes)advance(lane);frame++;acc-=1000/60}
+    paint()
+   }
+  }
+  prev=now;requestAnimationFrame(loop)
+ }
+ for(const id of Object.keys(notes))el(id).onclick=()=>reset(id);
+ el('restart').onclick=()=>reset(mode);
+ el('pause').onclick=()=>{paused=!paused;drags.clear();el('pause').textContent=paused?'Продолжить':'Пауза'};
+ el('slow').onclick=()=>{slow=!slow;el('slow').setAttribute('aria-pressed',String(slow))};
+ reset('wet');requestAnimationFrame(loop)
+})();
+</script>
+</html>

@@ -939,7 +939,7 @@ const undoStack=[],redoStack=[];
 function captureStep(){
  const state=sim.snapshot();
  let cost=state.items.length+state.drops.length+state.particles.length+state.ashFx.length;
- for(const b of state.bodies)cost+=40+b.parts.length*25+(b.art.mesh?.cells.size||0)*.35+(b.art.charred?.size||0)+(b.art.ashWave?.size||0);
+ for(const b of state.bodies)cost+=40+b.parts.length*25+(b.art.mesh?.cells.size||0)*.35+(b.art.quenched?.size||0)+(b.art.charred?.size||0)+(b.art.ashWave?.size||0);
  return {state,cost,force,angle,zoom,selected:[...selection].map(b=>b.id),
   settings:structuredClone({prefs,defaultOptions})}
 }
@@ -1296,6 +1296,15 @@ world.addEventListener('pointerdown',e=>{
  if(e.pointerType==='touch'){
   touches.set(e.pointerId,local(e));world.setPointerCapture(e.pointerId);
   if(touches.size===2){
+   // Two fingers on spent material share one undo entry. A second
+   // finger anywhere else retains the ordinary camera gesture.
+   if(!pinch&&(gesture?.mode==='crumble'||gesture?.ash)){
+    const p=point(e);
+    if(sim.touchAsh(p,p,gesture.width/2||0)){
+     gesture.second={id:e.pointerId,mode:'crumble',last:p,time:e.timeStamp};
+     return
+    }
+   }
    end();let m=pinchMetrics();pinch={d:m.d,z:zoom,focus:toWorld(m)};return
   }
   if(pinch)return
@@ -1329,7 +1338,7 @@ world.addEventListener('pointerdown',e=>{
   if(sim.paused){toast('Снимите паузу, чтобы толкать материалы',1600);return}
   gesture={id,mode:'finger',width:penWidth(),last:p,time:e.timeStamp,before:captureStep()};
   if(sim.touchAsh(p,p,gesture.width/2)){
-   checkpoint(gesture.before);gesture.before=null
+   gesture.ash=true;checkpoint(gesture.before);gesture.before=null
   }
   return
  }
@@ -1393,6 +1402,9 @@ window.addEventListener('pointermove',e=>{
   if(touches.size===2){let m=pinchMetrics();camera(pinch.z*m.d/pinch.d,pinch.focus,m);pinch.focus=toWorld(m)}
   return
  }
+ if(gesture?.second&&e.pointerId===gesture.second.id){
+  ashStroke(gesture.second,point(e),e.timeStamp);return
+ }
  if(gesture&&e.pointerId!==gesture.id)return;
  const p=point(e);mouse=inField(p)&&(gesture||e.target===world)?p:null;
  if(!gesture){if(mouse&&!tool&&editor==='pointer')world.style.cursor=e.altKey&&sim.pick(p)?'copy':handleAt(p)?.cursor||(sim.balloonAt(p)?'pointer':sim.pick(p)?'grab':'default');return}
@@ -1422,6 +1434,16 @@ window.addEventListener('pointermove',e=>{
 function end(e){
  sim.dirtyField=true;
  if(e&&touches.delete(e.pointerId)&&!touches.size)pinch=null;
+ if(e&&gesture?.second&&(e.pointerId===gesture.id||e.pointerId===gesture.second.id)){
+  const first=e.pointerId===gesture.id,g=first?gesture:gesture.second;
+  if(e.type==='pointerup'){
+   if(g.mode==='finger')fingerStroke(g,point(e),e.timeStamp,true);
+   else ashStroke(g,point(e),e.timeStamp)
+  }
+  if(first)gesture=gesture.second;
+  else delete gesture.second;
+  return
+ }
  if(!gesture||e&&e.pointerId!==gesture.id)return;
  const g=gesture;gesture=null;
  if(g.mode==='bend'&&!g.grip.existed&&!g.saved&&(!e||e.type!=='pointerup'))delete g.grip.b.art.flex;
