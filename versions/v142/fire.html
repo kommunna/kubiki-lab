@@ -21,7 +21,10 @@ figure{flex:1;min-width:0;background:#fffbf6;border:1px solid #e8dbcf;box-shadow
 figcaption{display:flex;align-items:center;gap:10px;font-weight:720;padding:14px 18px;font-size:16px}
 strong{border-radius:11px;padding:3px 10px;background:#eee7dd;color:#796b5e;font-size:14px}
 figure+figure strong{background:#ffdfb6;color:#a23814}
-canvas{display:block;width:100%;height:auto;background:linear-gradient(#fbf7f0,#f1e8db);touch-action:none;cursor:grab}
+.backdrop{background:linear-gradient(#fbf7f0,#f1e8db)}
+.dark .backdrop{background:#302621}
+.maps .backdrop{background:#000}
+canvas{display:block;width:100%;height:auto;touch-action:none;cursor:grab}
 canvas:active{cursor:grabbing}
 .row{flex-wrap:wrap}output,td{font-variant-numeric:tabular-nums}output{color:#9e3b2b;font-weight:710}
 progress{width:100%;height:7px;accent-color:#c04323;display:block;margin:18px 0 10px;border:none;border-radius:10px;overflow:hidden}
@@ -33,7 +36,6 @@ progress::-webkit-progress-bar{background:#e8ddce}progress::-webkit-progress-val
 #dustRows,#results{overflow-x:auto}
 #results td{white-space:nowrap}
 #fields{margin-top:14px}
-.maps canvas{background:#121822}
 #dustRun{background:#ffdfb6}
 #dustRows td{white-space:nowrap}
 aside{background:#fffbf6;border-radius:18px;padding:16px 21px;margin:16px 0 22px}
@@ -56,8 +58,8 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
 <p>Слева прежний огонь, справа новый. В обоих окнах один и тот же брусок. Потяните его мышью или пальцем, затем остановите.</p>
 <nav id="modes" aria-label="Опыты"></nav>
 <div class="pair">
-<figure><figcaption><strong>v141</strong><span id="leftLabel"></span></figcaption><canvas width="1080" height="594" id="a" aria-label="Сцена в v141"></canvas></figure>
-<figure><figcaption><strong>v142</strong><span id="rightLabel"></span></figcaption><canvas width="1080" height="594" id="b" aria-label="Сцена в v142"></canvas></figure>
+<figure><figcaption><strong>v141</strong><span id="leftLabel"></span></figcaption><div class="backdrop"><canvas width="1080" height="594" id="a" aria-label="Сцена в v141"></canvas></div></figure>
+<figure><figcaption><strong>v142</strong><span id="rightLabel"></span></figcaption><div class="backdrop"><canvas width="1080" height="594" id="b" aria-label="Сцена в v142"></canvas></div></figure>
 </div>
 <div class="row"><div class="tools"><button id="restart">Заново</button><button id="pause">Пауза</button>
 <button id="half" aria-pressed="false">×0,5</button><button id="normal" aria-pressed="true">×1</button><button id="fast" aria-pressed="false">×4</button></div><output id="time"></output></div>
@@ -37633,14 +37635,15 @@ if(typeof module!=='undefined')module.exports=FlameScenes;
  }
  function options(){
   for(const [id,v] of [['tone',soft],['maps',debug],['dark',dark]])el(id).setAttribute('aria-pressed',String(v));
-  document.querySelector('.pair').classList.toggle('maps',debug);
+  const pair=document.querySelector('.pair');
+  pair.classList.toggle('maps',debug);
+  pair.classList.toggle('dark',dark);
   el('tone').textContent=soft?'Края · золотые':'Края · яркие';
   for(const [i,id] of ['leftLabel','rightLabel'].entries()){
    const label=el(id);
    views[i].canvas.setAttribute('aria-label',debug?maps[i]+' v142':'Сцена в v'+(141+i));
    label.previousElementSibling.textContent=debug?'v142 · '+maps[i]:'v'+(141+i);
    label.textContent=debug?'':i?(soft?'Общий поток':'Яркие края'):'Прежний огонь';
-   views[i].canvas.style.background=debug?'#000':dark?'#302621':''
   }
   el('note').textContent=debug?'Слева активное топливо. Справа энергия в воздухе перед окраской. Обе карты показывают один кадр v142. Чем светлее участок, тем выше значение.':modes[scene.key][1]
  }
