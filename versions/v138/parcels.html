@@ -4651,7 +4651,7 @@ function makePlume(sim,W,H,step,s,time){
  const ctx=canvas.getContext('2d'),img=ctx.createImageData(W,H);
  const unit=s/step,grid=Math.max(3,unit*plume.grid);
  const nx=Math.ceil(W/grid)+3,ny=Math.ceil(H/grid)+3,n=nx*ny;
- const tw=Math.ceil(W/8),th=Math.ceil(H/8);
+ const tw=Math.ceil(W/4),th=Math.ceil(H/4);
  return {W,H,step,unit,grid,nx,ny,tw,th,bodies:sim.bodies,canvas,ctx,img,rgba:new Uint32Array(img.data.buffer),
   prev:new Float32Array(W*H),next:new Float32Array(W*H),mask:new Uint8Array(W*H),
   live:new Uint8Array(tw*th),work:new Uint8Array(tw*th),fed:new Uint8Array(tw*th),
@@ -4812,7 +4812,7 @@ function fireSources(f,sim,particles,gx,gy,time){
    const h=1-(y-j)*(y-j)*inv;
    for(let i=x0;i<=x1;i++){
     const v=power*(h-(x-i)*(x-i)*inv),k=j*W+i;
-    if(v>out[k]){if(primary&&mask[k]===1)mask[k]=3;out[k]=v;fed[(j>>3)*tw+(i>>3)]=1}
+    if(v>out[k]){if(primary&&mask[k]===1)mask[k]=3;out[k]=v;fed[(j>>2)*tw+(i>>2)]=1}
    }
   }
  }
@@ -4885,7 +4885,7 @@ function firelight(c,particles,s,time,sim){
   }
   // Grow only occupied tiles by the maximum back-trace distance.
   // Empty space between two fires never runs the transport kernel.
-  const vel=unit*dt,pad=Math.ceil((vel*14+1)/8);
+  const vel=unit*dt,pad=Math.ceil((vel*14+1)/4);
   work.fill(0);
   if(f.on)for(let y=0;y<th;y++)for(let x=0;x<tw;x++)if(live[y*tw+x]){
    const a=Math.max(0,x-pad),b=Math.min(tw,x+pad+1);
@@ -4902,8 +4902,8 @@ function firelight(c,particles,s,time,sim){
   for(let ty=0;ty<th;ty++)for(let tx=0;tx<tw;tx++){
    const tile=ty*tw+tx;
    if(!work[tile]&&!fed[tile])continue;
-   const x0=Math.max(1,8*tx),x1=Math.min(W-1,8*tx+8);
-   const y0=Math.max(1,8*ty),y1=Math.min(H-1,8*ty+8);
+   const x0=Math.max(1,4*tx),x1=Math.min(W-1,4*tx+4);
+   const y0=Math.max(1,4*ty),y1=Math.min(H-1,4*ty+4);
    for(let j=y0;j<y1;j++){
     const v=j/grid,iy=v|0,ay=v-iy,row=iy*nx;
     let h=(ux*x0+uy*j)*a,d=(-uy*x0+ux*j)*a;
