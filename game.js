@@ -605,7 +605,7 @@ function turnSelection(g,p,snap){
   const center=rotate(pos);
   Matter.Body.setAngle(b,angle+a);Matter.Body.setPosition(b,center);
   Matter.Body.setVelocity(b,{x:0,y:0});Matter.Body.setAngularVelocity(b,0);
-  Matter.Sleeping.set(b,false);sim.contain(b);
+  Contacts.Sleeping.set(b,false);sim.contain(b);
   for(const {j,p} of pins){
    const q=rotate(p);q.x+=b.position.x-center.x;q.y+=b.position.y-center.y;
    sim.lab.bind(j,b,q)

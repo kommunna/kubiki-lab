@@ -1,0 +1,169 @@
+'use strict';
+// Sleep transitions and persistent contacts for a single Kubiki world.
+// Motion filter, support ordering and event semantics compatible with
+// Matter.js 0.20.0 by Liam Brummitt (MIT, vendor/Matter-LICENSE.txt).
+(function(root,M){
+const {Events,Common}=M;
+const threshold=.08,bias=.9;
+function set(body,asleep){
+ const was=body.isSleeping;
+ body.isSleeping=asleep;
+ if(asleep){
+  body.sleepCounter=body.sleepThreshold;
+  body.positionImpulse.x=body.positionImpulse.y=0;
+  body.positionPrev.x=body.position.x;body.positionPrev.y=body.position.y;
+  body.anglePrev=body.angle;
+  body.speed=body.angularSpeed=body.motion=0;
+  if(!was)Events.trigger(body,'sleepStart')
+ }else{
+  body.sleepCounter=0;
+  if(was)Events.trigger(body,'sleepEnd')
+ }
+}
+function update(bodies,dt){
+ const ratio=dt/Common._baseDelta;
+ for(let i=0;i<bodies.length;i++){
+  const b=bodies[i];
+  if(b.force.x||b.force.y){set(b,false);continue}
+  // A move or turn since the last contact can invalidate a rest state.
+  // Read the live displacement, without creating a temporary vector.
+  if(b.isSleeping&&b.sleepCounter===b.sleepThreshold&&b.sleepThreshold>0&&ratio>=1&&
+     b.motion===0&&b.angle===b.anglePrev&&b.position.x===b.positionPrev.x&&b.position.y===b.positionPrev.y&&
+     !b.positionImpulse.x&&!b.positionImpulse.y&&!b.speed&&!b.angularSpeed)continue;
+  const scale=Common._baseDelta/b.deltaTime;
+  const x=(b.position.x-b.positionPrev.x)*scale,y=(b.position.y-b.positionPrev.y)*scale;
+  const w=(b.angle-b.anglePrev)*Common._baseDelta/b.deltaTime;
+  const speed=Math.sqrt(x*x+y*y),motion=speed*speed+w*w;
+  b.motion=bias*Math.min(b.motion,motion)+(1-bias)*Math.max(b.motion,motion);
+  if(b.sleepThreshold>0&&b.motion<threshold){
+   if(++b.sleepCounter>=b.sleepThreshold/ratio)set(b,true)
+  }else if(b.sleepCounter>0)b.sleepCounter--
+ }
+}
+function afterCollisions(list){
+ for(let i=0;i<list.length;i++){
+  const p=list[i];
+  if(!p.isActive)continue;
+  const a=p.bodyA.parent,b=p.bodyB.parent;
+  if(a.isSleeping===b.isSleeping||a.isStatic||b.isStatic)continue;
+  if((a.isSleeping?b:a).motion>threshold)set(a.isSleeping?a:b,false)
+ }
+}
+const Sleeping={set,update,afterCollisions};
+
+function hash(a,b){
+ const h=Math.imul(a,73856093)^Math.imul(b,19349663);
+ return h^(h>>>16)
+}
+function support(){
+ return {vertex:null,normalImpulse:0,tangentImpulse:0}
+}
+class Pair{
+ constructor(c,stamp){
+  const a=c.bodyA,b=c.bodyB;
+  // Refitting a fragment can change its id while its previous end
+  // event is still pending. Never derive the stored keys from live ids.
+  this.left=a.id;this.right=b.id;
+  this.bodyA=a;this.bodyB=b;this.collision=c;
+  this.contacts=[support(),support()];
+  this.isSensor=a.isSensor||b.isSensor;
+  this.timeCreated=stamp;
+  c.pair=this
+ }
+ get id(){return this.left.toString(36)+':'+this.right.toString(36)}
+}
+function refresh(p,c,stamp){
+ const a=c.parentA,b=c.parentB,points=p.contacts;
+ p.isActive=true;p.timeUpdated=stamp;p.separation=c.depth;
+ p.inverseMass=a.inverseMass+b.inverseMass;
+ p.friction=Math.min(a.friction,b.friction);
+ p.frictionStatic=Math.max(a.frictionStatic,b.frictionStatic);
+ p.restitution=Math.max(a.restitution,b.restitution);
+ p.slop=Math.max(a.slop,b.slop);
+ p.contactCount=c.supportCount;
+ // Impulses follow the supporting vertex when the two corners swap.
+ const u=c.supports[0],v=c.supports[1];
+ if(points[1].vertex===u||points[0].vertex===v){
+  const first=points[0];points[0]=points[1];points[1]=first
+ }
+ points[0].vertex=u;points[1].vertex=v
+}
+// Keep insertion order for the solver, and a separate numeric index for
+// narrow-phase lookups. No string keys in the frame loop. Backward shifts
+// on deletion preserve probe chains without leaving tombstones behind.
+class PairStore{
+ constructor(){
+  this.list=[];this.collisionStart=[];this.collisionActive=[];this.collisionEnd=[];
+  this.slots=new Array(32).fill(null);this.size=0
+ }
+ clear(){
+  this.list.length=this.collisionStart.length=this.collisionActive.length=this.collisionEnd.length=0;
+  this.slots.fill(null);this.size=0
+ }
+ find(a,b){
+  const slots=this.slots,mask=slots.length-1;
+  let j=hash(a,b)&mask,p;
+  while((p=slots[j])){
+   if(p.left===a&&p.right===b)return p;
+   j=(j+1)&mask
+  }
+  return null
+ }
+ insert(p){
+  const slots=this.slots,mask=slots.length-1;
+  let j=hash(p.left,p.right)&mask;
+  while(slots[j])j=(j+1)&mask;
+  slots[j]=p;this.size++
+ }
+ grow(){
+  const slots=this.slots;
+  this.size=0;this.slots=new Array(slots.length*2).fill(null);
+  for(let i=0;i<slots.length;i++)if(slots[i])this.insert(slots[i])
+ }
+ remove(p){
+  const slots=this.slots,mask=slots.length-1;
+  let hole=hash(p.left,p.right)&mask;
+  while(slots[hole]!==p){
+   if(!slots[hole])throw Error('Missing contact in pair store');
+   hole=(hole+1)&mask
+  }
+  let j=(hole+1)&mask;
+  while(slots[j]){
+   const q=slots[j],home=hash(q.left,q.right)&mask;
+   if(((j-home)&mask)>=((j-hole)&mask)){slots[hole]=q;hole=j}
+   j=(j+1)&mask
+  }
+  slots[hole]=null;this.size--
+ }
+ update(hits,stamp){
+  const list=this.list,start=this.collisionStart,active=this.collisionActive,end=this.collisionEnd;
+  let ns=0,na=0,ne=0,keep=0;
+  for(let i=0;i<hits.length;i++){
+   const c=hits[i];
+   let p=c.pair;
+   if(!p){
+    if(this.size*2>=this.slots.length)this.grow();
+    p=new Pair(c,stamp);
+    this.insert(p);
+    start[ns++]=p;list.push(p)
+   }else if(p.isActive)active[na++]=p;
+   refresh(p,c,stamp)
+  }
+  for(let i=0;i<list.length;i++){
+   const p=list[i];
+   if(p.timeUpdated<stamp){
+    p.isActive=false;p.contactCount=0;
+    // Keep dormant supports for wake-up. An ended pair must remain
+    // readable until the fracture pass has finished borrowing parts.
+    if(!(p.bodyA.sleepCounter>0&&p.bodyB.sleepCounter>0)){
+     this.remove(p);end[ne++]=p;continue
+    }
+   }
+   list[keep++]=p
+  }
+  list.length=keep;start.length=ns;active.length=na;end.length=ne
+ }
+}
+const api={Sleeping,PairStore};
+if(typeof module!=='undefined')module.exports=api;else root.Contacts=api
+})(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);

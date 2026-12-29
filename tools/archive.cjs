@@ -33,7 +33,7 @@ function buildStudy(source){
   .replace(/<script src="([^"?]+)[^"]*"><\/script>/g,(_,src)=>inline(source,src))
 }
 const study=buildStudy(test);
-if(scripts.length!==20||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
+if(scripts.length!==21||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
 fs.mkdirSync(folder);
 fs.writeFileSync(path.join(folder,game),page);
 fs.writeFileSync(path.join(folder,'test.html'),study);
@@ -138,17 +138,16 @@ if(process.argv.includes('--resize')){
  fs.writeFileSync(path.join(folder,'resize.html'),demo)
 }
 if(process.argv.includes('--contours')){
- // The v116 scripts bind their detector to the original Matter step.
- // v117 never routes its steps through this global entry point.
- const ref=[...read('versions/v116/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
- const shared=['vendor/matter.min','flip','water','grains','pbd','lab','flex','surface','fracture','iron','shapes','buoyancy'];
+ // Isolate the frozen physics including all v117 sleep and pair callers.
+ const ref=[...read('versions/v117/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ const shared=['vendor/matter.min','flip','water','grains'];
  if(shared.some((file,i)=>read(file+'.js').trim()!==ref[i].trim())||
-    !ref[12].includes('Detector.collisions=search')||!ref[13].includes('class Sandbox'))throw Error('Missing v116 reference');
- const reference='const Legacy116=((globalThis)=>{\n'+ref[12]+'\n;\n'+ref[13]+
-  '\n;return globalThis.Sandbox\n})({Matter,Water,Grains,PBDSand,Lab,Shapes,Buoyancy});';
+    !ref[13].includes('M.Pairs.update')||!ref[14].includes('class Sandbox'))throw Error('Missing v117 reference');
+ const reference='const Legacy117=((globalThis)=>{\n'+ref.slice(4,15).join('\n;\n')+
+  '\n;return globalThis\n})({Matter,Water,Grains});';
  new vm.Script(reference);
  const demo=buildStudy('tests/contours.html')
-  .replace('<!-- v116 reference -->',()=>'<script>'+reference+'</script>')
+  .replace('<!-- v117 reference -->',()=>'<script>'+reference+'</script>')
   .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
   .replace(matter,()=>matter+font);
  if(/<script [^>]*src=/.test(demo))throw Error('Unresolved contours script');

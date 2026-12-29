@@ -2,7 +2,7 @@
 // Material boundaries, convex contacts and continuous translation tests.
 // Operate on the same live geometry as the tools and deformation system.
 (function(root,M){
-const {Detector,Collision}=M;
+const {Detector}=M;
 const skins=new WeakMap();
 // Small convex decompositions cost less to test directly. A forced pass
 // is useful on the comparison bench for inspecting small cut pieces.
@@ -259,27 +259,17 @@ function supports(a,b,nx,ny,out,count){
  if(count<2&&insideConvex(a.vertices,neighbour))out[count++]=neighbour;
  return count
 }
-// Cache only the *key*. A refit can recycle a part and change its id
-// while the old pair is still awaiting its end event. The live table
-// remains the sole authority on whether an impulse may be reused.
-function pairKey(work,a,b){
- const cache=work.keys;
- if(!cache)return M.Pair.id(a,b);
- const i=(Math.imul(a.id,73856093)^Math.imul(b.id,19349663))&cache.mask;
- const j=2*i;
- if(cache.ids[j]===a.id&&cache.ids[j+1]===b.id)return cache.text[i];
- cache.ids[j]=a.id;cache.ids[j+1]=b.id;
- return cache.text[i]=M.Pair.id(a,b)
-}
-function collide(p,q,det){
- const work=det.contours,depth=measure(p,q,work);
+function collide(p,q,det,depth=measure(p,q,det.contours)){
+ const work=det.contours;
  if(!depth)return null;
  const a=p.id<q.id?p:q,b=p.id<q.id?q:p;
- const pair=det.pairs&&det.pairs.table[pairKey(work,a,b)];
- const c=pair?pair.collision:Collision.create(a,b);
+ const pair=det.pairs?.find(a.id,b.id);
+ const c=pair?pair.collision:{pair:null,bodyA:a,bodyB:b,parentA:a.parent,parentB:b.parent,
+  collided:true,depth:0,face:0,normal:{x:0,y:0},tangent:{x:0,y:0},penetration:{x:0,y:0},
+  supports:[null,null],supportCount:0};
  let {x,y}=work.axis;
  if(x*(b.position.x-a.position.x)+y*(b.position.y-a.position.y)>=0){x=-x;y=-y}
- c.collided=true;c.depth=depth;
+ c.depth=depth;
  c.normal.x=x;c.normal.y=y;
  c.tangent.x=-y;c.tangent.y=x;
  c.penetration.x=x*depth;c.penetration.y=y*depth;
@@ -314,6 +304,81 @@ function near(a,b,gap){
   for(let j=b.parts.length>1?1:0;j<b.parts.length;j++)
    if(measure(a.parts[i],b.parts[j],null,gap))return true;
  return false
+}
+// A compound can meet several neighbours at once. Cache the exact
+// world boxes and vertices of its narrow-phase spans for this search
+// only. Detector bounds include velocity padding; that padding is needed
+// for sweeps, not for individual contact tests at the current pose.
+function pack(body,work){
+ let entry=work.packed.get(body);
+ if(entry&&entry.frame===work.frame)return entry.data;
+ const parts=body.parts;
+ if(!entry||entry.data.length<12*parts.length){
+  entry={data:new Float64Array(12*parts.length)};
+  work.packed.set(body,entry)
+ }
+ entry.frame=work.frame;
+ const d=entry.data;
+ for(let i=1;i<parts.length;i++){
+  const vertices=parts[i].vertices,k=12*i;
+  const p=vertices[0],q=vertices[1],u=vertices[2],v=vertices[3]||u;
+  let l=Math.min(p.x,q.x,u.x,v.x),r=Math.max(p.x,q.x,u.x,v.x);
+  let t=Math.min(p.y,q.y,u.y,v.y),b=Math.max(p.y,q.y,u.y,v.y);
+  for(let j=4;j<vertices.length;j++){
+   const h=vertices[j];l=Math.min(l,h.x);r=Math.max(r,h.x);
+   t=Math.min(t,h.y);b=Math.max(b,h.y)
+  }
+  d[k]=l;d[k+1]=r;d[k+2]=t;d[k+3]=b;
+  d[k+4]=p.x;d[k+5]=p.y;d[k+6]=q.x;d[k+7]=q.y;
+  d[k+8]=u.x;d[k+9]=u.y;d[k+10]=v.x;d[k+11]=v.y
+ }
+ return d
+}
+// Four lanes per projection. Duplicating the last vertex of a triangle
+// preserves both extremal projections and tie ordering.
+function packedDepth(p,q,a,i,b,j,work){
+ if(p.vertices.length>4||q.vertices.length>4)return measure(p,q,work);
+ let depth=Infinity,normal;
+ for(let side=0;side<2;side++){
+  const axes=side?q.axes:p.axes;
+  let best=Infinity,axis;
+  for(let m=0;m<axes.length;m++){
+   const h=axes[m],x=h.x,y=h.y;
+   const u=a[i+4]*x+a[i+5]*y,v=a[i+6]*x+a[i+7]*y,w=a[i+8]*x+a[i+9]*y,z=a[i+10]*x+a[i+11]*y;
+   const r=b[j+4]*x+b[j+5]*y,s=b[j+6]*x+b[j+7]*y,t=b[j+8]*x+b[j+9]*y,o=b[j+10]*x+b[j+11]*y;
+   const overlap=Math.min(Math.max(u,v,w,z)-Math.min(r,s,t,o),Math.max(r,s,t,o)-Math.min(u,v,w,z));
+   if(overlap<=0)return 0;
+   if(overlap<best){best=overlap;axis=h}
+  }
+  if(best<=depth){depth=best;normal=axis}
+ }
+ work.axis=normal;
+ return depth
+}
+function compound(a,b,det,work,n){
+ const left=a.parts,right=b.parts,out=det.collisions,candidates=work.spans;
+ const x=pack(a,work),y=pack(b,work);
+ const min=a.bounds.min,max=a.bounds.max;
+ let count=0;
+ for(let j=1;j<right.length;j++){
+  const k=j*12;
+  if(y[k]>max.x||y[k+1]<min.x||y[k+2]>max.y||y[k+3]<min.y)continue;
+  candidates[count++]=j
+ }
+ if(!count)return n;
+ const lo=b.bounds.min,hi=b.bounds.max;
+ for(let i=1;i<left.length;i++){
+  const k=i*12,l=x[k],r=x[k+1],u=x[k+2],d=x[k+3];
+  if(l>hi.x||r<lo.x||u>hi.y||d<lo.y)continue;
+  const p=left[i];
+  for(let h=0;h<count;h++){
+   const j=candidates[h],m=j*12;
+   if(l>y[m+1]||r<y[m]||u>y[m+3]||d<y[m+2])continue;
+   const q=right[j],depth=packedDepth(p,q,x,k,y,m,work);
+   if(depth)out[n++]=collide(p,q,det,depth)
+  }
+ }
+ return n
 }
 // Preserve support order for warm-starting the contact solver.
 // Only visit spans in the common window of the two bodies.
@@ -351,15 +416,33 @@ function contacts(a,b,det,work,n,trim){
 function stable(b){
  return b.art&&(!b.art.flex||b.art.flex.idle>=4)
 }
+// A parent pair arrives contiguously from the sweep. Merge its parallel
+// constraints before the solver reorders them by age. Distinct corners,
+// penetration depths and source events remain available to the materials.
+// Bound the per-hit scan even for a deeply interlocked complex outline.
+function group(hits,first,end,work){
+ const faces=work.faces;
+ let n=0;
+ for(let i=first;i<end;i++){
+  const c=hits[i],normal=c.normal;
+  let j=0;
+  for(;j<n;j++){
+   const h=hits[faces[j]];
+   if(h.parentA===c.parentA&&h.parentB===c.parentB&&
+      h.normal.x===normal.x&&h.normal.y===normal.y)break
+  }
+  if(j<n)c.face=faces[j];
+  else{
+   c.face=i;
+   if(n<16)faces[n++]=i
+  }
+ }
+}
 function search(det){
  const work=det.contours;
  const bodies=det.bodies,out=det.collisions;
  let n=0;
- const active=det.pairs?.list.length||0;
- if(active>=64&&(!work.keys||work.keys.mask+1<Math.min(8192,active*2))){
-  const size=Math.min(8192,2**Math.ceil(Math.log2(active*3)));
-  work.keys={mask:size-1,ids:new Float64Array(2*size),text:[]}
- }
+ work.frame++;
  bodies.sort(Detector._compareBoundsX);
  for(let i=0;i<bodies.length;i++){
   const a=bodies[i],box=a.bounds,fixed=a.isStatic||a.isSleeping;
@@ -371,14 +454,17 @@ function search(det){
    const x=a.parts.length,y=b.parts.length;
    if(x===1&&y===1){
     const c=collide(a,b,det);
-    if(c)out[n++]=c;
+    if(c){c.face=n;out[n++]=c}
     continue
    }
    // Refitting a live flex on every stroke would rebuild the topology
    // every time. Keep that short-lived shape on the direct contact path.
    const complex=(x>work.limit||y>work.limit)&&stable(a)&&stable(b);
    if(complex&&!overlaps(a,b,work))continue;
-   n=contacts(a,b,det,work,n,x*y>=48)
+   const begin=n;
+   n=x>2&&y>2&&x*y>=36&&x*y<40000?compound(a,b,det,work,n):contacts(a,b,det,work,n,x*y>=48);
+   if(n===begin+1)out[begin].face=begin;
+   else if(n>begin)group(out,begin,n,work)
   }
  }
  out.length=n;
@@ -456,7 +542,7 @@ function clearFlight(a,b,dx,dy,engine){
  return true
 }
 function attach(det,limit=threshold){
- det.contours={limit,axis:null,left:[],right:[],spans:[],local:[],flight:{t:1,body:null},hints:new WeakMap()}
+ det.contours={limit,axis:null,packed:new WeakMap(),frame:0,faces:[],left:[],right:[],spans:[],local:[],flight:{t:1,body:null},hints:new WeakMap()}
 }
 const api={attach,search,boundary,overlaps,contains,insideConvex,near,firstDepth,sweep,clearFlight};
 if(typeof module!=='undefined')module.exports=api;else root.Contours=api

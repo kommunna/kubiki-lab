@@ -6,32 +6,31 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
 const M=require('../vendor/matter.min'),{Body}=M,A=require('../shapes');
 const make=require('../tests/contour-scene');
 const read=f=>fs.readFileSync(f,'utf8');
-const src=[...read('versions/v116/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1].trim());
-const deps=['vendor/matter.min','flip','water','grains','pbd','lab','flex','surface','fracture','iron','shapes','buoyancy'];
-deps.forEach((f,i)=>assert(src[i]===read(f+'.js').trim(),'Changed v116 dependency '+f));
-// Keep the reference physics and detector together. Matter's original
-// search must remain the fallback for a v116 world of simple bodies.
-function load(code,imports={}){
- const module={};
- new Function('module','require',code)(module,ref=>imports[ref]||require('../'+ref));
- return module.exports
-}
-// v116 installs its detector on Matter. v117 calls its own step
-// directly and leaves the reference engine completely alone.
-const old=load(src[12]);
-const v116=load(src[13],{'./contours.js':old});
-const engines=[v116,require('../physics')];
-const scenes=engines.map(S=>make(S,A,M));
-const times=new Map(),now=()=>performance.now();
+const src=[...read('versions/v117/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1].trim());
+// Bind the entire control physics including the old sleep callers.
+// Only unchanged Matter, FLIP, water and grains are shared.
+const deps=['vendor/matter.min','flip','water','grains'];
+deps.forEach((f,i)=>assert(src[i]===read(f+'.js').trim(),'Changed v117 dependency '+f));
+const old={Matter:M,Water:require('../water'),Grains:require('../grains')};
+new Function('globalThis','require','module','exports',src.slice(4,15).join('\n;\n'))(old);
+const engines=[old.Sandbox,require('../physics')];
+const scenes=[make(old.Sandbox,old.Shapes,M),make(engines[1],A,M)];
+const times=new Map(),work=new Map(),now=()=>performance.now();
 let verified=0;
 function compare(a,b){
  assert.equal(a.bodies.length,b.bodies.length);
  assert.equal(a.engine.detector.collisions.length,b.engine.detector.collisions.length);
+ const old=a.engine.pairs,current=b.engine.pairs;
+ assert.equal(old.list.length,current.list.length);
+ assert.equal(old.collisionStart.length,current.collisionStart.length);
+ assert.equal(old.collisionEnd.length,current.collisionEnd.length);
+ assert.equal(old.collisionActive.length,current.collisionActive.length);
+ assert.equal(current.size,current.list.length);
  for(let i=0;i<a.bodies.length;i++){
   const u=a.bodies[i],v=b.bodies[i];
   if(u.position.x!==v.position.x||u.position.y!==v.position.y||u.angle!==v.angle||
      u.velocity.x!==v.velocity.x||u.velocity.y!==v.velocity.y||u.angularVelocity!==v.angularVelocity||
-     u.isSleeping!==v.isSleeping||u.parts.length!==v.parts.length)throw Error('Body '+i+' diverged at '+a.t);
+     u.sleepCounter!==v.sleepCounter||u.motion!==v.motion||u.isSleeping!==v.isSleeping||u.parts.length!==v.parts.length)throw Error('Body '+i+' diverged at '+a.t);
   verified++
  }
 }
@@ -49,7 +48,14 @@ function trial(pass,setup,steps,label){
    const start=now();s.tick();const ms=now()-start;
    if(key)times.get(key)[k].push(ms)
   }
-  compare(...pair)
+  compare(...pair);
+  if(key){
+   const f=pair[1].engine.detector.contours.solver;
+   assert(f.manifolds<=f.rows&&f.batches<=f.rows);
+   if(!work.has(key))work.set(key,[0,0,0]);
+   const w=work.get(key);
+   w[0]+=f.rows;w[1]+=f.manifolds;w[2]+=f.batches
+  }
  }
  return pair
 }
@@ -59,9 +65,22 @@ function output(){
    a.sort((x,y)=>x-y);
    return [.5,.95].map(p=>+a[Math.floor(a.length*p)].toFixed(3))
   });
-  console.log(name,data[0].length,JSON.stringify(summary))
+  console.log(name,data[0].length,JSON.stringify(summary));
+  if(work.has(name)&&(/-pile$/.test(name)||name==='mixed'))
+   console.log('contacts',name,JSON.stringify(work.get(name)))
  }
- times.clear()
+ times.clear();work.clear()
+}
+if(process.argv[2]==='--rings'){
+ // Longer run for near-tangent pairs versus densely interlocked ones.
+ for(let pass=-2;pass<12;pass++){
+  for(const name of (pass&1?['arc','ring']:['ring','arc'])){
+   trial(pass,k=>scenes[k].grid(name,'pile'),60,i=>i>10&&pass>=0&&name+'-pile')
+  }
+ }
+ output();
+ console.log('Verified body steps',verified);
+ return
 }
 if(process.argv[2]==='--wood'){
  impacts('wood',12,12,80);
@@ -82,6 +101,7 @@ for(const name of ['iron','wood','ring','rock','timber','metal','mixed','arc']){
  output()
 }
 function strike(k,kind,n){
+ const A=k?require('../shapes'):old.Shapes;
  const s=new engines[k](2700,620*n,60);s.gravity(0,0);
  for(let i=0;i<n;i++){
   const y=300+i*620;
@@ -107,7 +127,7 @@ for(const [kind,n] of [['strip',1],['strip',30],['wood',1],['wood',12]])impacts(
 for(const kind of ['iron','metal'])for(const hit of [false,true]){
  for(let pass=-3;pass<11;pass++){
   trial(pass,k=>{
-   const s=scenes[k].grid(kind);
+   const s=scenes[k].grid(kind),A=s.shapes;
    for(let i=0;i<30;i++)s.tick();
    const a=A.create(s,'iron','rectangle',{x:275,y:60,w:80,h:10});
    Body.setStatic(A.create(s,'iron','rectangle',{x:hit?275:410,y:91,w:80,h:10}),true);
@@ -118,9 +138,7 @@ for(const kind of ['iron','metal'])for(const hit of [false,true]){
  }
  output()
 }
-// A real strike must retain four substeps. A clear path in a fixed
-// ring is the one intentional change of timestep: check collisions
-// and actual step counts separately, not bitwise integration equality.
+// A real strike must retain four substeps. Both versions skip the void.
 for(const hit of [false,true]){
  const label=hit?'ring-wall':'ring-hole';
  const data=[[],[]];times.set(label,data);
@@ -129,7 +147,7 @@ for(const hit of [false,true]){
   for(let j=0;j<2;j++){
    const k=(pass+j)&1,s=pair[k]=scenes[k].grid('metal');
    for(let i=0;i<30;i++)s.tick();
-   const ring=A.create(s,'iron','ring',{x:200,y:15,w:170,h:170});
+   const A=s.shapes,ring=A.create(s,'iron','ring',{x:200,y:15,w:170,h:170});
    Body.setStatic(ring,true);
    const chip=A.create(s,'iron','rectangle',{x:hit?310:265,y:95,w:20,h:10});
    Body.setVelocity(chip,{x:22,y:0});
@@ -141,11 +159,11 @@ for(const hit of [false,true]){
    });
    const start=now();s.tick();const ms=now()-start;
    if(pass>=0)data[k].push(ms);
-   assert.equal(steps,hit||k===0?4:1);
+   assert.equal(steps,hit?4:1);
    assert.equal(touches>0,hit);
    assert.equal(s.bodies.length,98)
   }
-  if(hit)compare(...pair)
+  compare(...pair);
  }
  output()
 }

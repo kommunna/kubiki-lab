@@ -2,7 +2,8 @@
 // Material masks stay in body coordinates for editing, heat and fluids.
 // Deformable solids use continuous outlines and independent contact proxies.
 (function(root,M){
-const {Body,Bodies,Sleeping}=M;
+const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
+const {Body,Bodies}=M;
 const Fracture=typeof require==="function"?require("./fracture.js"):root.Fracture;
 const Iron=typeof require==="function"?require("./iron.js"):root.Iron;
 const Flex=typeof require==="function"?require("./flex.js"):root.Flex;

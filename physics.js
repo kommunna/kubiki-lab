@@ -1,12 +1,13 @@
 'use strict';
 (function(root,M,Water,Grains){
+const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
 const Contours=typeof require==='function'?require('./contours.js'):root.Contours;
 const Rigid=typeof require==='function'?require('./rigid.js'):root.Rigid;
 const PBDSand=typeof require==='function'?require('./pbd.js'):root.PBDSand;
 const Shapes=typeof require==='function'?require('./shapes.js'):root.Shapes;
 const Buoyancy=typeof require==='function'?require('./buoyancy.js'):root.Buoyancy;
 const Lab=typeof require==='function'?require('./lab.js'):root.Lab;
-const {Bodies,Body,Composite,Engine,Sleeping}=M;
+const {Bodies,Body,Composite}=M;
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const rand=(a,b)=>a+(b-a)*Math.random();
 const dt=1/60;
@@ -61,8 +62,7 @@ function fingerContact(body,start,ux,uy,length,r,left,top,right,bottom){
 }
 class Sandbox{
  constructor(w,h,size,notify=()=>{}){
-  this.engine=Engine.create({enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
-  Contours.attach(this.engine.detector);
+  this.engine=Rigid.create({enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
   this.engine.gravity.y=.9;
   this.rebounds=new Map();
   this.rubberTotal=0;this.restless=this.oppenheimer=this.fifty=false;
@@ -91,7 +91,7 @@ class Sandbox{
   this.barriers=new Shapes.ParticleWalls();this.shapes=Shapes;this.lab=new Lab(this);this.grains=this.pbd=new PBDSand();this.water=new Water();this.crop=new WeakMap();
   M.Events.on(this.engine,'collisionEnd',({pairs})=>{
    for(const {bodyA,bodyB} of pairs){
-    // Matter retires compound contacts when both parents are asleep.
+    // The pair store retires compound contacts when both parents are asleep.
     // Waking the stack here would restart it every sleep interval.
     if(bodyA.parent.isSleeping&&bodyB.parent.isSleeping&&
        this.pbd.inStack(bodyA.parent,bodyB.parent))continue;
@@ -786,7 +786,7 @@ class Sandbox{
   snapshot.drops=this.water.snapshot();return snapshot
  }
  restore(state){
-  this.clear();Engine.clear(this.engine);
+  this.clear();Rigid.clear(this.engine);
   const {t,w,h,bodies,balloons,particles,rings,gusts,links,count}=state;
   if(this.w!==w||this.h!==h)this.setWalls(w,h);
   Object.assign(this,{t,w,h,bodies,balloons,particles,rings,gusts,links,count});

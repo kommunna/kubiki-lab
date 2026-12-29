@@ -9,7 +9,7 @@ function signature(c){
   ...c.supports.slice(0,c.supportCount).map(p=>[p.body.id,p.index])]
 }
 function check(det){
- const expected=Detector.collisions(det).map(signature);
+ const expected=Detector.collisions(Detector.create({bodies:det.bodies})).map(signature);
  const actual=C.search(det).map(signature);
  assert.deepEqual(actual,expected);
  return expected.length

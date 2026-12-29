@@ -1,7 +1,8 @@
 'use strict';
 // Archimedes' principle in 2D with unit thickness. Units are the same as
 // Matter's mass/area and the sandbox's velocity in pixels per fixed tick.
-(function(root,{Body,Sleeping}){
+(function(root,{Body}){
+const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
 const WATER=.0011,dt2=(1000/60)**2;
 const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
 

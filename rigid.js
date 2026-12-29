@@ -1,10 +1,11 @@
 'use strict';
-// Kubiki rigid-body step. Uses the existing world, pair records, sleep and
+// Kubiki rigid-body step. Owns contacts and sleep. Reuses the world and
 // joint constraints. No global overrides or parallel copies of the world.
 // Integration, resolver conventions and event order adapted from Matter.js
 // 0.20.0 by Liam Brummitt, MIT. See vendor/Matter-LICENSE.txt.
 (function(root,M,Contours){
-const {Common,Composite,Events,Constraint,Sleeping,Detector,Resolver:R}=M;
+const {Sleeping,PairStore}=typeof require==='function'?require('./contacts.js'):root.Contacts;
+const {Common,Composite,Events,Constraint,Detector,Resolver:R}=M;
 // Translate, rotate, and refit in a single traversal. All parts of one
 // body use the same sin/cos. Preserve arithmetic order at the last bit:
 // changing a projection tie can change which corner supports a stack.
@@ -89,41 +90,60 @@ function applyPositions(bodies){
 // corrections change before the joint pass, so rebuild the lever arms
 // after that pass. Keep the warm-start impulses on the actual contacts.
 // Compatible with Matter.js 0.20 (MIT, vendor/Matter-LICENSE.txt).
-const stride=16;
-// One row per active nonsensor pair. During position iterations this
-// holds the normal and the two response weights. Velocity iterations
-// reuse the row for friction and two sets of lever arms/effective mass.
+// Velocity layout per pair: list index, normal (2), friction (2),
+// restitution, separation, support count, then two sets of lever arms
+// (4), inverse effective mass (1) and cached impulses (2). The first
+// row of a batch stores its exclusive end at offset 22.
+const stride=23;
+// One pressure constraint per ordered pair of bodies and exact normal.
+// The projection is identical for every contact on this manifold. Keep
+// its two products separate to preserve the addition order at each depth.
+// Per-point weights still apply in creation order, including multiple
+// contacts on separated feet. Merging their arms would change torque.
 function preparePositions(state,list,dt,damping){
- const scale=Math.min(1,Math.max(0,dt/M.Common._baseDelta)),factor=R._positionDampen*(damping||1);
+ const scale=Math.min(1,Math.max(0,dt/Common._baseDelta)),factor=R._positionDampen*(damping||1);
  if(state.data.length<list.length*stride){
-  state.data=new Float64Array(stride*Math.max(16,2**Math.ceil(Math.log2(list.length))))
+  const n=Math.max(16,2**Math.ceil(Math.log2(list.length)));
+  state.data=new Float64Array(stride*n);
+  state.faces=new Float64Array(8*n);
+  state.points=new Float64Array(4*n);
+  state.index=new Int32Array(n)
  }
- const data=state.data;
- let k=0;
+ const r=state.points,f=state.faces,index=state.index;
+ if(list.length)index.fill(-1,0,list.length);
+ let k=0,g=0;
  for(let i=0;i<list.length;i++){
   const p=list[i];
   if(!p.isActive||p.isSensor)continue;
   const c=p.collision,a=c.parentA,b=c.parentB;
-  state.a[k/stride]=a.positionImpulse;state.b[k/stride]=b.positionImpulse;
-  data[k]=i;data[k+1]=c.normal.x;data[k+2]=c.normal.y;data[k+3]=c.depth;
-  data[k+4]=p.slop*scale;
-  data[k+5]=a.isStatic||a.isSleeping?0:factor/a.totalContacts;
-  data[k+6]=b.isStatic||b.isSleeping?0:factor/b.totalContacts;
-  data[k+7]=a.isStatic||b.isStatic?2:1;
-  k+=stride
+  let j=index[c.face];
+  if(j===-1){
+   j=index[c.face]=g;
+   state.a[g/8]=a.positionImpulse;state.b[g/8]=b.positionImpulse;
+   f[g]=c.normal.x;f[g+1]=c.normal.y;
+   f[g+2]=a.isStatic||a.isSleeping?0:factor/a.totalContacts;
+   f[g+3]=b.isStatic||b.isSleeping?0:factor/b.totalContacts;
+   f[g+4]=p.slop*scale;
+   f[g+5]=a.isStatic||b.isStatic?2:1;
+   g+=8
+  }
+  r[k]=i;r[k+1]=j;r[k+2]=c.depth;
+  k+=4
  }
- state.end=k;
+ state.rows=k/4;state.manifolds=g/8;state.batches=0;
+ state.end=state.rows*stride
 }
 function solvePosition(state){
- const r=state.data,A=state.a,B=state.b,end=state.end;
- // Read all gaps before changing any position (Jacobi order).
- for(let i=0,k=0;k<end;k+=stride,i++){
+ const r=state.points,f=state.faces,A=state.a,B=state.b,end=state.rows*4;
+ for(let i=0,j=0;j<state.manifolds*8;j+=8,i++){
   const a=A[i],b=B[i];
-  r[k+8]=r[k+3]+r[k+1]*(b.x-a.x)+r[k+2]*(b.y-a.y)
+  f[j+6]=f[j]*(b.x-a.x);f[j+7]=f[j+1]*(b.y-a.y)
  }
- for(let i=0,k=0;k<end;k+=stride,i++){
-  const p=(r[k+8]-r[k+4])*r[k+7],x=r[k+1]*p,y=r[k+2]*p;
-  const ma=r[k+5],mb=r[k+6];
+ for(let k=0;k<end;k+=4){
+  const j=r[k+1],i=j/8;
+  const gap=r[k+3]=r[k+2]+f[j+6]+f[j+7];
+  const p=(gap-f[j+4])*f[j+5],x=f[j]*p,y=f[j+1]*p;
+  const ma=f[j+2],mb=f[j+3];
   if(ma){const a=A[i];a.x+=x*ma;a.y+=y*ma}
   if(mb){const b=B[i];b.x-=x*mb;b.y-=y*mb}
  }
@@ -131,19 +151,27 @@ function solvePosition(state){
 function prepareVelocities(state,list,dt){
  const ratio=dt/M.Common._baseDelta,drag=ratio*ratio*ratio;
  const friction=R._frictionNormalMultiplier*ratio;
- const r=state.data;
- for(let k=0;k<state.end;k+=stride){
-  const pair=list[r[k]],c=pair.collision,a=c.parentA,b=c.parentB;
-  pair.separation=r[k+8];
-  const nx=r[k+1],ny=r[k+2],share=1/pair.contactCount;
+ const r=state.data,points=state.points,faces=state.faces;
+ let first=0,prevA,prevB;
+ for(let k=0,m=0;k<state.end;k+=stride,m+=4){
+  const pair=list[r[k]=points[m]],c=pair.collision,a=c.parentA,b=c.parentB;
+  if(a!==prevA||b!==prevB){
+   first=k;prevA=a;prevB=b;state.batches++
+  }
+  r[first+22]=k+stride;
+  r[k+6]=pair.separation=points[m+3];
+  r[k+7]=pair.contactCount;
+  const jFace=points[m+1];
+  const nx=r[k+1]=faces[jFace],ny=r[k+2]=faces[jFace+1],share=1/pair.contactCount;
   r[k+3]=pair.friction*pair.frictionStatic*friction;
   r[k+4]=pair.friction*drag;
   r[k+5]=1+pair.restitution;
   for(let i=0;i<pair.contactCount;i++){
-   const j=k+6+5*i,contact=pair.contacts[i],v=contact.vertex;
+   const j=k+8+7*i,contact=pair.contacts[i],v=contact.vertex;
    const ax=v.x-a.position.x,ay=v.y-a.position.y;
    const bx=v.x-b.position.x,by=v.y-b.position.y;
    const normal=contact.normalImpulse,tangent=contact.tangentImpulse;
+   r[j+5]=normal;r[j+6]=tangent;
    if(normal||tangent){
     const x=nx*normal-ny*tangent,y=ny*normal+nx*tangent;
     if(!a.isStatic&&!a.isSleeping){
@@ -162,47 +190,66 @@ function prepareVelocities(state,list,dt){
  }
  state.threshold=-R._restingThresh*ratio;
 }
+// Consecutive manifolds acting on the same ordered pair can share a
+// single velocity update. Keep the two-corner sampling points and each
+// incremental impulse in the original order, including warm starts.
 function solveVelocity(state,list){
  const r=state.data,threshold=state.threshold,tangentLimit=R._restingThreshTangent;
+ let k=0;
+ while(k<state.end){
+  const c=list[r[k]].collision,a=c.parentA,b=c.parentB,stop=r[k+22];
+  const moveA=!a.isStatic&&!a.isSleeping,moveB=!b.isStatic&&!b.isSleeping;
+  const ma=a.inverseMass,mb=b.inverseMass,ia=a.inverseInertia,ib=b.inverseInertia;
+  const xA=a.position.x,yA=a.position.y,xB=b.position.x,yB=b.position.y;
+  let xa=a.positionPrev.x,ya=a.positionPrev.y,ra=a.anglePrev;
+  let xb=b.positionPrev.x,yb=b.positionPrev.y,rb=b.anglePrev;
+  for(;k<stop;k+=stride){
+   const nx=r[k+1],ny=r[k+2];
+   const ax=xA-xa,ay=yA-ya,alpha=a.angle-ra;
+   const bx=xB-xb,by=yB-yb,beta=b.angle-rb;
+   const end=k+8+7*r[k+7];
+   for(let j=k+8;j<end;j+=7){
+    const u=ax-r[j+1]*alpha-(bx-r[j+3]*beta);
+    const v=ay+r[j]*alpha-(by+r[j+2]*beta);
+    const speed=nx*u+ny*v,slide=-ny*u+nx*v,abs=Math.abs(slide);
+    const stick=Math.max(0,Math.min(1,r[k+6]+speed))*r[k+3];
+    const slipping=abs>stick;
+    const limit=slipping?abs:R._frictionMaxStatic;
+    const mass=r[j+4];
+    let normal=r[k+5]*speed*mass;
+    let tangent=(slipping?(slide>0?1:-1)*Math.min(abs,r[k+4]):slide)*mass;
+    if(speed<threshold)r[j+5]=0;
+    else{
+     const before=r[j+5];
+     r[j+5]=Math.min(0,before+normal);
+     normal=r[j+5]-before
+    }
+    if(abs>tangentLimit)r[j+6]=0;
+    else{
+     const before=r[j+6];
+     r[j+6]=Math.max(-limit,Math.min(limit,before+tangent));
+     tangent=r[j+6]-before
+    }
+    const x=nx*normal-ny*tangent,y=ny*normal+nx*tangent;
+    if(moveA){
+     xa+=x*ma;ya+=y*ma;ra+=(r[j]*y-r[j+1]*x)*ia
+    }
+    if(moveB){
+     xb-=x*mb;yb-=y*mb;rb-=(r[j+2]*y-r[j+3]*x)*ib
+    }
+   }
+  }
+  if(moveA){a.positionPrev.x=xa;a.positionPrev.y=ya;a.anglePrev=ra}
+  if(moveB){b.positionPrev.x=xb;b.positionPrev.y=yb;b.anglePrev=rb}
+ }
+}
+function storeImpulses(state,list){
+ const r=state.data;
  for(let k=0;k<state.end;k+=stride){
-  const pair=list[r[k]],c=pair.collision,a=c.parentA,b=c.parentB;
-  const nx=r[k+1],ny=r[k+2],prevA=a.positionPrev,prevB=b.positionPrev;
-  // Sample relative velocity once for both supports, just as on entry
-  // to a pair in the sequential impulse solver.
-  const ax=a.position.x-prevA.x,ay=a.position.y-prevA.y,alpha=a.angle-a.anglePrev;
-  const bx=b.position.x-prevB.x,by=b.position.y-prevB.y,beta=b.angle-b.anglePrev;
+  const pair=list[r[k]];
   for(let i=0;i<pair.contactCount;i++){
-   const j=k+6+5*i,contact=pair.contacts[i];
-   const u=ax-r[j+1]*alpha-(bx-r[j+3]*beta);
-   const v=ay+r[j]*alpha-(by+r[j+2]*beta);
-   const speed=nx*u+ny*v,slide=-ny*u+nx*v,abs=Math.abs(slide);
-   const stick=Math.max(0,Math.min(1,pair.separation+speed))*r[k+3];
-   const slipping=abs>stick;
-   const limit=slipping?abs:R._frictionMaxStatic;
-   const mass=r[j+4];
-   let normal=r[k+5]*speed*mass;
-   let tangent=(slipping?(slide>0?1:-1)*Math.min(abs,r[k+4]):slide)*mass;
-   if(speed<threshold)contact.normalImpulse=0;
-   else{
-    const before=contact.normalImpulse;
-    contact.normalImpulse=Math.min(0,before+normal);
-    normal=contact.normalImpulse-before
-   }
-   if(abs>tangentLimit)contact.tangentImpulse=0;
-   else{
-    const before=contact.tangentImpulse;
-    contact.tangentImpulse=Math.max(-limit,Math.min(limit,before+tangent));
-    tangent=contact.tangentImpulse-before
-   }
-   const x=nx*normal-ny*tangent,y=ny*normal+nx*tangent;
-   if(!a.isStatic&&!a.isSleeping){
-    prevA.x+=x*a.inverseMass;prevA.y+=y*a.inverseMass;
-    a.anglePrev+=(r[j]*y-r[j+1]*x)*a.inverseInertia
-   }
-   if(!b.isStatic&&!b.isSleeping){
-    prevB.x-=x*b.inverseMass;prevB.y-=y*b.inverseMass;
-    b.anglePrev-=(r[j+2]*y-r[j+3]*x)*b.inverseInertia
-   }
+   const j=k+8+7*i,contact=pair.contacts[i];
+   contact.normalImpulse=r[j+5];contact.tangentImpulse=r[j+6]
   }
  }
 }
@@ -224,7 +271,14 @@ function step(engine,millis){
  integrate(bodies,dt,engine.gravity);
  Events.trigger(engine,'beforeSolve',event);
  joints(bodies,links,dt,engine.constraintIterations);
- M.Pairs.update(pairs,Contours.search(detector),stamp);
+ // If all bodies rest, there can be no new collisions. Still retire
+ // old pairs and run callbacks, including sleepers supported by sand.
+ let moving=false;
+ for(let i=0;i<bodies.length;i++){
+  if(!bodies[i].isStatic&&!bodies[i].isSleeping){moving=true;break}
+ }
+ if(!moving)detector.collisions.length=0;
+ pairs.update(moving?Contours.search(detector):detector.collisions,stamp);
  const list=pairs.list;
  if(engine.enableSleeping)Sleeping.afterCollisions(list);
  notify(engine,'collisionStart',pairs.collisionStart,event);
@@ -242,7 +296,8 @@ function step(engine,millis){
  joints(bodies,links,dt,engine.constraintIterations);
  if(state.end){
   prepareVelocities(state,list,dt);
-  for(let i=0;i<engine.velocityIterations;i++)solveVelocity(state,list)
+  for(let i=0;i<engine.velocityIterations;i++)solveVelocity(state,list);
+  storeImpulses(state,list)
  }
  for(let i=0;i<bodies.length;i++)M.Body.updateVelocities(bodies[i]);
  notify(engine,'collisionActive',pairs.collisionActive,event);
@@ -253,7 +308,15 @@ function step(engine,millis){
  Events.trigger(engine,'afterUpdate',event);
  timing.lastElapsed=Common.now()-start
 }
-const api={step};
+function create(options){
+ const engine=M.Engine.create({...options,pairs:new PairStore()});
+ Contours.attach(engine.detector);
+ return engine
+}
+function clear(engine){
+ engine.pairs.clear();Detector.clear(engine.detector)
+}
+const api={create,clear,step};
 if(typeof module!=='undefined')module.exports=api;else root.Rigid=api
 })(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter,
  typeof require==='function'?require('./contours.js'):globalThis.Contours);

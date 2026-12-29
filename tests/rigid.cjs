@@ -5,11 +5,10 @@ const assert=require('node:assert/strict');
 const M=require('../vendor/matter.min');
 const {Engine,Body,Bodies,Composite,Events,Constraint,Sleeping}=M;
 const original=[Engine.update,M.Detector.collisions,M.Resolver.solvePosition,M.Resolver.solveVelocity];
-const Rigid=require('../rigid'),C=require('../contours');
+const Rigid=require('../rigid'),{PairStore,Sleeping:Rest}=require('../contacts');
 assert.deepEqual([Engine.update,M.Detector.collisions,M.Resolver.solvePosition,M.Resolver.solveVelocity],original);
 function setup(custom){
- const e=Engine.create({enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
- if(custom)C.attach(e.detector);
+ const e=(custom?Rigid:Engine).create({enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
  const boxes=[Bodies.rectangle(350,415,850,30,{isStatic:true}),
   Bodies.rectangle(350,295,610,4,{isStatic:true,isSensor:true})];
  for(let i=0;i<96;i++){
@@ -33,10 +32,10 @@ function advance({e,boxes,pivot,events},step,i){
  events.length=0;
  if(i===18)Composite.remove(e.world,pivot);
  if(i===25)boxes[10].id=M.Common.nextId();
- if(i===37)Sleeping.set(boxes[24],true);
+ if(i===37)(step===Rigid.step?Rest:Sleeping).set(boxes[24],true);
  if(i===43)Body.applyForce(boxes[24],boxes[24].position,{x:.002,y:-.04});
  if(i===74)Body.setAngularVelocity(boxes[29],-.085);
- if(i===86)Engine.clear(e);
+ if(i===86)(step===Rigid.step?Rigid:Engine).clear(e);
  if(i===87)Composite.setModified(e.world,true,false,true);
  step(e,1000/60/(i%11===5?4:1))
 }
@@ -61,10 +60,10 @@ for(let i=0;i<135;i++){
  for(let j=0;j<old.boxes.length;j++){
   const a=old.boxes[j],b=current.boxes[j];
   for(const key of ['position','positionPrev','velocity','angle','angularVelocity',
-   'anglePrev','positionImpulse','constraintImpulse','isSleeping','bounds']){
+   'anglePrev','positionImpulse','constraintImpulse','isSleeping','sleepCounter','motion','bounds']){
    assert.deepEqual(a[key],b[key],key+' at step '+i+', body '+j)
   }
  }
 }
-assert(current.e.detector.contours.keys);
+assert(current.e.pairs instanceof PairStore);
 console.log('OK: 135 steps, events, sensors, pin, wake, reset, refit,',pairs,'pairs,',impulses,'contact impulses')

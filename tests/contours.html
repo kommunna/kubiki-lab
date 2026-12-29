@@ -26,6 +26,8 @@ small{font-size:14px}
 canvas{display:block;width:100%;height:auto;border-radius:16px;background:#fffaf4;border:1px solid #ebdfd0}
 progress{display:block;width:100%;height:8px;margin:12px 0}
 p{font-size:15px;line-height:1.5;font-weight:650}
+.counts:not([hidden]){display:flex;flex-wrap:wrap;gap:8px 24px;padding-top:12px;font-size:15px}
+.counts b{font-variant-numeric:tabular-nums;color:#195e56}
 @media(max-width:710px){article{align-items:flex-start;flex-direction:column;gap:4px;padding:12px}section{gap:9px}select{flex-basis:100%}}
 </style>
 <main>
@@ -46,45 +48,51 @@ p{font-size:15px;line-height:1.5;font-weight:650}
 <button id="run">Сравнить версии</button>
 </div>
 <section>
-<article>v116 <strong id="old">— мс</strong><small id="oldTail">p95 —</small></article>
-<article>v117 <strong id="fresh">— мс</strong><small id="freshTail">p95 —</small></article>
+<article>v117 <strong id="old">— мс</strong><small id="oldTail">p95 —</small></article>
+<article>v118 <strong id="fresh">— мс</strong><small id="freshTail">p95 —</small></article>
 </section>
 <canvas id="sceneView" width="1040" height="476" aria-label="Физические границы 96 предметов"></canvas>
 <progress id="steps" value="0" max="60" aria-label="Ход сравнения"></progress>
 <footer><output id="result">Выберите сцену для сравнения</output><small id="parts"></small></footer>
+<div id="counts" class="counts" hidden>
+<span>Контакты <b id="inputs"></b></span>
+<span>Проекции давления <b id="patches"></b></span>
+<span>Группы для расчёта скорости <b id="batches"></b></span>
+</div>
 <p id="note"></p>
 <p>Одна сцена из 96 предметов проходит два расчёта с поочерёдной сменой порядка. Показаны медиана и p95 времени шага физики за 50 шагов после прогрева. Время рисования исключено. Бирюзовые линии показывают физические границы, красные точки отмечают опоры контактов.</p>
 </main>
 <script src="../vendor/matter.min.js"></script>
+<script src="../contacts.js?v=118"></script>
 <script src="../flip.js?v=47"></script>
 <script src="../water.js?v=103"></script>
 <script src="../grains.js?v=103"></script>
-<script src="../pbd.js?v=103"></script>
-<script src="../lab.js?v=113"></script>
+<script src="../pbd.js?v=118"></script>
+<script src="../lab.js?v=118"></script>
 <script src="../flex.js?v=113"></script>
 <script src="../surface.js?v=114"></script>
 <script src="../fracture.js?v=115"></script>
 <script src="../iron.js?v=113"></script>
-<script src="../shapes.js?v=115"></script>
-<script src="../buoyancy.js?v=55"></script>
-<!-- v116 reference -->
-<script src="../contours.js?v=117"></script>
-<script src="../rigid.js?v=117"></script>
-<script src="../physics.js?v=117"></script>
+<script src="../shapes.js?v=118"></script>
+<script src="../buoyancy.js?v=118"></script>
+<!-- v117 reference -->
+<script src="../contours.js?v=118"></script>
+<script src="../rigid.js?v=118"></script>
+<script src="../physics.js?v=118"></script>
 <script src="../art.js?v=115"></script>
 <script src="contour-scene.js"></script>
 <script>
 'use strict';
 (()=>{
  const el=id=>document.getElementById(id);
- if(typeof Legacy116==='undefined'){
-  location.replace('../versions/v117/contours.html');return
+ if(typeof Legacy117==='undefined'){
+  location.replace('../versions/v118/contours.html');return
  }
- const control=contourScenes(Legacy116,Shapes,Matter);
+ const control=contourScenes(Legacy117.Sandbox,Legacy117.Shapes,Matter);
  const scenes=contourScenes(Sandbox,Shapes,Matter);
  const view=el('sceneView'),c=view.getContext('2d'),choose=el('shape'),run=el('run'),edges=el('edges');
  const result=el('result'),progress=el('steps'),format=v=>v.toFixed(2).replace('.',',')+' мс';
- let pair,step,warm,times,same;
+ let pair,step,warm,times,same,rows,patches,batches;
  function paint(){
   const s=pair[1],scale=Math.min(view.width/s.w,view.height/s.h);
   c.resetTransform();c.clearRect(0,0,view.width,view.height);
@@ -106,13 +114,12 @@ p{font-size:15px;line-height:1.5;font-weight:650}
  function reset(){
   const mixed=choose.value==='mixed',make=source=>mixed?source.mixed():source.grid(choose.value);
   pair=[make(control),make(scenes)];
+  rows=patches=batches=0;el("counts").hidden=true;
   step=0;warm=mixed?65:10;times=[[],[]];same=true;
   progress.max=warm+50;progress.value=0;
-  const bodies=pair[1].bodies,limit=pair[1].engine.detector.contours.limit;
-  const complex=bodies.filter(b=>b.parts.length>limit).length;
+  const bodies=pair[1].bodies;
   el('parts').textContent='Фигур для контактов · '+bodies.reduce((n,b)=>n+Math.max(1,b.parts.length-1),0);
-  el('note').textContent='Время шага физики без отрисовки. Бирюзовые линии показывают границы материала, красные точки — опоры. '+
-   (complex?'В v117 поиск по контурам дополнен иерархией границ.':'В v117 движение и контакты этих тел рассчитывает новый движок.');
+  el('note').textContent='После прогрева показаны суммы за измеренные шаги. В v118 контакты одной пары тел с одинаковой нормалью делят расчёт давления. Соседние контакты тех же тел обновляют скорость вместе. Все точки опоры сохраняются.';
   for(const id of ['old','fresh']){el(id).textContent='— мс';el(id+'Tail').textContent='p95 —'}
   result.textContent='Готово к запуску';paint()
  }
@@ -124,10 +131,21 @@ p{font-size:15px;line-height:1.5;font-weight:650}
   }
   step++;progress.value=step;
   const [a,b]=pair;
+  if(step>warm){
+   const f=b.engine.detector.contours.solver;
+   rows+=f.rows;patches+=f.manifolds;batches+=f.batches;
+   el('counts').hidden=false;
+   el('inputs').textContent=rows.toLocaleString('ru');
+   el('patches').textContent=patches.toLocaleString('ru');
+   el('batches').textContent=batches.toLocaleString('ru')
+  }
+  const old=a.engine.pairs,current=b.engine.pairs;
+  if(old.list.length!==current.list.length||old.collisionStart.length!==current.collisionStart.length||
+     old.collisionActive.length!==current.collisionActive.length||old.collisionEnd.length!==current.collisionEnd.length)same=false;
   if(a.engine.detector.collisions.length!==b.engine.detector.collisions.length||a.bodies.length!==b.bodies.length)same=false;
   for(let i=0;same&&i<a.bodies.length;i++){
    const p=a.bodies[i],q=b.bodies[i];
-   same=p.position.x===q.position.x&&p.position.y===q.position.y&&p.angle===q.angle&&p.velocity.x===q.velocity.x&&p.velocity.y===q.velocity.y&&p.angularVelocity===q.angularVelocity&&p.isSleeping===q.isSleeping&&p.parts.length===q.parts.length
+   same=p.position.x===q.position.x&&p.position.y===q.position.y&&p.angle===q.angle&&p.velocity.x===q.velocity.x&&p.velocity.y===q.velocity.y&&p.angularVelocity===q.angularVelocity&&p.isSleeping===q.isSleeping&&p.sleepCounter===q.sleepCounter&&p.motion===q.motion&&p.parts.length===q.parts.length
   }
   if(step%5===0)paint();
   if(step<=warm)result.textContent='Прогрев · '+step+' / '+warm;

@@ -1,7 +1,8 @@
 'use strict';
 // Unified particle solver. Dry sand keeps its accelerated contact kernel.
 (function(root,Grains){
-const {Body,Sleeping}=typeof require==='function'?require('./vendor/matter.min.js'):root.Matter;
+const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
+const {Body}=typeof require==='function'?require('./vendor/matter.min.js'):root.Matter;
 // The two downhill sides are relative to the current gravity vector.
 const LEFT=1,RIGHT=2,BASE=4,PASSES=4;
 // Effective sand density for 2D contact patches, in the same mass/area
