@@ -342,8 +342,10 @@ function near(a,b,gap){
 }
 // Project directly from compact records. Preserve both the within-face
 // tie order and the preference for the second shape at equal depth.
+// Triangles carry a duplicate last corner in the fourth lane. In
+// this common case the data layout is fixed, including the first axis.
+// Larger convex pieces keep the general projection in measure().
 function packedDepth(a,i,ae,b,j,be,work){
- const an=i+5+2*a[i+4],bn=j+5+2*b[j+4];
  const ax0=a[i+5],ay0=a[i+6],ax1=a[i+7],ay1=a[i+8];
  const ax2=a[i+9],ay2=a[i+10],ax3=a[i+11],ay3=a[i+12];
  const bx0=b[j+5],by0=b[j+6],bx1=b[j+7],by1=b[j+8];
@@ -352,20 +354,11 @@ function packedDepth(a,i,ae,b,j,be,work){
  for(let side=0;side<2;side++){
   const h=side?b:a,end=side?be:ae;
   let best=Infinity,ax=0,ay=0;
-  for(let m=side?Math.max(bn,j+13):Math.max(an,i+13);m<end;m+=2){
+  for(let m=side?j+13:i+13;m<end;m+=2){
    const x=h[m],y=h[m+1];
    const u=ax0*x+ay0*y,v=ax1*x+ay1*y,w=ax2*x+ay2*y,z=ax3*x+ay3*y;
    const r=bx0*x+by0*y,s=bx1*x+by1*y,t=bx2*x+by2*y,o=bx3*x+by3*y;
-   let lo=Math.min(u,v,w,z),hi=Math.max(u,v,w,z),low=Math.min(r,s,t,o),high=Math.max(r,s,t,o);
-   for(let k=i+13;k<an;k+=2){
-    const val=a[k]*x+a[k+1]*y;
-    if(val<lo)lo=val;if(val>hi)hi=val
-   }
-   for(let k=j+13;k<bn;k+=2){
-    const val=b[k]*x+b[k+1]*y;
-    if(val<low)low=val;if(val>high)high=val
-   }
-   const overlap=Math.min(hi-low,high-lo);
+   const overlap=Math.min(Math.max(u,v,w,z)-Math.min(r,s,t,o),Math.max(r,s,t,o)-Math.min(u,v,w,z));
    if(overlap<=0)return 0;
    if(overlap<best){best=overlap;ax=x;ay=y}
   }
@@ -416,7 +409,8 @@ function compound(a,b,det,work,n){
     const j=candidates[h],m=bb[j];
     if(l>y[m+1]||r<y[m]||u>y[m+3]||d<y[m+2])continue;
     work.exact++;
-    const depth=packedDepth(x,k,aa[i+1],y,m,bb[j+1],work);
+    const depth=x[k+4]<=4&&y[m+4]<=4?packedDepth(x,k,aa[i+1],y,m,bb[j+1],work)
+     :measure(left[i],right[j],work);
     if(depth)out[n++]=collide(left[i],right[j],det,depth,x,k,y,m)
    }
    first=end

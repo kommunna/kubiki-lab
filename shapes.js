@@ -126,11 +126,7 @@ function fractureParts(sim,b,first){
  // A donor can change vertex count before its old slot is visited.
  // Decide which slots will be refitted before mutating any donor.
  const reserved=first.sheetCut?new Uint8Array(b.parts.length):null;
- let held;
- for(const list of [pairs.list,pairs.collisionEnd])for(const pair of list){
-  if(pair.bodyA.parent===b)(held??=new Set()).add(pair.bodyA);
-  if(pair.bodyB.parent===b)(held??=new Set()).add(pair.bodyB)
- }
+ const held=b.parts.length>1?pairs.protectedParts():null;
  for(let i=1;i<b.parts.length;i++){
   const p=b.parts[i],span=first.sheetCut&&first.rects[i-1]?.points;
   if(span&&span.length===p.vertices.length){reserved[i]=1;continue}
@@ -261,7 +257,8 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
    for(const path of mesh.loops)for(const p of path)points.push({x:(p[0]-mesh.cx)*d,y:(p[1]-mesh.cy)*d})
   }else for(const p of mesh.rim)points.push({x:(p[0]-mesh.cx)*d,y:(p[1]-mesh.cy)*d});
   const hull=Vertices.hull(points);
-  if(continuous&&b.label==='wood'&&parts.length&&hull.length<=96){
+  if(continuous&&parts.length&&hull.length<=96&&
+     (b.label==='wood'||b.label==='iron'&&b.position.x===0&&b.position.y===0)){
    // The compound takes its mass and inertia from the child
    // trapezoids in setParts. Keep the very same hull, normals and centre
    // rounding, without constructing a second copy as a temporary body.
@@ -1003,7 +1000,7 @@ function conduct(b){
  return peak
 }
 
-// Between cuts Matter owns the pose of one rigid parent. Flex owns relative
+// Between cuts one rigid parent owns the pose. Flex owns relative
 // displacement in the material frame. A section cannot span a hole.
 function deformable(b){
  return !!(b?.art&&Object.hasOwn(Fracture.laws,b.label))
@@ -1016,7 +1013,7 @@ function beam(b,impactSheet=false){
  if(state&&o.relax)delete o.relax;
  return state
 }
-function ironPaths(r,tolerance){
+function ironPaths(r,tolerance,rectangle=false){
  const {base:m,start,vertical}=r;
  const point=(x,y)=>vertical?[y-start,x]:[x-start,y];
  const loops=[];
@@ -1032,7 +1029,9 @@ function ironPaths(r,tolerance){
   }
   return loops
  }
- if(m.rim||m.loops){
+ if(rectangle){
+  loops.push([point(0,0),point(m.right,0),point(m.right,m.bottom),point(0,m.bottom)])
+ }else if(m.rim||m.loops){
   for(const loop of m.loops||[m.rim])loops.push(loop.map(([x,y])=>point(x,y)))
  }else{
   const edges=new Map();
@@ -1504,7 +1503,15 @@ function materialState(b,rest,impactSheet=false){
  const bottom=vertical?m.left:m.top,depth=(vertical?m.right:m.bottom)-bottom;
  if(width<8||m.cells.size<24)return;
  let lo,hi,single,strip;
- if(ref)({lo,hi,single,strip}=ref);
+ // Fresh editor rectangles have a full row-major mask. Their rest
+ // sections and simplified perimeter are exact without walking cells,
+ // constructing unit edges or tracing them back into a four-point loop.
+ const rectangle=!ref&&m.primitive==='rectangle'&&m.rects?.length===1&&!m.rim&&!m.loops&&
+  m.left===0&&m.top===0&&depth>=3&&m.cells.size===width*depth&&m.cells.values().next().value===0;
+ if(rectangle){
+  lo=new Int32Array(width);hi=new Int32Array(width).fill(depth);
+  single=true;strip=!m.sheetCut&&!m.scars&&width>=2.2*m.cells.size/width
+ }else if(ref)({lo,hi,single,strip}=ref);
  else{
   lo=new Int32Array(width).fill(1e8),hi=new Int32Array(width).fill(-1e8);
   for(const id of m.cells){
@@ -1527,10 +1534,11 @@ function materialState(b,rest,impactSheet=false){
  if(promote)strip=false;
  const r={kind:b.label,thickness:m.cells.size/width,idle:0,peak:0};
  const n=Math.max(6,Math.min(96,Math.round(width/2.5)));
+ const samples=new Float64Array(4*(n+1));
  Object.assign(r,{vertical,start,width,depth,bottom,lo,hi,strip,single,n,pitch:width/n,
-  q:new Float64Array(n+1),strain:new Float64Array(n+1),v:new Float64Array(n+1),
-  offset:new Int32Array(width),flat:strip&&m.rects?.length===1&&!m.rim,base:m,painted:new Float64Array(n+1)});
- if(!r.flat){r.paths=ref?.paths||ironPaths(r);r.restArea=ref?.restArea||contourArea(r.paths)}
+  q:samples.subarray(0,n+1),strain:samples.subarray(n+1,2*(n+1)),v:samples.subarray(2*(n+1),3*(n+1)),
+  offset:new Int32Array(width),flat:strip&&m.rects?.length===1&&!m.rim,base:m,painted:samples.subarray(3*(n+1))});
+ if(!r.flat){r.paths=ref?.paths||ironPaths(r,undefined,rectangle);r.restArea=ref?.restArea||contourArea(r.paths)}
  if(id&&!ref&&!promote){
   if(restShapes.size>=24)restShapes.delete(restShapes.keys().next().value);
   restShapes.set(id,{base:m,lo,hi,single,strip,paths:r.paths,restArea:r.restArea})
@@ -1966,7 +1974,8 @@ function tear(sim,b,r,cuts){
  if(!contours&&r.flat)contours=groups.map((cells,i)=>{
   const start=edges[i],width=edges[i+1]-start;
   const n=Math.max(1,Math.round(width/r.pitch)),pitch=width/n;
-  const q=Float64Array.from({length:n+1},(_,k)=>Flex.at(r,start+k*pitch));
+  const q=new Float64Array(n+1);
+  for(let k=0;k<=n;k++)q[k]=Flex.at(r,start+k*pitch);
   return stripMesh({...r,start:r.start+start,width,n,pitch,q},cells)
  });
  if(!contours&&r.cloud&&!r.flat&&groups.length===bins.length&&m.loops?.length===1){

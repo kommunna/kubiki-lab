@@ -42,14 +42,20 @@ function skin(map,field,out){
 const templates=new Map();
 function dynamic(r,ref){
  const {n,step,x,y,groups,skin,sum}=ref;
+ // Rupture can initialise dozens of clouds on one tick. Keep one
+ // allocation per cloud. None of these views overlap or escape to the
+ // immutable template. A snapshot copies the same backing store once.
+ const count=r.strip?0:skin.to.length-1;
+ const data=vec((r.strip?10:12)*n+4*count);
+ let offset=0;
+ function field(size=n){const i=offset;offset+=size;return data.subarray(i,offset)}
  const c=r.cloud={n,step,x,y,groups,skin,sum,sectionScale:ref.sectionScale,
-  dx:vec(n),dy:vec(n),vx:vec(n),vy:vec(n),px:vec(n),py:vec(n),hot:vec(n),
-  fx:vec(n),fy:vec(n),changed:0,permanent:false,res:vec(n)};
+  dx:field(),dy:field(),vx:field(),vy:field(),px:field(),py:field(),hot:field(),
+  fx:field(),fy:field(),changed:0,permanent:false,res:field()};
  if(!r.strip){
   c.gauges=ref.gauges;
-  const count=skin.to.length-1;
-  c.wasX=vec(n);c.wasY=vec(n);c.u=vec(count);c.v=vec(count);
-  c.lastX=vec(count);c.lastY=vec(count)
+  c.wasX=field();c.wasY=field();c.u=field(count);c.v=field(count);
+  c.lastX=field(count);c.lastY=field(count)
  }
  return r
 }
@@ -297,15 +303,18 @@ function match(c,tmp,stiffness,stretch,first){
   dx[i]*=stretch
  }
 }
-const buffers=new WeakMap();
+// A fit is synchronous. Only scratch data is shared: every lane is
+// reset or overwritten before use, no references to a body or its skin
+// are retained. The largest template has 200 sites.
+const buffers=[];
 function work(c){
- let tmp=buffers.get(c);
+ const n=c.n;
+ let tmp=buffers[n];
  if(!tmp){
-  const n=c.n;
   const data=vec(6*n),slice=i=>data.subarray(i*n,(i+1)*n);
   tmp={u:slice(0),v:slice(1),a:slice(2),b:slice(3),rx:slice(4),ry:slice(5),
    fixed:new Uint8Array(n)};
-  buffers.set(c,tmp)
+  if(n<=200)buffers[n]=tmp
  }
  return tmp
 }

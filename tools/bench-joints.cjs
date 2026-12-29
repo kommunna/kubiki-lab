@@ -1,6 +1,6 @@
 'use strict';
 // Alternate complete ticks. No drawing or comparisons inside timed regions.
-const assert=require('node:assert/strict'),old=require('./reference.cjs')(121);
+const assert=require('node:assert/strict'),old=require('./reference.cjs')(122);
 const make=require('../tests/contour-scene');
 const scenes=[make(old.Sandbox,old.Shapes,{Body:old.RigidBodies.Body}),
  make(require('../physics'),require('../shapes'),require('../bodies'))];

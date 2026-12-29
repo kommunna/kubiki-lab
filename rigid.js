@@ -31,13 +31,13 @@ function integrate(bodies,dt,g,frame){
   transform(b,v.x,v.y,b.angularVelocity,frame)
  }
 }
-function applyPositions(bodies){
+function applyPositions(bodies,frame){
  for(let i=0;i<bodies.length;i++){
   const b=bodies[i],p=b.positionImpulse,x=p.x,y=p.y;
   b.totalContacts=0;
   if(!x&&!y)continue;
   b.position.x+=x;b.position.y+=y;
-  Geometry.translate(b,x,y);
+  Geometry.translate(b,x,y,frame);
   b.positionPrev.x+=x;b.positionPrev.y+=y;
   if(x*b.velocity.x+y*b.velocity.y<0){p.x=0;p.y=0}
   else{p.x*=positionMemory;p.y*=positionMemory}
@@ -110,11 +110,14 @@ function prepareVelocities(state,list,dt){
  const ratio=dt/Runtime.delta,drag=ratio*ratio*ratio;
  const friction=frictionScale*ratio;
  const r=state.data,points=state.points,faces=state.faces;
+ const left=state.left??=[],right=state.right??=[];
  let first=0,prevA,prevB;
  for(let k=0,m=0;k<state.end;k+=stride,m+=4){
   const pair=list[r[k]=points[m]],c=pair.collision,a=c.parentA,b=c.parentB;
   if(a!==prevA||b!==prevB){
-   first=k;prevA=a;prevB=b;state.batches++
+   // Do the pair -> collision -> parent lookup only on this pass.
+   // Later velocity iterations read consecutive runs of parent pairs.
+   first=k;prevA=left[state.batches]=a;prevB=right[state.batches]=b;state.batches++
   }
   r[first+22]=k+stride;
   r[k+6]=pair.separation=points[m+3];
@@ -151,11 +154,11 @@ function prepareVelocities(state,list,dt){
 // Consecutive manifolds acting on the same ordered pair can share a
 // single velocity update. Keep the two-corner sampling points and each
 // incremental impulse in the original order, including warm starts.
-function solveVelocity(state,list){
+function solveVelocity(state){
  const r=state.data,threshold=state.threshold,tangentLimit=slideSpeed;
  let k=0;
- while(k<state.end){
-  const c=list[r[k]].collision,a=c.parentA,b=c.parentB,stop=r[k+22];
+ for(let h=0;h<state.batches;h++){
+  const a=state.left[h],b=state.right[h],stop=r[k+22]|0;
   const moveA=!a.isStatic&&!a.isSleeping,moveB=!b.isStatic&&!b.isSleeping;
   const ma=a.inverseMass,mb=b.inverseMass,ia=a.inverseInertia,ib=b.inverseInertia;
   const xA=a.position.x,yA=a.position.y,xB=b.position.x,yB=b.position.y;
@@ -165,7 +168,7 @@ function solveVelocity(state,list){
    const nx=r[k+1],ny=r[k+2];
    const ax=xA-xa,ay=yA-ya,alpha=a.angle-ra;
    const bx=xB-xb,by=yB-yb,beta=b.angle-rb;
-   const end=k+8+7*r[k+7];
+   const end=k+8+7*(r[k+7]|0);
    for(let j=k+8;j<end;j+=7){
     const u=ax-r[j+1]*alpha-(bx-r[j+3]*beta);
     const v=ay+r[j]*alpha-(by+r[j+2]*beta);
@@ -202,6 +205,8 @@ function solveVelocity(state,list){
  }
 }
 function storeImpulses(state,list){
+ // Drop strong references to destroyed bodies, keep the slots.
+ state.left.fill(null,0,state.batches);state.right.fill(null,0,state.batches);
  const r=state.data;
  for(let k=0;k<state.end;k+=stride){
   const pair=list[r[k]];
@@ -261,11 +266,11 @@ function advance(engine,bodies,links,event,stamp){
  }
  preparePositions(state,list,dt,Math.min(1,20/engine.positionIterations));
  if(state.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(state);
- applyPositions(bodies);
+ applyPositions(bodies,frame);
  engine.joints.solve(bodies,links,dt,engine.constraintIterations);
  if(state.end){
   prepareVelocities(state,list,dt);
-  for(let i=0;i<engine.velocityIterations;i++)solveVelocity(state,list);
+  for(let i=0;i<engine.velocityIterations;i++)solveVelocity(state);
   storeImpulses(state,list)
  }
  for(let i=0;i<bodies.length;i++)Body.updateVelocities(bodies[i]);

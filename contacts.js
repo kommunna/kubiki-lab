@@ -94,9 +94,23 @@ function refresh(p,c,stamp){
 class PairStore{
  constructor(){
   this.list=[];this.collisionStart=[];this.collisionActive=[];this.collisionEnd=[];
-  this.slots=new Array(32).fill(null);this.size=0
+  this.slots=new Array(32).fill(null);this.size=0;
+  this.held=null
+ }
+ // During a burst, every tear consults the same support owners. Build
+ // their set only on the first request. References survive through the
+ // end event and are dropped when the next contact pass starts.
+ protectedParts(){
+  if(!this.held){
+   const held=this.held=new Set();
+   for(const list of [this.list,this.collisionEnd])for(let i=0;i<list.length;i++){
+    const p=list[i];held.add(p.bodyA);held.add(p.bodyB)
+   }
+  }
+  return this.held
  }
  clear(){
+  this.held=null;
   this.list.length=this.collisionStart.length=this.collisionActive.length=this.collisionEnd.length=0;
   this.slots.fill(null);this.size=0
  }
@@ -136,6 +150,7 @@ class PairStore{
   slots[hole]=null;this.size--
  }
  update(hits,stamp){
+  this.held=null;
   const list=this.list,start=this.collisionStart,active=this.collisionActive,end=this.collisionEnd;
   let ns=0,na=0,ne=0,keep=0;
   for(let i=0;i<hits.length;i++){

@@ -61,8 +61,8 @@ p{font-size:15px;line-height:1.5;font-weight:650}
 <button id="run">Сравнить версии</button>
 </div>
 <section>
-<article>v121 <strong id="old">— мс</strong><small id="oldTail">p95 —</small></article>
-<article>v122 <strong id="fresh">— мс</strong><small id="freshTail">p95 —</small></article>
+<article>v122 <strong id="old">— мс</strong><small id="oldTail">p95 —</small></article>
+<article>v123 <strong id="fresh">— мс</strong><small id="freshTail">p95 —</small></article>
 </section>
 <canvas id="sceneView" width="1040" height="476" aria-label="Физические границы 96 предметов"></canvas>
 <progress id="steps" value="0" max="60" aria-label="Ход сравнения"></progress>
@@ -77,8 +77,8 @@ p{font-size:15px;line-height:1.5;font-weight:650}
 <p>В каждой версии по 96 тел. Порядок запуска чередуется. Крупное число показывает медиану, p95 — время, в которое укладывается 95% замеров. Меньше — лучше. Отрисовку и сверку результатов измерение не учитывает. Бирюзовые линии показывают физические границы, красные точки отмечают опоры контактов.</p>
 </main>
 <script src="../world.js?v=122"></script>
-<script src="../contacts.js?v=122"></script>
-<script src="../geometry.js?v=120"></script>
+<script src="../contacts.js?v=123"></script>
+<script src="../geometry.js?v=123"></script>
 <script src="../bodies.js?v=122"></script>
 <script src="../flip.js?v=47"></script>
 <script src="../water.js?v=120"></script>
@@ -89,12 +89,12 @@ p{font-size:15px;line-height:1.5;font-weight:650}
 <script src="../flex.js?v=113"></script>
 <script src="../surface.js?v=114"></script>
 <script src="../fracture.js?v=115"></script>
-<script src="../iron.js?v=113"></script>
-<script src="../shapes.js?v=122"></script>
+<script src="../iron.js?v=123"></script>
+<script src="../shapes.js?v=123"></script>
 <script src="../buoyancy.js?v=120"></script>
-<!-- v121 reference -->
-<script src="../contours.js?v=122"></script>
-<script src="../rigid.js?v=122"></script>
+<!-- v122 reference -->
+<script src="../contours.js?v=123"></script>
+<script src="../rigid.js?v=123"></script>
 <script src="../physics.js?v=122"></script>
 <script src="../art.js?v=115"></script>
 <script src="contour-scene.js?v=121"></script>
@@ -102,10 +102,10 @@ p{font-size:15px;line-height:1.5;font-weight:650}
 'use strict';
 (()=>{
  const el=id=>document.getElementById(id);
- if(typeof Legacy121==='undefined'){
-  location.replace('../versions/v122/contours.html');return
+ if(typeof Legacy122==='undefined'){
+  location.replace('../versions/v123/contours.html');return
  }
- const control=contourScenes(Legacy121.Sandbox,Legacy121.Shapes,{Body:Legacy121.RigidBodies.Body,Sleeping:Legacy121.Contacts.Sleeping});
+ const control=contourScenes(Legacy122.Sandbox,Legacy122.Shapes,{Body:Legacy122.RigidBodies.Body,Sleeping:Legacy122.Contacts.Sleeping});
  const scenes=contourScenes(Sandbox,Shapes,{Body:RigidBodies.Body,Sleeping:Contacts.Sleeping});
  const view=el('sceneView'),c=view.getContext('2d'),choose=el('shape'),run=el('run'),edges=el('edges');
  const result=el('result'),progress=el('steps'),format=v=>v.toFixed(2).replace('.',',')+' мс';

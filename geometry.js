@@ -82,7 +82,26 @@ function read(body,frame=begin()){
 // Solver corrections are pure translations. There is no new query in
 // this pass. Do not fetch axes, compute angles, or repack for a search.
 // Keep velocity padding separate from the exact endpoints of each span.
-function translate(body,dx,dy){
+function translate(body,dx,dy,frame){
+ const g=frame&&stores.get(body);
+ if(g&&g.frame===frame){
+  // During position correction all corners get exactly the same shift.
+  // The unpadded extrema from this search can be shifted in the same
+  // order as the corners. Never subtract velocity from rounded bounds.
+  const v=body.velocity,parts=body.parts,data=g.data,index=g.offsets;
+  const l=v.x>0?0:v.x,r=v.x>0?v.x:0,t=v.y>0?0:v.y,d=v.y>0?v.y:0;
+  g.frame=0;
+  for(let i=0;i<parts.length;i++){
+   const p=parts[i],vertices=p.vertices,box=p.bounds,k=index[i];
+   if(i){p.position.x+=dx;p.position.y+=dy}
+   for(let j=0;j<vertices.length;j++){
+    const q=vertices[j];q.x+=dx;q.y+=dy
+   }
+   box.min.x=data[k]+dx+l;box.max.x=data[k+1]+dx+r;
+   box.min.y=data[k+2]+dy+t;box.max.y=data[k+3]+dy+d
+  }
+  return
+ }
  const v=body.velocity;
  const l=v.x>0?0:v.x,r=v.x>0?v.x:0,t=v.y>0?0:v.y,d=v.y>0?v.y:0;
  const parts=body.parts;
@@ -116,6 +135,7 @@ function transform(body,dx,dy,angle,frame,editing=false){
  // A joint can move a body again before this same search.
  const g=prior&&(prior.requested||prior.frame===frame)?reserve(body,frame):null;
  if(g)g.requested=false;
+ if(!angle&&!editing&&!g)return translate(body,dx,dy);
  let k=0;
  for(let i=0;i<parts.length;i++){
   const p=parts[i],vertices=p.vertices,box=p.bounds;
