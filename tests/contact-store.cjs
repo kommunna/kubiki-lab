@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const M=require('../vendor/matter.min');
+const M=require('../tools/reference.cjs')(121).Matter;
 const Rigid=require('../rigid'),{PairStore,Sleeping}=require('../contacts');
 const {Body,Bodies,Composite,Events}=M;
 // Reference lifecycle for repeated growth, removal in the middle of
@@ -58,7 +58,7 @@ function bench(custom){
  const floor=feet(20),object=feet(.4);
  Body.setStatic(floor,true);
  Body.setVelocity(object,{x:.18,y:.25});
- Composite.add(e.world,[floor,object]);
+ if(custom)e.world.add([floor,object]);else Composite.add(e.world,[floor,object]);
  return {e,object}
 }
 const old=bench(false),fresh=bench(true);
@@ -99,7 +99,7 @@ try{
   }
  }
  const e=Rigid.create({enableSleeping:true});
- Composite.add(e.world,[box,floor]);
+ e.world.add([box,floor]);
  const events=[];
  Events.on(box,'sleepStart sleepEnd',ev=>events.push(ev.name));
  for(let i=0;i<120;i++)Rigid.step(e,1000/60);

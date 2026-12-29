@@ -2,7 +2,7 @@
 // These tests exercise the solver and actual contour, independently of
 // the comparison page or visual overlay.
 const assert=require('node:assert/strict');
-const S=require('../physics'),Matter=require('../vendor/matter.min');
+const S=require('../physics'),{Body}=require('../bodies');
 const p=(x,y)=>({x,y});
 function empty(){
  const sim=new S(900,620,60);sim.gravity(0,0);return sim
@@ -65,7 +65,7 @@ function quiet(sim,count){
 for(const speed of [17,41,46]){
  const sim=empty(),A=sim.shapes;
  const b=A.create(sim,'iron','ring',{x:350,y:260,w:200,h:200}),mass=b.mass;
- Matter.Body.setVelocity(sim.add('iron',450,226),p(0,speed));
+ Body.setVelocity(sim.add('iron',450,226),p(0,speed));
  const history=[];
  for(let i=0;i<8;i++){
   sim.tick();
@@ -118,7 +118,7 @@ for(const speed of [20,21]){
  const sim=empty(),A=sim.shapes;
  const b=A.create(sim,'iron','rectangle',{x:250,y:300,w:400,h:14});
  sim.nail(b,p(265,307));sim.nail(b,p(635,307));
- for(const x of [362,538])Matter.Body.setVelocity(sim.add('iron',x,269),p(0,speed));
+ for(const x of [362,538])Body.setVelocity(sim.add('iron',x,269),p(0,speed));
  sim.tick();
  const {cloud,front}=b.art.flex;
  assert(front.advance>0&&front.advance<1);

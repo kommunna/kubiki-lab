@@ -1,7 +1,7 @@
 'use strict';
 // Structural checks independent of the timing harness.
 const assert=require('node:assert/strict');
-const M=require('../vendor/matter.min'),{Body,Bodies,Detector}=M;
+const M=require('../tools/reference.cjs')(121).Matter,{Body,Bodies,Detector}=M;
 const G=require('../geometry'),C=require('../contours'),R=require('../rigid'),S=require('../physics');
 function check(body,g=G.read(body)){
  const d=g.data,o=g.offsets;
@@ -72,9 +72,9 @@ function compare(det,frame){
 }
 {
  const e=R.create(),a=compound(19),b=compound(19);
- M.Composite.add(e.world,[a,b]);check(a);check(b);
+ e.world.add([a,b]);check(a);check(b);
  let expected;
- M.Events.on(e,'beforeSolve',()=>{
+ require('../world').Events.on(e,'beforeSolve',()=>{
   // The broad boxes still overlap. An old record would return the
   // correct number of pairs but the wrong penetration or corner.
   Body.translate(b,{x:2.5,y:-1.3});

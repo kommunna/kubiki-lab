@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const Sandbox=require('../physics.js');
-const {Sleeping}=require('../vendor/matter.min.js');
+const {Sleeping}=require('../contacts');
 const w=780,h=490,s=60,step=s*.135;
 const run=(sim,n)=>{for(let i=0;i<n;i++)sim.tick()};
 function pool(){

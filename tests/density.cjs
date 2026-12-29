@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const Sandbox=require('../physics.js'),{Body}=require('../vendor/matter.min.js');
+const Sandbox=require('../physics.js'),{Body}=require('../bodies');
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8, a+' != '+b);
 const area=grid=>grid.cells.reduce((a,b)=>a+b,0)*grid.dx*grid.dy;
 function grain(s,x,y,r=3){

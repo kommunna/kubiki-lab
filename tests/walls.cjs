@@ -2,7 +2,7 @@
 // Tag particles by their starting side. A surviving count alone cannot
 // distinguish a good seal from two equal streams leaking in opposite ways.
 const assert=require('node:assert/strict');
-const Sandbox=require('../physics.js'),{Body}=require('../vendor/matter.min.js');
+const Sandbox=require('../physics.js'),{Body}=require('../bodies');
 const random=Math.random;
 function scene(kind,w=480,h=420){
  let seed=21;

@@ -2,7 +2,7 @@
 // Point joints and distance constraints for Kubiki. Projection, damping and
 // warm-start conventions compatible with Matter.js 0.20.0 by Liam Brummitt
 // and contributors (MIT, vendor/Matter-LICENSE.txt).
-(function(root,Common){
+(function(root,Runtime){
 const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
 const {transform}=typeof require==='function'?require('./geometry.js'):root.Geometry;
 
@@ -17,7 +17,7 @@ function create(o){
   length=Math.sqrt(x*x+y*y)
  }
  return {
-  id:Common.nextId(),type:'constraint',label:o.label??'Constraint',
+  id:Runtime.nextId(),type:'constraint',label:o.label??'Constraint',
   bodyA:a,bodyB:b,pointA:p,pointB:q,angleA:a?.angle,angleB:b?.angle,
   length,stiffness:o.stiffness??(length?1:.7),damping:o.damping??0,
   angularStiffness:o.angularStiffness??0
@@ -35,7 +35,7 @@ function rotate(p,da){
 // can replace the whole world. Rebuild before each set of iterations.
 const stride=8;
 function prepare(s,links,dt){
- const n=links.length,scale=Math.max(0,Math.min(1,dt/(1000/60)));
+ const n=links.length,scale=Math.max(0,Math.min(1,dt/Runtime.delta));
  if(s.rows.length<n*stride)s.rows=new Float64Array(stride*2**Math.ceil(Math.log2(Math.max(8,n))));
  const r=s.rows;
  let fixed=0,mobile=n*stride;
@@ -154,4 +154,4 @@ class Solver{
 }
 const api={create,Solver};
 if(typeof module!=='undefined')module.exports=api;else root.Joints=api
-})(globalThis,(typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter).Common);
+})(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);

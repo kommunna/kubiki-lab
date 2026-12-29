@@ -1,6 +1,6 @@
 'use strict';
 const S=require('../physics'),assert=require('node:assert/strict');
-const {Body}=require('../vendor/matter.min');
+const {Body}=require('../bodies');
 function init(fast,uniform){
  let seed=61;
  const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);

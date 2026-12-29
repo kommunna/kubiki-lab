@@ -1,8 +1,8 @@
 'use strict';
 // Material boundaries, convex contacts and continuous translation tests.
 // Operate on the same live geometry as the tools and deformation system.
-(function(root,M){
-const {Detector}=M;
+(function(root,Runtime){
+const byLeftEdge=(a,b)=>a.bounds.min.x-b.bounds.min.x;
 const Geometry=typeof require==='function'?require('./geometry.js'):root.Geometry;
 const skins=new WeakMap();
 // Small convex decompositions cost less to test directly. A forced pass
@@ -487,14 +487,14 @@ function search(det,frame=Geometry.begin()){
  const bodies=det.bodies,out=det.collisions;
  let n=0;
  work.frame=frame;work.possible=work.tested=work.exact=0;
- bodies.sort(Detector._compareBoundsX);
+ bodies.sort(byLeftEdge);
  for(let i=0;i<bodies.length;i++){
   const a=bodies[i],box=a.bounds,fixed=a.isStatic||a.isSleeping;
   for(let j=i+1;j<bodies.length;j++){
    const b=bodies[j],other=b.bounds;
    if(other.min.x>box.max.x)break;
    if(box.max.y<other.min.y||box.min.y>other.max.y||fixed&&(b.isStatic||b.isSleeping)||
-      !Detector.canCollide(a.collisionFilter,b.collisionFilter))continue;
+      !Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
    const x=a.parts.length,y=b.parts.length;
    if(x===1&&y===1){
     const c=collide(a,b,det);
@@ -543,7 +543,7 @@ function sweepPart(a,b,x,y,dx,dy,hit){
   if(-l<depth){depth=-l;px=-u;py=-v}
   if(r<depth){depth=r;px=u;py=v}
  }
- // Matter allows a tiny initial overlap. Always allow separating motion.
+ // Allow a tiny initial overlap. Always allow separating motion.
  if(enter<0){
   if(dx*px+dy*py>=-1e-7)return;
   nx=px;ny=py;enter=0
@@ -570,7 +570,7 @@ function sweep(a,b,x,y,dx,dy,hit,work,any=false){
 // Leave linked, driven and fluid-loaded scenes on the conservative path.
 function clearFlight(a,b,dx,dy,engine){
  if(!stable(b)||a.timeScale!==1||engine.timing.timeScale!==1||b.velocity.x||b.velocity.y)return false;
- const box=a.bounds,g=engine.gravity,h2=M.Common._baseDelta**2;
+ const box=a.bounds,g=engine.gravity,h2=Runtime.delta**2;
  const radius=Math.hypot(box.max.x-box.min.x,box.max.y-box.min.y);
  const margin=1+h2*(Math.hypot(g.x,g.y)*g.scale+Math.hypot(a.force.x,a.force.y)*a.inverseMass)
   +radius*(Math.abs(a.angularVelocity)+Math.abs(a.torque*a.inverseInertia)*h2)
@@ -590,4 +590,4 @@ function attach(det,limit=threshold){
 }
 const api={attach,search,boundary,overlaps,contains,insideConvex,near,firstDepth,sweep,clearFlight};
 if(typeof module!=='undefined')module.exports=api;else root.Contours=api
-})(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);
+})(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);

@@ -5,7 +5,7 @@ const path=require('node:path');
 if(!process.argv[2])throw Error('Supply a previous checkout');
 const wood=process.argv.includes('--wood');
 const versions=[path.resolve(process.argv[2]),path.resolve(__dirname,'..')].map(base=>
- [require(base+'/physics'),require(base+'/vendor/matter.min')]);
+ [require(base+'/physics'),require('./checkout.cjs')(base)]);
 function make([S,M],n){
  const sim=new S(900,620*n,60);sim.gravity(0,0);
  for(let i=0;i<n;i++){

@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const S=require('../physics'),{Body,Sleeping,Composite}=require('../vendor/matter.min');
+const S=require('../physics'),{Body}=require('../bodies'),{Sleeping}=require('../contacts');
 const {control,archiveEngine}=require('./wood-tools.cjs');
 const pt=(x,y)=>({x,y});
 function tick(s,n){for(let i=0;i<n;i++)s.tick()}
@@ -126,7 +126,7 @@ if(require.main===module){
  tick(sim,5);assert(chip.art.fade<opacity);
  const copy=sim.pasteSelection(sim.copySelection([chip]),480,130).bodies[0];
  tick(sim,380);
- assert(!sim.bodies.includes(chip)&&!Composite.allBodies(sim.engine.world).includes(chip));
+ assert(!sim.bodies.includes(chip)&&!sim.engine.world.bodies.includes(chip));
  assert(sim.bodies.includes(piece)&&sim.bodies.includes(copy)&&copy.art.fade==null);
  sim.restore(saved);
  const back=sim.bodies.find(b=>b.art.fade!=null);assert.equal(back.art.fade,opacity);

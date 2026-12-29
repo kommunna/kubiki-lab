@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const S=require('../physics.js'),Trial=require('./avalanche.js'),Scene=require('./frame-scene.js');
-const {Body,Events}=require('../vendor/matter.min.js'),Budget=require('../meter.js');
+const {Body}=require('../bodies'),{Events}=require('../world'),Budget=require('../meter.js');
 const state=b=>[b.position.x,b.position.y,b.velocity.x,b.velocity.y,b.angle,b.angularVelocity,b.isSleeping];
 function lane(){
  const t=new Scene(S,Trial,'lane');

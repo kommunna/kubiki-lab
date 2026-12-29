@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const S=require('../physics'),M=require('../vendor/matter.min'),Flex=require('../flex');
+const S=require('../physics'),M=require('../bodies'),Flex=require('../flex');
 const near=(a,b)=>assert(Math.abs(a-b)<1e-6,`${a} vs ${b}`);
 const advance=(sim,n)=>{for(let i=0;i<n;i++)sim.tick()};
 const pieces=sim=>sim.bodies.filter(b=>b.art.specimen);

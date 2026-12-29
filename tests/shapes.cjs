@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const Sandbox=require('../physics.js'),Shapes=require('../shapes.js');
-const {Body}=require('../vendor/matter.min.js');
+const {Body}=require('../bodies');
 const sim=new Sandbox(1000,700,72);
 const at=(x,y)=>({x,y}),ticks=n=>{for(let i=0;i<n;i++)sim.tick()};
 const ring=[at(300,160),at(600,160),at(600,400),at(300,400),at(300,160)];

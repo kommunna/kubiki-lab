@@ -3,7 +3,7 @@
 // as the canvas. No artificial cut or injected damage.
 const assert=require('node:assert/strict');
 const S=require('../physics'),A=require('../shapes'),Surface=require('../surface');
-const Iron=require('../iron'),Flex=require('../flex'),{Body,Sleeping}=require('../vendor/matter.min');
+const Iron=require('../iron'),Flex=require('../flex'),{Body}=require('../bodies'),{Sleeping}=require('../contacts');
 const p=(x,y)=>({x,y});
 function world(){
  const s=new S(1120,660,60);s.gravity(0,0);return s

@@ -1,12 +1,10 @@
 'use strict';
 // Repeat the v108 drop protocol, with the same initial conditions and
 // deterministic random stream in both versions. Compare after each hit.
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const assert=require('node:assert/strict');
 const S=require('../physics'),A=require('../shapes'),Surface=require('../surface');
-const M=require('../vendor/matter.min');
-const page=fs.readFileSync(path.join(__dirname,'../versions/v108/test.html'),'utf8');
-const src=[...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].slice(1,13).map(m=>m[1]).join('\n;\n');
-const old=new Function('module','exports','require','define','globalThis',src+';return globalThis.Sandbox;')(undefined,undefined,undefined,undefined,{Matter:M});
+const M=require('../bodies'),{Sleeping}=require('../contacts');
+const old=require('../tools/reference.cjs')(108).Sandbox;
 function trial(Engine,seed){
  const sim=new Engine(900,600,60);
  const b=sim.add('stone',450,65,0,0,{seed});
@@ -20,10 +18,10 @@ function trial(Engine,seed){
   return sim.bodies.length
  }
  const start=run(105),advance=b.art.flex?.front?.advance||0;
- M.Body.setPosition(b,{x:450,y:65});M.Sleeping.set(b,false);
+ M.Body.setPosition(b,{x:450,y:65});Sleeping.set(b,false);
  const second=run(105);
  sim.bodies.forEach((q,i)=>{
-  M.Body.setPosition(q,{x:300+200*i,y:65});M.Sleeping.set(q,false)
+  M.Body.setPosition(q,{x:300+200*i,y:65});Sleeping.set(q,false)
  });
  return {start,advance,second,third:run(110)}
 }

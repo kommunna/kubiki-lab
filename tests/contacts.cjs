@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const Sandbox=require('../physics.js');
-const {Body}=require('../vendor/matter.min.js');
+const {Body}=require('../bodies');
 function run(sim,n){for(let i=0;i<n;i++)sim.tick()}
 function wall(sim){
  const w=sim.shapes.create(sim,'iron','rectangle',{x:395,y:0,w:10,h:600});

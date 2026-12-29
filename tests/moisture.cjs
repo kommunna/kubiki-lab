@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const S=require('../physics'),{Body}=require('../vendor/matter.min'),Scene=require('./slide');
+const S=require('../physics'),{Body}=require('../bodies'),Scene=require('./slide');
 const run=(s,n)=>{for(let f=0;f<n;f++)s.tick()};
 const near=(x,y)=>assert.ok(Math.abs(x-y)<1e-7,x+' != '+y);
 const original=Math.random;

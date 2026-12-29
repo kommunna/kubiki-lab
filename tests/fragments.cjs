@@ -3,7 +3,7 @@
 const assert=require('node:assert/strict'),path=require('node:path');
 const sources=[path.resolve(__dirname,'..')];
 if(process.argv[2])sources.unshift(path.resolve(process.argv[2]));
-const versions=sources.map(p=>[require(p+'/physics'),require(p+'/vendor/matter.min')]);
+const versions=sources.map(p=>[require(p+'/physics'),require('../tools/checkout.cjs')(p)]);
 const point=(x,y)=>({x,y});
 function state(sim){
  return sim.bodies.map(b=>({

@@ -147,7 +147,7 @@ console.log('OK: wood loading, crack location, recovery, repeat, hold, chips, sn
  const s=world(),b=A.draw(s,'wood',[p(110,110),p(310,310)],20,false);
  const angle=A.grainAngle(b);
  assert(Math.abs(angle-Math.PI/4)<.02);
- require('../vendor/matter.min.js').Body.rotate(b,1.3);
+ require('../bodies').Body.rotate(b,1.3);
  assert.equal(A.grainAngle(b),angle);
  s.clear();
  const v=A.create(s,'wood','rectangle',{x:220,y:100,w:14,h:400});

@@ -43,13 +43,19 @@ if(process.argv.includes('--parcels')){
   .replace(matter,()=>font);
  fs.writeFileSync(path.join(folder,'parcels.html'),preview)
 }
+// Only comparison pages need an old runtime. Its globals (including
+// the former library) stay inside the corresponding control.
+function frozen(scripts){
+ return '((scope)=>(function(globalThis,require,module,exports,define){\n'+
+  scripts.join('\n;\n')+'\n;return globalThis\n}).call(scope,scope))({})'
+}
 if(process.argv.includes('--deformation')){
  // The control specimen uses the archived solver, fracture code and
  // renderer. Only the unchanged platform dependencies are shared.
  const previous=[...read('versions/v102/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
  if(!previous[7].includes('const Fracture=')||!previous[8].includes('const Iron=')||!previous[9].includes('function stepBeam')||!previous[11].includes('class Sandbox')||!previous[12].includes('const Art='))throw Error('Missing v102 reference');
  const reference='const classic102=((globalThis)=>{\n'+previous[5]+'\n'+previous[6]+'\nconst Lab=globalThis.Lab,Flex=globalThis.Flex;\n'+previous[7]+'\n'+previous[8]+'\n'+previous[9]+'\nconst Shapes=globalThis.Shapes;\n'+previous[11]+'\n'+previous[12]+
-  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Water,Grains,PBDSand,Buoyancy});';
+  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter:'+frozen([previous[0]])+'.Matter,Water,Grains,PBDSand,Buoyancy});';
  new vm.Script(reference);
  const drag=buildStudy('tests/drag.html').replace('<!-- archived drag -->',()=>'<script>'+reference+'</script>');
  fs.writeFileSync(path.join(folder,'drag.html'),drag);
@@ -61,7 +67,7 @@ if(process.argv.includes('--metal')||process.argv.includes('--deformation')){
  if(!old[5].includes('class Lab')||!old[10].includes('function stepBeam')||!old[13].includes('const Art='))throw Error('Missing v112 reference');
  const metal='const classic112=((globalThis)=>{\n'+[...old.slice(5,11),old[12],
   'const {Lab,Flex,Shapes,Fracture,Iron,Surface}=globalThis;',old[13]].join('\n;\n')+
-  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Water,Grains,PBDSand,Buoyancy});';
+  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter:'+frozen([old[0]])+'.Matter,Water,Grains,PBDSand,Buoyancy});';
  new vm.Script(metal);
  const demo=buildStudy('tests/deformation.html').replace('<!-- archived iron -->',()=>'<script>'+metal+'</script>');
  if(/<script [^>]*src=/.test(demo))throw Error('Unresolved script');
@@ -80,7 +86,7 @@ if(process.argv.includes('--timber')){
  if(!old[7].includes('const Fracture=')||!old[12].includes('const Art='))throw Error('Missing v107 reference');
  const reference='const classic107=((globalThis)=>{\n'+[old[7],old[8],old[9],old[11],
   'const {Shapes,Fracture,Iron}=globalThis;',old[12]].join('\n;\n')+
-  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Flex,Lab,Water,Grains,PBDSand,Buoyancy});';
+  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter:'+frozen([old[0]])+'.Matter,Flex,Lab,Water,Grains,PBDSand,Buoyancy});';
  new vm.Script(reference);
  const timber=buildStudy('tests/timber.html').replace('<!-- archived timber -->',()=>'<script>'+reference+'</script>')
   .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
@@ -96,7 +102,7 @@ if(process.argv.includes('--stone')){
     !old[13].includes('const Art='))throw Error('Missing v108 reference');
  const reference='const classic108=((globalThis)=>{\n'+[old[7],old[8],old[9],old[10],old[12],
   'const {Shapes,Fracture,Iron,Surface}=globalThis;',old[13]].join('\n;\n')+
-  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Flex,Lab,Water,Grains,PBDSand,Buoyancy});';
+  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter:'+frozen([old[0]])+'.Matter,Flex,Lab,Water,Grains,PBDSand,Buoyancy});';
  new vm.Script(reference);
  const stone=buildStudy('tests/stone.html').replace('<!-- archived stone -->',()=>'<script>'+reference+'</script>')
   .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
@@ -116,7 +122,7 @@ if(process.argv.includes('--tools')){
  if(!old[5].includes('class Lab')||!old[10].includes('function stepBeam')||!old[13].includes('const Art='))throw Error('Missing v111 reference');
  const reference='const classic111=((globalThis)=>{\n'+[old[5],old[7],old[8],old[9],old[10],old[12],
   'const {Lab,Shapes,Fracture,Iron,Surface}=globalThis;',old[13]].join('\n;\n')+
-  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter,Flex,Water,Grains,PBDSand,Buoyancy});';
+  '\nreturn {S:globalThis.Sandbox,Art}\n})({Matter:'+frozen([old[0]])+'.Matter,Flex,Water,Grains,PBDSand,Buoyancy});';
  new vm.Script(reference);
  const demo=buildStudy('tests/wood-tools.html').replace('<!-- archived tools -->',()=>'<script>'+reference+'</script>')
   .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
@@ -129,7 +135,7 @@ if(process.argv.includes('--resize')){
  if(!old[7].includes('const Surface=')||!old[10].includes('function startResize')||!old[13].includes('const Art='))throw Error('Missing v113 reference');
  const reference='const classic113=((globalThis)=>{\n'+[...old.slice(5,11),old[12],
   'const {Lab,Flex,Shapes,Fracture,Iron,Surface}=globalThis;',old[13]].join('\n;\n')+
-  '\nreturn {S:globalThis.Sandbox,A:Shapes,Art}\n})({Matter,Water,Grains,PBDSand,Buoyancy});';
+  '\nreturn {S:globalThis.Sandbox,A:Shapes,Art}\n})({Matter:'+frozen([old[0]])+'.Matter,Water,Grains,PBDSand,Buoyancy});';
  new vm.Script(reference);
  const demo=buildStudy('tests/resize.html').replace('<!-- archived resize -->',()=>'<script>'+reference+'</script>')
   .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
@@ -138,15 +144,12 @@ if(process.argv.includes('--resize')){
  fs.writeFileSync(path.join(folder,'resize.html'),demo)
 }
 if(process.argv.includes('--contours')){
- // Load archived callers together. Only the vendor build is shared.
- const ref=[...read('versions/v120/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
- if(ref[0].trim()!==read('vendor/matter.min.js').trim()||
-    !ref[16].includes('new PairStore()')||!ref[17].includes('class Sandbox'))throw Error('Missing v120 reference');
- const reference='const Legacy120=((globalThis)=>{\n'+ref.slice(1,18).join('\n;\n')+
-  '\n;return globalThis\n})({Matter});';
+ const ref=[...read('versions/v121/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ if(!ref[17].includes('new PairStore()')||!ref[18].includes('class Sandbox'))throw Error('Missing v121 reference');
+ const reference='const Legacy121='+frozen(ref.slice(0,19))+';';
  new vm.Script(reference);
  const demo=buildStudy('tests/contours.html')
-  .replace('<!-- v120 reference -->',()=>'<script>'+reference+'</script>')
+  .replace('<!-- v121 reference -->',()=>'<script>'+reference+'</script>')
   .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
   .replace(matter,()=>matter+font);
  if(/<script [^>]*src=/.test(demo))throw Error('Unresolved contours script');

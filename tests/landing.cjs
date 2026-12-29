@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const S=require('../physics.js'),{Body}=require('../vendor/matter.min.js'),Scene=require('./landing.js');
+const S=require('../physics.js'),{Body}=require('../bodies'),Scene=require('./landing.js');
 for(const options of [
  {mode:'bridge'},{mode:'bridge',tilt:-22},{mode:'bridge',angle:31,tilt:-22},
  {mode:'step',mirror:true},{mode:'cross',angle:31,material:'stone'},{mode:'step',angle:0,tilt:31}

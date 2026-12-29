@@ -4,7 +4,7 @@
 const assert=require('node:assert/strict'),path=require('node:path');
 const Scene=require('../tests/landing.js');
 const [before,after]=[path.resolve(process.argv[2]),path.resolve(__dirname,'..')].map(root=>
- [require(path.join(root,'physics.js')),require(path.join(root,'vendor/matter.min.js')).Body]);
+ [require(path.join(root,'physics.js')),require('./checkout.cjs')(root).Body]);
 function run(options){
  const trials=[before,before,after].map(build=>new Scene(...build,options));
  for(const t of trials)while(t.warm()){}

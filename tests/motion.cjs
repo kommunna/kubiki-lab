@@ -2,7 +2,7 @@
 // Equivalence at the two new broad phases, including rotations and holes.
 const assert=require('node:assert/strict');
 const S=require('../physics.js'),Trial=require('./avalanche.js');
-const {Body}=require('../vendor/matter.min.js');
+const {Body}=require('../bodies');
 const t=new Trial(S,7,3200,97),{sim:s,q}=t;
 const points=[{x:320,y:146},{x:845,y:146}];
 for(let i=0;i<20;i++)points.push({x:840-i*26,y:340},{x:827-i*26,y:174});

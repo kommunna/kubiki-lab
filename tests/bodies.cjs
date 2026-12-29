@@ -2,7 +2,7 @@
 // Direct parity with the v119 factory and editor. Test even the tiny
 // rounding differences that can select another support in a pile.
 const assert=require('node:assert/strict');
-const M=require('../vendor/matter.min'),K=require('../bodies'),G=require('../geometry');
+const M=require('../tools/reference.cjs')(121).Matter,K=require('../bodies'),G=require('../geometry');
 const S=require('../physics'),A=require('../shapes');
 const p=(x,y)=>({x,y});
 let checked=0;

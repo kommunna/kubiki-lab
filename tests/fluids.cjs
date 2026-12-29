@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const Sandbox=require('../physics.js');
-const {Body}=require('../vendor/matter.min.js');
+const {Body}=require('../bodies');
 const w=1365,h=805,s=70;
 const sim=new Sandbox(w,h,s),water=sim.water;
 const run=n=>{for(let i=0;i<n;i++)sim.tick()};

@@ -13,7 +13,7 @@ const once=flags.includes('--once'),results=new Map();
 const builds=[path.resolve(base),path.resolve(__dirname,'..')].map(dir=>{
  const read=f=>path.join(dir,f+'.js');
  const art=Function('OffscreenCanvas','Path2D','ImageData','Shapes','Matter',
-  fs.readFileSync(read('art'),'utf8')+';return Art')(Canvas,Path2D,ImageData,require(read('shapes')),require(read('vendor/matter.min')));
+  fs.readFileSync(read('art'),'utf8')+';return Art')(Canvas,Path2D,ImageData,require(read('shapes')),require('./checkout.cjs')(dir));
  return {S:require(read('physics')),art,FrameBudget:require(read('meter'))}
 });
 const wet=flags.includes('--wet');

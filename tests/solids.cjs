@@ -1,7 +1,7 @@
 'use strict';
 // All drawing materials pass through the game's tools and collision code.
 const assert=require('node:assert/strict'),S=require('../physics'),A=require('../shapes');
-const {Body}=require('../vendor/matter.min');
+const {Body}=require('../bodies');
 const elastic=['cube','rubber','sponge','jelly','slime'];
 const brittle=['wood','glass','ice','brick','coal','stone'];
 const pt=(x,y)=>({x,y});

@@ -1,17 +1,9 @@
 'use strict';
 // Same strokes on the frozen v111 physics and the current build. Measure
 // the chord in material coordinates, not its angle after skinning.
-const fs=require('node:fs'),assert=require('node:assert/strict');
-const S=require('../physics'),Matter=require('../vendor/matter.min');
-function archiveEngine(version){
- const archive=fs.readFileSync(__dirname+'/../versions/v'+version+'/test.html','utf8');
- const scripts=[...archive.matchAll(/<script>([\s\S]*?)<\/script>/g)].slice(1,13).map(m=>m[1]);
- return engine(scripts)
-}
-function engine(scripts){
- return new Function('module','exports','require','define','globalThis',
-  scripts.join('\n;\n')+';return globalThis.Sandbox;')(undefined,undefined,undefined,undefined,{Matter})
-}
+const assert=require('node:assert/strict');
+const S=require('../physics');
+function archiveEngine(version){return require('../tools/reference.cjs')(version).Sandbox}
 const control=archiveEngine(111);
 function stroke(Engine,grain,tool,w,h,shape='rectangle',seed=12,axis=false,record){
  const sim=new Engine(1120,900,60),A=sim.shapes;sim.gravity(0,0);
@@ -45,7 +37,7 @@ function stroke(Engine,grain,tool,w,h,shape='rectangle',seed=12,axis=false,recor
  }
  return {first,cut,deg,mode:f?.tool,duration,parts:sim.bodies.length}
 }
-module.exports={stroke,control,archiveEngine,engine};
+module.exports={stroke,control,archiveEngine};
 if(require.main===module){
  for(const tool of ['G','D'])for(const engine of [control,S]){
   const log=[];

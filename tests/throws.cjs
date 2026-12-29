@@ -1,7 +1,7 @@
 'use strict';
 // Optional first argument is the baseline checkout.
 const assert=require('node:assert/strict'),path=require('node:path');
-const S=require('../physics'),M=require('../vendor/matter.min');
+const S=require('../physics'),M=require('../bodies');
 function flick(Engine,d,ms=16,hold=1,frames=1,defer=false){
  const s=new Engine(5400,800,60);s.gravity(0,0);
  const b=s.add('cube',300,450);s.hold(b,{...b.position},[b],0);

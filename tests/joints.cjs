@@ -3,7 +3,7 @@
 // breaking constraints against the frozen v120 game, not a second solver
 // in the live world.
 const assert=require('node:assert/strict');
-const M=require('../vendor/matter.min'),control=require('../tools/control120.cjs');
+const control=require('../tools/control120.cjs'),M=control.Matter;
 const S=require('../physics'),Rigid=require('../rigid'),Joints=require('../joints');
 const {Body,Bodies}=require('../bodies'),{Sleeping}=require('../contacts');
 const {notch}=require('./wood-debris.cjs');
@@ -36,6 +36,7 @@ function check(a,b){
  }
  steps++
 }
+function edit(w,key,items){if(w[key])w[key](items);else M.Composite[key](w,items)}
 function rig(rigid,api){
  const engine=rigid.create({enableSleeping:true,constraintIterations:6});
  const a=Bodies.rectangle(250,120,31,42),b=Bodies.circle(320,130,16);
@@ -50,7 +51,7 @@ function rig(rigid,api){
   api.create({bodyA:c,bodyB:d,length:69,stiffness:.31,damping:.06})
  ];
  Body.setAngularVelocity(a,-.08);Body.setVelocity(c,pt(.4,1.3));
- M.Composite.add(engine.world,[a,b,c,d,...ties]);
+ edit(engine.world,'add',[a,b,c,d,...ties]);
  return {engine,a,b,c,d,ties,rigid}
 }
 const pair=[rig(control.Rigid,M.Constraint),rig(Rigid,Joints)];
@@ -66,9 +67,9 @@ for(let i=0;i<260;i++){
   if(i===78)ties[1].stiffness=0;
   if(i===93)ties[1].damping=0;
   if(i===105)ties[2].pointA.x+=9;
-  if(i===114)M.Composite.remove(engine.world,ties[0]);
-  if(i===123)M.Composite.remove(engine.world,ties);
-  if(i===185)M.Composite.add(engine.world,ties);
+  if(i===114)edit(engine.world,'remove',ties[0]);
+  if(i===123)edit(engine.world,'remove',ties);
+  if(i===185)edit(engine.world,'add',ties);
   rigid.step(engine,1000/60/[1,2,4,11,16][i%5])
  }
  check(pair[0].engine,pair[1].engine)
@@ -162,7 +163,7 @@ for(const weight of [30,60]){
  const plain=Bodies.circle(64,91,14,opt);
  const load=Bodies.rectangle(74,188,23,29);
  const tie=Joints.create({bodyA:fixed,bodyB:load,stiffness:.62,damping:.09});
- M.Composite.add(e.world,[fixed,load,tie]);
+ e.world.add([fixed,load,tie]);
  Body.setStatic(fixed,true);Rigid.step(e,1000/60);assert.equal(fixed.position.y,91);
  Body.setStatic(fixed,false);
  for(const key of ['mass','inverseMass','inertia','inverseInertia','density','friction'])

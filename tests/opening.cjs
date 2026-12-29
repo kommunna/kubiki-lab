@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const path=require('node:path');
-const S=require('../physics'),Matter=require('../vendor/matter.min');
+const S=require('../physics'),current=require('../bodies');
 const p=(x,y)=>({x,y});
 function testGap(kind,stop){
  const sim=new S(900,620,60),A=sim.shapes;sim.gravity(0,0);
@@ -74,9 +74,9 @@ function branch(S,M,speed,width=14,blast=false,pins=false){
  return {max,plastic,cut:!!b.art.torn}
 }
 const old=process.argv[2]&&path.resolve(process.argv[2]);
-const previous=old&&[require(old+'/physics'),require(old+'/vendor/matter.min')];
+const previous=old&&[require(old+'/physics'),require('../tools/checkout.cjs')(old)];
 const outcomes=[[6],[10],[14],[17],[22],[14,30],[0,14,true],[0,14,'small'],[14,14,false,true]].map(args=>{
- const result=branch(S,Matter,...args);
+ const result=branch(S,current,...args);
  const prior=previous&&branch(...previous,...args);
  console.log(args.join('/'),prior?'base '+prior.max.toFixed(2):'',result.max.toFixed(2),'px, plastic',result.plastic.toFixed(2),'cut',result.cut);
  return result

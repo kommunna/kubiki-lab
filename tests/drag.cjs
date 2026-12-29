@@ -32,7 +32,7 @@ function trial(S,Body,[cols,rows,dx,dy,frames,loose],seed){
  return [err,max]
 }
 function measure(dir,check){
- const S=require(path.join(dir,'physics')),M=require(path.join(dir,'vendor/matter.min'));
+ const S=require(path.join(dir,'physics')),M=require('../tools/checkout.cjs')(dir);
  console.log('drag: final and worst pointer error (px)');
  for(const [i,args] of cases.entries()){
   const [err,max]=trial(S,M.Body,args,i<4?71:42+i-4);
@@ -45,7 +45,7 @@ measure(path.resolve(__dirname,'..'),true);
 {
  // The row is trapped by a fixed wall. Pulling away must immediately
  // cancel any outstanding target, including after releasing the handle.
- const S=require('../physics'),{Body}=require('../vendor/matter.min');
+ const S=require('../physics'),{Body}=require('../bodies');
  const s=new S(900,600,60);s.gravity(0,0);
  const b=s.add('cube',90,300),row=[b];
  for(let i=1;i<=5;i++)row.push(s.add('cube',90+i*60,300));

@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const Sandbox=require('../physics.js');
-const {Body}=require('../vendor/matter.min.js');
+const {Body}=require('../bodies');
 const random=Math.random;
 let seed=135;
 Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);

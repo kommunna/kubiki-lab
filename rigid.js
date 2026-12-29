@@ -3,10 +3,13 @@
 // Reuses the world registry. No global overrides or parallel copies of the world.
 // Integration, resolver conventions and event order adapted from Matter.js
 // 0.20.0 by Liam Brummitt, MIT. See vendor/Matter-LICENSE.txt.
-(function(root,M,Contours){
+(function(root,Runtime,Contours){
 const Joints=typeof require==='function'?require('./joints.js'):root.Joints;
 const {Sleeping,PairStore}=typeof require==='function'?require('./contacts.js'):root.Contacts;
-const {Common,Composite,Events,Detector,Resolver:R}=M;
+const {World,Events}=Runtime;
+const now=()=>typeof performance!=='undefined'?performance.now():Date.now();
+// Values tuned for one 60 Hz tick. Retain the thresholds used by saved scenes.
+const positionDamping=.9,positionMemory=.8,frictionScale=5,restSpeed=2,slideSpeed=Math.sqrt(6);
 const Geometry=typeof require==='function'?require('./geometry.js'):root.Geometry;
 const {Body}=typeof require==='function'?require('./bodies.js'):root.RigidBodies;
 const {transform}=Geometry;
@@ -18,7 +21,7 @@ function integrate(bodies,dt,g,frame){
   if(gravity){b.force.y+=b.mass*g.y*scale;b.force.x+=b.mass*g.x*scale}
   if(dt<=0)continue;
   const h=dt*b.timeScale,h2=h*h,ratio=h/(b.deltaTime||h);
-  const drag=1-b.frictionAir*(h/Common._baseDelta);
+  const drag=1-b.frictionAir*(h/Runtime.delta);
   const p=b.position,prev=b.positionPrev,v=b.velocity;
   v.x=(p.x-prev.x)*ratio*drag+b.force.x/b.mass*h2;
   v.y=(p.y-prev.y)*ratio*drag+b.force.y/b.mass*h2;
@@ -37,7 +40,7 @@ function applyPositions(bodies){
   Geometry.translate(b,x,y);
   b.positionPrev.x+=x;b.positionPrev.y+=y;
   if(x*b.velocity.x+y*b.velocity.y<0){p.x=0;p.y=0}
-  else{p.x*=R._positionWarming;p.y*=R._positionWarming}
+  else{p.x*=positionMemory;p.y*=positionMemory}
  }
 }
 // Fixed-tick contact solver. Geometry, inverse effective masses and
@@ -56,7 +59,7 @@ const stride=23;
 // Per-point weights still apply in creation order, including multiple
 // contacts on separated feet. Merging their arms would change torque.
 function preparePositions(state,list,dt,damping){
- const scale=Math.min(1,Math.max(0,dt/Common._baseDelta)),factor=R._positionDampen*(damping||1);
+ const scale=Math.min(1,Math.max(0,dt/Runtime.delta)),factor=positionDamping*(damping||1);
  if(state.data.length<list.length*stride){
   const n=Math.max(16,2**Math.ceil(Math.log2(list.length)));
   state.data=new Float64Array(stride*n);
@@ -104,8 +107,8 @@ function solvePosition(state){
  }
 }
 function prepareVelocities(state,list,dt){
- const ratio=dt/M.Common._baseDelta,drag=ratio*ratio*ratio;
- const friction=R._frictionNormalMultiplier*ratio;
+ const ratio=dt/Runtime.delta,drag=ratio*ratio*ratio;
+ const friction=frictionScale*ratio;
  const r=state.data,points=state.points,faces=state.faces;
  let first=0,prevA,prevB;
  for(let k=0,m=0;k<state.end;k+=stride,m+=4){
@@ -143,13 +146,13 @@ function prepareVelocities(state,list,dt){
    r[j+4]=share/(pair.inverseMass+a.inverseInertia*armA*armA+b.inverseInertia*armB*armB)
   }
  }
- state.threshold=-R._restingThresh*ratio;
+ state.threshold=-restSpeed*ratio;
 }
 // Consecutive manifolds acting on the same ordered pair can share a
 // single velocity update. Keep the two-corner sampling points and each
 // incremental impulse in the original order, including warm starts.
 function solveVelocity(state,list){
- const r=state.data,threshold=state.threshold,tangentLimit=R._restingThreshTangent;
+ const r=state.data,threshold=state.threshold,tangentLimit=slideSpeed;
  let k=0;
  while(k<state.end){
   const c=list[r[k]].collision,a=c.parentA,b=c.parentB,stop=r[k+22];
@@ -169,7 +172,7 @@ function solveVelocity(state,list){
     const speed=nx*u+ny*v,slide=-ny*u+nx*v,abs=Math.abs(slide);
     const stick=Math.max(0,Math.min(1,r[k+6]+speed))*r[k+3];
     const slipping=abs>stick;
-    const limit=slipping?abs:R._frictionMaxStatic;
+    const limit=slipping?abs:Number.MAX_VALUE;
     const mass=r[j+4];
     let normal=r[k+5]*speed*mass;
     let tangent=(slipping?(slide>0?1:-1)*Math.min(abs,r[k+4]):slide)*mass;
@@ -209,25 +212,30 @@ function storeImpulses(state,list){
  }
 }
 function notify(engine,name,pairs,event){
- if(pairs.length)Events.trigger(engine,name,{pairs,timestamp:event.timestamp,delta:event.delta})
+ if(pairs.length)Events.emit(engine,name,{pairs,timestamp:event.timestamp,delta:event.delta})
 }
 function step(engine,millis){
- const start=Common.now(),{timing,detector,world,pairs}=engine;
+ const start=now(),{timing,detector,world}=engine;
  const stamp=timing.timestamp,dt=millis*timing.timeScale;
  timing.timestamp+=dt;timing.lastDelta=dt;
  const event={timestamp:timing.timestamp,delta:dt};
- Events.trigger(engine,'beforeUpdate',event);
- const bodies=Composite.allBodies(world),links=Composite.allConstraints(world);
- if(world.isModified){
-  Detector.setBodies(detector,bodies);
-  Composite.setModified(world,false,false,true)
+ Events.emit(engine,'beforeUpdate',event);
+ world.begin(detector);
+ try{
+  advance(engine,world.readBodies,world.readLinks,event,stamp)
+ }finally{
+  world.end()
  }
+ timing.lastElapsed=now()-start
+}
+function advance(engine,bodies,links,event,stamp){
+ const {detector,pairs}=engine,dt=event.delta;
  if(engine.enableSleeping)Sleeping.update(bodies,dt);
  let frame=Geometry.begin();
  integrate(bodies,dt,engine.gravity,frame);
  // A callback can change a pose or replace geometry between passes.
  if(engine.events?.beforeSolve?.length)frame=Geometry.begin();
- Events.trigger(engine,'beforeSolve',event);
+ Events.emit(engine,'beforeSolve',event);
  engine.joints.solve(bodies,links,dt,engine.constraintIterations,frame);
  // If all bodies rest, there can be no new collisions. Still retire
  // old pairs and run callbacks, including sleepers supported by sand.
@@ -266,19 +274,25 @@ function step(engine,millis){
  for(let i=0;i<bodies.length;i++){
   const b=bodies[i];b.force.x=0;b.force.y=0;b.torque=0
  }
- Events.trigger(engine,'afterUpdate',event);
- timing.lastElapsed=Common.now()-start
+ Events.emit(engine,'afterUpdate',event);
 }
-function create(options){
- const engine=M.Engine.create({...options,pairs:new PairStore()});
- engine.joints=new Joints.Solver();
- Contours.attach(engine.detector);
- return engine
+function create(options={}){
+ const gravity={x:0,y:1,scale:.001,...options.gravity};
+ const timing={timestamp:0,timeScale:1,lastDelta:0,lastElapsed:0,...options.timing};
+ const pairs=new PairStore(),detector={bodies:[],collisions:[],pairs};
+ Contours.attach(detector);
+ return {
+  world:new World(gravity),gravity,timing,pairs,detector,joints:new Joints.Solver(),
+  events:Object.create(null),enableSleeping:options.enableSleeping??false,
+  positionIterations:options.positionIterations??6,velocityIterations:options.velocityIterations??4,
+  constraintIterations:options.constraintIterations??2
+ }
 }
 function clear(engine){
- engine.pairs.clear();Detector.clear(engine.detector)
+ engine.pairs.clear();
+ engine.detector.bodies.length=engine.detector.collisions.length=0;
 }
 const api={create,clear,step};
 if(typeof module!=='undefined')module.exports=api;else root.Rigid=api
-})(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter,
+})(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld,
  typeof require==='function'?require('./contours.js'):globalThis.Contours);

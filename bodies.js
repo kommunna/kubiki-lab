@@ -3,10 +3,10 @@
 // Numerical conventions and the joint-facing record are adapted from
 // Matter.js 0.20.0 by Liam Brummitt, MIT (vendor/Matter-LICENSE.txt).
 // Only IDs and the shared seeded colour stream come from the world.
-(function(root,Common){
+(function(root,Runtime){
 const Geometry=typeof require==='function'?require('./geometry.js'):root.Geometry;
 const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
-const dt=1000/60, inertiaScale=4;
+const dt=Runtime.delta, inertiaScale=4;
 const fills=['#f19648','#f5d259','#f55a3c','#063e7b','#ececd1'];
 const point=(x=0,y=0)=>({x,y});
 function area(v,signed=false){
@@ -245,7 +245,7 @@ function setParts(b,parts,auto=true,local=false){
 function blank(o,x=0,y=0,label='Body'){
  const pos=point(x,y),angle=o.angle??0;
  const b={
-  id:Common.nextId(),type:'body',label:o.label??label,parts:null,parent:null,
+  id:Runtime.nextId(),type:'body',label:o.label??label,parts:null,parent:null,
   position:pos,positionPrev:point(x,y),angle,anglePrev:angle,
   vertices:[],axes:[],bounds:{min:point(),max:point()},
   velocity:point(),angularVelocity:0,speed:0,angularSpeed:0,force:point(),torque:0,
@@ -265,7 +265,7 @@ function blank(o,x=0,y=0,label='Body'){
 function appearance(b){
  const {min,max}=b.bounds;
  b.render={visible:true,opacity:1,strokeStyle:b.isStatic?'#555':'#ccc',
-  fillStyle:b.isStatic?'#14151f':Common.choose(fills),lineWidth:b.isStatic?1:0,
+  fillStyle:b.isStatic?'#14151f':Runtime.choose(fills),lineWidth:b.isStatic?1:0,
   sprite:{xScale:1,yScale:1,xOffset:-(min.x-b.position.x)/(max.x-min.x),yOffset:-(min.y-b.position.y)/(max.y-min.y)}}
 }
 // Bounded cache of local primitive shapes. The record contains neither a
@@ -299,7 +299,7 @@ function create(o={},f=null,x=o.position?.x??0,y=o.position?.y??0,label,passive=
  if(o.inertia!==undefined)setInertia(b,o.inertia);
  if(b.isStatic)setStatic(b,true);
  if(!passive)appearance(b);
- else if(!b.isStatic)Common.choose(fills);
+ else if(!b.isStatic)Runtime.choose(fills);
  return b
 }
 function corners(w,h){return [point(),point(w,0),point(w,h),point(0,h)]}
@@ -346,4 +346,4 @@ const Body={create,blank,appearance,part:o=>create(o,null,undefined,undefined,un
 const Vertices={area,centre,translate:move,inertia,hull,axes};
 const api={Body,Bodies:{rectangle,circle,polygon},Vertices};
 if(typeof module!=='undefined')module.exports=api;else root.RigidBodies=api
-})(globalThis,(typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter).Common);
+})(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);

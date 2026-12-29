@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const S=require('../physics'),{Body}=require('../vendor/matter.min');
+const S=require('../physics'),{Body}=require('../bodies');
 const {control,stroke,archiveEngine}=require('./wood-tools.cjs'),makeNotch=require('./notches.js');
 const joint=s=>s.lab.joints.find(j=>j.fibre);
 const full=process.argv.includes('--all');

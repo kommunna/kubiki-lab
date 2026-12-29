@@ -7,8 +7,10 @@ insertBefore(b,ref){if(this.children.includes(b))this.removeChild(b);this.childr
 replaceChildren(...nodes){this.children=nodes},addEventListener(k,f){this[k]=f},querySelector(){return create()},setAttribute(k,v){this[k]=v},getBoundingClientRect(){return {left:0,top:0,width:1365,height:805}}}}
 const els=Object.fromEntries([...html.matchAll(/ id="(.*?)"/g)].map(g=>[g[1],create()]));
 const store=new Map();
-const env={getComputedStyle:()=>({getPropertyValue:()=>"#fff"}),structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},assert,console,Sandbox:require(process.cwd()+'/physics.js'),Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{location:{reload(){this.calls=(this.calls||0)+1}},innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
-vm.runInNewContext(["vendor/matter.min.js","contacts.js","geometry.js","bodies.js","joints.js","lab.js","flex.js","surface.js","fracture.js","iron.js","shapes.js","art.js","catalog.js","journal.js","meter.js","game.js"].map(x=>fs.readFileSync(x,'utf8')).join('\n')+`
+const env={getComputedStyle:()=>({getPropertyValue:()=>"#fff"}),structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},assert,console,atob,Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{location:{reload(){this.calls=(this.calls||0)+1}},innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
+env.window=Object.assign(env,env.window);
+const scripts=Array.from(html.matchAll(/<script defer src="([^"?]+)/g),m=>fs.readFileSync(m[1],'utf8'));
+vm.runInNewContext(scripts.join('\n;\n')+`
 frame(last+20);
 assert.ok(!available("brick")&&materials.brick);
 assert.equal(Object.keys(materials).filter(available).length,7);
@@ -517,7 +519,8 @@ assert.equal($('fpsValue').textContent,50);
 $('packingMap').onclick();assert(meter.map&&!$('mapKey').hidden);
 const beforeMap=structuredClone(sim.pbd.items);
 meter.drawMap($('world').getContext('2d'),sim,1,sim.pbd.measureDensity(sim));
-assert.deepEqual(sim.pbd.items,beforeMap);
+// Clone both values into the same realm as the Node assertion.
+assert.deepEqual(structuredClone(sim.pbd.items),beforeMap);
 $('packingMap').onclick();assert(!meter.map&&$('mapKey').hidden);
 const sample=meter.data[0];
 assert(sample.packing>0&&!$('meterPacking').hidden);

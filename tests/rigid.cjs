@@ -2,7 +2,7 @@
 // Exercise a native Matter world alongside Kubiki. Include sensors, sleeping
 // stacks, constraint removal and key changes on an existing contact.
 const assert=require('node:assert/strict');
-const M=require('../vendor/matter.min');
+const M=require('../tools/reference.cjs')(121).Matter;
 const {Engine,Body,Bodies,Composite,Events,Constraint,Sleeping}=M;
 const original=[Engine.update,M.Detector.collisions,M.Resolver.solvePosition,M.Resolver.solveVelocity];
 const Rigid=require('../rigid'),{PairStore,Sleeping:Rest}=require('../contacts');
@@ -20,7 +20,7 @@ function setup(custom){
   pointA:{x:235,y:25},bodyB:disk,length:85,stiffness:.8,damping:.076
  });
  Body.setAngularVelocity(disk,.146);boxes.push(disk);
- Composite.add(e.world,[...boxes,pivot]);
+ if(custom)e.world.add([...boxes,pivot]);else Composite.add(e.world,[...boxes,pivot]);
  const events=[];
  Events.on(e,'beforeUpdate beforeSolve collisionStart collisionActive collisionEnd afterUpdate',v=>{
   events.push(v.name,v.timestamp,v.delta,v.pairs?.length)
@@ -30,13 +30,13 @@ function setup(custom){
 const old=setup(false),current=setup(true);
 function advance({e,boxes,pivot,events},step,i){
  events.length=0;
- if(i===18)Composite.remove(e.world,pivot);
+ if(i===18){if(step===Rigid.step)e.world.remove(pivot);else Composite.remove(e.world,pivot)}
  if(i===25)boxes[10].id=M.Common.nextId();
  if(i===37)(step===Rigid.step?Rest:Sleeping).set(boxes[24],true);
  if(i===43)Body.applyForce(boxes[24],boxes[24].position,{x:.002,y:-.04});
  if(i===74)Body.setAngularVelocity(boxes[29],-.085);
  if(i===86)(step===Rigid.step?Rigid:Engine).clear(e);
- if(i===87)Composite.setModified(e.world,true,false,true);
+ if(i===87)e.world.isModified=true;
  step(e,1000/60/(i%11===5?4:1))
 }
 let pairs=0,impulses=0;

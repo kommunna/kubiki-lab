@@ -1,7 +1,7 @@
 'use strict';
 // Material masks stay in body coordinates for editing, heat and fluids.
 // Deformable solids use continuous outlines and independent contact proxies.
-(function(root,M){
+(function(root,Runtime){
 const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
 const {Body,Bodies,Vertices}=typeof require==='function'?require('./bodies.js'):root.RigidBodies;
 const Fracture=typeof require==="function"?require("./fracture.js"):root.Fracture;
@@ -147,7 +147,7 @@ function hasPluginState(plugin){
 // Only passive compound children qualify. Only the parent is integrated.
 // Preserve the allocated vectors, reset contact state and mint a new id.
 function renewIron(p,opts){
- p.id=M.Common.nextId();p.parent=p;
+ p.id=Runtime.nextId();p.parent=p;
  p.angle=p.anglePrev=p.angularVelocity=p.angularSpeed=p.speed=p.motion=0;
  p.positionImpulse.x=p.positionImpulse.y=p.force.x=p.force.y=p.torque=0;
  p.constraintImpulse.x=p.constraintImpulse.y=p.constraintImpulse.angle=0;
@@ -189,7 +189,7 @@ function refitIron(part,points,mesh,d,density,fresh,recycle){
   cx+=(a.x+b.x)*cross;cy+=(a.y+b.y)*cross
  }
  cx/=6*area;cy/=6*area;
- if(!fresh&&sq(part.position.x-cx)+sq(part.position.y-cy)>d*d*16)part.id=M.Common.nextId();
+ if(!fresh&&sq(part.position.x-cx)+sq(part.position.y-cy)>d*d*16)part.id=Runtime.nextId();
  part.position.x=part.positionPrev.x=cx;part.position.y=part.positionPrev.y=cy;
  part.angle=part.anglePrev=0;part.vertices=vertices;
  Vertices.axes(part.axes,vertices);
@@ -236,7 +236,7 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
    if(part&&part.vertices.length===vertices.length){
     // Refit an existing hull. Never carry cached contact impulses across
     // unrelated pieces after the adaptive spans have moved far apart.
-    if(sq(part.position.x-center.x)+sq(part.position.y-center.y)>d*d*16)part.id=M.Common.nextId();
+    if(sq(part.position.x-center.x)+sq(part.position.y-center.y)>d*d*16)part.id=Runtime.nextId();
     part.position.x=part.positionPrev.x=center.x;part.position.y=part.positionPrev.y=center.y;
     part.angle=part.anglePrev=0;part.density=opts.density;
     Body.setVertices(part,vertices);return part
@@ -3690,4 +3690,4 @@ function ironField(b,kind,visit){
 }
 const Shapes={splinters,initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
-})(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);
+})(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);

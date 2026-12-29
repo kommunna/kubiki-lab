@@ -1,11 +1,8 @@
 'use strict';
 // Alternate the order and discard the first three passes. Solver only, no rendering.
 const root=require('node:path').resolve(__dirname,'..');
-const {stroke,control,engine}=require(root+'/tests/wood-tools.cjs');
-const fs=require('node:fs');
-// Same browser wrappers and the same Matter.js for both solvers.
-const S=engine(['flip','water','grains','pbd','lab','flex','surface','fracture','iron','shapes','buoyancy','physics']
- .map(name=>fs.readFileSync(root+'/'+name+'.js','utf8')));
+const {stroke,control}=require(root+'/tests/wood-tools.cjs');
+const S=require(root+'/physics');
 const {chips}=require(root+'/tests/wood-debris.cjs');
 const series=[[],[]],cycles=[[],[]];
 const sorted=a=>a.slice().sort((a,b)=>a-b);

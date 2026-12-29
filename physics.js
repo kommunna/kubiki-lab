@@ -1,5 +1,5 @@
 'use strict';
-(function(root,M,Water,Grains){
+(function(root,Runtime,Water,Grains){
 const Joints=typeof require==='function'?require('./joints.js'):root.Joints;
 const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
 const Contours=typeof require==='function'?require('./contours.js'):root.Contours;
@@ -9,13 +9,12 @@ const Shapes=typeof require==='function'?require('./shapes.js'):root.Shapes;
 const Buoyancy=typeof require==='function'?require('./buoyancy.js'):root.Buoyancy;
 const Lab=typeof require==='function'?require('./lab.js'):root.Lab;
 const {Bodies,Body}=typeof require==='function'?require('./bodies.js'):root.RigidBodies;
-const {Composite}=M;
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const rand=(a,b)=>a+(b-a)*Math.random();
 const dt=1/60;
 // Compare the normal impact energy with the pane's capacity. Area and
 // the shorter side both matter: a long thin shard is still fragile.
-// Use the reference glass density for a fixed pane (Matter mass = Infinity).
+// Use the reference glass density for a fixed pane (static mass = Infinity).
 function glassBreaks(pane,other,speed,size){
  if(other.label==='balloon')return false;
  const area=pane.area/(size*size),o=pane.art;
@@ -67,7 +66,7 @@ class Sandbox{
   this.engine.gravity.y=.9;
   this.rebounds=new Map();
   this.rubberTotal=0;this.restless=this.oppenheimer=this.fifty=false;
-  M.Events.on(this.engine,'afterUpdate',()=>{
+  Runtime.Events.on(this.engine,'afterUpdate',()=>{
    // Compound shapes have several contacts per face. Resolve the requested
    // outgoing normal velocity once per impact, preserving tangential motion.
    for(const [b,{nx,ny,out,guard}] of this.rebounds){
@@ -88,9 +87,9 @@ class Sandbox{
   this.fusions=[];this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;this.cooling=false;
   this.balloons=[];this.links=new Map();this.bonds=false;this.space=false;this.houston=false;this.omnom=false;
   this.buoyancy=new Buoyancy();
-  M.Events.on(this.engine,'beforeUpdate',()=>{this.lift();this.buoyancy.apply()});
+  Runtime.Events.on(this.engine,'beforeUpdate',()=>{this.lift();this.buoyancy.apply()});
   this.barriers=new Shapes.ParticleWalls();this.shapes=Shapes;this.lab=new Lab(this);this.grains=this.pbd=new PBDSand();this.water=new Water();this.crop=new WeakMap();
-  M.Events.on(this.engine,'collisionEnd',({pairs})=>{
+  Runtime.Events.on(this.engine,'collisionEnd',({pairs})=>{
    for(const {bodyA,bodyB} of pairs){
     // The pair store retires compound contacts when both parents are asleep.
     // Waking the stack here would restart it every sleep interval.
@@ -100,7 +99,7 @@ class Sandbox{
     if(bodyB.isSleeping&&!this.pbd.sleepers.has(bodyB))Sleeping.set(bodyB,false)
    }
   });
-  M.Events.on(this.engine,'collisionStart',({pairs})=>{for(const pair of pairs)this.contact(pair)});
+  Runtime.Events.on(this.engine,'collisionStart',({pairs})=>{for(const pair of pairs)this.contact(pair)});
   this.resize(w,h,size);
  }
  add(kind,x,y,color=0,rotation=0,options={}){
@@ -138,7 +137,7 @@ class Sandbox{
   if(kind==='magnet')this.configure(b,{targets:options.targets??['iron'],radius:options.radius??6.5});
   if(kind==='spring'){b.art.ready=0;Body.setInertia(b,Infinity)}
   if(!shell){Body.setAngle(b,rotation);this.contain(b)}
-  Composite.add(this.engine.world,b);this.bodies.push(b);
+  this.engine.world.add(b);this.bodies.push(b);
   this.lab.init(b,options);
   if((kind==='wood'||kind==='stone')&&!options.fragment&&!options.drawing)Shapes.initSurface(b,options.seed);
   if(kind==='rubber'&&!options.fragment)this.countRubber();
@@ -274,7 +273,7 @@ class Sandbox{
   const rope=Joints.create({bodyA:b,bodyB:orb,length:s*1.6,stiffness:.62,damping:.09});
   const f={owner:b,orb,rope,color:Math.floor(Math.random()*4),age:0,fan};
   this.balloons.push(f);
-  Composite.add(this.engine.world,[orb,rope]);
+  this.engine.world.add([orb,rope]);
   Sleeping.set(b,false);
   return f
  }
@@ -285,8 +284,8 @@ class Sandbox{
   const i=this.balloons.indexOf(f);
   if(i<0)return;
   this.balloons.splice(i,1);
-  Composite.remove(this.engine.world,f.rope);
-  Composite.remove(this.engine.world,f.orb);
+  this.engine.world.remove(f.rope);
+  this.engine.world.remove(f.orb);
   Sleeping.set(f.owner,false)
  }
  inflate(){
@@ -693,7 +692,7 @@ class Sandbox{
    this[key].parts=this[key].parts.filter(part=>part.b!==b);
    if(!this[key].parts.length)this[key]=null
   }
-  Composite.remove(this.engine.world,b);let i=this.bodies.indexOf(b);if(i>=0){this.bodies.splice(i,1);if(!localWake)this.wakeStack()}
+  this.engine.world.remove(b);let i=this.bodies.indexOf(b);if(i>=0){this.bodies.splice(i,1);if(!localWake)this.wakeStack()}
  }
  // Copy only the selected construction. A rope needs both endpoints, while
  // a nail, balloon or a piece inside jelly belongs to its owner.
@@ -740,7 +739,7 @@ class Sandbox{
   const elapsed=this.t-data.t;
   // Contacts use part IDs as collision keys. Every paste needs a new set.
   function reset(b){
-   for(const part of b.parts)part.id=M.Common.nextId();
+   for(const part of b.parts)part.id=Runtime.nextId();
    Sleeping.set(b,false);
    Body.setVelocity(b,{x:0,y:0});Body.setAngularVelocity(b,0);
    b.force.x=b.force.y=b.torque=0;
@@ -763,8 +762,8 @@ class Sandbox{
    }
    for(let r=o.relax;r;r=r.next)r.at+=elapsed
   }
-  for(const {orb,rope} of balloons){reset(orb);rope.id=M.Common.nextId()}
-  for(const j of joints)j.id=M.Common.nextId();
+  for(const {orb,rope} of balloons){reset(orb);rope.id=Runtime.nextId()}
+  for(const j of joints)j.id=Runtime.nextId();
   batch.offset={x:0,y:0};
   this.moveCopy(batch,this.copyOffset(data,x,y));
   this.bodies.push(...bodies);if(this.bodies.length===300)this.earn('overload');this.lab.joints.push(...joints);this.balloons.push(...balloons);
@@ -772,7 +771,7 @@ class Sandbox{
    if(link.b.label==='slime'&&link.a.id>link.b.id)[link.a,link.b]=[link.b,link.a];
    this.links.set(link.a.id+':'+link.b.id,link)
   }
-  Composite.add(this.engine.world,[...bodies,...joints,...balloons.flatMap(f=>[f.orb,f.rope])]);
+  this.engine.world.add([...bodies,...joints,...balloons.flatMap(f=>[f.orb,f.rope])]);
   return batch
  }
  // Store the graph as a unit so body references in ropes, portals and
@@ -797,7 +796,8 @@ class Sandbox{
   if(state.pbd&&state.items&&state.items!==state.pbd)this.pbd.items.push(...state.items);
   this.pbd.restoreMaterials(this);
   this.pbd.restoreRest(this,state.sandRest);
-  Composite.add(this.engine.world,[...bodies,...state.joints,...balloons.flatMap(f=>[f.orb,f.rope])])
+  const items=[...bodies,...state.joints,...balloons.flatMap(f=>[f.orb,f.rope])];
+  Runtime.reserveIds(items);this.engine.world.add(items)
  }
  // A jelly pocket stores real bodies, including live fuses and their settings.
  // Its contents travel with the jelly and can be pulled back out individually.
@@ -845,14 +845,14 @@ class Sandbox{
  }
  clear(){
   for(const f of [...this.balloons])this.pop(f);
-  this.blastTimes=[];this.fusions.length=0;this.lab.clear();this.links.clear();this.pbd.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)Composite.remove(this.engine.world,b);
+  this.blastTimes=[];this.fusions.length=0;this.lab.clear();this.links.clear();this.pbd.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)this.engine.world.remove(b);
   this.bodies.length=this.particles.length=this.rings.length=this.gusts.length=0;this.launches.clear();this.count=0;
  }
  setWalls(w,h){
-  for(const a of this.walls)Composite.remove(this.engine.world,a);
+  for(const a of this.walls)this.engine.world.remove(a);
   const wall=(x,y,w,h)=>Bodies.rectangle(x,y,w,h,{isStatic:true,friction:.62});
   this.walls=[wall(w/2,h+100,w+400,200),wall(w/2,-100,w+400,200),wall(-100,h/2,200,h),wall(w+100,h/2,200,h)];
-  Composite.add(this.engine.world,this.walls);
+  this.engine.world.add(this.walls);
  }
  resize(w,h,size){
   this.setWalls(w,h);
@@ -885,7 +885,7 @@ class Sandbox{
   }
   return top
  }
- // Use the rotated shape, not Matter's velocity-expanded broadphase bounds.
+ // Use the rotated shape, not the velocity-expanded broadphase bounds.
  contain(b,cull=false){
   let l=Infinity,r=-Infinity,t=Infinity,d=-Infinity;
   for(const v of b.vertices){
@@ -964,7 +964,7 @@ class Sandbox{
   const obstacles=this.bodies.filter(o=>o!==b&&!o.pocket&&!o.isSensor&&
    o.bounds.max.x>=pivot.x-radius&&o.bounds.min.x<=pivot.x+radius&&
    o.bounds.max.y>=pivot.y-radius&&o.bounds.min.y<=pivot.y+radius&&
-   M.Detector.canCollide(b.collisionFilter,o.collisionFilter));
+   Runtime.canCollide(b.collisionFilter,o.collisionFilter));
   const depth=()=>{
    let max=0;
    for(const v of b.vertices)max=Math.max(max,-v.x,v.x-this.w,-v.y,v.y-this.h);
@@ -1005,7 +1005,7 @@ class Sandbox{
    if(b.label==='stone'){o.grabY=b.position.y;o.dropped=false}
    o.grabs=(o.grabs||0)+1;if(o.grabs>=30)this.earn('hands');
    b.art.flight=null;b.art.wallsHit=0;
-   // Bounds in Matter may include the old velocity. Use the actual shape.
+   // Swept bounds may include the old velocity. Use the actual shape.
    const ex=Math.max(...b.vertices.map(v=>Math.abs(v.x-b.position.x)));
    const ey=Math.max(...b.vertices.map(v=>Math.abs(v.y-b.position.y)));
    return {b,dx:b.position.x-p.x,dy:b.position.y-p.y,angle:b.angle,ex,ey}
@@ -1076,7 +1076,7 @@ class Sandbox{
     if(b.bounds.max.x<a.bounds.min.x+Math.min(0,dx)||b.bounds.min.x>a.bounds.max.x+Math.max(0,dx)||
        b.bounds.max.y<a.bounds.min.y+Math.min(0,dy)||b.bounds.min.y>a.bounds.max.y+Math.max(0,dy))continue;
     if(b.label==='jelly'&&a.label!=='jelly'||a.label==='plastic'&&b.label==='plastic')continue;
-    if(!M.Detector.canCollide(a.collisionFilter,b.collisionFilter))continue;
+    if(!Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
     hit.t=1;
     Contours.sweep(a,b,0,0,dx,dy,hit,this.engine.detector.contours);
     if(hit.t>=1)continue;
@@ -1132,14 +1132,14 @@ class Sandbox{
         b.bounds.max.y<top||b.bounds.min.y>bottom||g.members.has(b))continue;
      if(preview&&!b.isStatic&&!this.lab.nails(b).length)continue;
      if(b.label==='jelly'&&a.label!=='jelly'||a.label==='plastic'&&b.label==='plastic')continue;
-     if(!M.Detector.canCollide(a.collisionFilter,b.collisionFilter))continue;
+     if(!Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
      const before=hit.t;
      Contours.sweep(a,b,x,y,dx,dy,hit,this.engine.detector.contours);
      if(hit.t<before)hit.source=a
     }
    }
    if(approach)return hit;
-   // Matter splits the positional correction between both bodies.
+   // The solver splits the positional correction between both bodies.
    // Return the handle's share to a free target only if its path is clear.
    if(!preview&&hit.t<1&&hit.body&&pass<9){
     const b=hit.body;
@@ -1253,7 +1253,7 @@ class Sandbox{
     if(a.art.thrown){
      // A fast throw can cross even a full block. Verify the actual
      // swept parts before splitting time for the rest of the world.
-     if(!M.Detector.canCollide(a.collisionFilter,b.collisionFilter))continue;
+     if(!Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
      const work=this.engine.detector.contours,hit=work.flight;
      hit.t=1;
      Contours.sweep(a,b,0,0,dx,dy,hit,work,true);
@@ -1321,7 +1321,7 @@ class Sandbox{
    const length=Math.hypot(mx,my);
    const hit=length?this.dragPath(g,mx,my,false,true):null;
    if(length>stride){
-    // Sweep to first impact, leaving a short physical step for Matter.
+    // Sweep to first impact, leaving a short physical step for the solver.
     // The remainder is constrained below, including narrow cut-outs.
     const t=Math.min(1-stride/length,hit.t);
     x+=mx*t;y+=my*t;
@@ -1329,7 +1329,7 @@ class Sandbox{
     const k=Math.min(stride/length,1-t);
     mx*=k;my*=k
    }
-   // Do not feed Matter a full stride into an already trapped row.
+   // Do not feed the solver a full stride into an already trapped row.
    // Otherwise each pointer event can compress it by another half step
    // before the sweep even runs. Unobstructed collisions keep their kick.
    if(hit?.t<1&&hit.body){
@@ -1738,4 +1738,4 @@ class Sandbox{
  }
 }
 if(typeof module!=='undefined')module.exports=Sandbox;else root.Sandbox=Sandbox;
-})(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter,typeof require==='function'?require('./water.js'):globalThis.Water,typeof require==='function'?require('./grains.js'):globalThis.Grains);
+})(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld,typeof require==='function'?require('./water.js'):globalThis.Water,typeof require==='function'?require('./grains.js'):globalThis.Grains);

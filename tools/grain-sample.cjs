@@ -25,7 +25,7 @@ Math.random=original;
 for(const [i,dir] of [process.argv[2],'.'].entries()){
  const read=file=>path.resolve(dir,file+'.js');
  const art=Function('OffscreenCanvas','Path2D','ImageData','Shapes','Matter',
-  fs.readFileSync(read('art'),'utf8')+';return Art')(Canvas,Path2D,ImageData,require(read('shapes')),require(read('vendor/matter.min')));
+  fs.readFileSync(read('art'),'utf8')+';return Art')(Canvas,Path2D,ImageData,require(read('shapes')),require('./checkout.cjs')(dir));
  const c=new Canvas(width,height);
  art.draw(c.getContext('2d'),s);out.drawImage(c,0,i*(height+6))
 }

@@ -2,7 +2,7 @@
 // Use real contacts so the delay between the strike and separation,
 // world-space pin attachment and the body's mass are all exercised.
 const assert=require('node:assert/strict');
-const S=require('../physics'),{Body,Composite}=require('../vendor/matter.min');
+const S=require('../physics'),{Body}=require('../bodies');
 const dust=s=>s.particles.filter(p=>p.type==='sawdust');
 function tick(s,n){while(n--)s.tick()}
 function setup(pin){
@@ -47,10 +47,10 @@ function setup(pin){
 {
  const s=setup();
  for(let i=0;i<298;i++)Body.setStatic(s.add('cube',690+70*(i%20),80+70*Math.floor(i/20)),true);
- const original=Composite.allBodies(s.engine.world).map(p=>p.id);
+ const original=s.engine.world.bodies.map(p=>p.id);
  tick(s,12);
  assert.equal(s.bodies.length,300);
- assert.deepEqual(Composite.allBodies(s.engine.world).map(p=>p.id),original);
+ assert.deepEqual(s.engine.world.bodies.map(p=>p.id),original);
  assert.equal(s.bodies[0].art.mesh.cells.size,3335);assert(dust(s).length)
 }
 console.log('OK: immediate flake conversion, mass, pause, replay, expiry, nails and body limit')

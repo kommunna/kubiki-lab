@@ -40,7 +40,7 @@ function trial(S,M,seed,cols,rows,dx,steps=40,space=0,dy=0){
  return [err,max,rise]
 }
 function measure(dir,check){
- const S=require(path.join(dir,'physics')),M=require(path.join(dir,'vendor/matter.min'));
+ const S=require(path.join(dir,'physics')),M=require('../tools/checkout.cjs')(dir);
  console.log('jam: final pointer error, max lag and greatest lift in px');
  for(const args of grids){
   const values=trial(S,M,null,...args);
@@ -59,7 +59,7 @@ measure(path.resolve(__dirname,'..'),true);
 {
  // A jam with a solid roof has no escape route. Do not clip through it,
  // move a fixed neighbour, or store a throw when the pointer is stopped.
- const S=require('../physics'),{Body}=require('../vendor/matter.min');
+ const S=require('../physics'),{Body}=require('../bodies');
  const s=new S(540,480,60),b=s.add('cube',90,450);
  const roof=s.shapes.create(s,'iron','rectangle',{x:0,y:390,w:540,h:30});
  Body.setStatic(roof,true);

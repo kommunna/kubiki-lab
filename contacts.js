@@ -2,8 +2,8 @@
 // Sleep transitions and persistent contacts for a single Kubiki world.
 // Motion filter, support ordering and event semantics compatible with
 // Matter.js 0.20.0 by Liam Brummitt (MIT, vendor/Matter-LICENSE.txt).
-(function(root,M){
-const {Events,Common}=M;
+(function(root,Runtime){
+const {Events}=Runtime;
 const threshold=.08,bias=.9;
 function set(body,asleep){
  const was=body.isSleeping;
@@ -14,14 +14,14 @@ function set(body,asleep){
   body.positionPrev.x=body.position.x;body.positionPrev.y=body.position.y;
   body.anglePrev=body.angle;
   body.speed=body.angularSpeed=body.motion=0;
-  if(!was)Events.trigger(body,'sleepStart')
+  if(!was)Events.emit(body,'sleepStart')
  }else{
   body.sleepCounter=0;
-  if(was)Events.trigger(body,'sleepEnd')
+  if(was)Events.emit(body,'sleepEnd')
  }
 }
 function update(bodies,dt){
- const ratio=dt/Common._baseDelta;
+ const ratio=dt/Runtime.delta;
  for(let i=0;i<bodies.length;i++){
   const b=bodies[i];
   if(b.force.x||b.force.y){set(b,false);continue}
@@ -30,9 +30,9 @@ function update(bodies,dt){
   if(b.isSleeping&&b.sleepCounter===b.sleepThreshold&&b.sleepThreshold>0&&ratio>=1&&
      b.motion===0&&b.angle===b.anglePrev&&b.position.x===b.positionPrev.x&&b.position.y===b.positionPrev.y&&
      !b.positionImpulse.x&&!b.positionImpulse.y&&!b.speed&&!b.angularSpeed)continue;
-  const scale=Common._baseDelta/b.deltaTime;
+  const scale=Runtime.delta/b.deltaTime;
   const x=(b.position.x-b.positionPrev.x)*scale,y=(b.position.y-b.positionPrev.y)*scale;
-  const w=(b.angle-b.anglePrev)*Common._baseDelta/b.deltaTime;
+  const w=(b.angle-b.anglePrev)*Runtime.delta/b.deltaTime;
   const speed=Math.sqrt(x*x+y*y),motion=speed*speed+w*w;
   b.motion=bias*Math.min(b.motion,motion)+(1-bias)*Math.max(b.motion,motion);
   if(b.sleepThreshold>0&&b.motion<threshold){
@@ -166,4 +166,4 @@ class PairStore{
 }
 const api={Sleeping,PairStore};
 if(typeof module!=='undefined')module.exports=api;else root.Contacts=api
-})(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);
+})(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);

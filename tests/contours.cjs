@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const S=require('../physics'),A=require('../shapes'),M=require('../vendor/matter.min');
+const S=require('../physics'),A=require('../shapes'),M=require('../tools/reference.cjs')(121).Matter;
 const C=require('../contours'),{Body,Sleeping,Detector}=M;
 const {grid}=require('./contour-scene')(S,A,M);
 const point=(x,y)=>({x,y});

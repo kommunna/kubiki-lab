@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const S=require('../physics.js'),{Body}=require('../vendor/matter.min.js'),Scene=require('./tip.js');
+const S=require('../physics.js'),{Body}=require('../bodies'),Scene=require('./tip.js');
 function run(options,steps){
  const t=new Scene(S,Body,options);
  while(t.warm()){}

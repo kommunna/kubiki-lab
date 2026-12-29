@@ -5,7 +5,7 @@
 const path=require('node:path');
 if(!process.argv[2])throw Error('Supply a checkout to compare against');
 const versions=[path.resolve(process.argv[2]),path.resolve(__dirname,'..')].map(base=>
- [require(base+'/physics'),require(base+'/vendor/matter.min')]);
+ [require(base+'/physics'),require('./checkout.cjs')(base)]);
 // The original stress test stays below crack initiation. --cracks drives
 // each strip just over onset. --deeper also crosses internal supports.
 const deeper=process.argv.includes('--deeper'),cracks=deeper||process.argv.includes('--cracks');

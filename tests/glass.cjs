@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const S=require('../physics'),{Body}=require('../vendor/matter.min');
+const S=require('../physics'),{Body}=require('../bodies');
 function impact(size,vy,vx=0,Engine=S,body=Body){
  const s=new Engine(960,620,60);s.gravity(0,0);
  const b=size===60?s.add('glass',480,620-size/2-2):
@@ -24,7 +24,7 @@ assert.ok(!hit(12)&&hit(60),'impact transfer must depend on mass');
 console.log('OK: glass size, glancing contacts, low and high normal impact, light and heavy loads');
 if(process.argv[2]){
  const dir=require('node:path').resolve(process.argv[2]);
- const base=require(dir+'/physics'),prevBody=require(dir+'/vendor/matter.min').Body;
+ const base=require(dir+'/physics'),prevBody=require('../tools/checkout.cjs')(dir).Body;
  function threshold(size,Engine,body){
   for(let i=60;i<180;i++)if(impact(size,i/10,0,Engine,body))return i/10;
   throw Error('threshold exceeds scan range')

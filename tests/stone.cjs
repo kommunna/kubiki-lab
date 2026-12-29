@@ -3,7 +3,7 @@
 // points immediately before release with the placement the fragments use.
 const assert=require('node:assert/strict');
 const S=require('../physics'),A=require('../shapes'),Surface=require('../surface');
-const F=require('../fracture'),Iron=require('../iron'),Flex=require('../flex'),{Body}=require('../vendor/matter.min');
+const F=require('../fracture'),Iron=require('../iron'),Flex=require('../flex'),{Body}=require('../bodies');
 const p=(x,y)=>({x,y});
 function world(){
  const s=new S(1120,660,60);s.gravity(0,0);return s

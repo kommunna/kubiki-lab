@@ -7,7 +7,7 @@ const {Session}=require('node:inspector/promises'),path=require('node:path');
 const assert=require('node:assert/strict');
 if(!process.argv[2])throw Error('Supply a v98 checkout');
 const versions=[path.resolve(process.argv[2]),path.resolve(__dirname,'..')].map(base=>
- [require(base+'/physics'),require(base+'/vendor/matter.min')]);
+ [require(base+'/physics'),require('./checkout.cjs')(base)]);
 const session=new Session(),n=30,pt=(x,y)=>({x,y});
 function setup([S,M],plates){
  const sim=new S(900,620*n,60),A=sim.shapes,grips=[];

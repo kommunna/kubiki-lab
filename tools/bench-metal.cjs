@@ -9,7 +9,7 @@ global.Path2D=Path2D;
 const roots=[path.resolve(__dirname,'..')];
 if(process.argv[2])roots.unshift(path.resolve(process.argv[2]));
 const versions=roots.map(base=>{
- const S=require(base+'/physics'),Shapes=require(base+'/shapes'),Matter=require(base+'/vendor/matter.min');
+ const S=require(base+'/physics'),Shapes=require(base+'/shapes'),Matter=require('./checkout.cjs')(base);
  const art=fs.readFileSync(path.join(base,'art.js'),'utf8');
  const Art=Function('OffscreenCanvas','Path2D','ImageData','Shapes','Matter',art+';return Art')(Canvas,Path2D,ImageData,Shapes,Matter);
  return {S,Art}

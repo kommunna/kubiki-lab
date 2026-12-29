@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const S=require('../physics.js'),{Body}=require('../vendor/matter.min.js');
+const S=require('../physics.js'),{Body}=require('../bodies');
 function run(s,n){for(let i=0;i<n;i++)s.tick()}
 {
  const s=new S(900,600,60);

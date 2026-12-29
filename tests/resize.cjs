@@ -3,7 +3,7 @@
 // material coordinates, independent of the canvas and zoom level.
 const assert=require('node:assert/strict');
 const S=require('../physics'),A=require('../shapes'),Surface=require('../surface');
-const {Body}=require('../vendor/matter.min');
+const {Body}=require('../bodies');
 const p=(x,y)=>({x,y});
 function world(){
  const s=new S(1280,920,60);

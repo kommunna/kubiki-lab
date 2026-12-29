@@ -2,7 +2,7 @@
 // Shoot real iron blocks. All angles, positions and speeds refer to the
 // unrotated specimen. No artificial pressure or hand-authored crack paths.
 const assert=require('node:assert/strict');
-const S=require('../physics'),{Body,Sleeping}=require('../vendor/matter.min');
+const S=require('../physics'),{Body}=require('../bodies'),{Sleeping}=require('../contacts');
 function trial(grain,speed,options={}){
  const {w=240,h=155,side=false,reverse=false,angle=0,seed=12,shape='rectangle',offset=0}=options;
  const Engine=options.Engine||S;

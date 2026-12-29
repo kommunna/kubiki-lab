@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const S=require('../physics'),{Body,Sleeping}=require('../vendor/matter.min');
+const S=require('../physics'),{Body}=require('../bodies'),{Sleeping}=require('../contacts');
 const start={x:32,y:240},end={x:850,y:240};
 function scene(){
  const s=new S(900,510,60);

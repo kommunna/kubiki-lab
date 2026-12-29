@@ -1,6 +1,6 @@
 'use strict';
 // Each treatment starts with exactly the same settled bed for each seed.
-const S=require('../physics'),{Body}=require('../vendor/matter.min'),Scene=require('../tests/slide');
+const S=require('../physics'),{Body}=require('../bodies'),Scene=require('../tests/slide');
 for(const kind of process.argv.length>2?process.argv.slice(2):['ball','cube','iron']){
  const options={ball:kind==='ball',material:kind==='ball'?'wood':kind,
   angle:kind==='ball'?14:kind==='iron'?0:25,drop:kind==='iron'?65:3};

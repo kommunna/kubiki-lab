@@ -2,7 +2,7 @@
 // Run from the project root. Compare full in-game creation and editing
 // separately from frame costs. No drawing or calls to sim.tick().
 const assert=require('node:assert/strict'),{serialize}=require('node:v8');
-const prior=require('./control120.cjs'),K=require('../bodies'),make=require('../tests/contour-scene');
+const prior=require('./reference.cjs')(121),K=require('../bodies'),make=require('../tests/contour-scene');
 const sim=[prior.Sandbox,require('../physics')],shapes=[prior.Shapes,require('../shapes')];
 const engine=[{...prior.RigidBodies,Sleeping:prior.Contacts.Sleeping},{...K,Sleeping:require('../contacts').Sleeping}];
 const scenes=sim.map((S,i)=>make(S,shapes[i],engine[i]));

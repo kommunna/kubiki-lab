@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const S=require('../physics'),Matter=require('../vendor/matter.min'),F=require('../fracture');
+const S=require('../physics'),{Body}=require('../bodies'),F=require('../fracture');
 const pt=(x,y)=>({x,y});
 function empty(){
  const sim=new S(1050,720,60);sim.gravity(0,0);return sim
@@ -93,7 +93,7 @@ function check(sim,mass,n){
  const sim=empty(),A=sim.shapes;
  const b=A.draw(sim,'iron',[pt(320,380),pt(320,220),pt(580,220),pt(580,380)],28,false);
  const n=b.art.mesh.cells.size,{mass}=b;
- Matter.Body.setAngle(b,.57);
+ Body.setAngle(b,.57);
  const start=A.world(b,0,-b.art.mesh.cy-48);
  assert(bend(sim,b,start,-Math.sin(.57),Math.cos(.57))>0);
  assert.equal(sim.bodies.length,2);check(sim,mass,n);
@@ -130,7 +130,7 @@ function check(sim,mass,n){
 for(const speed of [17,46]){
  const sim=empty(),b=sim.shapes.create(sim,'iron','ring',{x:350,y:260,w:200,h:200});
  const mass=b.mass;
- Matter.Body.setVelocity(sim.add('iron',450,226),pt(0,speed));
+ Body.setVelocity(sim.add('iron',450,226),pt(0,speed));
  for(let k=0;k<8;k++)sim.tick();
  assert.equal(!!b.art.torn,speed===46);
  assert.equal(b.art.mesh.loops.length,speed===46?1:2);

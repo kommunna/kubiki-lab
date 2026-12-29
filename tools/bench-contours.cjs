@@ -1,11 +1,11 @@
 'use strict';
 // Run from the repository root with "node tools/bench-contours.cjs".
-// Simulation only. The archived and current worlds share identical libraries.
+// Simulation only. Use separate runtimes for the archived and current worlds.
 // Compare poses OUTSIDE each timing sample. Alternate tick and setup order.
 const assert=require('node:assert/strict');
-const M=require('../vendor/matter.min'),A=require('../shapes');
+const {Events}=require('../world'),A=require('../shapes');
 const make=require('../tests/contour-scene');
-const old=require('./control120.cjs');
+const old=require('./reference.cjs')(121);
 const engines=[old.Sandbox,require('../physics')];
 const api=[{Body:old.RigidBodies.Body,Sleeping:old.Contacts.Sleeping},{Body:require('../bodies').Body,Sleeping:require('../contacts').Sleeping}];
 const scenes=[make(old.Sandbox,old.Shapes,api[0]),make(engines[1],A,api[1])];
@@ -96,7 +96,7 @@ if(process.argv[2]==='--wall-gc'){
     w.gc=0;
     for(const e of events)w.gc+=Math.max(0,Math.min(w.t+w.ms,e.startTime+e.duration)-Math.max(w.t,e.startTime))
    }
-   console.log('v'+(120+k),'steps with GC',rows.filter(w=>w.gc).length,'slowest [step ms, GC overlap ms]',
+   console.log('v'+(121+k),'steps with GC',rows.filter(w=>w.gc).length,'slowest [step ms, GC overlap ms]',
     JSON.stringify(rows.slice(0,4).map(w=>[+w.ms.toFixed(3),+w.gc.toFixed(3)])))
   }
  },120);
@@ -178,8 +178,8 @@ function ringFlight(hit,warmup,samples,windows){
    const chip=A.create(s,'iron','rectangle',{x:hit?310:265,y:95,w:20,h:10});
    Body.setVelocity(chip,{x:22,y:0});
    let touches=0,steps=0;
-   M.Events.on(s.engine,'beforeUpdate',()=>steps++);
-   M.Events.on(s.engine,'collisionStart',({pairs})=>{
+   Events.on(s.engine,'beforeUpdate',()=>steps++);
+   Events.on(s.engine,'collisionStart',({pairs})=>{
     for(const {collision:c} of pairs)
      if(c.parentA===chip||c.parentB===chip)touches++
    });

@@ -5,7 +5,7 @@ const path=require('node:path');
 if(!process.argv[2])throw Error('Supply a v99 checkout');
 const kinds=['wood','glass','brick','ice','coal','stone','rubber','sponge','jelly','slime','plastic','cube','iron'];
 const versions=[path.resolve(process.argv[2]),path.resolve(__dirname,'..')].map(base=>
- [require(base+'/physics'),require(base+'/vendor/matter.min')]);
+ [require(base+'/physics'),require('./checkout.cjs')(base)]);
 function scene([S,M],group){
  const sim=new S(900,620*group.length,60);sim.space=true;sim.gravity(0,0);
  for(const [i,k] of group.entries()){

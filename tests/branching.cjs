@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const S=require('../physics'),M=require('../vendor/matter.min');
+const S=require('../physics');
 const p=(x,y)=>({x,y});
 function setup(S){
  const sim=new S(900,620,60);sim.gravity(0,0);return sim
@@ -107,7 +107,7 @@ for(const vertical of [false,true]){
   }
   for(const z of b.parts.slice(1)){
    assert.equal(z.parent,b);
-   for(const v of z.vertices)assert(v.body===z&&M.Bounds.contains(z.bounds,v))
+   for(const v of z.vertices)assert(v.body===z&&v.x>=z.bounds.min.x&&v.x<=z.bounds.max.x&&v.y>=z.bounds.min.y&&v.y<=z.bounds.max.y)
   }
  }
  assert.deepEqual(r.base.cells,original);

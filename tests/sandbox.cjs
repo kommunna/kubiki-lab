@@ -289,14 +289,14 @@ rig.remove(weightless);assert.equal(rig.balloons.length,0);
 assert.equal(rig.engine.world.bodies.length,4);
 console.log('OK: strong brick, water beyond 1200, local heating, pins, ropes, balloon lift and cleanup')
 
-const Matter=require('../vendor/matter.min.js');
+const {Body}=require('../bodies'),{Sleeping}=require('../contacts');
 const boons=[];
 const workshop=new Sandbox(900,600,60,k=>boons.push(k));
 assert.equal(workshop.add('coal',300,300),null);
 const board=workshop.add('wood',450,65);
 run(workshop,105);assert.ok(board.art.flex.front.advance>0&&board.art.flex.front.advance<1);
 function dropAgain(body,x){
- Matter.Body.setPosition(body,{x,y:65});Matter.Sleeping.set(body,false)
+ Body.setPosition(body,{x,y:65});Sleeping.set(body,false)
 }
 dropAgain(board,450);run(workshop,105);
 assert.equal(workshop.bodies.length,2);assert.ok(workshop.bodies.every(b=>b.art.mesh&&b.art.skin));
@@ -392,7 +392,7 @@ run(sticky,3);
 assert.equal(sticky.links.size,5);assert.equal(sticky.bonds,false);
 const fifth=sticky.add('wood',561,431);run(sticky,2);
 assert.equal(sticky.links.size,6);assert.deepEqual(got,['bonds']);
-Matter.Body.setPosition(fifth,{x:950,y:400});sticky.tick();assert.equal(sticky.links.size,6);
+Body.setPosition(fifth,{x:950,y:400});sticky.tick();assert.equal(sticky.links.size,6);
 sticky.configure(core,{strength:50});sticky.tick();assert.equal(sticky.links.size,5);
 sticky.configure(core,{strength:0});run(sticky,3);
 assert.equal(sticky.links.size,1);assert.deepEqual(got,['bonds']);

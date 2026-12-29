@@ -1,9 +1,8 @@
 'use strict';
-(function(root,M){
+(function(root,Runtime){
 const Joints=typeof require==='function'?require('./joints.js'):root.Joints;
 const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
 const {Body}=typeof require==='function'?require('./bodies.js'):root.RigidBodies;
-const {Composite}=M;
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const near=(a,b,r)=>Math.abs(a.x-b.x)<r&&Math.abs(a.y-b.y)<r&&dist(a,b)<r;
@@ -31,13 +30,13 @@ class Lab{
   this.sim=sim;this.joints=[];this.queue=[];
  }
  clear(){
-  for(const j of this.joints)Composite.remove(this.sim.engine.world,j);
+  for(const j of this.joints)this.sim.engine.world.remove(j);
   this.joints=[];this.queue=[]
  }
  remove(b){
   this.joints=this.joints.filter(j=>{
    if(j.bodyA!==b&&j.bodyB!==b)return true;
-   Composite.remove(this.sim.engine.world,j);return false
+   this.sim.engine.world.remove(j);return false
   })
  }
  nails(b){
@@ -46,7 +45,7 @@ class Lab{
  unhook(j){
   const i=this.joints.indexOf(j);
   if(i<0)return;
-  this.joints.splice(i,1);Composite.remove(this.sim.engine.world,j);
+  this.joints.splice(i,1);this.sim.engine.world.remove(j);
   if(j.bodyB)Sleeping.set(j.bodyB,false)
  }
  bind(j,b,point=j.pointA){
@@ -60,7 +59,7 @@ class Lab{
   if(old){this.unhook(old);return}
   const j=Joints.create({pointA:{...point},bodyB:b,pointB:{x:point.x-b.position.x,y:point.y-b.position.y},length:0,stiffness:1});
   this.bind(j,b);
-  Composite.add(this.sim.engine.world,j);this.joints.push(j);
+  this.sim.engine.world.add(j);this.joints.push(j);
   return j
  }
  // A merged body inherits the fasteners and attached devices of its sources.
@@ -193,7 +192,7 @@ class Lab{
   const j=Joints.create({bodyA:a,bodyB:b,pointA:offset(a),pointB:offset(b),
    length:0,stiffness:.86,damping:.09});
   j.fibre={width:clamp(width,.65,3.1),rest:b.angle-a.angle};
-  this.joints.push(j);Composite.add(this.sim.engine.world,j);
+  this.joints.push(j);this.sim.engine.world.add(j);
   return j
  }
  flexure(j){
@@ -211,7 +210,7 @@ class Lab{
   const dx=a.position.x+j.pointA.x-b.position.x-j.pointB.x;
   const dy=a.position.y+j.pointA.y-b.position.y-j.pointB.y;
   if(bend>.48||Math.hypot(dx,dy)>this.sim.size*.14){
-   Composite.remove(this.sim.engine.world,j);
+   this.sim.engine.world.remove(j);
    Sleeping.set(a,false);Sleeping.set(b,false);
    this.sim.shapes.splinters(this.sim,{x:a.position.x+j.pointA.x,y:a.position.y+j.pointA.y},
     a.angle,this.sim.size,a.velocity,6,a.angle+this.sim.shapes.grainAngle(a));
@@ -227,7 +226,7 @@ class Lab{
   if(!a||!b||a===b||!this.sim.bodies.includes(a)||!this.sim.bodies.includes(b))return;
   const j=Joints.create({bodyA:a,bodyB:b,length:dist(a.position,b.position)*(opt.length??100)/100,stiffness:1/(1+(opt.stretch??25)*.14),damping:.06});
   j.limit=opt.tension??75;j.reach=j.length;j.elastic=j.stiffness;
-  this.joints.push(j);Composite.add(this.sim.engine.world,j);return j
+  this.joints.push(j);this.sim.engine.world.add(j);return j
  }
  attach(k,b,p,opt={}){
   const sim=this.sim;
@@ -279,7 +278,7 @@ class Lab{
    }else if(j.bodyA){
     const d=dist(j.bodyA.position,j.bodyB.position);
     if(j.limit<100&&d>j.reach+s*(.05+j.limit*.025)){
-     Composite.remove(sim.engine.world,j);continue
+     sim.engine.world.remove(j);continue
     }
     j.stiffness=d>=j.reach?j.elastic:0
    }
@@ -372,4 +371,4 @@ class Lab{
 }
 Lab.liquids=liquids;Lab.loose=loose;Lab.tools=tools;Lab.effects=effects;
 if(typeof module!=='undefined')module.exports=Lab;else root.Lab=Lab
-})(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);
+})(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);
