@@ -352,11 +352,29 @@ function near(a,b,gap){
 // Triangles carry a duplicate last corner in the fourth lane. In
 // this common case the data layout is fixed, including the first axis.
 // Larger convex pieces keep the general projection in measure().
-function packedDepth(a,i,ae,b,j,be,work){
+function packedDepth(a,i,ae,b,j,be,work,axes,pos){
  const ax0=a[i+5],ay0=a[i+6],ax1=a[i+7],ay1=a[i+8];
  const ax2=a[i+9],ay2=a[i+10],ax3=a[i+11],ay3=a[i+12];
  const bx0=b[j+5],by0=b[j+6],bx1=b[j+7],by1=b[j+8];
  const bx2=b[j+9],by2=b[j+10],bx3=b[j+11],by3=b[j+12];
+ // The last separating axis is a hint, not a stored collision result.
+ // Check it on the live geometry. If the part changed, the index is
+ // either out of range or another valid axis of this same part.
+ if(axes){
+  const prior=axes[pos];
+  if(prior){
+   const h=prior<0?b:a,m=prior<0?j+11-prior*2:i+11+prior*2;
+   if(m<(prior<0?be:ae)){
+    const x=h[m],y=h[m+1];
+    const u=ax0*x+ay0*y,v=ax1*x+ay1*y,w=ax2*x+ay2*y,z=ax3*x+ay3*y;
+    const r=bx0*x+by0*y,s=bx1*x+by1*y,t=bx2*x+by2*y,o=bx3*x+by3*y;
+    if(Math.max(u,v,w,z)<=Math.min(r,s,t,o)||Math.max(r,s,t,o)<=Math.min(u,v,w,z)){
+     work.cached++;return 0
+    }
+   }
+   axes[pos]=0
+  }
+ }
  let depth=Infinity,nx=0,ny=0;
  for(let side=0;side<2;side++){
   const h=side?b:a,end=side?be:ae;
@@ -371,7 +389,10 @@ function packedDepth(a,i,ae,b,j,be,work){
    const left=(hi0>hi1?hi0:hi1)-(lo2<lo3?lo2:lo3);
    const right=(hi2>hi3?hi2:hi3)-(lo0<lo1?lo0:lo1);
    const overlap=left<right?left:right;
-   if(overlap<=0)return 0;
+   if(overlap<=0){
+    if(axes)axes[pos]=side?(j+11-m)/2:(m-i-11)/2;
+    return 0
+   }
    if(overlap<best){best=overlap;ax=x;ay=y}
   }
   if(best<=depth){depth=best;nx=ax;ny=ay}
@@ -387,7 +408,7 @@ function envelope(g){
  let e=g.envelope;
  if(e&&e.frame===g.frame)return e;
  const n=g.used,data=g.data,offset=g.offsets;
- if(!e)e=g.envelope={links:new WeakMap(),version:0};
+ if(!e)e=g.envelope={links:new WeakMap(),version:0,size:0};
  e.frame=g.frame;
  let box=e.box;
  if(e.count===n){
@@ -410,6 +431,48 @@ function envelope(g){
  box[0]=l;box[1]=r;box[2]=t;box[3]=b;
  return e
 }
+// A second, live hierarchy for packed convex spans. Unlike the outer
+// boundary tree it must also see refits of an interior span. Index the
+// padded boxes on demand, once per revision. Four consecutive strips per
+// leaf, four leaves per branch. Walk in material order so equal contacts
+// and friction impulses are resolved in exactly the original order.
+function buildLevels(e){
+ if(e.root===e.version)return;
+ e.root=e.version;
+ const x=e.box,count=Math.ceil((e.count-1)/4),end=4*count;
+ if(!e.levels||e.levels.length<end+4*Math.ceil(count/4))e.levels=new Float64Array(end+4*Math.ceil(count/4));
+ const q=e.levels;
+ for(let level=0;level<2;level++){
+  const src=level?q:x,limit=level?end:x.length;
+  for(let i=level?0:4,k=level?end:0;i<limit;i+=16,k+=4){
+   let l=src[i],r=src[i+1],u=src[i+2],d=src[i+3];
+   for(let j=i+4;j<i+16&&j<limit;j+=4){
+    l=Math.min(l,src[j]);r=Math.max(r,src[j+1]);
+    u=Math.min(u,src[j+2]);d=Math.max(d,src[j+3])
+   }
+   q[k]=l;q[k+1]=r;q[k+2]=u;q[k+3]=d
+  }
+ }
+ e.top=end;e.end=end+4*Math.ceil(count/4)
+}
+function clip(e,l,r,u,d,out,work){
+ const q=e.levels,y=e.box;
+ let m=0;
+ for(let group=e.top;group<e.end;group+=4){
+  if(l>q[group+1]||r<q[group]||u>q[group+3]||d<q[group+2])continue;
+  const first=(group-e.top)*4,until=Math.min(e.top,first+16);
+  for(let h=first;h<until;h+=4){
+   if(l>q[h+1]||r<q[h]||u>q[h+3]||d<q[h+2])continue;
+   const start=h*4+4,end=Math.min(y.length,start+16);
+   for(let j=start;j<end;j+=4){
+    if(l>y[j+1]||r<y[j]||u>y[j+3]||d<y[j+2])continue;
+    out[m++]=j
+   }
+  }
+ }
+ work.indexed++;
+ return m
+}
 function neighbours(a,b,work){
  const left=envelope(a),right=envelope(b);
  let pair=left.links.get(right);
@@ -419,18 +482,29 @@ function neighbours(a,b,work){
  }
  const x=left.box,y=right.box,candidates=work.spans,out=work.nearby;
  let count=0,end=0;
- for(let j=4;j<y.length;j+=4){
+ const tree=right.count>=17;
+ if(tree){
+  buildLevels(right);
+  count=clip(right,x[0],x[1],x[2],x[3],candidates,work)
+ }else for(let j=4;j<y.length;j+=4){
   if(y[j]>x[1]||y[j+1]<x[0]||y[j+2]>x[3]||y[j+3]<x[2])continue;
   candidates[count++]=j
  }
  let possible=0;
- for(let i=4;i<x.length;i+=4){
+ const useLeft=left.count>=33;
+ if(useLeft)buildLevels(left);
+ const length=useLeft?clip(left,y[0],y[1],y[2],y[3],work.window,work):left.count-1;
+ for(let h=0;h<length;h++){
+  const i=useLeft?work.window[h]:4*(h+1);
   const l=x[i],r=x[i+1],u=x[i+2],d=x[i+3];
   if(l>y[1]||r<y[0]||u>y[3]||d<y[2])continue;
   possible+=count;
-  for(let k=0;k<count;k++){
-   const j=candidates[k];
-   if(l>y[j+1]||r<y[j]||u>y[j+3]||d<y[j+2])continue;
+  const narrow=tree&&count>=12;
+  const ids=narrow?work.local:candidates;
+  const size=narrow?clip(right,l,r,u,d,ids,work):count;
+  for(let k=0;k<size;k++){
+   const j=ids[k];
+   if(!narrow&&(l>y[j+1]||r<y[j]||u>y[j+3]||d<y[j+2]))continue;
    // Dense overlaps use the ordinary block walk. Cap both storage and
    // the cost of constructing a list for a deeply interlocked pair.
    if(end===out.length)return null;
@@ -438,11 +512,17 @@ function neighbours(a,b,work){
   }
  }
  if(!pair){
-  pair={indices:new Uint16Array(Math.max(32,end))};
+  // Keep the memory footprint bounded even when one fragment travels
+  // through many different piles. Old records are only acceleration hints.
+  if(left.size>=32){left.links=new WeakMap();left.size=0}
+  left.size++;
+  pair={indices:new Uint16Array(Math.max(8,end))};
   left.links.set(right,pair)
  }
  if(pair.indices.length<end)pair.indices=new Uint16Array(Math.min(out.length,2*end));
  for(let i=0;i<end;i++)pair.indices[i]=out[i];
+ if(!pair.axes||pair.axes.length<end/2)pair.axes=new Int8Array(pair.indices.length/2);
+ else pair.axes.fill(0,0,end/2);
  pair.length=end;pair.possible=possible;pair.l=left.version;pair.r=right.version;
  work.rebuilt++;
  return pair
@@ -452,7 +532,7 @@ function compound(a,b,det,work,n){
  const ga=Geometry.read(a,work.frame),gb=Geometry.read(b,work.frame);
  const x=ga.data,y=gb.data,aa=ga.offsets,bb=gb.offsets;
  const min=a.bounds.min,max=a.bounds.max;
- if(left.length*right.length>=1024&&a.speed<1.5&&b.speed<1.5&&
+ if(left.length*right.length>=196&&a.speed<1.5&&b.speed<1.5&&
     Math.abs(a.angularVelocity)<.035&&Math.abs(b.angularVelocity)<.035){
   const pair=neighbours(ga,gb,work);
   if(pair){
@@ -464,7 +544,7 @@ function compound(a,b,det,work,n){
     if(x[k]>hi.x||x[k+1]<lo.x||x[k+2]>hi.y||x[k+3]<lo.y||
        y[m]>max.x||y[m+1]<min.x||y[m+2]>max.y||y[m+3]<min.y)continue;
     work.exact++;
-    const depth=x[k+4]<=4&&y[m+4]<=4?packedDepth(x,k,aa[i+1],y,m,bb[j+1],work)
+    const depth=x[k+4]<=4&&y[m+4]<=4?packedDepth(x,k,aa[i+1],y,m,bb[j+1],work,pair.axes,h/2)
      :measure(left[i],right[j],work);
     if(depth)out[n++]=collide(left[i],right[j],det,depth,x,k,y,m)
    }
@@ -482,7 +562,7 @@ function compound(a,b,det,work,n){
  // Group only the candidates inside this pair's window. Never sort them:
  // the solver warm start depends on their original order.
  const blocks=work.blocks;
- const grouped=count>=16;
+ const grouped=count>=8;
  if(grouped)for(let h=0;h<count;h+=4){
   const k=bb[candidates[h]],end=Math.min(h+4,count);
   let l=y[k],r=y[k+1],u=y[k+2],d=y[k+3];
@@ -617,10 +697,34 @@ function supportsOfFace(hits,first,end,work){
   if(p&&p.count>=3&&p.low!==i&&p.high!==i&&p.deep!==i)c.interior=true
  }
 }
+// Two additional supporting intervals of the outside skin (8-DOP).
+// Only extremal corners can contribute. A wall buried between two
+// neighbouring strips cannot form a face of this outline. Derive it
+// directly from live material (even if a tool has not refitted the rim).
+function outline(b,frame){
+ const g=Geometry.read(b,frame);
+ if(g.skinFrame===frame)return g;
+ const v=g.data,offset=g.offsets;
+ let l=Infinity,r=-Infinity,t=Infinity,d=-Infinity;
+ for(let i=1;i<g.used;i++){
+  const k=offset[i],end=k+5+2*v[k+4];
+  for(let j=k+5;j<end;j+=2){
+   const u=v[j]+v[j+1],w=v[j]-v[j+1];
+   if(u<l)l=u;if(u>r)r=u;if(w<t)t=w;if(w>d)d=w
+  }
+ }
+ g.skinFrame=frame;g.l=l;g.r=r;g.t=t;g.d=d;
+ return g
+}
+function outside(a,b,frame){
+ const p=outline(a,frame),q=outline(b,frame);
+ return p.l>q.r+eps||q.l>p.r+eps||p.t>q.d+eps||q.t>p.d+eps
+}
 function search(det,frame=Geometry.begin(),bodies=det.bodies){
  const work=det.contours;
  const out=det.collisions;
  let n=0;
+ work.indexed=work.cached=work.pruned=0;
  work.frame=frame;work.possible=work.tested=work.exact=work.reused=work.rebuilt=0;
  bodies.sort(byLeftEdge);
  for(let i=0;i<bodies.length;i++){
@@ -639,6 +743,11 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
    // Refitting a live flex on every stroke would rebuild the topology
    // every time. Keep that short-lived shape on the direct contact path.
    const complex=(x>work.limit||y>work.limit)&&stable(a)&&stable(b);
+   // Large rigid pieces already have the full seam-free contour test.
+   // Use the cheaper silhouette only for the medium packed path.
+   if(x*y>=196&&x<=threshold&&y<=threshold&&a.art?.mesh?.rects&&b.art?.mesh?.rects&&outside(a,b,frame)){
+    work.pruned++;continue
+   }
    if(complex&&!overlaps(a,b,work))continue;
    const begin=n;
    n=x>2&&y>2&&x*y>=36&&x*y<40000?compound(a,b,det,work,n):contacts(a,b,det,work,n,x*y>=48);
@@ -808,6 +917,8 @@ function clearFlight(a,b,dx,dy,engine){
 function attach(det,limit=threshold){
  det.contours={limit,axis:null,vector:{x:0,y:0},blocks:[],possible:0,tested:0,exact:0,frame:0,faces:[],left:[],right:[],spans:[],local:[],flight:{t:1,body:null},hints:new WeakMap()}
  det.contours.nearby=new Uint16Array(512)
+ det.contours.indexed=det.contours.pruned=det.contours.cached=0
+ det.contours.window=[];
  det.contours.patches=[]
 }
 // An already detected contact on a compact solid can span many internal seams.

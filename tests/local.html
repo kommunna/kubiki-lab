@@ -32,7 +32,7 @@ footer{margin-top:16px}
 @media(max-width:670px){section{grid-template-columns:1fr}button{padding:7px 10px;font-size:14px}article{padding:12px}canvas{max-height:230px;object-fit:contain}}
 </style>
 <main>
-<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v130 ↗</a></header>
+<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v131 ↗</a></header>
 <h1>Сколько раз движок пересчитает кучу?</h1>
 <p>Внизу лежат 96 железных осколков. Что произойдёт, если быстрая щепка заденет один из них? Сравните один и тот же такт в двух версиях.</p>
 <nav aria-label="Траектория">
@@ -44,13 +44,13 @@ footer{margin-top:16px}
 <section id="compare"></section>
 <p id="note" role="status">Готовлю две одинаковые сцены…</p>
 <small>Сверху увеличено место удара. Пунктир показывает начальное положение щепки. Каждая точка внизу обозначает один пересчёт всей кучи. В число контактов входят столкновения частей осколков на каждом шаге. Удар самой щепки учитывается отдельно.</small>
-<footer><a href="grip.html">Сравнение захвата ↗</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/local-v130.md">Все замеры ↗</a></footer>
+<footer><a href="grip.html">Сравнение захвата ↗</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/local-v131.md">Все замеры ↗</a></footer>
 </main>
 <script src="contour-scene.js"></script>
 <!-- local engines -->
 <script>
 'use strict';
-if(typeof LocalEngines==='undefined')location.replace('../versions/v130/local.html');
+if(typeof LocalEngines==='undefined')location.replace('../versions/v131/local.html');
 else{
  const root=document.getElementById('compare'),note=document.getElementById('note');
  const buttons=Array.from(document.querySelectorAll('button'));
@@ -119,12 +119,12 @@ else{
    }
    c.restore();
    for(let i=0;i<local;i++){
-    c.fillStyle=id===130?'#247567':'#a47854';c.beginPath();c.arc(210+(i-(local-1)/2)*15,313,4.2,0,7);c.fill()
+    c.fillStyle=id===131?'#247567':'#a47854';c.beginPath();c.arc(210+(i-(local-1)/2)*15,313,4.2,0,7);c.fill()
    }
    return {local,steps,contacts}
   }
  }
- const pair=LocalEngines.map((api,i)=>build(api,129+i));
+ const pair=LocalEngines.map((api,i)=>build(api,130+i));
  function show(k){
   buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(j===k)));
   const [a,b]=pair.map(run=>run(k));
@@ -132,8 +132,8 @@ else{
    'Путь свободен. Для обеих сцен хватает одного шага.',
    'Щепка проходит рядом с шаром. Обе версии проверяют форму и исключают касание.',
    'Щепка попадает в шар. Обе версии сохраняют четыре шага удара. В обоих случаях удалённая куча движется независимо.',
-   'Щепка ударяет в нижний левый осколок. В v130 рядом с ударом время делится на мелкие шаги. Остальные части кучи могут пройти весь такт за один шаг.'
-  ][k]+' Контактов в куче за такт — '+a.contacts+' в v129 и '+b.contacts+' в v130.'
+   'Щепка ударяет в нижний левый осколок. В обеих версиях рядом с ударом время делится на мелкие шаги. Остальные части кучи могут пройти весь такт за один шаг.'
+  ][k]+' Контактов в куче за такт — '+a.contacts+' в v130 и '+b.contacts+' в v131.'
  }
  buttons.forEach((button,k)=>button.onclick=()=>show(k));
  show(3)

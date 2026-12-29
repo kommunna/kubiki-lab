@@ -504,7 +504,8 @@ function advance(engine,bodies,links,event,stamp,grip,z){
  }
  if(!moving){
   detector.collisions.length=0;
-  const w=detector.contours;w.possible=w.tested=w.exact=w.reused=w.rebuilt=0
+  const w=detector.contours;w.possible=w.tested=w.exact=w.reused=w.rebuilt=0;
+  w.indexed=w.pruned=w.cached=0
  }
  // Always keep all raw hits for material events. Only thin out the
  // interior of redundant contact patches between synchronisations.

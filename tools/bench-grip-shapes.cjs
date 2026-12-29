@@ -1,7 +1,7 @@
 'use strict';
 // Grab real fractured specimens produced by the same tools as the game.
 const assert=require('node:assert/strict'),reference=require('./reference.cjs');
-const A=reference(129),C={Sandbox:require('../physics'),Shapes:require('../shapes'),RigidBodies:require('../bodies'),Contacts:require('../contacts')};
+const A=reference(130),C={Sandbox:require('../physics'),Shapes:require('../shapes'),RigidBodies:require('../bodies'),Contacts:require('../contacts')};
 const contourScenes=require('../tests/contour-scene');
 const controls=[A,C].map(api=>({S:api.Sandbox,api,
  ...contourScenes(api.Sandbox,api.Shapes,{Body:api.RigidBodies.Body,Sleeping:api.Contacts.Sleeping})}));
@@ -50,7 +50,7 @@ for(const name of process.argv.length>2?process.argv.slice(2):['arc','timber','m
    assert(!s.grab);s.tick()
   }
   times.sort((a,b)=>a-b);
-  console.log(name,id?'130':'129',count,travel.toFixed(1),[.5,.95,1].map(q=>times[Math.ceil(q*times.length)-1].toFixed(3)).join(' '))
+  console.log(name,id?'131':'130',count,travel.toFixed(1),[.5,.95,1].map(q=>times[Math.ceil(q*times.length)-1].toFixed(3)).join(' '))
  }
 }
 Math.random=original

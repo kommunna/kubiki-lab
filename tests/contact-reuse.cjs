@@ -1,7 +1,7 @@
 'use strict';
-// Compare the actual v129 engine with the current one. No tolerance for a
+// Compare the actual v130 engine with the current one. No tolerance for a
 // changed lever arm, impulse, sleep state or contact order after grouping.
-const assert=require('node:assert/strict'),ref=require('../tools/reference.cjs')(129);
+const assert=require('node:assert/strict'),ref=require('../tools/reference.cjs')(130);
 const now={Sandbox:require('../physics'),Shapes:require('../shapes'),
  RigidBodies:require('../bodies'),Contacts:require('../contacts'),Contours:require('../contours')};
 const make=require('./contour-scene');
@@ -75,11 +75,11 @@ console.log({ticks,points,groups,duplicates,reused});
  ref.Contours.attach(fresh);
  assert.deepEqual(after,ref.Contours.search(fresh).map(c=>[c.bodyA.id,c.bodyB.id,c.depth,c.normal.x,c.normal.y]))
 }
-console.log('OK: v129 motion, pressure, contact points, undo and interior refit')
+console.log('OK: v130 motion, pressure, contact points, undo and interior refit')
 if(process.argv.includes('--grid')){
- console.log('shape rows pressure_groups same_depth reused rebuilt tested129 tested130');
+ console.log('shape rows pressure_groups same_depth reused rebuilt tested130 tested131 exact130 exact131 cached indexed pruned');
  for(const name of ['metal','timber','rock','arc','ring','iron']){
-  const pair=builds.map(v=>v.grid(name)),at=[],totals=new Float64Array(7);
+  const pair=builds.map(v=>v.grid(name)),at=[],totals=new Float64Array(12);
   for(let i=1;i<=105;i++){
    for(const [k,s] of pair.entries()){
     if(i===61){
@@ -92,8 +92,8 @@ if(process.argv.includes('--grid')){
    equal(...pair);
    if(i<=60)continue;
    const [u,v]=pair.map(s=>s.engine.detector.contours),p=v.solver;
-   assert.equal(u.exact,v.exact);
-   [p.rows,p.pressures,p.duplicates,v.reused,v.rebuilt,u.tested,v.tested].forEach((n,j)=>totals[j]+=n)
+   assert(v.exact<=u.exact);
+   [p.rows,p.pressures,p.duplicates,v.reused,v.rebuilt,u.tested,v.tested,u.exact,v.exact,v.cached,v.indexed,v.pruned].forEach((n,j)=>totals[j]+=n)
   }
   console.log(name,...Array.from(totals,x=>(x/45).toFixed(2)))
  }
