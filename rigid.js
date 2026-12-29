@@ -402,6 +402,13 @@ function partition(engine,seeds,grip,dx,dy,steps,driveSteps=1){
  // Large inertial differences and intricate shapes can lock the
  // handle between layers. Keep those stacks on a single clock too.
  if(light*2>=count+left||heavy*4>=count+left)z.push=false;
+ // A burst of small wood fragments can use the existing buffered
+ // partition from the third slice. Both ends of every swept impact
+ // remain seeds. Retain the full trajectory and the promotion test.
+ const opt=root.__K144;
+ if((opt?.stages??7)>=6&&!opt?.no6&&fragments>=16&&!engine.world.constraints.length&&
+    steps>=3&&seeds.size&&steps>driveSteps&&grip&&grip.parts.length===1&&grip.parts[0].b.art.charPiece)
+  z.buffered=true;
  z.chain=0;
  if(z.push){
   z.buffered=true;

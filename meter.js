@@ -220,6 +220,7 @@ class FrameMeter{
 class FrameBudget{
  constructor(){this.reset()}
  reset(){
+  this.fade=this.strain=this.grace=this.target=0;
   this.credit=this.paint=this.slow=this.cool=this.level=0
  }
  begin(ms,hasSand,bodies=0){
@@ -244,6 +245,10 @@ class FrameBudget{
  }
  apply(sim){
   const q=sim.pbd;
+  // Graphics only. The physical clock and the original sand policy
+  // are independent of this visual quality state.
+  this.fade+=Math.max(-.022,Math.min(.065,this.target-this.fade));
+  sim.visualLevel=Math.max(0,Math.min(1,this.fade));
   if(sim.paused||q.idle||q.items.length<2048)this.level=this.slow=this.cool=0;
   q.coarse=this.level>=1;
   q.relaxed=this.level>=2
@@ -253,6 +258,25 @@ class FrameBudget{
   if(!steps||sim.paused)return;
   const q=sim.pbd,large=q.workCount>=2048&&!q.idle;
   const cost=spent/steps+paint;
+  const opt=globalThis.__K144;
+  if((opt?.stages??7)>=7&&!opt?.no7&&sim.bodies){
+   let cells=0,parts=0,pairs=0,wood=false;
+   for(const b of sim.bodies){
+    if(b.art.fire)cells+=b.art.embers?.size||1;
+    if(b.art.charPiece||b.art.fire||b.art.brittle)wood=true;
+    parts+=b.parts.length-1
+   }
+   for(const p of sim.engine.pairs.list)if(p.isActive)pairs++;
+   const risk=parts/280+pairs/240+cells/19000+(sim.lastSubsteps||1)*.12+(q.workCount||0)/1400;
+   if(wood&&cost>(risk>1?12.4:15)){
+    this.grace=0;
+    if(++this.strain>=5){this.target=Math.min(1,this.target+.5);this.strain=0}
+   }else{
+    this.strain=Math.max(0,this.strain-1);
+    if(wood&&cost>9.5)this.grace=0;
+    else if(++this.grace>=48){this.target=Math.max(0,this.target-.5);this.grace=0}
+   }
+  }
   // Reduce the surface first. Require another sustained overrun before
   // reducing contact passes. Different exit thresholds avoid flicker.
   if(large&&cost>(this.level?16:14)){

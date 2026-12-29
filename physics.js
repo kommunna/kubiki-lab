@@ -5,6 +5,30 @@ const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Conta
 const Contours=typeof require==='function'?require('./contours.js'):root.Contours;
 const Rigid=typeof require==='function'?require('./rigid.js'):root.Rigid;
 const PBDSand=typeof require==='function'?require('./pbd.js'):root.PBDSand;
+// Clone the small mutable graph, preserving cycles, aliasing and order.
+// Other materials with complex plugin state retain the general serializer.
+function captureWorld(scene){
+ const options=root.__K144;
+ if((options?.stages??7)<3||options?.no3||!scene.bodies.some(b=>b.label==='wood'||b.label==='coal'))
+  return structuredClone(scene);
+ const memo=new Map();
+ for(const b of scene.bodies)if(b.label==='wood'||b.label==='coal')Shapes.holdFields(b.art,memo);
+ function copy(v){
+  if(v===null||typeof v!=='object')return v;
+  const cached=memo.get(v);if(cached)return cached;
+  if(ArrayBuffer.isView(v)){
+   const buffer=copy(v.buffer);
+   const item=new v.constructor(buffer,v.byteOffset,v.length??v.byteLength);memo.set(v,item);return item
+  }
+  if(v instanceof ArrayBuffer){const item=v.slice(0);memo.set(v,item);return item}
+  if(v instanceof Map){const map=new Map();memo.set(v,map);for(const [a,b] of v)map.set(copy(a),copy(b));return map}
+  if(v instanceof Set){const set=new Set();memo.set(v,set);for(const a of v)set.add(copy(a));return set}
+  const out=Array.isArray(v)?new Array(v.length):{};memo.set(v,out);
+  for(const key of Object.keys(v))out[key]=copy(v[key]);
+  return out
+ }
+ return copy(scene)
+}
 const Shapes=typeof require==='function'?require('./shapes.js'):root.Shapes;
 const Buoyancy=typeof require==='function'?require('./buoyancy.js'):root.Buoyancy;
 const Lab=typeof require==='function'?require('./lab.js'):root.Lab;
@@ -135,7 +159,7 @@ class Sandbox{
  add(kind,x,y,color=0,rotation=0,options={}){
   if(Lab.loose.includes(kind))return this.lab.pour(kind,x,y,15,options.moisture??0);
   if(Lab.liquids.includes(kind))return this.lab.pour(kind,x,y);
-  if(this.bodies.length>=300||kind==='coal'&&!this.space)return null;
+  if(!options.fragment&&(this.bodies.length>=300||kind==='coal'&&!this.space))return null;
   let s=this.size;
   const stage=options.stage||0;
   const half=stage&&(kind==='wood'||kind==='coal');
@@ -665,7 +689,11 @@ class Sandbox{
    }
    const shatters=obj.label==='glass'&&!obj.art.broken&&glassBreaks(obj,other,speed,this.size);
    const crumbled=obj.art?.brittle&&Shapes.Ash.hit(this,obj,other,pair,speed,side?rb:ra,side?ra:rb);
-   const deforming=crumbled||!shatters&&Shapes.impact(this,obj,other,speed,pair);
+   // The normal points from B to A. Keep the two rates at a local
+   // substep boundary, including the angular speed of each contact.
+   const solidSpeed=obj.label==='wood'&&obj.art.fuelBase&&Shapes.Ash.coordinate?
+    Shapes.Ash.incoming(this,pair,speed,ra,rb):speed;
+   const deforming=crumbled||!shatters&&Shapes.impact(this,obj,other,solidSpeed,pair);
    if(!deforming&&obj.label==='coal'&&obj.art&&!['sponge','rubber','slime','balloon','jelly'].includes(other.label)){
     const factor=other.isStatic?1:Math.min(1,Math.sqrt(2*other.mass/(obj.mass+other.mass)));
     if(speed*factor>Math.sqrt(this.size)*.79)obj.art.fracturing=Shapes.strike(obj,pair)
@@ -837,7 +865,7 @@ class Sandbox{
  snapshot(){
   const {t,w,h,bodies,balloons,particles,rings,gusts,links,count}=this;
   const {queue,joints}=this.lab;
-  const snapshot=structuredClone({t,w,h,bodies,balloons,particles,rings,gusts,links,count,ashFx:this.ashFx,ashCarry:this.ashCarry,
+  const snapshot=captureWorld({t,w,h,bodies,balloons,particles,rings,gusts,links,count,ashFx:this.ashFx,ashCarry:this.ashCarry,
    queue,joints,items:this.grains.items,pbd:this.pbd.items,sandRest:this.pbd.restState(),
    gravity:this.engine.gravity,clock:this.engine.timing.timestamp});
   snapshot.drops=this.water.snapshot();return snapshot
@@ -939,7 +967,8 @@ class Sandbox{
   let top;
   for(let i=this.bodies.length-1;i>=0;i--){
    const b=this.bodies[i];
-   if((!top||b.pocket)&&Contours.contains(b,p)){
+   if((!top||b.pocket)&&(b.label==='wood'&&b.art.mesh?.loops?
+      Shapes.materialPick(b,p):Contours.contains(b,p))){
     if(b.pocket)return b;
     top=b
    }
@@ -1370,7 +1399,8 @@ class Sandbox{
   const links=this.engine.world.constraints;
   // Loose ash is coupled before/after the rigid tick. With no supported
   // sleepers it needs no intermediate solve on unrelated remote piles.
-  const ashOnly=g?.parts[0]?.b.art.charPiece&&!this.pbd.sleepers.size&&this.pbd.items.every(p=>p.cinder);
+  const tune=root.__K144,localAsh=(tune?.stages??7)>=6&&!tune?.no6&&this.bodies.some(b=>b.art.charPiece);
+  const ashOnly=(localAsh||g?.parts[0]?.b.art.charPiece)&&!this.pbd.sleepers.size&&this.pbd.items.every(p=>p.cinder);
   const local=!this.links.size&&!this.balloons.length&&
    !this.water.drops.length&&(!this.pbd.items.length||ashOnly)&&this.engine.timing.timeScale===1&&
    !this.engine.events.beforeSolve?.length;
@@ -1418,7 +1448,7 @@ class Sandbox{
    Rigid.partition(this.engine,this.fastBodies,g,dx,dy,steps,drive)
   }
   this.fastBodies.clear();
-  this.flightRate=steps
+  this.lastSubsteps=this.flightRate=steps
  }
  // Even a stationary handle can be crossed by an incoming body. Use the
  // relative sweep against real convex parts, including off-axis approaches.

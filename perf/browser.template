@@ -1,0 +1,45 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Кубики · Замер rAF</title>
+<style>*{box-sizing:border-box}body{font:16px/1.5 system-ui;background:#f6f1e8;color:#27312d;max-width:1180px;padding:24px;margin:auto}h1{font-size:clamp(24px,4vw,48px);line-height:1.04;letter-spacing:-.04em}button,select{font:bold 15px system-ui;padding:12px 18px;border:0;border-radius:10px;background:#145e55;color:white;cursor:pointer;margin:4px}button:disabled{opacity:.42;cursor:default}select{background:white;color:inherit}section{overflow:hidden;background:#e8dfd0;border-radius:14px;max-width:100%;margin:16px auto}iframe{display:block;width:1363px;height:840px;border:0;transform-origin:0 0;pointer-events:none}strong{color:#145e55}table{width:100%;font-size:14px;background:white;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{text-align:right;border-bottom:1px solid #e4e6e4;padding:9px}td:first-child,th:first-child{text-align:left}div{overflow:auto}p{max-width:900px}small{color:#236e62;font-weight:bold;letter-spacing:2px}</style>
+<small>КУБИКИ　/　143 + 144</small><h1>Плавность в вашем браузере</h1>
+<p>Оставьте вкладку открытой. Каждый повтор запускает обе версии по очереди, с прогревом, огнём и десятью захватами. На слабом устройстве опыт может занять несколько минут. Поле 1363 × 840, Canvas 2D, один пиксель на единицу. Часы игры и устройство вывода могут идти с разной скоростью.</p>
+<select id="times"><option value="1">Один повтор</option><option value="5" selected>Пять повторов</option></select>
+<button id="go">Начать</button><button id="stop" disabled>Остановить</button><button id="save" disabled>Сохранить JSON</button>
+<p><strong id="status">Готово к запуску</strong></p><div id="results"></div>
+<section id="view"></section>
+<p>FPS означает число вызовов отрисовки в секунду по времени requestAnimationFrame. Время работы включает симуляцию, обработку тестового ввода и отправку команд рисования. Ожидание между обработчиками включает работу браузера и паузу до следующего кадра. Частота покоя измеряется по 60 интервалам до начала движения. Задержка захвата отсчитывается до отправки первого рисунка после beginGrab. Физический вывод монитора и задержка мыши в неё не входят.</p>
+<script>
+const data=/*GAMES*/,all=[],el=id=>document.getElementById(id);
+let queue=[],frame;
+const ranges=[[10,55,'До поджига'],[200,700,'Горение'],[800,999,'Раскол'],[1000,1089,'Сбор'],[1650,1759,'Давление 1'],[2180,2279,'Давление 4'],[2280,2379,'После'],[10,2379,'Весь тест']];
+function fit(){if(!frame)return;const k=el('view').clientWidth/1363;frame.style.transform='scale('+k+')';el('view').style.height=840*k+'px'}
+window.onresize=fit;
+function report(){
+ const sum=(r,key)=>r.reduce((a,b)=>a+b[key],0),q=(r,key,f)=>r.map(a=>a[key]).sort((a,b)=>a-b)[Math.ceil(r.length*f)-1]?.toFixed(2)??'—';
+ let html='<table><tr><th>Этап</th><th>Версия</th><th>Покой, Гц</th><th>FPS</th><th>rAF p50</th><th>p95</th><th>p99</th><th>Макс.</th><th>&gt; 20 мс, %</th><th>&gt; 33 мс, %</th><th>Работа p95</th><th>Физика p95</th><th>Рис. p95</th><th>Ожид. p95</th><th>Игровое / реальное</th><th>Захват p95</th></tr>';
+ for(const [a,b,name] of ranges)for(const v of [143,144]){
+  const tests=all.filter(o=>o.version===v),r=tests.flatMap(o=>o.rows.filter(f=>f.i>=a&&f.i<=b&&f.raf>0)),g=tests.flatMap(o=>o.grabs.filter(f=>f.i>=a&&f.i<=b));
+  if(!r.length)continue;
+  const ms=sum(r,'raf');html+='<tr>'+[name,'v'+v,(1000*60*tests.length/tests.flatMap(t=>t.idle).reduce((a,b)=>a+b,0)).toFixed(1),(1000*r.length/ms).toFixed(1),...[.5,.95,.99,1].map(f=>q(r,'raf',f)),...[20,33].map(t=>(100*r.filter(x=>x.raf>t).length/r.length).toFixed(1)),...['work','tick','draw','wait'].map(k=>q(r,k,.95)),(1000*sum(r,'steps')/60/ms).toFixed(2),q(g,'firstDraw',.95)].map(x=>'<td>'+x+'</td>').join('')+'</tr>'
+ }
+ el('results').innerHTML=html+'</table>';el('save').disabled=!all.length
+}
+function done(reason){
+ queue=[];frame?.remove();frame=null;el('view').style.height='0';el('status').textContent=reason;el('stop').disabled=true;el('go').disabled=false
+}
+function advance(){
+ frame?.remove();if(!queue.length)return done('Готово. В таблице показаны миллисекунды и FPS.');
+ const v=queue.shift();frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-scripts');
+ el('status').textContent='Прогрев v'+v;
+ const page=new TextDecoder().decode(Uint8Array.from(atob(data[v-143]),c=>c.charCodeAt(0)));
+ frame.srcdoc=page.replace('<head>', '<head><script type="text/javascript">window.onerror=function(m){parent.postMessage({failure:String(m)},"*")}<\/script>');el('view').append(frame);fit()
+}
+window.onmessage=e=>{
+ if(!frame||e.source!==frame.contentWindow)return;
+ const m=e.data;if(m.failure)return done('Ошибка опыта · '+m.failure);if(m.rows){all.push(m);report();advance()}
+ else if(m.next)el('status').textContent='v'+m.version+' · шаг '+m.next+' / 2380 · завершено '+all.length
+};
+el('go').onclick=()=>{all.length=0;report();el('stop').disabled=false;el('go').disabled=true;queue=Array.from({length:+el('times').value},()=>[143,144]).flat();advance()};
+el('stop').onclick=()=>done('Остановлено. Завершённые прогоны сохранены в таблице.');
+document.onvisibilitychange=()=>{if(document.hidden&&frame)done('Остановлено после скрытия вкладки. Незавершённый прогон исключён.')};
+el('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(all)],{type:'application/json'}));a.download='kubiki-raf.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+</script></html>

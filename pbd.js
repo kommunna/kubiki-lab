@@ -4,6 +4,7 @@
 const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
 const {Body}=typeof require==='function'?require('./bodies.js'):root.RigidBodies;
 // The two downhill sides are relative to the current gravity vector.
+const options144=root.__K144||{},ashGrid=(options144.stages??7)>=5&&!options144.no5;
 const LEFT=1,RIGHT=2,BASE=4,PASSES=4;
 // Effective sand density for 2D contact patches, in the same mass/area
 // units as the bodies. A tuning parameter, not extra particle mass.
@@ -1861,8 +1862,9 @@ class PBDSand extends Grains {
    pose.left=min.x;pose.top=min.y;pose.right=max.x;pose.bottom=max.y;
    if(!old)poses.set(b,pose)
   }
+  const live=poses.size!==solids.length&&this.ashOnly&&solids.length>12?new Set(solids):null;
   if(poses.size!==solids.length)for(const [b,old] of poses){
-   if(solids.includes(b))continue;
+   if(live?live.has(b):solids.includes(b))continue;
    this.wakeBox(old.left,old.top,old.right,old.bottom);
    changedSupports.add(b.id+1);poses.delete(b);
    if(this.sleepers.delete(b))Sleeping.set(b,false)
@@ -2131,6 +2133,37 @@ class PBDSand extends Grains {
    x[j]-=cx*(1-weight);y[j]-=cy*(1-weight)
   }
  }
+ // The linked lists are immutable for all four projection passes.
+ // Cache the nonempty cell ranges in the original body/row/column
+ // order. Candidate positions are still tested after each projection.
+ ashCandidates(solids,n){
+  const {pitch,cols,rows,first}=this,pad=pitch*1.6;
+  const pool=this.ashPool??=[],near=this.ashNearby??[];
+  near.length=0;
+  // Bound the occupied region once. Include an extra cell for floor()
+  // rounding and bypass this shortcut if PressFlow has a backlog.
+  let left=-Infinity,right=Infinity,top=-Infinity,bottom=Infinity;
+  if(n<=solids.length*10&&!this.queueing){
+   const {x,y,work}=this,full=n===this.items.length;
+   left=top=Infinity;right=bottom=-Infinity;
+   for(let j=0;j<n;j++){
+    const i=full?j:work[j],u=x[i],v=y[i];
+    left=Math.min(left,u);right=Math.max(right,u);
+    top=Math.min(top,v);bottom=Math.max(bottom,v)
+   }
+   left-=pad+pitch;right+=pad+pitch;top-=pad+pitch;bottom+=pad+pitch
+  }
+  for(const b of solids){
+   const {min,max}=b.bounds;
+   if(min.x>right||max.x<left||min.y>bottom||max.y<top)continue;
+   const l=clamp(Math.floor((min.x-pad)/pitch)+2,0,cols-1),r=clamp(Math.floor((max.x+pad)/pitch)+2,0,cols-1);
+   const t=Math.max(0,Math.floor((min.y-pad)/pitch)+2),d=Math.min(rows-1,Math.floor((max.y+pad)/pitch)+2);
+   const cells=pool[near.length]??=[];cells.length=0;
+   for(let j=t;j<=d;j++)for(let k=j*cols+l;k<=j*cols+r;k++)if(first[k]>=0)cells.push(k);
+   if(cells.length)near.push(b)
+  }
+  return near
+ }
  bounds(sim,solids,gx,gy){
   const {items,x,y,x0,y0,radii,locked,work,workCount}=this,{w,h}=sim;
   const full=workCount===items.length;
@@ -2167,7 +2200,10 @@ class PBDSand extends Grains {
   // Body bounds cull most tests. For busy scenes query the local grain
   // grid instead of testing every grain against every body.
   const {pitch,cols,first,next}=this,probe=this.probe;
+  const cached=solids===this.ashNearby;
+  let index=0;
   for(const b of solids){
+   const cells=cached?this.ashPool[index++]:null;
    const {min,max}=b.bounds,pad=pitch*1.6;
    // The editable mask has staircase edges even on a perfect circle.
    // Use its smooth outer surface until the player cuts or deforms it.
@@ -2175,8 +2211,8 @@ class PBDSand extends Grains {
    let prepared=false;
    const left=clamp(Math.floor((min.x-pad)/pitch)+2,0,cols-1),right=clamp(Math.floor((max.x+pad)/pitch)+2,0,cols-1);
    const top=Math.max(0,Math.floor((min.y-pad)/pitch)+2),bottom=Math.min(this.rows-1,Math.floor((max.y+pad)/pitch)+2);
-   for(let j=top;j<=bottom;j++)for(let k=j*cols+left;k<=j*cols+right;k++){
-    for(let i=first[k];i>=0;i=next[i]){
+   for(let j=cached?0:top;j<=(cached?0:bottom);j++)for(let k=cached?0:j*cols+left;k<=(cached?cells.length-1:j*cols+right);k++){
+    for(let i=first[cached?cells[k]:k];i>=0;i=next[i]){
      const r=radii[i];
      if(x[i]<min.x-r||x[i]>max.x+r||y[i]<min.y-r||y[i]>max.y+r)continue;
      probe.x=x[i];probe.y=y[i];
@@ -2187,7 +2223,22 @@ class PBDSand extends Grains {
       probe.x=b.position.x+(d2?dx*k:disk+r);probe.y=b.position.y+dy*k
      }else{
       if(!prepared){this.contact.frame(b);prepared=true}
-      if(!this.contact.resolve(sim,b,probe,r))continue
+      // A cinder may advance from above both corners to between
+      // their vertical faces in a single prediction. Resolve first
+      // contact along its path, before the final point changes side.
+      let hit=false;
+      if(this.ashOnly&&b.isStatic&&b.label==='wood'&&b.art.mesh){
+       const du=x[i]-x0[i],dv=y[i]-y0[i],span=Math.max(Math.abs(du),Math.abs(dv));
+       if(span>r*.55){
+        const steps=Math.ceil(span/(r*.45));
+        for(let j=1;j<steps;j++){
+         probe.x=x0[i]+du*j/steps;probe.y=y0[i]+dv*j/steps;
+         if(this.contact.resolve(sim,b,probe,r)){hit=true;break}
+        }
+        if(!hit){probe.x=x[i];probe.y=y[i]}
+       }
+      }
+      if(!hit&&!this.contact.resolve(sim,b,probe,r))continue
      }
      if((probe.x-x[i])*gx+(probe.y-y[i])*gy<0){
       const p=items[i];
@@ -2275,6 +2326,7 @@ class PBDSand extends Grains {
   }
   const {size:s,w,h,engine}=sim,{x:gx,y:gy}=engine.gravity;
   const gravity=Math.hypot(gx,gy)||1,ux=gx/gravity,uy=gy/gravity;
+  this.ashOnly=ashGrid&&items.every(p=>p.cinder);
   const solids=sim.bodies.filter(b=>!b.isSensor&&!b.pocket);
   const reset=this.list!==items||this.gx!==gx||this.gy!==gy||
    this.w!==w||this.h!==h||this.scale!==s;
@@ -2381,13 +2433,14 @@ class PBDSand extends Grains {
   for(let sub=0;sub<steps;sub++){
    this.predict(size,full,s,dt,gx,gy,contactGravity,residual);
    const count=this.neighbours(size,pitch,ux,uy);
+   const nearby=this.ashOnly&&solids.length>=4?this.ashCandidates(solids,size):solids;
    const coupled=bind&&this.kernel&&this.wetKernel!==false&&count>=256&&
     this.pairs.buffer===this.x.buffer&&this.phase.buffer===this.x.buffer;
    if(bind&&!coupled)this.bindPairs(count);
    for(let pass=0;pass<passes;pass++){
     // On gravity changes the old load direction must not pin a falling layer.
     this.project(count,this.reorient?0:ux,this.reorient?0:uy,pass,passes,coupled&&pass===0);
-    this.bounds(sim,solids,gx,gy)
+    this.bounds(sim,nearby,gx,gy)
    }
    this.commitStep(sim,moving,size,full,ux,uy,steps,restSpeed)
   }

@@ -1,5 +1,29 @@
 'use strict';
 const Art=(()=>{
+const tune=globalThis.__K144||{},lowCost=(tune.stages??7)>=4&&!tune.no4;
+let detailLoss=0;
+// The dry fibre pattern is immutable across thermal cuts. Store it
+// independently of the bevel, stress and stain, in material coordinates.
+const boards=new WeakMap();
+function fibres(c,sheet,layers,m,d,scale){
+ const box=sheet.source.box;
+ if(!box||!m||d!==1||typeof OffscreenCanvas==='undefined')return false;
+ const l=box.left-1,t=box.top-1,w=box.right-l+1,h=box.bottom-t+1;
+ if(w*h<3200||w*h>160000||scale>6)return false;
+ let board=boards.get(sheet);
+ if(!board){
+  const k=Math.min(5,1900/Math.max(w,h)),canvas=new OffscreenCanvas(Math.ceil(w*k),Math.ceil(h*k)),g=canvas.getContext('2d');
+  if(!g?.setTransform)return false;
+  g.setTransform(k,0,0,k,-l*k,-t*k);
+  for(const i of [2,5,4,3])if(layers[i]){g.fillStyle=sheet.source.tones[i===5?2:i];g.fill(layers[i])}
+  boards.set(sheet,board={canvas,k})
+ }
+ const {canvas,k}=board;
+ const x=Math.max(l,m.left-2),y=Math.max(t,m.top-2);
+ const u=Math.min(l+w,m.right+2)-x,v=Math.min(t+h,m.bottom+2)-y;
+ if(u<=0||v<=0)return false;
+ c.drawImage(canvas,(x-l)*k,(y-t)*k,u*k,v*k,x,y,u,v);return true
+}
 const palette=[['#df8281','#c45555'],['#9dcc7b','#7bb254'],['#7892e0','#506ebe'],['#f0d071','#e1b543']];
 function paint(c,kind,x,y,size,variant=0,t=0){
  c.save();c.translate(x,y);c.scale(size/100,size/100);c.translate(-50,-50);
@@ -748,7 +772,7 @@ function surfaceFace(c,b,m,path,detail,width,height,cx,cy,sheet){
   c.globalAlpha=alpha*.85;
   for(let i=2;i<=4;i++)if(layers[i]){c.fillStyle=tones[i];c.fill(layers[i])}
   c.globalAlpha=alpha
- }else{
+ }else if(!lowCost||!tune.experimentalFibres||!o||!m||r||!fibres(c,sheet,layers,m,detail,pixelScale*o.s/18)){
   c.fillStyle=tones[2];c.fill(layers[2]);
   if(detail&&layers[5]){
    const alpha=c.globalAlpha;c.globalAlpha=alpha*detail;c.fill(layers[5]);c.globalAlpha=alpha
@@ -772,13 +796,18 @@ function contactShade(c,sim){
  const pairs=sim.engine?.pairs?.list;
  if(!pairs?.length)return;
  let lastA,lastB;
+ const seen=lowCost&&pairs.length>40?new Map():null;
  for(const pair of pairs){
   if(!pair.isActive||pair.isSensor)continue;
   const {parentA:a,parentB:b,normal,supports,supportCount}=pair.collision;
   if((a.label!=='wood'&&b.label!=='wood'&&a.label!=='stone'&&b.label!=='stone')||!a.art||!b.art||!supportCount||a===lastA&&b===lastB)continue;
   lastA=a;lastB=b;
+  if(seen){
+   let set=seen.get(a);if(!set)seen.set(a,set=new Set());
+   if(set.has(b))continue;set.add(b)
+  }
   const p=supports[0],q=supports[supportCount-1],s=Math.min(a.art.s,b.art.s);
-  c.save();c.globalAlpha*=Math.min(a.art.fade??1,b.art.fade??1);c.translate((p.x+q.x)/2,(p.y+q.y)/2);
+  c.save();c.globalAlpha*=Math.min(a.art.fade??1,b.art.fade??1)*(1-.68*detailLoss);c.translate((p.x+q.x)/2,(p.y+q.y)/2);
   c.rotate(Math.atan2(normal.x,-normal.y));
   c.scale(Math.max(.16*s,.64*Math.hypot(q.x-p.x,q.y-p.y)),s*.073);
   const fade=c.createRadialGradient(0,0,0,0,0,1);
@@ -1692,7 +1721,12 @@ function shaped(c,b,t){
    k==='wood'?Math.min(1,Math.max(0,(px-15)/17)):1;
   if(stamped(c,b,m,path,detail,w,h,m.cx,m.cy,true)){c.restore();return}
  }
- if(inks[k]||k==='cube')tile(c,k,o.color,b,m);
+ if(lowCost&&(k==='wood'||k==='coal')&&!o.flex&&o.charPiece&&
+    b.area<o.s*o.s*.14&&detailLoss>0){
+  // Let the coarse colour replace only the very finest fibres gradually.
+  c.save();c.fillStyle=o.sheet?.source.tones[1]||'#48434b';c.fill(path,'evenodd');
+  c.globalAlpha*=1-detailLoss;if(detailLoss<1)tile(c,k,o.color,b,m);c.restore()
+ }else if(inks[k]||k==='cube')tile(c,k,o.color,b,m);
  else{
   c.clip(path,'evenodd');
   c.scale(1/d,1/d);paint(c,k,0,0,o.s,k==='spring'?0:o.color,t);c.restore();return
@@ -2013,10 +2047,20 @@ function burners(p,time,seed){
   }
  }
 }
+function sourcesWorthCaching(f,sim){return sim.burning>1&&f.W*f.H<=48000}
+function addProjection(f,a){
+ const {area,mask,skin,W}=f;
+ for(let i=0;i<area.length;i++)area[i]+=a.area[i];
+ f.sl=Math.min(f.sl,a.l);f.sr=Math.max(f.sr,a.r);f.st=Math.min(f.st,a.t);f.sb=Math.max(f.sb,a.b);
+ for(let j=a.t;j<=a.b;j++)for(let k=j*W+a.l;k<=j*W+a.r;k++){
+  skin[k]+=a.skin[k];if(!mask[k])mask[k]=a.mask[k]
+ }
+}
 function fireSources(f,sim,particles,gx,gy,time){
- const {W,H,grid,nx,ny,unit,step,weight,area,fx,fy,mask,next:out,fed,tw}=f;
+ const {W,H,grid,nx,ny,unit,step,weight,fx,fy,next:out,fed,tw}=f;
+ let {area,mask,skin}=f;
  const s=sim.size,tab=fireSine;
- const {skin}=f,reuse=steady(f,sim,gx,gy);
+ const reuse=steady(f,sim,gx,gy);
  let roots=f.roots,count=0,primary=false;
  fed.fill(0);
  if(reuse){
@@ -2062,12 +2106,34 @@ function fireSources(f,sim,particles,gx,gy,time){
    const interval=o.kind==='coal'?Shapes.Ash.config.coalInterval:Shapes.Ash.config.woodInterval;
    // Small detached chips can age several fuel units per tick. The
    // cached projection must expire before any one enters its taper.
-   const advance=f.until?(1+.4/interval)*Shapes.Ash.fuelStep(sim,b)/life:0;
+   const advance=f.until||lowCost?(1+.4/interval)*Shapes.Ash.fuelStep(sim,b)/life:0;
    // Body velocities are normalised to a 60 Hz tick. Backtracing below
    // uses elapsed simulation seconds, regardless of the display rate.
    const rate=60*(b.timeScale??1)*(sim.engine.timing.timeScale??1);
    const vx=b.velocity.x*rate/s,vy=b.velocity.y*rate/s,omega=b.angularVelocity*rate/unit;
    const mass=sc*sc/(grid*grid);
+   const still=lowCost&&sourcesWorthCaching(f,sim)&&embers.size>=270&&!vx&&!vy&&!omega&&!o.damp?.size;
+   let tile,offset=count,changed=false;
+   if(still){
+    const map=f.staticSources??=new WeakMap();
+    tile=map.get(b);
+    if(tile&&tile.embers===embers&&tile.mesh===o.mesh&&tile.count===embers.size&&tile.x===dx&&tile.y===dy&&
+       tile.sc===sc&&tile.angle===b.angle&&tile.up===up&&tile.until>time&&
+       (!tile.dynamic||tile.revision===o.burnRevision)){
+     if(tile.dynamic)f.ageSensitive=true;
+     if(count+tile.jets.length>roots.length){
+      const more=new Float32Array(2*(count+tile.jets.length));more.set(roots);f.roots=roots=more
+     }
+     roots.set(tile.jets,count);count+=tile.jets.length;addProjection(f,tile);continue
+    }
+    if(!tile){
+     tile={area:new Float32Array(area.length),mask:new Uint8Array(mask.length),skin:new Float32Array(skin.length)};
+     map.set(b,tile)
+    }else{tile.area.fill(0);tile.mask.fill(0);tile.skin.fill(0)}
+    Object.assign(tile,{x:dx,y:dy,mesh:o.mesh,sc,angle:b.angle,up,count:embers.size,embers,until:time+.4,
+     revision:o.burnRevision,l:W,r:0,t:H,b:0});
+    area=tile.area;mask=tile.mask;skin=tile.skin
+   }
    // Project the entire active area onto the face. The squared kernel is
    // area-normalised so overlapping grains and new seams do not add fuel.
    const spread=Math.max(1.45,sc*2.1),inv=1/(spread*spread),density=3*sc*sc*inv/Math.PI;
@@ -2079,7 +2145,9 @@ function fireSources(f,sim,particles,gx,gy,time){
    }
    for(const [id,age] of embers){
     const t=age/life;
-    if(f.until&&!f.ageSensitive&&(.37+age*interval/plume.rise<1||t+advance>=end-plume.fade))f.ageSensitive=true;
+    if((tile&&!changed||f.until&&!f.ageSensitive)&&(.37+age*interval/plume.rise<1||t+advance>=end-plume.fade)){
+     changed=true;f.ageSensitive=true
+    }
     if(t>=end||o.damp?.has(id))continue;
     const row=Math.round(id/65536),x=id-65536*row+.5-cx,y=row+.5-cy;
     const px=dx+sc*(ca*x-sa*y),py=dy+sc*(sa*x+ca*y);
@@ -2102,6 +2170,7 @@ function fireSources(f,sim,particles,gx,gy,time){
     const xi=Math.max(1,Math.ceil(px-spread)),xe=Math.min(W-2,Math.floor(px+spread));
     const yi=Math.max(1,Math.ceil(py-spread)),ye=Math.min(H-2,Math.floor(py+spread));
     if(xi<f.sl)f.sl=xi;if(xe>f.sr)f.sr=xe;if(yi<f.st)f.st=yi;if(ye>f.sb)f.sb=ye;
+    if(tile){tile.l=Math.min(tile.l,xi);tile.r=Math.max(tile.r,xe);tile.t=Math.min(tile.t,yi);tile.b=Math.max(tile.b,ye)}
     const gain=density*strength;
     for(let j=yi;j<=ye;j++){
      const a=1-(py-j)*(py-j)*inv;
@@ -2125,6 +2194,10 @@ function fireSources(f,sim,particles,gx,gy,time){
     roots[count++]=px;roots[count++]=py;roots[count++]=sc;
     roots[count++]=strength;
     roots[count++]=vx-omega*(py-dy);roots[count++]=vy+omega*(px-dx)
+   }
+   if(tile){
+    tile.jets=roots.slice(offset,count);tile.dynamic=changed;
+    area=f.area;mask=f.mask;skin=f.skin;addProjection(f,tile)
    }
   }
   if(f.sources&&f.until){
@@ -2425,7 +2498,40 @@ function firelight(c,particles,s,time,sim){
   if(!reset&&(old.busy!==busy||old.crowded!==crowded||old.slab!==slab))carryPlume(f,old)
  }
  f.busy=busy;f.crowded=crowded;f.slab=slab;
+ const half=lowCost&&(tune.half||detailLoss>.68)&&busy&&active&&!sim.water.drops.length&&
+  !particles.some(p=>p.type==='air')&&sim.bodies.every(b=>!b.art.fire||
+  Math.hypot(b.velocity.x,b.velocity.y)+Math.abs(b.angularVelocity)*b.art.s*Math.max(b.art.width,b.art.height)<step);
+ const delta=time-f.t;
+ if(half&&f.on&&delta>1/60-1e-6&&delta<1/30-1e-6&&f.anchor&&
+    sim.engine.gravity.x===f.gravityX&&sim.engine.gravity.y===f.gravityY){
+  // Interpolate the transported plume while pushing each emitter's foot
+  // by its own rigid delta. Never smear a newly opened seam or a splash.
+  const emitters=sim.bodies.filter(b=>b.art.fire);
+  if(emitters.length===f.anchor.size&&emitters.every(b=>{
+   const a=f.anchor.get(b);return a&&a.mesh===b.art.mesh&&!b.art.damp?.size&&
+    Math.hypot(b.position.x-a.x,b.position.y-a.y)<step
+  })){
+   c.save();c.imageSmoothingEnabled=true;
+   const args=[0,0,f.w,f.h,(f.l-1.5)*step*.5,(f.u-1.5)*step*.5,f.w*step*.5,f.h*step*.5];
+   if(f.endpoint)f.ctx.putImageData(f.endpoint,0,0);
+   c.drawImage(f.canvas,...args);
+   c.globalAlpha=.26;
+   for(const b of emitters){
+    const a=f.anchor.get(b);
+    if(!b.art.mesh||a.x===b.position.x&&a.y===b.position.y&&a.angle===b.angle)continue;
+    c.save();c.translate(b.position.x,b.position.y);c.rotate(b.angle);
+    c.scale(b.art.s/18,b.art.s/18);c.clip(Shapes.outline(b.art.mesh),'evenodd');
+    c.scale(18/b.art.s,18/b.art.s);c.rotate(-a.angle);c.translate(-a.x,-a.y);
+    c.drawImage(f.canvas,...args);c.restore()
+   }
+   c.restore();return
+  }
+ }
  if(time-f.t>1/60-1e-6){
+  if(half){
+   f.anchor??=new Map();f.anchor.clear();f.gravityX=sim.engine.gravity.x;f.gravityY=sim.engine.gravity.y;
+   for(const b of sim.bodies)if(b.art.fire)f.anchor.set(b,{...b.position,mesh:b.art.mesh,angle:b.angle})
+  }else f.anchor=null;
   const dt=Math.min(.05,time-f.t);f.t=time;
   // Let the emitter, convergence, colour and air rotate together. Keep
   // the old wake in world coordinates, even as the driving force fades.
@@ -2532,6 +2638,18 @@ function firelight(c,particles,s,time,sim){
   if(f.on){
    l--;top--;
    present(f,l,top,r,bottom);
+   if(half){
+    const rgba=f.img.data;
+    if(!f.endpoint||f.endpoint.data.length!==rgba.length){
+     f.endpoint=f.ctx.createImageData(f.pitch,f.rows);f.endpoint.data.set(rgba)
+    }else if(delta>.025&&f.lastL===l&&f.lastT===top){
+     const prior=f.endpoint.data;
+     for(let k=0;k<rgba.length;k++){
+      const v=rgba[k];rgba[k]=(v+prior[k]+1)>>1;prior[k]=v
+     }
+    }else f.endpoint.data.set(rgba);
+    f.lastL=l;f.lastT=top
+   }else f.endpoint=null;
    f.l=2*l;f.u=2*top;f.w=2*(r-l);f.h=2*(bottom-top);
    f.ctx.putImageData(f.img,0,0,0,0,f.w+2,f.h+2)
   }
@@ -2542,6 +2660,7 @@ function firelight(c,particles,s,time,sim){
 }
 function draw(c,sim,preview,metal){
  const {w,h,bodies,particles,rings,size:s}=sim;
+ detailLoss=lowCost?sim.visualLevel||0:0;
  pixelScale=Math.abs(c.getTransform?.()?.a)||1;paintBudget=24;paintFrame++;
  c.clearRect(0,0,w,h);
  for(let b of bodies){

@@ -8,6 +8,22 @@ const Fracture=typeof require==="function"?require("./fracture.js"):root.Fractur
 const Iron=typeof require==="function"?require("./iron.js"):root.Iron;
 const Flex=typeof require==="function"?require("./flex.js"):root.Flex;
 const Surface=typeof require==="function"?require("./surface.js"):root.Surface;
+// Test harness can replay cumulative stages in a separate JS realm.
+const tuning=root.__K144||{},stage=tuning.stages??7;
+const coordinate=stage>=1&&!tuning.no1;
+const separated=new WeakMap();
+// History retains immutable sheet sources, seam trees and material masks.
+// Mutating solvers detach shared storage before the first write.
+const retained=new WeakSet();
+function holdFields(art,memo){
+ for(const obj of [art.sheet,art.carbon?.node,art.embers,art.charred,art.mesh?.cells]){
+  if(!obj||obj.columns)continue;
+  retained.add(obj);memo.set(obj,obj)
+ }
+}
+function writable(o,key){
+ if(retained.has(o[key]))o[key]=new Map(o[key])
+}
 const N=18, stride=65536, key=(x,y)=>x+y*stride;
 const Y=i=>Math.round(i/stride), X=i=>i-Y(i)*stride;
 const neighbours=[1,-1,stride,-stride];
@@ -97,6 +113,10 @@ function fill(cells,pts){
 }
 function inertia(b){
  if(!b.art.mesh||b.isStatic)return;
+ const metric=b.art.mesh.metric;
+ if(metric){
+  Body.setInertia(b,Math.max(.001,Body.inertiaScale*b.mass*metric.r2*sq(b.art.s/N)));return
+ }
  let inertia=0,total=0;
  for(let i=1;i<b.parts.length;i++){
   const p=b.parts[i];total+=p.mass;
@@ -275,7 +295,12 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
   Body.setParts(b,parts,false,true)
  }else Body.setParts(b,parts,true,true);
  o.mesh=mesh;o.width=(mesh.right-mesh.left)/N;o.height=(mesh.bottom-mesh.top)/N;
- if(!reuse)inertia(b);
+ if(mesh.metric){
+  // Geometry is already expressed around the true material centroid.
+  b.position.x=b.position.y=b.positionPrev.x=b.positionPrev.y=0;
+  b.area=mesh.metric.area*d*d;Body.setDensity(b,opts.density)
+ }
+ if(!reuse||mesh.metric)inertia(b);
  Body.place(b,angle,pos);
  Sleeping.set(b,false);
  Body.setVelocity(b,velocity);Body.setAngularVelocity(b,spin);
@@ -351,6 +376,7 @@ function replace(sim,b,source,groups,mode,contours,splitEmbers){
   // Erasing or burning a still bent part also retires its solver.
   if(o.flex)o.sheet=Surface.commit(o.sheet,o.flex,Iron,Flex)
  }
+ if(meshes.length===1)writable(o,'embers');
  const old={...o},result=[];
  for(let i=0;i<meshes.length;i++){
   const m=meshes[i],p=places[i];
@@ -416,10 +442,13 @@ function replace(sim,b,source,groups,mode,contours,splitEmbers){
    Ash.properties(body,m)
   }
   if(old.sheet&&!contours&&m.cells.size>ratio&&!art.torn)initSurface(body,old.sheet.source.seed);
+  if(coordinate&&meshes.length>1)separated.set(body,sim.t);
   result.push(body)
  }
  if(mark){
-  const piece=result.find(body=>reaches(body,mark,0));
+  const piece=result.find(body=>materialPick(body,mark))||
+   result.find(body=>reaches(body,mark,0))||(splitEmbers&&result.reduce((a,b)=>
+    sq(a.position.x-mark.x)+sq(a.position.y-mark.y)<sq(b.position.x-mark.x)+sq(b.position.y-mark.y)?a:b));
   sim.rebindGrip(grip,part,piece,mark)
  }
  for(const {j,index} of anchors){
@@ -486,7 +515,7 @@ function erase(sim,a,z,r){
    if(touches({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t+2*t*(1-t)*bow},sim.size*.05)){sim.lab.unhook(j);break}
   }
  }
- let limited=false;
+
  for(const b of [...sim.bodies]){
   if(b.art.bubble&&touches(b.position,b.art.s*.74))b.art.bubble=false;
   if(b.art.motor&&touches(b.position,b.art.s*.22))b.art.motor=0;
@@ -511,11 +540,11 @@ function erase(sim,a,z,r){
   if(!stamp(cells,p,q,Math.max(1,r*N/b.art.s),true))continue;
   let groups=split(cells).filter(g=>g.size>=4);
 
-  if(groups.length+sim.bodies.length>301){limited=true;continue}
+
   const pieces=replace(sim,b,m,groups,'edit');
   if(b.label==='wood')for(const p of pieces)p.art.inspectNeck=true
  }
- return limited
+ return false
 }
 // Resolve a local contact against the closest exposed face, even inside
 // concave outlines. Used by heat, droplets and grains, including through holes.
@@ -831,7 +860,14 @@ class ParticleWalls{
    if(Math.abs(dx)+Math.abs(dy)+Math.abs(angle)*b.art.s*(b.art.width+b.art.height)<sim.size*.012)continue;
    if(!sim.bodies.includes(b))continue;
    const co=Math.cos(angle),si=Math.sin(angle);
+   // Exact relative path stays within the chord between current and old
+   // transforms. Bound its rotation for every point in the world.
+   const coarse=stage>=5&&!tuning.no5&&!liquid&&sim.pbd.ashOnly;
+   const arc=coarse?2*Math.abs(Math.sin(angle*.5))*Math.hypot(sim.w,sim.h):0;
+   const {min,max}=b.bounds,pad=arc+sim.size*.2;
    for(const p of group){
+    if(coarse&&(p.x<min.x-pad-Math.max(0,dx)||p.x>max.x+pad-Math.min(0,dx)||
+      p.y<min.y-pad-Math.max(0,dy)||p.y>max.y+pad-Math.min(0,dy)))continue;
     const x=p.x-prev.x,y=p.y-prev.y,r=liquid?sim.size*.135*.46:p.r;
     const x0=b.position.x+co*x-si*y,y0=b.position.y+si*x+co*y;
     const vx=x0-p.x,vy=y0-p.y;
@@ -1140,6 +1176,99 @@ function materialSkin(r){
 }
 // Reduce the collision outline to a subpixel tolerance independently of
 // the painted silhouette. Trapezoids are only a Matter collision proxy.
+// A proxy is a partition of one body's local outline. No collision part
+// owns fuel, lifetime, or a grip. Use exact scan conversion for holes,
+// self-touching paths and thin walls. Never bridge two loops.
+const proxyOn=stage>=2&&!tuning.no2;
+const orient=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+function ringMass(ring){
+ let a=0,x=0,y=0;
+ for(let i=0;i<ring.length;i++){
+  const p=ring[i],q=ring[(i+1)%ring.length],k=p[0]*q[1]-q[0]*p[1];
+  a+=k;x+=k*(p[0]+q[0]);y+=k*(p[1]+q[1])
+ }
+ if(Math.abs(a)<1e-6)return;
+ const cx=x/(3*a),cy=y/(3*a);
+ let polar=0;
+ for(let i=0;i<ring.length;i++){
+  const p=ring[i],q=ring[(i+1)%ring.length],u=p[0]-cx,v=p[1]-cy,w=q[0]-cx,z=q[1]-cy;
+  polar+=(u*z-v*w)*(u*u+u*w+w*w+v*v+v*z+z*z)
+ }
+ return {area:Math.abs(a)/2,cx,cy,r2:polar/(6*a),sign:Math.sign(a)}
+}
+// Simplify in material units, then reuse the existing sweep. Unlike
+// long triangular fans, parallel spans do not multiply contact pairs
+// on a deeply compressed interface. Reject a crossing or narrow channel.
+function contactRim(ring,metric,tolerance){
+ if(!tolerance)return ring;
+ const candidate=simplify(ring,tolerance);
+ if(candidate.length===ring.length)return ring;
+ const approx=ringMass(candidate);
+ if(!approx||metric.sign!==approx.sign||Math.abs(approx.area/metric.area-1)>.006)return ring;
+ const n=candidate.length;
+ for(let i=0;i<n;i++){
+  const a=candidate[i],b=candidate[(i+1)%n];
+  for(let j=i+2;j<n;j++){
+   if(!i&&j===n-1)continue;
+   const c=candidate[j],d=candidate[(j+1)%n];
+   if(orient(a,b,c)*orient(a,b,d)<=0&&orient(c,d,a)*orient(c,d,b)<=0&&
+      Math.max(a[0],b[0])>=Math.min(c[0],d[0])&&Math.max(c[0],d[0])>=Math.min(a[0],b[0])&&
+      Math.max(a[1],b[1])>=Math.min(c[1],d[1])&&Math.max(c[1],d[1])>=Math.min(a[1],b[1]))return ring
+  }
+ }
+ return candidate
+}
+function woodContact(loops,vertical=false,compact=proxyOn){
+ const ring=loops[0];
+ if(loops.length!==1||ring.length>512)return contactSkin(loops,vertical,true,true);
+ const metric=ringMass(ring);
+ if(!metric)return;
+ const {cx,cy,area}=metric;
+ let convex=true,perimeter=0;
+ for(let i=0;i<ring.length;i++){
+  const a=ring[i],b=ring[(i+1)%ring.length];
+  if(orient(a,b,ring[(i+2)%ring.length])*metric.sign< -1e-8)convex=false;
+  perimeter+=Math.hypot(a[0]-b[0],a[1]-b[1])
+ }
+ if(convex)return contactSkin(loops,vertical,true,true);
+ const tol=!compact||2*area/perimeter<2.4?0:area>1150?.012:area>165?.055:.10;
+ const path=contactRim(ring,metric,tol);
+ const m=contactSkin([path],vertical,true,true);
+ if(m)Object.assign(m,{metric,cx,cy,loops,rim:ring,tol:path===ring?0:tol});
+ return m
+}
+function cutContact(loops,vertical,wood){
+ return wood?woodContact(loops,vertical):contactSkin(loops,vertical)
+}
+// Even/odd ray test against the same straight segments and quadratic
+// arcs as outline(). Split any arc at its vertical extremum.
+function materialPick(b,p){
+ const m=b.art.mesh,loops=m?.faces||m?.loops;
+ if(!loops||b.label!=='wood')return null;
+ const q=local(b,p),x=q.x+m.cx,y=q.y+m.cy;
+ let inside=false;
+ function line(a,h,u,v){
+  if((h>y)!==(v>y)&&a+(y-h)*(u-a)/(v-h)>x)inside=!inside
+ }
+ for(const loop of loops){
+  for(let j=0;j<loop.length;j++){
+   const a=loop[(j+loop.length-1)%loop.length],z=loop[j],d=loop[(j+1)%loop.length];
+   if(m.carbonCut){line(a[0],a[1],z[0],z[1]);continue}
+   const x0=(a[0]+z[0])/2,y0=(a[1]+z[1])/2,x2=(z[0]+d[0])/2,y2=(z[1]+d[1])/2;
+   if((z[0]-a[0])*(d[0]-z[0])+(z[1]-a[1])*(d[1]-z[1])<=0){
+    line(x0,y0,z[0],z[1]);line(z[0],z[1],x2,y2);continue
+   }
+   const A=y0-2*z[1]+y2,B=2*(z[1]-y0),C=y0-y;
+   const check=t=>{
+    if((t>0&&t<1||t===0&&B>0||t===1&&2*A+B<0)&&
+     (1-t)*(1-t)*x0+2*(1-t)*t*z[0]+t*t*x2>x)inside=!inside
+   };
+   if(Math.abs(A)<1e-12){if(B)check(-C/B)}
+   else if(B*B>4*A*C){const v=Math.sqrt(B*B-4*A*C);check((-B-v)/(2*A));check((-B+v)/(2*A))}
+  }
+ }
+ return inside
+}
 function contactLoop(points){
  const out=[];
  for(const p of points){
@@ -1301,7 +1430,7 @@ function sampleMask(loops,total,target,wood=false,iron=false){
  return rows&&fillMask(rows,target)
 }
 function fillMask(rows,target){
- const prev=target&&previousRows.get(target.cells),cells=prev?target.cells:new Set();
+ const prev=target&&previousRows.get(target.cells),cells=prev?(retained.has(target.cells)?new Set(target.cells):target.cells):new Set();
  if(prev)for(const [y,old] of prev){
   const next=rows.get(y);
   if(next?.length===2&&old.length===2){
@@ -1416,7 +1545,10 @@ function moveIron(sim,b,r,cutting,surface,faces){
  // A failed sheet goes straight to the new contours. Avoid building a
  // full set of temporary collision parts for an already cracked object.
  const tearing=cutting&&!r.strip;
- const m=tearing?{loops,cx:old.cx,cy:old.cy}:contactSkin(faces||loops,r.vertical,r.kind==='wood');
+ // A bending cold board still follows its original fracture solver.
+ // Only detached pieces and heat-weakened sheets use the rigid proxy.
+ const skinBuilder=o.torn||o.fuelBase||o.charPiece?cutContact:contactSkin;
+ const m=tearing?{loops,cx:old.cx,cy:old.cy}:skinBuilder(faces||loops,r.vertical,r.kind==='wood');
  if(!m)return;
  if(faces&&faces!==loops)setSkin(m,loops,faces);
  crackMotion(r,true);
@@ -1460,7 +1592,7 @@ function moveIron(sim,b,r,cutting,surface,faces){
   c.wasX.set(c.dx);c.wasY.set(c.dy);c.lastX.set(c.u);c.lastY.set(c.v);
   if(tearing){
    if(tearSheet(sim,b,r,m))return true;
-   const intact=contactSkin(loops,r.vertical,r.kind==='wood');
+   const intact=skinBuilder(loops,r.vertical,r.kind==='wood');
    if(!intact)return;
    m.cells=fillMask(m.cells.rows);
    Object.assign(m,intact)
@@ -1952,7 +2084,7 @@ function moveBeam(sim,b,r,cutting,faces){
      cells.add(r.vertical?key(y+move,x):key(x,y+move))
     }
    }
-  }else if(cutting&&r.cloud&&r.flat&&!r.front?.tool&&sim.bodies.length+cutting<=300){
+  }else if(cutting&&r.cloud&&r.flat&&!r.front?.tool){
    cells=breakingColumns(r)
   }else{
    cells=new Set();
@@ -2010,7 +2142,7 @@ function springBack(part,parent){
  for(let i=0;i<width;i++)peak=Math.max(peak,Math.abs(at(start+i+.5)));
  if(peak<1.25)return;
  const paths=m.loops.map(loop=>loop.map(([x,y])=>v?[x-at(y),y]:[x,y-at(x)]));
- const rest=contactSkin(paths,v,parent.kind==='wood');
+ const rest=cutContact(paths,v,parent.kind==='wood');
  if(!rest)return;
  const cells=new Set();
  for(const id of m.cells){
@@ -2062,9 +2194,6 @@ function tear(sim,b,r,cuts){
  // Retain its smooth collision surfaces on each side of the break.
  const groups=r.flat?bins:bins.flatMap(g=>split(g)).filter(g=>g.size);
  if(groups.length<2)return false;
- if(sim.bodies.length+groups.length-1>300){
-  r.blocked=true;r.need=groups.length-1;r.v.fill(0);return false
- }
  const a=b.angle,c=Math.cos(a),s=Math.sin(a),mass=b.mass;
  const center={...b.position},vel={...b.velocity},spin=b.angularVelocity;
  const speed=groups.map((g,i)=>{
@@ -2080,7 +2209,7 @@ function tear(sim,b,r,cuts){
  if(r.cloud&&r.front&&cuts.length===1&&groups.length===2&&m.loops){
   const cut=Fracture.finish(r,m.loops);
   if(cut?.parts.length===2){
-   const skins=cut.parts.map(p=>contactSkin(p,r.vertical,r.kind==='wood'));
+   const skins=cut.parts.map(p=>cutContact(p,r.vertical,r.kind==='wood'));
    if(skins.every(Boolean)){
     lips=cut.lips;
     const axis=r.vertical?'cy':'cx';
@@ -2245,9 +2374,6 @@ function tearSheet(sim,b,r,m){
  if(!cut)return;
  const {parts,from,to}=cut;
  const crush=parts.length===2&&!r.front.bridge&&r.front.crush;
- if(!crush&&sim.bodies.length+parts.length-1>300){
-  r.blocked=true;r.need=parts.length-1;return false
- }
  let masks;
  if(parts.length===1){
   // Opening a cycle changes the outline but keeps all the material.
@@ -2264,12 +2390,11 @@ function tearSheet(sim,b,r,m){
  // Decide before constructing the collision geometry or allocating a
  // body slot. The surviving side always retains the original rigid body.
  const dust=crush?crushedChip(sim,b,m,masks):-1;
- if(crush&&dust<0&&sim.bodies.length>=300){r.blocked=true;r.need=1;return false}
  const groups=[],contours=[];
  for(let h=0;h<parts.length;h++){
   if(h===dust)continue;
   groups.push(masks[h].cells);
-  const skin=contactSkin(parts[h],r.vertical,r.kind==='wood');
+  const skin=cutContact(parts[h],r.vertical,r.kind==='wood');
   if(!skin)return;
   contours.push(Object.assign(skin,masks[h],r.strip?{}:{sheetCut:true}))
  }
@@ -2356,7 +2481,6 @@ function stepIron(sim,b,r,handle,defer){
  }
  if(loaded){r.quiet??=new Float64Array(c.n);r.quiet.set(c.fy)}
  if(r.loaded!==loaded){r.idle=0;r.loaded=loaded}
- if(r.blocked&&sim.bodies.length+r.need>300){c.fy.fill(0);return}
  r.blocked=false;
  const pins=r.piers||sim.lab.nails(b).map(j=>ironPoint(b,r,local(b,j.pointA)));
  if(r.kind==='wood'||r.kind==='coal')Ash.weaken(b,r);
@@ -2390,7 +2514,7 @@ function stepIron(sim,b,r,handle,defer){
   r.focus=null;
   if(!driven&&!r.pulse&&r.idle>=4&&r.fronts){
    for(const f of r.fronts)f.loss=.42*f.advance;
-   if(sim.bodies.length<300&&!r.strip)Fracture.ligament(r)
+   if(!r.strip)Fracture.ligament(r)
   }
  }
  if(!r.strip||r.front?.tool){
@@ -2469,7 +2593,6 @@ function stepBeam(sim,b,r,handle,defer=false){
    if(i>=0&&i<=r.n)r.heat[i]=Math.max(r.heat[i],h)
   }
  }
- if(r.blocked&&sim.bodies.length+r.need>300){r.force.fill(0);return}
  r.blocked=false;
  const cuts=Flex.solve(r,pins,handle);
  // Long elastic modes can move less than the sleep tolerance per tick
@@ -2645,6 +2768,7 @@ function impact(sim,b,other,speed,pair){
  const threshold=law.brittle?failureSpeed[kind]*.36:kind==='cube'?1.85:law.ductile?.34:.53;
  if(!crush&&load>=threshold*(o.fuelBase?Ash.resistance(b,pair):1)&&(!rebound||load>=2.1)){
   const p=strike(b,pair);
+  if(coordinate&&kind==='wood'&&o.fuelBase&&Ash.route(sim,b,p,load))return true;
   const wood=kind==='wood'&&!o.flex;
   const axial=wood&&Math.abs(o.height>o.width?p.ny:p.nx)>.78;
   const sheet=wood&&(axial||!sim.lab.nails(b).length);
@@ -2767,7 +2891,6 @@ function fracture(sim,b,hit){
   }
   if(unseen.size)groups.push(...split(unseen))
  }
- if(groups.length+sim.bodies.length>301)return;
  const axis=b.angle+(vertical?0:Math.PI/2),vx=Math.cos(axis),vy=Math.sin(axis);
  if(rock){
   const edge=points.map(p=>[p.x,p.y]);
@@ -2835,6 +2958,7 @@ function fuelLife(o){
  return Ash.lifetime(o)
 }
 function quench(o,i){
+ writable(o,'embers');
  const age=o.embers?.get(i);
  if(age==null)return false;
  if(age>0&&!o.charred?.has(i)){
@@ -2852,6 +2976,7 @@ function resumeBurn(o,i){
 }
 // Compression or merging can map multiple source cells onto one target.
 function reconcileBurn(o){
+ writable(o,'embers');
  if(o.embers?.size){
   for(const i of o.embers.keys()){
    if(o.charred?.has(i))o.embers.delete(i);
@@ -2869,6 +2994,7 @@ function damageAt(o,i){
  return o.charred?.has(i)?1:o.quenched?.get(i)??(o.embers?.get(i)||0)/fuelLife(o)
 }
 function wetFuel(sim,b,point,fromIce=false){
+ writable(b.art,'charred');
  const o=b.art,m=fuelMask(b),q=local(b,point);
  const x=Math.floor(m.cx+q.x),y=Math.floor(m.cy+q.y);
  // Several pressure passes can report the same splash. Treat each small
@@ -2976,7 +3102,7 @@ function heatFuel(sim,b){
   if(p.heat>=.62&&!o.charring){
    o.focus={x:X(i)+.5-m.cx,y:Y(i)+.5-m.cy};
    if(!o.fire)sim.ignite(b);
-   else if(o.embers){o.embers.set(i,resumeBurn(o,i));o.edgeSources=null}
+   else if(o.embers){writable(o,'embers');o.embers.set(i,resumeBurn(o,i));o.edgeSources=null}
    if(o.fire&&p.conducted>=sim.t-.05)sim.earn('telephone');
 
    continue
@@ -3122,7 +3248,7 @@ const Ash=(()=>{
   // faster. Keep the material's common age scale across cuts and edits.
   crackSeconds:.80,fastArea:.15,autoArea:.105,chipRate:12,ashDelay:3.2,ashJitter:1.4,ashFade:.95,chipShock:1.32,
   largeArea:3,spentFraction:.98,cutCells:1550,
-  maxBodies:274,fragmentBudget:122,maxCuts:4,maxDeposits:16,shock:4.7,shatter:8.6,crush:1.42,
+  maxCuts:4,maxDeposits:16,shock:4.7,shatter:8.6,crush:1.42,
   burnout:1, residualStrength:.045, density:.19, restitution:.08,
   glow:3.2,
   // Diameters at a 60 px world unit. Only the fine residue enters PBD.
@@ -3166,6 +3292,7 @@ const Ash=(()=>{
  function spent(sim,b,m,ids,loss){
   const o=b.art;
   if(ids.length||ids.size){
+   writable(o,'charred');
    const map=o.charred??=new Map();
    for(const i of ids){
     o.quenched?.delete(i);
@@ -3213,6 +3340,50 @@ const Ash=(()=>{
   }
  }
  // Remote scorching leaves the contact threshold of sound timber intact.
+ function incoming(sim,pair,speed,ra,rb){
+  const c=pair.collision,{parentA:a,parentB:b,normal:n}=c;
+  let peak=0;
+  const g=sim.grab||sim.finalSweep;
+  for(let i=0;i<c.supportCount;i++){
+   const p=c.supports[i];
+   const rate=(o,r)=>{
+    if(o.isStatic)return 0;
+    const spin=((p.x-o.position.x)*n.y-(p.y-o.position.y)*n.x)*o.angularVelocity*r;
+    const v=(o.velocity.x*n.x+o.velocity.y*n.y)*r;
+    if(!g?.members.has(o))return v+spin;
+    // A held body's constraint lag can be large on a stalled pointer.
+    const d=g.pending?g.vx*n.x+g.vy*n.y:0;
+    return Math.sign(d)*Math.min(Math.max(0,Math.sign(d)*v),Math.abs(d),sim.size*.25)
+   };
+   peak=Math.max(peak,rate(b,rb)-rate(a,ra))
+  }
+  return peak
+ }
+ // Only the root seam is currently load bearing. Children receive the
+ // same local crack plan on separation, never a speculative second cut.
+ function route(sim,b,p,load){
+  const o=b.art,m=fuelMask(b),x=p.x+m.cx,y=p.y+m.cy;
+  const loss=damageAt(o,nearCell(m,x,y));
+  if(loss<config.crackAt||o.flex?.pulse||o.strikes?.size)return false;
+  const a=o.carbon||prepare(sim,b,m);
+  let node=a.node;
+  if(!node){
+   if(m.cells.size<16)return false;
+   node=plan(skin(b,m),2,a.seed+29);
+   if(!node)return false
+  }
+  let d2=Infinity;
+  for(const [u,v] of node.seams){
+   const dx=v[0]-u[0],dy=v[1]-u[1];
+   const k=sat(((x-u[0])*dx+(y-u[1])*dy)/(dx*dx+dy*dy||1));
+   d2=Math.min(d2,sq(x-u[0]-k*dx)+sq(y-u[1]-k*dy))
+  }
+  const span=Math.sqrt(m.cells.size),reach=Math.max(4,span*.82);
+  // Nonlocal stress decays continuously along a weak section.
+  const impulse=load*load*(.23+loss*.74)/(1+Math.sqrt(d2)/reach);
+  if(!a.blow||a.blow.impulse<impulse)a.blow={node,impulse};
+  return true
+ }
  function resistance(b,pair){
   const o=b.art,p=pair.collision.supports[0];
   if(!p)return o.strength;
@@ -3330,8 +3501,10 @@ const Ash=(()=>{
  function prepare(sim,b,m){
   const o=b.art,seed=(o.sheet?.source.seed??o.fireSource??b.id)|0;
   const span=Math.max(m.right-m.left,m.bottom-m.top);
-  const wish=Math.min(25,Math.round(span*.133+Math.sqrt(m.cells.size)*(.31+noise(seed,74)*.115)));
-  const count=Math.max(1,Math.min(wish,Math.floor(m.cells.size/10),sim.cutShare));
+  // Characteristic seam spacing grows with stock size. Unbounded
+  // with length and area, independent of all other bodies and FPS.
+  const extent=span*.133+Math.sqrt(m.cells.size)*(.31+noise(seed,74)*.115);
+  const count=Math.max(1,Math.round(Math.min(extent,3.8*Math.sqrt(extent))));
   const node=plan(skin(b,m),count,seed);
   return o.carbon={node,seed,after:sim.t+.07,score:0,revision:-1}
  }
@@ -3365,7 +3538,7 @@ const Ash=(()=>{
   c.lineWidth=.085+fade*.32;c.strokeStyle='#19151c';c.stroke();c.restore()
  }
  function divide(sim,b,m,node,mechanical=false){
-  if(!node||sim.bodies.length>=300)return false;
+  if(!node)return false;
   const {nx,ny,d}=node,cut=bisect(skin(b,m),nx,ny,d);
   if(!cut)return false;
   // Classify each cell once. Carry only the live entries into the
@@ -3380,7 +3553,7 @@ const Ash=(()=>{
   }
   for(let j=0;j<2;j++){
    if(!sets[j].size)return false;
-   const mesh=contactSkin(cut.halves[j],false,true,true);
+   const mesh=woodContact(cut.halves[j]);
    if(!mesh||!mesh.rects.length)return false;
    mesh.sheetCut=mesh.carbonCut=true;
    meshes.push(Object.assign(mesh,boxes[j]))
@@ -3462,7 +3635,8 @@ const Ash=(()=>{
  const pressure=new WeakMap();
  function face(sim,b,other,x,y,impulse,drag){
   const o=b.art;
-  if(!o?.brittle||o.readyImpact>sim.t||b.isStatic||b.isSleeping)return;
+  const hot=coordinate&&o?.kind==='wood'&&!o.brittle&&o.carbon?.node&&o.fire;
+  if(!(o?.brittle||hot)||o.readyImpact>sim.t||b.isStatic||b.isSleeping)return;
   if(o.charPiece&&other.art?.charPiece&&!other.isStatic&&sim.grab?.members.has(b)&&
      !sim.lab.nails(other).length&&other.velocity.x*x+other.velocity.y*y<sim.size*.025)return;
   let f=pressure.get(b);
@@ -3494,7 +3668,12 @@ const Ash=(()=>{
     c.last=sim.t;
     c.damage+=(stress-Math.max(f.load,config.crush))*.39;
     f.load=stress;
-    if(c.damage>=1)o.coalBlow=Math.max(o.coalBlow||0,config.shatter+1)
+    if(c.damage>=1){
+     if(!hot)o.coalBlow=Math.max(o.coalBlow||0,config.shatter+1);
+     else if(o.carbon.score>=config.crackAt&&drag?.pending&&drive>.35){
+      o.carbon.blow={node:o.carbon.node,impulse:stress};c.damage=0
+     }
+    }
    }
   }
   if(slot===f.n){if(f.n>=r.length)return;f.n+=4}
@@ -3502,22 +3681,18 @@ const Ash=(()=>{
   r[slot]=x;r[slot+1]=y;r[slot+2]=load;r[slot+3]=active
  }
  function loads(sim,drag){
-  let spent=0,pending=0,burning=0,reserved=0;
+  let spent=0,burning=0;
   sim.cutCells=sim.coalCuts=sim.deposits=0;
   for(const b of sim.bodies){
    if(b.art.brittle)spent++;
    if(b.art.fire)burning++;
-   if(b.art.carbon?.node)reserved+=b.art.carbon.node.count-1;
-   if((b.art.fire||b.art.brittle)&&!b.art.carbon)pending++
   }
-  sim.cutShare=1+Math.max(0,Math.floor(Math.min(config.maxBodies-sim.bodies.length,
-   config.fragmentBudget-burning-spent-reserved)/Math.max(1,pending)));
   sim.burning=burning;
-  if(!spent)return;
+  if(!spent&&!(coordinate&&burning&&drag))return;
   for(const pair of sim.engine.pairs.list){
    if(!pair.isActive||pair.isSensor)continue;
    const {parentA:a,parentB:b,normal:n}=pair.collision;
-   if(!a.art?.brittle&&!b.art?.brittle)continue;
+   if(!a.art?.brittle&&!b.art?.brittle&&!(coordinate&&drag&&(a.art?.carbon||b.art?.carbon)))continue;
    let impulse=0;
    for(let j=0;j<pair.contactCount;j++)impulse+=Math.abs(pair.contacts[j].normalImpulse);
    face(sim,a,b,n.x,n.y,impulse,drag);
@@ -3590,7 +3765,7 @@ const Ash=(()=>{
  }
  function advance(sim,b){
   const o=b.art;
-  if(o.charring||b.pocket||b.isSensor)return;
+  if(o.charring||b.pocket||b.isSensor||separated.get(b)===sim.t)return;
   if(!o.brittle&&!o.carbon&&(!o.fuelBase||o.strength>1-config.crackAt*.55))return;
   const m=fuelMask(b);
   if(!o.carbon||o.carbon.mesh!==m&&o.mesh&&o.flex){
@@ -3600,13 +3775,20 @@ const Ash=(()=>{
    if(o.flex)o.carbon.mesh=m
   }
   const a=o.carbon;
+  if(a.blow){
+   const {node,impulse}=a.blow;delete a.blow;
+   a.stress=(a.stress||0)*Math.exp(-5*(sim.t-(a.loaded||0)))+impulse;a.loaded=sim.t;
+   if(a.stress>=Math.max(.18,1.15*(1-a.score))&&!o.brittle){
+    if(divide(sim,b,m,node,true)){sim.coalCuts++;return}
+   }
+  }
   if(o.coalBlow&&o.brittle){
    // Keep pending blows on their bodies. While queued they remain
    // visible and solid. Never change the PBD radius to absorb a burst.
    if(o.coalBlow>=config.shatter&&sim.deposits>=config.maxDeposits)return;
    const impact=o.coalBlow;delete o.coalBlow;
    if(impact>=config.shatter){sim.deposits++;deposit(sim,b,m);return}
-   if(m.cells.size>=16&&sim.bodies.length<config.maxBodies&&sim.coalCuts<config.maxCuts){
+   if(m.cells.size>=16){
     const node=a.node||plan(skin(b,m),2,a.seed+29);
     if(divide(sim,b,m,node,true))sim.coalCuts++
    }
@@ -3664,7 +3846,6 @@ const Ash=(()=>{
   // Always allow the first thermal cut, however large. Defer another
   // costly rebuild to the next tick without dropping the pending seam.
   if(sim.coalCuts&&sim.cutCells+m.cells.size>config.cutCells)return;
-  if(sim.bodies.length>=config.maxBodies){a.node=null;return}
   if(divide(sim,b,m,a.node))sim.coalCuts++;
   else a.node=null
  }
@@ -3738,7 +3919,7 @@ const Ash=(()=>{
   o.fire=false;o.embers=o.quenched=null;
   spent(sim,b,m,m.cells)
  }
- return {config,properties,spent,weaken,lifetime,fuelStep,trace,damageAt,state,hit,loads,resistance,blast,advance,animate,smoulder,disturb,cracks,finish}
+ return {coordinate,incoming,route,config,properties,spent,weaken,lifetime,fuelStep,trace,damageAt,state,hit,loads,resistance,blast,advance,animate,smoulder,disturb,cracks,finish}
 })();
 
 function burn(sim,b){
@@ -3746,7 +3927,7 @@ function burn(sim,b){
  if(!o.embers?.size)kindle(b);
  if(!o.fire)return;
  o.burnWait-=1/60;if(o.burnWait>0)return;
- o.burnWait+=interval;
+ o.burnWait+=interval;writable(o,'embers');
  const m=fuelMask(b),life=Ash.lifetime(o);
  const full=o.embers.size===m.cells.size&&o.edgeSources?.size===0&&!o.front?.size&&
   !o.damp?.size&&!o.breakLine&&!o.quenched?.size&&!o.charred?.size;
@@ -3885,7 +4066,27 @@ function thermalLayer(c,b,m,compact){
  if(o.quenched)for(const [i,t] of o.quenched)pigment(i,t,false);
  const life=fuelLife(o);
  if(o.fire&&o.embers)for(const [i,age] of o.embers)pigment(i,age/life,true);
- g.putImageData(image,0,0);
+ // Compare the actual RGBA tiles. Wetting, cooling or a receding
+ // frontier can dirty a previously empty patch too.
+ if(stage>=4&&!tuning.no4&&compact&&w*h>4096&&((o.embers?.size||0)+(o.quenched?.size||0))*2<w*h&&image.data.buffer){
+  const values=new Uint32Array(pixels.buffer,pixels.byteOffset,w*h);
+  let prev=buf.upload;
+  if(!prev){buf.upload=values.slice();g.putImageData(image,0,0)}
+  else{
+   let changed=0;const patches=buf.patches??=[];patches.length=0;
+   for(let y=0;y<h;y+=32)for(let x=0;x<w;x+=32){
+    let dirty=false;
+    for(let j=y;j<Math.min(h,y+32);j++)for(let k=j*w+x;k<j*w+Math.min(x+32,w);k++){
+     if(values[k]!==prev[k]){dirty=true;prev[k]=values[k]}
+    }
+    if(dirty){patches.push(x,y);changed++}
+   }
+   if(changed*2048>w*h)g.putImageData(image,0,0);
+   else for(let j=0;j<patches.length;j+=2){
+    const x=patches[j],y=patches[j+1];g.putImageData(image,0,0,x,y,Math.min(w-x,32),Math.min(h-y,32))
+   }
+  }
+ }else{buf.upload=null;g.putImageData(image,0,0)}
  if(dry)dryBurnLayers.set(b,{mesh:m,map:o.quenched,count:o.quenched.size,wetFrame:o.wetFrame,angle,layer});
  c.imageSmoothingEnabled=true;
  c.drawImage(layer,m.left-m.cx,m.top-m.cy,w,h);
@@ -4022,8 +4223,9 @@ function looseChip(sim,b){
     sim.balloons.some(f=>f.owner===b)){
   o.chipAge=0;delete o.fade;return false
  }
- // Stagger removal during a burst, especially close to the scene limit.
- const wait=(sim.bodies.length>=200?90:240)+(b.id%37);
+ // Preserve the existing cleanup of tiny, dry mechanical chips.
+ // Charred material always uses its own fuel and ash deadlines.
+ const wait=(!o.fuelBase&&sim.bodies.length>=200?90:240)+(b.id%37);
  if(o.fade!=null||++o.chipAge>wait){
   o.fade=Math.max(0,(o.fade??1)-1/72);
   if(o.fade<.0001){sim.remove(b,true);wakeNearby(sim,[b]);return true}
@@ -4148,7 +4350,7 @@ function findNeck(loops){
 }
 function inspectNeck(sim,b){
  const o=b.art,m=o.mesh;
- if(o.flex||o.strikes||b.pocket||b.isStatic||sim.grab?.members?.has(b)||sim.bodies.length>=300)return;
+ if(o.flex||o.strikes||b.pocket||b.isStatic||sim.grab?.members?.has(b) )return;
  delete o.inspectNeck;
  if(!m||m.cells.size<48||m.scars||sim.lab.joints.some(j=>j.fibre&&(j.bodyA===b||j.bodyB===b)))return;
  // Preserve the lips of a narrow eraser cut, but still smooth the
@@ -4160,7 +4362,7 @@ function inspectNeck(sim,b){
  if(!mask)return;
  const masks=splitMask(mask,cut.parts[0]);
  if(masks.some(q=>q.cells.size<12))return;
- const shapes=cut.parts.map(p=>contactSkin(p,false,true));
+ const shapes=cut.parts.map(p=>woodContact(p));
  if(shapes.some(p=>!p))return;
  const {cx,cy}=m,at=world(b,cut.x-cx,cut.y-cy),mass=b.mass;
  const {x,y}=b.position,{x:vx,y:vy}=b.velocity,spin=b.angularVelocity;
@@ -4243,7 +4445,7 @@ function step(sim,b){
  o.nextImpact=sim.t+.28;
  if(hard){
   const groups=split(changed).filter(g=>g.size>=5);
-  if(groups.length+sim.bodies.length<=301)replace(sim,b,m,groups,'edit');
+  replace(sim,b,m,groups,'edit');
   return
  }
  if(changed.size<m.cells.size*.5||split(changed).length!==1)return;
@@ -4440,7 +4642,7 @@ function resizeSkin(m,frame,w,h,ax,ay){
  // A resized block or straight stroke is convex. A single contact
  // polygon avoids dozens of narrow bodies and their internal seams.
  const skin=frame.convex?{loops,rim:loops[0],cx:w/2,cy:h/2,convexResize:true,
-  rects:[{x:0,y:0,w,h,points:loops[0]}]}:contactSkin(faces||loops,h>w,true);
+  rects:[{x:0,y:0,w,h,points:loops[0]}]}:woodContact(faces||loops,h>w);
  if(!skin)return;
  // Sample the continuous geometry at the destination resolution for the
  // eraser, thermal fields, fracture solver and granular contacts.
@@ -4601,7 +4803,7 @@ function corrode(sim,b,hits){
  }
  const parts=remnants(m,cuts);
  if(!parts)return;
- const groups=parts.filter(g=>g.size>=4).slice(0,301-sim.bodies.length);
+ const groups=parts.filter(g=>g.size>=4);
  replace(sim,b,m,groups,'edit')
 }
 function blastDamage(sim,b,center,small){
@@ -4699,7 +4901,7 @@ function consume(sim,b,hole){
   }
  }
  if(!changed)return false;
- const groups=split(cells).filter(g=>g.size>=4).slice(0,301-sim.bodies.length);
+ const groups=split(cells).filter(g=>g.size>=4);
  replace(sim,b,m,groups,'edit');
  return true
 }
@@ -4748,6 +4950,6 @@ function ironField(b,kind,visit){
  }
  return peak
 }
-const Shapes={Ash,bindHandle,followHandle,splinters,initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={Ash,holdFields,materialPick,bindHandle,followHandle,splinters,initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);
