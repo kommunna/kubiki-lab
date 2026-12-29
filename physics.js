@@ -63,7 +63,7 @@ function fingerContact(body,start,ux,uy,length,r,left,top,right,bottom){
 // Tuning for the transient cursor constraint. Distances are multiples of
 // the local contact span or the scene unit, never absolute pixel cutoffs.
 const pointer={stiffness:.16,damping:.22,angularStiffness:1,length:.01,
- correction:24,impact:.46,penetration:.84,slides:2};
+ correction:24,catchUp:1.2,impact:.76,penetration:.98,slides:2};
 function gripPart(b,p,target,settings){
  const dx=b.position.x-p.x,dy=b.position.y-p.y;
  const joint=Joints.create({...settings,label:'Pointer',pointA:target,bodyB:b,pointB:{x:-dx,y:-dy}});
@@ -1077,17 +1077,6 @@ class Sandbox{
   const config=this.pointer,hit=g.hit,pins=g.pins;
   pins.clear();
   for(const j of this.lab.joints)if(!j.bodyA)pins.add(j.bodyB);
-  // A single splinter can have a hundred tiny internal triangle edges.
-  // Once the detector reports physical contact, use the parent pair for
-  // CCD on short strokes, not the thinnest individual triangle.
-  if(!edit&&g.parts.some(p=>p.b.parts.length>1)){
-   for(const pair of this.engine.pairs.list){
-    if(!pair.isActive||pair.isSensor)continue;
-    const {parentA:a,parentB:b}=pair.collision;
-    g.members.get(a)?.contacts.add(b);
-    g.members.get(b)?.contacts.add(a)
-   }
-  }
   let left=-Infinity,right=Infinity,top=-Infinity,bottom=Infinity;
   for(const part of g.parts){
    const b=part.b;
@@ -1144,10 +1133,27 @@ class Sandbox{
    }
   }
   g.sealed=sealed;
+  const wasBlocked=g.safe;
   g.safe=false;
   let slide=false;
   g.span=this.size;
-  g.limited=false;g.touch=false;g.speed=this.size*config.impact;
+  // Test distant fixed stops on the original stroke, then bound only
+  // the catch-up left by a blocked tick. A fresh free flick stays exact.
+  const chase=g.limited&&!wasBlocked&&!edit&&length>config.catchUp*this.size;
+  if(chase){dx=ux*this.size*config.catchUp;dy=uy*this.size*config.catchUp}
+  g.limited=chase||step<1;g.touch=false;g.speed=this.size*config.impact;
+  // Continue short strokes through an established compound contact.
+  // Never use the width of one interior triangle as a speed limit.
+  // Long sweeps, fresh approaches and all immovable stops still use CCD.
+  const short=!edit&&!stop&&!sealed&&length<this.size*.2&&g.parts.some(p=>p.b.parts.length>1);
+  if(short){
+   for(const pair of this.engine.pairs.list){
+    if(!pair.isActive||pair.isSensor)continue;
+    const {parentA:a,parentB:b}=pair.collision;
+    g.members.get(a)?.contacts.add(b);
+    g.members.get(b)?.contacts.add(a)
+   }
+  }
   for(let pass=0;pass<=config.slides&&(Math.abs(dx)+Math.abs(dy))>1e-7;pass++){
    let limit=1,nx=0,ny=0,hard=false;
    for(const {b:a,contacts} of g.parts){
@@ -1161,43 +1167,71 @@ class Sandbox{
      const fixed=b.isStatic||pins.has(b);
      if(edit&&!fixed||b.label==='jelly'&&a.label!=='jelly'||a.label==='plastic'&&b.label==='plastic')continue;
      if(!Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
-     if(!fixed&&contacts.has(b)&&!stop&&!sealed){
-      g.touch=true;
-      const span=Math.min(a.art.s*Math.min(a.art.width,a.art.height),
-       b.art.s*Math.min(b.art.width,b.art.height));
-      const cap=span*.28/Math.hypot(dx,dy);
-      if(cap<limit){limit=cap;hard=false}
-      continue
+     if(short&&!fixed&&contacts.has(b)&&length<.2*Math.min(
+       a.art.s*Math.min(a.art.width,a.art.height),b.art.s*Math.min(b.art.width,b.art.height))){
+      g.touch=true;continue
      }
      hit.t=limit;
      Contours.sweep(a,b,x,y,dx,dy,hit,this.engine.detector.contours);
      hit.body=null;
      if(hit.t>=limit)continue;
-     let t=hit.t;
+     let t=hit.t,slideFace=fixed;
      if(!fixed){
-      // Stay on the entering side of a moving feature. Even a very
-      // thin span gets a contact, without pinning on first touch.
+      // Resolve the approach on the outside of a compact compound,
+      // only if a real piece was hit. Hulls cannot fill empty space.
+      const compound=a.parts.length>1||b.parts.length>1;
+      const solid=compound&&Contours.compact(a)&&Contours.compact(b);
+      const entry=hit.t;
+      if(solid){
+       hit.t=limit;Contours.sweepPart(a,b,x,y,dx,dy,hit);
+       hit.body=null;
+       if(hit.t>=limit)continue;
+       t=Math.max(entry,hit.t)
+      }
       const speed=-(hit.x*dx+hit.y*dy);
       if(speed<=1e-7)continue;
       g.touch=true;
       const aligned=-(ux*hit.x+uy*hit.y)>.96;
       const clearance=hit.x<-.96?this.w-b.bounds.max.x:hit.x>.96?b.bounds.min.x:
        hit.y<-.96?this.h-b.bounds.max.y:hit.y>.96?b.bounds.min.y:Infinity;
-      const trapped=aligned&&(stop||sealed||clearance<hit.span*.15);
-      const room=trapped?Math.max(0,hit.span*.05-hit.overlap):
-       Math.min(config.penetration*hit.span,Math.max(0,clearance-hit.overlap+hit.span*.035));
-      if(trapped||clearance<hit.span)g.safe=true;
+      const span=Math.min(this.size,hit.width*.5);
+      const trapped=aligned&&(stop||sealed||clearance<span*.15);
+      const travel=-(hit.x*b.velocity.x+hit.y*b.velocity.y);
+      let room;
+      if(trapped){
+       room=Math.max(0,span*.05-hit.overlap);
+       g.safe=true;
+       slideFace=!stop&&!sealed&&speed<.999*Math.hypot(dx,dy)
+      }else{
+       // A chip with a 1px facet must not limit a 60px block to 1px/tick.
+       // Use the two projected radii, account for existing compression
+       // and follow the normal velocity of a yielding thin obstacle.
+       const thin=hit.span<span*.68||compound;
+       if(thin){
+        const compression=compound&&!solid ? .49 : .78;
+        room=Math.max(0,compression*span-hit.overlap+clamp(travel,-span*.15,span*1.35))
+       }else room=config.penetration*span+clamp(travel*.8,0,span*.26);
+       if(clearance<span&&aligned)room=Math.min(room,Math.max(0,clearance-hit.overlap+span*.035));
+       // A floor contact must not discard the entire tangent stroke.
+       if(!room&&!aligned)slideFace=true
+      }
       t+=room/speed;
+      if(compound&&!solid){
+       const length=Math.hypot(dx,dy);
+       const ahead=(dx*b.velocity.x+dy*b.velocity.y)/length;
+       const approach=Math.min(span,.5*(a.art.s*Math.min(a.art.width,a.art.height)+
+        b.art.s*Math.min(b.art.width,b.art.height)));
+       t=Math.min(t,entry+(.36*approach+Math.max(0,ahead))/length)
+      }
       if(t>=limit)continue
      }
-     limit=t;nx=hit.x;ny=hit.y;hard=fixed
+     limit=t;nx=hit.x;ny=hit.y;hard=slideFace
     }
    }
    x+=dx*limit;y+=dy*limit;
    if(limit>=1)break;
    g.limited=true;
-   // Never turn a head-on stroke into a sideways detour around a
-   // chamfer. Dynamic tangential motion belongs to the contact solver.
+   // Slide along a blocked face only. Free neighbours still yield.
    if(!hard)break;
    const normal=nx*dx+ny*dy;
    dx=(dx-nx*normal)*(1-limit);dy=(dy-ny*normal)*(1-limit);
@@ -1221,8 +1255,7 @@ class Sandbox{
    }
    hit.body=null;x*=hit.t;y*=hit.t
   }
-  pins.clear();
-  for(const part of g.parts)if(part.contacts.size)part.contacts.clear();
+  if(short)for(const part of g.parts)part.contacts.clear();
   g.target.x=g.fromX+x;g.target.y=g.fromY+y;
   if(this.barriers.list.length&&!edit)this.barriers.limit(this,g);
   for(const part of g.parts)if(edit||part.b.isSensor)
@@ -1328,7 +1361,7 @@ class Sandbox{
    this.flightRate=1;
    for(const part of g.parts)part.b.collisionFilter.mask=part.mask
   }
-  g.pending=false;
+  g.pending=false;g.pins.clear();
   if(!g.parts.length)return;
   const lead=g.parts[0],x=lead.b.position.x-lead.dx,y=lead.b.position.y-lead.dy;
   // Do not store a throw into a hard stop, including a compressed row.

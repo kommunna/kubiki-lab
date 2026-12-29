@@ -522,7 +522,7 @@ function sweepPart(a,b,x,y,dx,dy,hit){
  const left=a.bounds.min,right=a.bounds.max,lo=b.bounds.min,hi=b.bounds.max;
  if(right.x+x+Math.max(0,dx)<lo.x||left.x+x+Math.min(0,dx)>hi.x||
     right.y+y+Math.max(0,dy)<lo.y||left.y+y+Math.min(0,dy)>hi.y)return;
- let enter=-Infinity,exit=1,nx=0,ny=0,depth=Infinity,px=0,py=0,span=0,overlapSpan=0;
+ let enter=-Infinity,exit=1,nx=0,ny=0,depth=Infinity,px=0,py=0,span=0,overlapSpan=0,width=0,overlapWidth=0;
  for(let i=0;i<2;i++)for(const axis of (i?b:a).axes){
   const u=axis.x,v=axis.y,speed=dx*u+dy*v;
   let amin=Infinity,amax=-Infinity,bmin=Infinity,bmax=-Infinity;
@@ -538,17 +538,23 @@ function sweepPart(a,b,x,y,dx,dy,hit){
   }else{
    const t=(speed>0?l:r)/speed;
    exit=Math.min(exit,(speed>0?r:l)/speed);
-   if(t>enter){span=Math.min(amax-amin,bmax-bmin);enter=t;nx=speed>0?-u:u;ny=speed>0?-v:v}
+   if(t>enter){
+    width=amax-amin+bmax-bmin;span=Math.min(amax-amin,bmax-bmin);
+    enter=t;nx=speed>0?-u:u;ny=speed>0?-v:v
+   }
    if(enter>=exit||enter>=hit.t||exit<=0)return
   }
-  if(-l<depth){overlapSpan=Math.min(amax-amin,bmax-bmin);depth=-l;px=-u;py=-v}
-  if(r<depth){overlapSpan=Math.min(amax-amin,bmax-bmin);depth=r;px=u;py=v}
+  if(-l<depth||r<depth){
+   overlapWidth=amax-amin+bmax-bmin;overlapSpan=Math.min(amax-amin,bmax-bmin);
+   if(-l<=r){depth=-l;px=-u;py=-v}else{depth=r;px=u;py=v}
+  }
  }
  // Allow a tiny initial overlap. Always allow separating motion.
  if(enter<0){
   if(dx*px+dy*py>=-1e-7)return;
   nx=px;ny=py;enter=0
  }
+ hit.width=enter===0?overlapWidth:width;
  hit.span=enter===0?overlapSpan:span;
  hit.overlap=enter===0?Math.max(0,depth):0;hit.t=enter;hit.x=nx;hit.y=ny;hit.body=b.parent
 }
@@ -590,6 +596,16 @@ function clearFlight(a,b,dx,dy,engine){
 function attach(det,limit=threshold){
  det.contours={limit,axis:null,vector:{x:0,y:0},blocks:[],possible:0,tested:0,exact:0,frame:0,faces:[],left:[],right:[],spans:[],local:[],flight:{t:1,body:null},hints:new WeakMap()}
 }
-const api={attach,search,boundary,overlaps,contains,insideConvex,near,firstDepth,sweep,clearFlight};
+// An already detected contact on a compact solid can span many internal seams.
+function compact(b){
+ if(b.parts.length===1)return true;
+ if(b.art?.mesh?.loops?.length>1)return false;
+ const v=b.vertices;
+ let area=0,p=v[v.length-1];
+ for(const q of v){area+=p.x*q.y-p.y*q.x;p=q}
+ // Require at least 83% material coverage of the enclosing hull.
+ return b.area>=Math.abs(area)*.5*.83
+}
+const api={measure,compact,sweepPart,attach,search,boundary,overlaps,contains,insideConvex,near,firstDepth,sweep,clearFlight};
 if(typeof module!=='undefined')module.exports=api;else root.Contours=api
 })(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);

@@ -37,12 +37,14 @@ td,th{padding:7px 4px;text-align:right}td:first-child,th:first-child{text-align:
 <main>
 <header><div class="brand">КУБИКИ / ЛАБОРАТОРИЯ</div><a href="../">К игре ↗</a></header>
 <h1>Как тянется кубик</h1>
-<p>Потяните любую фигуру или запустите одинаковое движение красного кубика. Смена движка возвращает сцену в исходное состояние.</p>
+<p>Потяните любой кубик или нажмите «Сравнить все». Красный кубик повторит один и тот же путь в каждом движке. Пик лага показывает, насколько далеко он отстал от курсора в худший момент.</p>
 <nav>
 <div id="versions" aria-label="Движок">
-<button data-key="A">A · v124</button><button data-key="B">B · Matter.js</button><button data-key="C" aria-pressed="true">C · v125</button>
+<button data-key="A">A · v125</button><button data-key="B">B · Matter.js</button><button data-key="C" aria-pressed="true">C · v126</button>
 </div>
 <select id="scene" aria-label="Сцена">
+<option value="push">Быстрое проталкивание · Stack</option>
+<option value="wood">Сдвиг под деревом</option>
 <option value="stack">Stack · 50 кубиков</option><option value="228">Плотная куча · 228</option>
 <option value="lock">Ряд с упором</option><option value="2">Два кубика</option>
 <option value="start">Начальная сцена</option>
@@ -61,7 +63,7 @@ td,th{padding:7px 4px;text-align:right}td:first-child,th:first-child{text-align:
 </dl>
 <footer><span id="status" role="status">Ручное управление</span><progress value="0" max="1"></progress><span>Шаг 1/60 с · Matter.js 0.20.0</span></footer>
 <p id="report"></p>
-<table hidden><thead><tr><th>Движок</th><th>FPS</th><th>Такт, мс</th><th>P95</th><th>Макс.</th><th>Лаг, px</th></tr></thead><tbody></tbody></table>
+<div style="overflow-x:auto"><table hidden><thead><tr><th>Движок</th><th>FPS</th><th>Такт, мс</th><th>P95</th><th>Макс.</th><th>Лаг, px</th><th>Пик лага, px</th></tr></thead><tbody></tbody></table></div>
 <small>В повторе такт включает ввод и физику. Во время повтора один такт приходится на кадр. Медианы и P95 рассчитаны по тактам захвата. Через секунду симуляции измеряется остаточное пересечение. Во всех режимах используется одна упрощённая отрисовка для сравнения движков.</small>
 </main>
 <!-- controls -->
@@ -81,13 +83,13 @@ td,th{padding:7px 4px;text-align:right}td:first-child,th:first-child{text-align:
 <script src="../iron.js?v=124"></script>
 <script src="../shapes.js?v=125"></script>
 <script src="../buoyancy.js?v=120"></script>
-<script src="../contours.js?v=125"></script>
-<script src="../rigid.js?v=125"></script>
-<script src="../physics.js?v=125"></script>
-<script src="grip-scene.js"></script>
+<script src="../contours.js?v=126"></script>
+<script src="../rigid.js?v=126"></script>
+<script src="../physics.js?v=126"></script>
+<script src="grip-scene.js?v=126"></script>
 <script>
 'use strict';
-if(typeof OldGrip==='undefined')location.replace('../versions/v125/grip.html');
+if(typeof OldGrip==='undefined')location.replace('../versions/v126/grip.html');
 const byId=id=>document.getElementById(id),canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
 const table=document.querySelector('table'),summary=document.querySelector('tbody');
 let comparison=false;
@@ -108,7 +110,8 @@ function reset(play=false){
  paint()
 }
 function paint(){
- const {blocks,walls,w,h,block,target}=trial;
+ const {walls,w,h,block,target}=trial;
+ const blocks=trial.s?.bodies||trial.blocks;
  ctx.clearRect(0,0,w,h);
  ctx.fillStyle='#efe2d1';for(const a of walls)ctx.fillRect(a.bounds.min.x,a.bounds.min.y,a.bounds.max.x-a.bounds.min.x,a.bounds.max.y-a.bounds.min.y);
  const colors=['#eeb766','#edb46e','#e5a354','#f1c67c'];
@@ -137,8 +140,8 @@ function point(e){
 function down(e){
  if(active!==null||e.button!==0)return;
  const p=point(e);
- for(const a of trial.blocks){
-  if(a.isStatic||!Contours.insideConvex(a.vertices,p))continue;
+ for(const a of trial.s?.bodies||trial.blocks){
+  if(a.isStatic||!Contours.contains(a,p))continue;
   if(trial.target)trial.release(Infinity);
   auto=0;running=true;stats=[];last=0;active=e.pointerId;comparison=false;
   canvas.setPointerCapture(active);trial.hold(a,p,e.timeStamp);
@@ -178,7 +181,7 @@ function show(fps){
 }
 function record(){
  const row=summary.insertRow(),peak=Math.max(...stats.map(r=>r.ms));
- for(const value of [{A:'v124',B:'Matter.js',C:'v125'}[version],...['fps','cost','tail'].map(k=>byId(k).textContent),decimal(peak),byId('lag').textContent]){
+ for(const value of [{A:'v125',B:'Matter.js',C:'v126'}[version],...['fps','cost','tail'].map(k=>byId(k).textContent),decimal(peak),byId('lag').textContent,decimal(Math.max(...stats.map(a=>a.lag)))]){
   row.insertCell().textContent=value
  }
  table.hidden=false

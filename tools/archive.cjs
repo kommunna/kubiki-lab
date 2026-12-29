@@ -157,7 +157,7 @@ if(process.argv.includes('--contours')){
 }
 if(process.argv.includes('--grip')){
  const scriptsOf=v=>Array.from(read('versions/v'+v+'/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1]);
- const old=scriptsOf(124),vendor=scriptsOf(121)[0];
+ const old=scriptsOf(125),vendor=scriptsOf(121)[0];
  if(!old[18].includes('class Sandbox')||!vendor.includes('0.20.0'))throw Error('Missing capture controls');
  const reference='const OldGrip='+frozen(old.slice(0,19))+',ReferenceGrip='+frozen([vendor])+';';
  new vm.Script(reference);

@@ -69,39 +69,61 @@ function preparePositions(state,list,dt,grip,damping){
  }
  const r=state.points,f=state.faces,index=state.index;
  if(list.length)index.fill(-1,0,list.length);
- let k=0,g=0;
+ let k=0,g=0,lastA,lastB,outerDepth,outerAxis;
  for(let i=0;i<list.length;i++){
   const p=list[i];
   if(!p.isActive||p.isSensor)continue;
   const c=p.collision,a=c.parentA,b=c.parentB;
+  let depth=c.depth,axis=null;
+  // Only after a real contact: the active triangles of the same solid
+  // must not push the grip in opposite directions across an internal seam.
+  // Cache a run of parent pairs, never a pose across solver steps.
+  const drive=grip&&!a.isStatic&&!b.isStatic&&!grip.pins.has(a)&&!grip.pins.has(b)
+   ? Number(grip.members.has(a))-Number(grip.members.has(b)):0;
+  if(drive&&(a.parts.length>1||b.parts.length>1)){
+   if(a!==lastA||b!==lastB){
+    lastA=a;lastB=b;
+    outerDepth=Contours.compact(a)&&Contours.compact(b)?Contours.measure(a,b,state):0;
+    outerAxis=state.axis
+   }
+   if(outerDepth){depth=outerDepth;axis=outerAxis}
+  }
   let j=index[c.face];
   if(j===-1){
    j=index[c.face]=g;
    state.a[g/8]=a.positionImpulse;state.b[g/8]=b.positionImpulse;
    f[g]=c.normal.x;f[g+1]=c.normal.y;
-   // Deep lateral pressure on rounded faces can lock a whole row on
-   // parallel SAT axes. Bias the shared reaction toward the supporting
-   // side of the handle, leaving the real depth, arms and friction intact.
-   // Fixed stops, narrow channels and compound geometry retain exact normals.
-   if(grip&&!grip.sealed&&!a.isStatic&&!b.isStatic&&a.parts.length===1&&b.parts.length===1){
-    const side=grip.members.has(a)?1:grip.members.has(b)?-1:0;
-    if(side){
+   if(axis){
+    const sign=axis.x*(b.position.x-a.position.x)+axis.y*(b.position.y-a.position.y)>=0?-1:1;
+    f[g]=axis.x*sign;f[g+1]=axis.y*sign
+   }
+   f[g+2]=a.isStatic||a.isSleeping?0:factor/a.totalContacts;
+   f[g+3]=b.isStatic||b.isSleeping?0:factor/b.totalContacts;
+   if(drive&&!grip.sealed){
+    // A row of parallel faces can only relieve lateral pressure by
+    // sliding up. Leave narrow channels and fixed contacts untouched.
+    const ratio=depth/grip.span;
+    if(ratio>.21&&a.parts.length===1&&b.parts.length===1){
      const u=grip.gravity.x,v=grip.gravity.y,L=Math.hypot(u,v);
-     const depth=c.depth/grip.span,along=f[g]*u+f[g+1]*v;
-     if(L&&a.vertices.length>4&&b.vertices.length>4&&depth>.23&&Math.abs(along)<.5*L){
-      const blend=Math.min(.86,(depth-.23)*3)*side/L;
+     if(L&&Math.abs(f[g]*u+f[g+1]*v)<.5*L){
+      const blend=Math.min(1.25,(ratio-.21)*4)*drive/L;
       const x=f[g]+u*blend,y=f[g+1]+v*blend,d=Math.hypot(x,y);
       f[g]=x/d;f[g+1]=y/d
      }
     }
+    // A stiff handle will re-apply most of its correction in the next
+    // joint pass. Let the movable partner absorb more of a deep overlap
+    // now, without changing either body's mass, friction or throw speed.
+    if(!grip.safe){
+     const weight=Math.min(.64,Math.max(0,(ratio-.18)*1.7));
+     f[g+2]*=1-drive*weight;f[g+3]*=1+drive*weight
+    }
    }
-   f[g+2]=a.isStatic||a.isSleeping?0:factor/a.totalContacts;
-   f[g+3]=b.isStatic||b.isSleeping?0:factor/b.totalContacts;
    f[g+4]=p.slop*scale;
    f[g+5]=a.isStatic||b.isStatic?2:1;
    g+=8
   }
-  r[k]=i;r[k+1]=j;r[k+2]=c.depth;
+  r[k]=i;r[k+1]=j;r[k+2]=depth;
   k+=4
  }
  state.rows=k/4;state.manifolds=g/8;state.batches=0;

@@ -2,7 +2,8 @@
 // The same script drives the interactive comparison and the command-line run.
 // Time a whole input + tick, with optional instrumentation outside game code.
 function gripScene(api,name,stiffness,trace=false){
- const M=api.Matter,stack=name==='stack',lock=name==='lock',start=name==='start';
+ const push=name==='push',wood=name==='wood';
+ const M=api.Matter,stack=push||name==='stack',lock=name==='lock',start=wood||name==='start';
  const n=stack?50:lock?6:start?9:+name;
  const size=stack?40:60,cols=stack?10:n===228?19:n===300?20:Math.min(n,10*(n>100?2:1));
  const w=stack?800:lock?900:start?1365:1500,h=stack?600:start?805:n===300?1000:800;
@@ -71,10 +72,11 @@ function gripScene(api,name,stiffness,trace=false){
   if(M)mouse.button=-1;else s.release(time);
   held=pointer=null
  }
- const end=stack?100:lock?193:n===228?26:60;
+ const drag=push?16:wood||n===228?18:stack?100:lock?193:45;
+ const end=drag+(push||wood?16:stack||lock?0:n===228?8:15);
  function depth(body=block){
   let d=0;
-  for(const b of blocks)if(b!==body){
+  for(const b of s?.bodies||blocks)if(b!==body){
    const value=M?M.Collision.collides(body,b)?.depth||0:api.Contours.firstDepth(body,b);
    if(value>d)d=value
   }
@@ -108,12 +110,15 @@ function gripScene(api,name,stiffness,trace=false){
  function run(i){
   sweep=chain=core=grip=0;
   if(i===1)hold(block,{x:x0,y:y0},0);
-  const x=stack?2*i:lock?i>192?-20:630:n===228?900*Math.min(1,i/18):300*Math.min(1,i/45);
-  const y=n===228?-20*Math.min(1,i/18):0;
+  // Two real sticking cases from v125. Continue measuring during the
+  // stationary hold so a jam and a delayed jump cannot hide in a median.
+  const f=Math.min(1,i/drag);
+  const x=lock?(i>192?-20:630):push?25*Math.min(i,drag):stack?2*i:(wood?400:n===228?900:300)*f;
+  const y=wood||n===228?-20*f:0;
   const p={x:x0+x,y:y0+y};
   const t=now();
   if(i===end+1)release(frame*i);
-  if(i<=end&&(!lock||i===1||i===193)&&(n!==228||i<=18))move(p,i*frame);
+  if(i<=drag&&(!lock||i===1||i===drag))move(p,i*frame);
   step();const ms=now()-t;
   return {i,ms,core:M?ms:core,grip,sweep,chain,lag:i<=end?Math.hypot(p.x-block.position.x,p.y-block.position.y):0,
    depth:depth(),x:block.position.x,y:block.position.y,speed:block.speed}
