@@ -1,5 +1,6 @@
 'use strict';
 (function(root,M,Water,Grains){
+const Joints=typeof require==='function'?require('./joints.js'):root.Joints;
 const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
 const Contours=typeof require==='function'?require('./contours.js'):root.Contours;
 const Rigid=typeof require==='function'?require('./rigid.js'):root.Rigid;
@@ -252,7 +253,7 @@ class Sandbox{
   this.wakeStack()
  }
  scaleSolid(b,k){
-  // Matter caches the original mass of pinned bodies. Refresh it for melting ice.
+  // Static bodies cache the original mass of pinned bodies. Refresh it for melting ice.
   const pinned=b.isStatic;
   if(pinned)Body.setStatic(b,false);
   Body.scale(b,k,k);b.art.s*=k;Shapes.inertia(b);
@@ -270,7 +271,7 @@ class Sandbox{
   const orb=Bodies.circle(x,y,s*.11,{label:'balloon',frictionAir:.038,friction:.03,restitution:.32});
   Body.setVelocity(orb,{...b.velocity});
   this.contain(orb);
-  const rope=M.Constraint.create({bodyA:b,bodyB:orb,length:s*1.6,stiffness:.62,damping:.09});
+  const rope=Joints.create({bodyA:b,bodyB:orb,length:s*1.6,stiffness:.62,damping:.09});
   const f={owner:b,orb,rope,color:Math.floor(Math.random()*4),age:0,fan};
   this.balloons.push(f);
   Composite.add(this.engine.world,[orb,rope]);
@@ -737,7 +738,7 @@ class Sandbox{
   const batch=structuredClone(data);
   const {bodies,balloons,joints,links}=batch;
   const elapsed=this.t-data.t;
-  // Matter uses part IDs as collision keys. Every paste needs a new set.
+  // Contacts use part IDs as collision keys. Every paste needs a new set.
   function reset(b){
    for(const part of b.parts)part.id=M.Common.nextId();
    Sleeping.set(b,false);

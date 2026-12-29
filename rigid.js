@@ -1,11 +1,12 @@
 'use strict';
-// Kubiki rigid-body step. Owns contacts and sleep. Reuses the world and
-// joint constraints. No global overrides or parallel copies of the world.
+// Kubiki rigid-body step. Owns contacts, joints and sleep.
+// Reuses the world registry. No global overrides or parallel copies of the world.
 // Integration, resolver conventions and event order adapted from Matter.js
 // 0.20.0 by Liam Brummitt, MIT. See vendor/Matter-LICENSE.txt.
 (function(root,M,Contours){
+const Joints=typeof require==='function'?require('./joints.js'):root.Joints;
 const {Sleeping,PairStore}=typeof require==='function'?require('./contacts.js'):root.Contacts;
-const {Common,Composite,Events,Constraint,Detector,Resolver:R}=M;
+const {Common,Composite,Events,Detector,Resolver:R}=M;
 const Geometry=typeof require==='function'?require('./geometry.js'):root.Geometry;
 const {Body}=typeof require==='function'?require('./bodies.js'):root.RigidBodies;
 const {transform}=Geometry;
@@ -25,18 +26,6 @@ function integrate(bodies,dt,g,frame){
   b.angularVelocity=(b.angle-b.anglePrev)*drag*ratio+b.torque/b.inertia*h2;
   b.anglePrev=b.angle;b.angle+=b.angularVelocity;
   transform(b,v.x,v.y,b.angularVelocity,frame)
- }
-}
-function joints(bodies,links,dt,n,frame){
- // An impulse can outlive a removed pin. Do not skip its decay.
- Constraint.preSolveAll(bodies);
- if(links.length)for(let i=0;i<n;i++)Constraint.solveAll(links,dt);
- for(let i=0;i<bodies.length;i++){
-  const b=bodies[i],imp=b.constraintImpulse;
-  if(b.isStatic||(!imp.x&&!imp.y&&!imp.angle))continue;
-  Sleeping.set(b,false);
-  transform(b,imp.x,imp.y,imp.angle,frame);
-  imp.angle*=Constraint._warming;imp.x*=Constraint._warming;imp.y*=Constraint._warming
  }
 }
 function applyPositions(bodies){
@@ -239,7 +228,7 @@ function step(engine,millis){
  // A callback can change a pose or replace geometry between passes.
  if(engine.events?.beforeSolve?.length)frame=Geometry.begin();
  Events.trigger(engine,'beforeSolve',event);
- joints(bodies,links,dt,engine.constraintIterations,frame);
+ engine.joints.solve(bodies,links,dt,engine.constraintIterations,frame);
  // If all bodies rest, there can be no new collisions. Still retire
  // old pairs and run callbacks, including sleepers supported by sand.
  let moving=false;
@@ -265,7 +254,7 @@ function step(engine,millis){
  preparePositions(state,list,dt,Math.min(1,20/engine.positionIterations));
  if(state.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(state);
  applyPositions(bodies);
- joints(bodies,links,dt,engine.constraintIterations);
+ engine.joints.solve(bodies,links,dt,engine.constraintIterations);
  if(state.end){
   prepareVelocities(state,list,dt);
   for(let i=0;i<engine.velocityIterations;i++)solveVelocity(state,list);
@@ -282,6 +271,7 @@ function step(engine,millis){
 }
 function create(options){
  const engine=M.Engine.create({...options,pairs:new PairStore()});
+ engine.joints=new Joints.Solver();
  Contours.attach(engine.detector);
  return engine
 }

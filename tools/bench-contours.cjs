@@ -2,19 +2,13 @@
 // Run from the repository root with "node tools/bench-contours.cjs".
 // Simulation only. The archived and current worlds share identical libraries.
 // Compare poses OUTSIDE each timing sample. Alternate tick and setup order.
-const fs=require('node:fs'),assert=require('node:assert/strict');
+const assert=require('node:assert/strict');
 const M=require('../vendor/matter.min'),A=require('../shapes');
 const make=require('../tests/contour-scene');
-const read=f=>fs.readFileSync(f,'utf8');
-const src=[...read('versions/v119/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1].trim());
-// Keep the control independent down to the contact store and geometry.
-assert.equal(src[0],read('vendor/matter.min.js').trim());
-assert(src[15].includes('new PairStore()')&&src[16].includes('class Sandbox'));
-const old={Matter:M};
-new Function('globalThis','require','module','exports',src.slice(1,17).join('\n;\n'))(old);
+const old=require('./control120.cjs');
 const engines=[old.Sandbox,require('../physics')];
-const api=[M,{Body:require('../bodies').Body,Sleeping:require('../contacts').Sleeping}];
-const scenes=[make(old.Sandbox,old.Shapes,M),make(engines[1],A,api[1])];
+const api=[{Body:old.RigidBodies.Body,Sleeping:old.Contacts.Sleeping},{Body:require('../bodies').Body,Sleeping:require('../contacts').Sleeping}];
+const scenes=[make(old.Sandbox,old.Shapes,api[0]),make(engines[1],A,api[1])];
 const times=new Map(),work=new Map(),now=()=>performance.now();
 let verified=0;
 function compare(a,b){
@@ -102,7 +96,7 @@ if(process.argv[2]==='--wall-gc'){
     w.gc=0;
     for(const e of events)w.gc+=Math.max(0,Math.min(w.t+w.ms,e.startTime+e.duration)-Math.max(w.t,e.startTime))
    }
-   console.log('v'+(119+k),'steps with GC',rows.filter(w=>w.gc).length,'slowest [step ms, GC overlap ms]',
+   console.log('v'+(120+k),'steps with GC',rows.filter(w=>w.gc).length,'slowest [step ms, GC overlap ms]',
     JSON.stringify(rows.slice(0,4).map(w=>[+w.ms.toFixed(3),+w.gc.toFixed(3)])))
   }
  },120);

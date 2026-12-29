@@ -2,7 +2,7 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Кубики · Создание тел и столкновения</title>
+<title>Кубики · Связи и столкновения</title>
 <link rel="stylesheet" href="../style.css?v=106">
 <style>
 body,body *{touch-action:pan-y}
@@ -32,9 +32,15 @@ p{font-size:15px;line-height:1.5;font-weight:650}
 </style>
 <main>
 <header><span>КУБИКИ / ЛАБОРАТОРИЯ</span><a href="../">Открыть игру ↗</a></header>
-<h1>Создание тел и столкновения</h1>
+<h1>Связи и столкновения</h1>
 <div class="controls">
 <select id="shape" aria-label="Сценарий опыта">
+<optgroup label="Механические связи">
+<option value="link-net">Верёвочная сеть</option>
+<option value="link-pins">Гвозди со смещением</option>
+<option value="link-balloons">Воздушные шарики</option>
+<option value="link-fibres">Деревянные перемычки</option>
+</optgroup>
 <optgroup label="Движение и контакты">
 <option value="arc">Разорванные кольца</option>
 <option value="ring">Целые кольца</option>
@@ -55,8 +61,8 @@ p{font-size:15px;line-height:1.5;font-weight:650}
 <button id="run">Сравнить версии</button>
 </div>
 <section>
-<article>v119 <strong id="old">— мс</strong><small id="oldTail">p95 —</small></article>
-<article>v120 <strong id="fresh">— мс</strong><small id="freshTail">p95 —</small></article>
+<article>v120 <strong id="old">— мс</strong><small id="oldTail">p95 —</small></article>
+<article>v121 <strong id="fresh">— мс</strong><small id="freshTail">p95 —</small></article>
 </section>
 <canvas id="sceneView" width="1040" height="476" aria-label="Физические границы 96 предметов"></canvas>
 <progress id="steps" value="0" max="60" aria-label="Ход сравнения"></progress>
@@ -68,42 +74,49 @@ p{font-size:15px;line-height:1.5;font-weight:650}
 <span>Точных проверок <b id="exact"></b></span>
 </div>
 <p id="note"></p>
-<p>В каждой версии по 96 предметов. Порядок запуска чередуется. Крупное число показывает медиану, рядом указан порог для 95% замеров. Отрисовка исключена. Бирюзовые линии показывают физические границы, красные точки отмечают опоры контактов.</p>
+<p>В каждой версии по 96 тел. Порядок запуска чередуется. Крупное число показывает медиану, p95 — время, в которое укладывается 95% замеров. Меньше — лучше. Отрисовку и сверку результатов измерение не учитывает. Бирюзовые линии показывают физические границы, красные точки отмечают опоры контактов.</p>
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../contacts.js?v=118"></script>
 <script src="../geometry.js?v=120"></script>
-<script src="../bodies.js?v=120"></script>
+<script src="../bodies.js?v=121"></script>
 <script src="../flip.js?v=47"></script>
 <script src="../water.js?v=120"></script>
 <script src="../grains.js?v=120"></script>
 <script src="../pbd.js?v=120"></script>
-<script src="../lab.js?v=120"></script>
+<script src="../joints.js?v=121"></script>
+<script src="../lab.js?v=121"></script>
 <script src="../flex.js?v=113"></script>
 <script src="../surface.js?v=114"></script>
 <script src="../fracture.js?v=115"></script>
 <script src="../iron.js?v=113"></script>
 <script src="../shapes.js?v=120"></script>
 <script src="../buoyancy.js?v=120"></script>
-<!-- v119 reference -->
+<!-- v120 reference -->
 <script src="../contours.js?v=119"></script>
-<script src="../rigid.js?v=120"></script>
-<script src="../physics.js?v=120"></script>
+<script src="../rigid.js?v=121"></script>
+<script src="../physics.js?v=121"></script>
 <script src="../art.js?v=115"></script>
-<script src="contour-scene.js?v=120"></script>
+<script src="contour-scene.js?v=121"></script>
 <script>
 'use strict';
 (()=>{
  const el=id=>document.getElementById(id);
- if(typeof Legacy119==='undefined'){
-  location.replace('../versions/v120/contours.html');return
+ if(typeof Legacy120==='undefined'){
+  location.replace('../versions/v121/contours.html');return
  }
- const control=contourScenes(Legacy119.Sandbox,Legacy119.Shapes,Matter);
+ const control=contourScenes(Legacy120.Sandbox,Legacy120.Shapes,{Body:Legacy120.RigidBodies.Body,Sleeping:Legacy120.Contacts.Sleeping});
  const scenes=contourScenes(Sandbox,Shapes,{Body:RigidBodies.Body,Sleeping:Contacts.Sleeping});
  const view=el('sceneView'),c=view.getContext('2d'),choose=el('shape'),run=el('run'),edges=el('edges');
  const result=el('result'),progress=el('steps'),format=v=>v.toFixed(2).replace('.',',')+' мс';
  const sources=[control,scenes];
- let stock,pair,step,warm,times,same,rows,possible,tested,exact;
+ const experiments={
+  net:'16 гвоздей держат сеть из 170 верёвок. Нижние ряды получают начальный толчок.',
+  pins:'96 железных кубиков качаются на гвоздях, смещённых от центра тяжести.',
+  balloons:'48 шариков надуваются над закреплёнными кубиками. При натяжении нити начинают тянуть груз.',
+  fibres:'48 надрезанных деревянных планок прогибаются под собственным весом. Каждую держат два гвоздя.'
+ };
+ let linked,stock,pair,step,warm,times,same,rows,possible,tested,exact;
  function paint(){
   const s=pair[1],scale=Math.min(view.width/s.w,view.height/s.h);
   c.resetTransform();c.clearRect(0,0,view.width,view.height);
@@ -124,15 +137,16 @@ p{font-size:15px;line-height:1.5;font-weight:650}
  }
  function reset(){
   stock=choose.value.startsWith('create-')?choose.value.slice(7):'';
+  linked=choose.value.startsWith('link-')?choose.value.slice(5):'';
   const mixed=choose.value==='mixed';
-  const make=source=>stock?source.fill(source.empty(),stock):mixed?source.mixed():source.grid(choose.value);
+  const make=source=>linked?source.linked(linked):stock?source.fill(source.empty(),stock):mixed?source.mixed():source.grid(choose.value);
   pair=[make(control),make(scenes)];
   rows=possible=tested=exact=0;el("counts").hidden=true;
-  step=0;warm=stock?6:mixed?65:10;times=[[],[]];same=true;
-  progress.max=warm+(stock?40:50);progress.value=0;
+  step=0;warm=linked?20:stock?6:mixed?65:10;times=[[],[]];same=true;
+  progress.max=warm+(linked?100:stock?40:50);progress.value=0;
   const bodies=pair[1].bodies;
-  el('parts').textContent='Фигур для контактов · '+bodies.reduce((n,b)=>n+Math.max(1,b.parts.length-1),0);
-  el('note').textContent=stock?
+  el('parts').textContent=linked?'Связей · '+pair[1].engine.world.constraints.length:'Фигур для контактов · '+bodies.reduce((n,b)=>n+Math.max(1,b.parts.length-1),0);
+  el('note').textContent=linked?experiments[linked]+' Сравниваем полный шаг симуляции. После 20 шагов прогрева измеряем ещё 100. На каждом шаге сверяем движение тел, точки крепления и импульсы связей.':stock?
    'Измеряем время создания всей группы в пустой комнате. После шести прогревочных запусков идут 40 замеров. Координаты вершин, оси, масса и момент инерции сравниваются после каждого запуска.':
    'Измеряем один шаг физики. Контакты считаются для всей сцены. Остальные три счётчика относятся к составным деталям в хранилище геометрии. Сначала движок отбрасывает группы далёких частей, затем проверяет границы отдельных частей. Точная проверка по вершинам нужна только для оставшихся пар.';
   for(const id of ['old','fresh']){el(id).textContent='— мс';el(id+'Tail').textContent='p95 —'}
@@ -154,7 +168,7 @@ p{font-size:15px;line-height:1.5;font-weight:650}
   }
   step++;progress.value=step;
   const [a,b]=pair;
-  if(!stock&&step>warm){
+  if(!stock&&!linked&&step>warm){
    const f=b.engine.detector.contours;
    rows+=f.solver.rows;possible+=f.possible;tested+=f.tested;exact+=f.exact;
    el('counts').hidden=false;
@@ -167,9 +181,24 @@ p{font-size:15px;line-height:1.5;font-weight:650}
   if(old.list.length!==current.list.length||old.collisionStart.length!==current.collisionStart.length||
      old.collisionActive.length!==current.collisionActive.length||old.collisionEnd.length!==current.collisionEnd.length)same=false;
   if(a.engine.detector.collisions.length!==b.engine.detector.collisions.length||a.bodies.length!==b.bodies.length)same=false;
-  for(let i=0;same&&i<a.bodies.length;i++){
-   const p=a.bodies[i],q=b.bodies[i];
-   same=p.position.x===q.position.x&&p.position.y===q.position.y&&p.angle===q.angle&&p.velocity.x===q.velocity.x&&p.velocity.y===q.velocity.y&&p.angularVelocity===q.angularVelocity&&p.isSleeping===q.isSleeping&&p.sleepCounter===q.sleepCounter&&p.motion===q.motion&&p.parts.length===q.parts.length
+  if(a.balloons.length!==b.balloons.length)same=false;
+  const n=a.bodies.length;
+  for(let i=0;same&&i<n+a.balloons.length;i++){
+   const p=i<n?a.bodies[i]:a.balloons[i-n].orb,q=i<n?b.bodies[i]:b.balloons[i-n].orb;
+   const u=p.constraintImpulse,v=q.constraintImpulse;
+   same=p.position.x===q.position.x&&p.position.y===q.position.y&&p.angle===q.angle&&
+    p.velocity.x===q.velocity.x&&p.velocity.y===q.velocity.y&&p.angularVelocity===q.angularVelocity&&
+    p.isSleeping===q.isSleeping&&p.sleepCounter===q.sleepCounter&&p.motion===q.motion&&
+    p.parts.length===q.parts.length&&u.x===v.x&&u.y===v.y&&u.angle===v.angle
+  }
+  if(linked&&same){
+   const x=a.engine.world.constraints,y=b.engine.world.constraints;
+   same=x.length===y.length;
+   for(let i=0;same&&i<x.length;i++){
+    const u=x[i],v=y[i];
+    same=u.pointA.x===v.pointA.x&&u.pointA.y===v.pointA.y&&u.pointB.x===v.pointB.x&&u.pointB.y===v.pointB.y&&
+     u.angleA===v.angleA&&u.angleB===v.angleB&&u.stiffness===v.stiffness&&u.damping===v.damping
+   }
   }
   if(stock&&same){
    for(let i=0;same&&i<a.bodies.length;i++){
@@ -191,7 +220,7 @@ p{font-size:15px;line-height:1.5;font-weight:650}
    }
   }
   if(step<progress.max){requestAnimationFrame(tick);return}
-  result.textContent=!same?'Обнаружено расхождение':stock?'Геометрия, масса и инерция совпали во всех запусках':'Движение и число контактов совпали на всех шагах';
+  result.textContent=!same?'Обнаружено расхождение':linked?'Движение, крепления и импульсы совпали на всех шагах':stock?'Геометрия, масса и инерция совпали во всех запусках':'Движение и число контактов совпали на всех шагах';
   run.disabled=choose.disabled=false;run.textContent='Повторить'
  }
  run.onclick=()=>{run.disabled=choose.disabled=true;reset();requestAnimationFrame(tick)};

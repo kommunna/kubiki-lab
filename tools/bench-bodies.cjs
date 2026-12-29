@@ -1,15 +1,10 @@
 'use strict';
 // Run from the project root. Compare full in-game creation and editing
 // separately from frame costs. No drawing or calls to sim.tick().
-const fs=require('node:fs'),assert=require('node:assert/strict'),{serialize}=require('node:v8');
-const M=require('../vendor/matter.min'),K=require('../bodies'),make=require('../tests/contour-scene');
-const html=fs.readFileSync('versions/v119/test.html','utf8');
-const src=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
-const prior={Matter:M};
-assert(src[16].includes('class Sandbox'));
-new Function('globalThis','require','module','exports',src.slice(1,17).join('\n;\n'))(prior);
+const assert=require('node:assert/strict'),{serialize}=require('node:v8');
+const prior=require('./control120.cjs'),K=require('../bodies'),make=require('../tests/contour-scene');
 const sim=[prior.Sandbox,require('../physics')],shapes=[prior.Shapes,require('../shapes')];
-const engine=[M,{...K,Sleeping:require('../contacts').Sleeping}];
+const engine=[{...prior.RigidBodies,Sleeping:prior.Contacts.Sleeping},{...K,Sleeping:require('../contacts').Sleeping}];
 const scenes=sim.map((S,i)=>make(S,shapes[i],engine[i]));
 const geometry=[prior.Geometry,require('../geometry')];
 function check(a,b){

@@ -1,8 +1,9 @@
 'use strict';
 (function(root,M){
+const Joints=typeof require==='function'?require('./joints.js'):root.Joints;
 const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
 const {Body}=typeof require==='function'?require('./bodies.js'):root.RigidBodies;
-const {Composite,Constraint}=M;
+const {Composite}=M;
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const near=(a,b,r)=>Math.abs(a.x-b.x)<r&&Math.abs(a.y-b.y)<r&&dist(a,b)<r;
@@ -57,7 +58,7 @@ class Lab{
  pin(b,point){
   const old=this.nails(b).find(j=>dist(j.pointA,point)<this.sim.size*.145);
   if(old){this.unhook(old);return}
-  const j=Constraint.create({pointA:{...point},bodyB:b,pointB:{x:point.x-b.position.x,y:point.y-b.position.y},length:0,stiffness:1});
+  const j=Joints.create({pointA:{...point},bodyB:b,pointB:{x:point.x-b.position.x,y:point.y-b.position.y},length:0,stiffness:1});
   this.bind(j,b);
   Composite.add(this.sim.engine.world,j);this.joints.push(j);
   return j
@@ -185,11 +186,11 @@ class Lab{
   if(o.motor&&!b.isStatic){Sleeping.set(b,false);Body.setAngularVelocity(b,o.motor*.025)}
   return false
  }
- // An intact sliver is a short flexure. Matter handles the pivot, body
+ // An intact sliver is a short flexure. The rigid solver handles the pivot, body
  // weights, contacts and gravity. Only relative rotation stores energy.
  fibre(a,b,point,width){
   const offset=p=>({x:point.x-p.position.x,y:point.y-p.position.y});
-  const j=Constraint.create({bodyA:a,bodyB:b,pointA:offset(a),pointB:offset(b),
+  const j=Joints.create({bodyA:a,bodyB:b,pointA:offset(a),pointB:offset(b),
    length:0,stiffness:.86,damping:.09});
   j.fibre={width:clamp(width,.65,3.1),rest:b.angle-a.angle};
   this.joints.push(j);Composite.add(this.sim.engine.world,j);
@@ -224,8 +225,7 @@ class Lab{
  }
  connect(a,b,opt={}){
   if(!a||!b||a===b||!this.sim.bodies.includes(a)||!this.sim.bodies.includes(b))return;
-  const s=this.sim.size;
-  const j=Constraint.create({bodyA:a,bodyB:b,length:dist(a.position,b.position)*(opt.length??100)/100,stiffness:1/(1+(opt.stretch??25)*.14),damping:.06});
+  const j=Joints.create({bodyA:a,bodyB:b,length:dist(a.position,b.position)*(opt.length??100)/100,stiffness:1/(1+(opt.stretch??25)*.14),damping:.06});
   j.limit=opt.tension??75;j.reach=j.length;j.elastic=j.stiffness;
   this.joints.push(j);Composite.add(this.sim.engine.world,j);return j
  }
@@ -268,16 +268,25 @@ class Lab{
   const sim=this.sim,s=sim.size;
   for(const p of this.queue)this.apply(p);
   this.queue=[];
-  this.joints=this.joints.filter(j=>{
-   if(!j.bodyA)return true;
-   if(j.fibre)return this.flexure(j);
-   const d=dist(j.bodyA.position,j.bodyB.position);
-   if(j.limit<100&&d>j.reach+s*(.05+j.limit*.025)){
-    Composite.remove(sim.engine.world,j);return false
+  // Keep the link order stable when several strings or fibres break
+  // together. Do not copy all surviving pins on every tick.
+  const list=this.joints;
+  let kept=0;
+  for(let i=0;i<list.length;i++){
+   const j=list[i];
+   if(j.fibre){
+    if(!this.flexure(j))continue
+   }else if(j.bodyA){
+    const d=dist(j.bodyA.position,j.bodyB.position);
+    if(j.limit<100&&d>j.reach+s*(.05+j.limit*.025)){
+     Composite.remove(sim.engine.world,j);continue
+    }
+    j.stiffness=d>=j.reach?j.elastic:0
    }
-   j.stiffness=d>=j.reach?j.elastic:0;
-   return true
-  });
+   if(i!==kept)list[kept]=j;
+   kept++
+  }
+  list.length=kept;
   for(const b of [...sim.bodies]){
    const k=b.label,o=b.art,p=b.position,opt=o.settings||{},a=(opt.angle??0)*Math.PI/180+b.angle;
    if(k==='fan'){

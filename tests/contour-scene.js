@@ -68,6 +68,38 @@ function fill(s,label){
  }
  return s
 }
-return {grid,mixed,cut,template,empty,fill}
+// The same link scenarios run on both the archived game and current build.
+// A real notch makes the wooden hinge. Copy only after its first physics tick.
+function linked(name){
+ if(name==='fibres'){
+  const one=new S(1120,900,60);
+  const a=A.create(one,'wood','rectangle',{x:320,y:300,w:160,h:60},{seed:11});
+  A.erase(one,p(450,277),p(450,318),9);A.erase(one,p(450,385),p(450,342),9);
+  one.nail(a,p(340,330));one.nail(a,p(410,330));one.tick();
+  if(!one.lab.joints.some(j=>j.fibre))throw Error('Missing hinge');
+  const data=one.copySelection(one.bodies),s=new S(1650,740,60);
+  for(let i=0;i<48;i++)s.pasteSelection(data,25+i%8*202-320,30+Math.floor(i/8)*116-300);
+  return s
+ }
+ const strings=name==='balloons',pins=name==='pins',cols=strings?12:16;
+ const s=new S(strings?1890:pins?2150:1620,strings?900:pins?830:740,60);
+ for(let i=0;i<(strings?48:96);i++){
+  const col=i%cols,row=Math.floor(i/cols);
+  const x=75+col*(strings?156:pins?133:97),y=(strings?160:65)+row*(strings?220:pins?135:96);
+  const b=s.add('iron',x,y);
+  if(pins){
+   s.nail(b,p(x+(i%2?14:-14),y-19));Body.setAngularVelocity(b,.038*Math.cos(i))
+  }else if(strings){
+   s.nail(b,p(x,y));s.balloon(b)
+  }else{
+   if(!row)s.nail(b,p(x,y));
+   if(col)s.lab.connect(s.bodies[i-1],b,{tension:100,stretch:15});
+   if(row)s.lab.connect(s.bodies[i-cols],b,{tension:100,stretch:15});
+   if(row)Body.setVelocity(b,p(2*Math.cos(i),.7*Math.sin(i)))
+  }
+ }
+ return s
+}
+return {grid,mixed,cut,template,empty,fill,linked}
 }
 if(typeof module!=='undefined')module.exports=contourScenes;

@@ -99,7 +99,9 @@ function setStatic(b,pin){
  for(let i=0;i<b.parts.length;i++){
   const p=b.parts[i];
   if(pin){
-   if(!p.isStatic)p._original={restitution:p.restitution,friction:p.friction,mass:p.mass,
+   // A body created fixed already carries the flag on its first visit.
+   // Preserve the finite mass until release, even after repeated pins.
+   if(!p._original)p._original={restitution:p.restitution,friction:p.friction,mass:p.mass,
     inertia:p.inertia,density:p.density,inverseMass:p.inverseMass,inverseInertia:p.inverseInertia};
    p.restitution=0;p.friction=1;p.mass=p.inertia=p.density=Infinity;
    p.inverseMass=p.inverseInertia=0;
@@ -291,11 +293,11 @@ function create(o={},f=null,x=o.position?.x??0,y=o.position?.y??0,label,passive=
   refit(b,b.velocity)
  }else setVertices(b,o.vertices||corners(40,40));
  if(o.parts?.length)setParts(b,o.parts);
- if(b.isStatic)setStatic(b,true);
  if(o.isSleeping)Sleeping.set(b,true);
  if(b.angle)Geometry.transform(b,0,0,b.angle);
  if(o.mass!==undefined)setMass(b,o.mass);
  if(o.inertia!==undefined)setInertia(b,o.inertia);
+ if(b.isStatic)setStatic(b,true);
  if(!passive)appearance(b);
  else if(!b.isStatic)Common.choose(fills);
  return b
