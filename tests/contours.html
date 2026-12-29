@@ -48,16 +48,17 @@ p{font-size:15px;line-height:1.5;font-weight:650}
 <button id="run">Сравнить версии</button>
 </div>
 <section>
-<article>v117 <strong id="old">— мс</strong><small id="oldTail">p95 —</small></article>
-<article>v118 <strong id="fresh">— мс</strong><small id="freshTail">p95 —</small></article>
+<article>v118 <strong id="old">— мс</strong><small id="oldTail">p95 —</small></article>
+<article>v119 <strong id="fresh">— мс</strong><small id="freshTail">p95 —</small></article>
 </section>
 <canvas id="sceneView" width="1040" height="476" aria-label="Физические границы 96 предметов"></canvas>
 <progress id="steps" value="0" max="60" aria-label="Ход сравнения"></progress>
 <footer><output id="result">Выберите сцену для сравнения</output><small id="parts"></small></footer>
 <div id="counts" class="counts" hidden>
 <span>Контакты <b id="inputs"></b></span>
-<span>Проекции давления <b id="patches"></b></span>
-<span>Группы для расчёта скорости <b id="batches"></b></span>
+<span>Пар в зоне пересечения <b id="possible"></b></span>
+<span>Проверено поштучно <b id="tested"></b></span>
+<span>Точных проверок <b id="exact"></b></span>
 </div>
 <p id="note"></p>
 <p>Одна сцена из 96 предметов проходит два расчёта с поочерёдной сменой порядка. Показаны медиана и p95 времени шага физики за 50 шагов после прогрева. Время рисования исключено. Бирюзовые линии показывают физические границы, красные точки отмечают опоры контактов.</p>
@@ -75,9 +76,10 @@ p{font-size:15px;line-height:1.5;font-weight:650}
 <script src="../iron.js?v=113"></script>
 <script src="../shapes.js?v=118"></script>
 <script src="../buoyancy.js?v=118"></script>
-<!-- v117 reference -->
-<script src="../contours.js?v=118"></script>
-<script src="../rigid.js?v=118"></script>
+<!-- v118 reference -->
+<script src="../geometry.js?v=119"></script>
+<script src="../contours.js?v=119"></script>
+<script src="../rigid.js?v=119"></script>
 <script src="../physics.js?v=118"></script>
 <script src="../art.js?v=115"></script>
 <script src="contour-scene.js"></script>
@@ -85,14 +87,14 @@ p{font-size:15px;line-height:1.5;font-weight:650}
 'use strict';
 (()=>{
  const el=id=>document.getElementById(id);
- if(typeof Legacy117==='undefined'){
-  location.replace('../versions/v118/contours.html');return
+ if(typeof Legacy118==='undefined'){
+  location.replace('../versions/v119/contours.html');return
  }
- const control=contourScenes(Legacy117.Sandbox,Legacy117.Shapes,Matter);
+ const control=contourScenes(Legacy118.Sandbox,Legacy118.Shapes,Matter);
  const scenes=contourScenes(Sandbox,Shapes,Matter);
  const view=el('sceneView'),c=view.getContext('2d'),choose=el('shape'),run=el('run'),edges=el('edges');
  const result=el('result'),progress=el('steps'),format=v=>v.toFixed(2).replace('.',',')+' мс';
- let pair,step,warm,times,same,rows,patches,batches;
+ let pair,step,warm,times,same,rows,possible,tested,exact;
  function paint(){
   const s=pair[1],scale=Math.min(view.width/s.w,view.height/s.h);
   c.resetTransform();c.clearRect(0,0,view.width,view.height);
@@ -114,12 +116,12 @@ p{font-size:15px;line-height:1.5;font-weight:650}
  function reset(){
   const mixed=choose.value==='mixed',make=source=>mixed?source.mixed():source.grid(choose.value);
   pair=[make(control),make(scenes)];
-  rows=patches=batches=0;el("counts").hidden=true;
+  rows=possible=tested=exact=0;el("counts").hidden=true;
   step=0;warm=mixed?65:10;times=[[],[]];same=true;
   progress.max=warm+50;progress.value=0;
   const bodies=pair[1].bodies;
   el('parts').textContent='Фигур для контактов · '+bodies.reduce((n,b)=>n+Math.max(1,b.parts.length-1),0);
-  el('note').textContent='После прогрева показаны суммы за измеренные шаги. В v118 контакты одной пары тел с одинаковой нормалью делят расчёт давления. Соседние контакты тех же тел обновляют скорость вместе. Все точки опоры сохраняются.';
+  el('note').textContent='Контакты считаются для всей сцены. Остальные три счётчика относятся к составным деталям в новом хранилище. Сначала движок отбрасывает группы далёких частей, затем проверяет границы отдельных частей. Точная проверка по вершинам нужна только для оставшихся пар.';
   for(const id of ['old','fresh']){el(id).textContent='— мс';el(id+'Tail').textContent='p95 —'}
   result.textContent='Готово к запуску';paint()
  }
@@ -132,12 +134,13 @@ p{font-size:15px;line-height:1.5;font-weight:650}
   step++;progress.value=step;
   const [a,b]=pair;
   if(step>warm){
-   const f=b.engine.detector.contours.solver;
-   rows+=f.rows;patches+=f.manifolds;batches+=f.batches;
+   const f=b.engine.detector.contours;
+   rows+=f.solver.rows;possible+=f.possible;tested+=f.tested;exact+=f.exact;
    el('counts').hidden=false;
    el('inputs').textContent=rows.toLocaleString('ru');
-   el('patches').textContent=patches.toLocaleString('ru');
-   el('batches').textContent=batches.toLocaleString('ru')
+   el('possible').textContent=possible.toLocaleString('ru');
+   el('tested').textContent=tested.toLocaleString('ru');
+   el('exact').textContent=exact.toLocaleString('ru')
   }
   const old=a.engine.pairs,current=b.engine.pairs;
   if(old.list.length!==current.list.length||old.collisionStart.length!==current.collisionStart.length||

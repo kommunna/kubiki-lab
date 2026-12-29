@@ -6,44 +6,9 @@
 (function(root,M,Contours){
 const {Sleeping,PairStore}=typeof require==='function'?require('./contacts.js'):root.Contacts;
 const {Common,Composite,Events,Constraint,Detector,Resolver:R}=M;
-// Translate, rotate, and refit in a single traversal. All parts of one
-// body use the same sin/cos. Preserve arithmetic order at the last bit:
-// changing a projection tie can change which corner supports a stack.
-function transform(body,dx,dy,angle){
- const c=Math.cos(angle),s=Math.sin(angle),v=body.velocity;
- const cx=body.position.x,cy=body.position.y,parts=body.parts;
- for(let i=0;i<parts.length;i++){
-  const p=parts[i],vertices=p.vertices,box=p.bounds;
-  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
-  for(let j=0;j<vertices.length;j++){
-   const q=vertices[j];
-   let x=q.x+dx,y=q.y+dy;
-   if(angle){
-    const u=x-cx,w=y-cy;
-    x=cx+(u*c-w*s);y=cy+(u*s+w*c)
-   }
-   q.x=x;q.y=y;
-   if(x<left)left=x;if(x>right)right=x;
-   if(y<top)top=y;if(y>bottom)bottom=y
-  }
-  if(i){
-   const pos=p.position;
-   pos.x+=dx;pos.y+=dy;
-   if(angle){
-    const x=pos.x-cx,y=pos.y-cy;
-    pos.x=cx+(x*c-y*s);pos.y=cy+(x*s+y*c)
-   }
-  }
-  if(angle)for(let j=0;j<p.axes.length;j++){
-   const n=p.axes[j],x=n.x;
-   n.x=x*c-n.y*s;n.y=x*s+n.y*c
-  }
-  if(v.x>0)right+=v.x;else left+=v.x;
-  if(v.y>0)bottom+=v.y;else top+=v.y;
-  box.min.x=left;box.min.y=top;box.max.x=right;box.max.y=bottom
- }
-}
-function integrate(bodies,dt,g){
+const Geometry=typeof require==='function'?require('./geometry.js'):root.Geometry;
+const {transform}=Geometry;
+function integrate(bodies,dt,g,frame){
  const scale=g.scale??.001,gravity=(g.x||g.y)&&scale;
  for(let i=0;i<bodies.length;i++){
   const b=bodies[i];
@@ -58,10 +23,10 @@ function integrate(bodies,dt,g){
   prev.x=p.x;prev.y=p.y;p.x+=v.x;p.y+=v.y;b.deltaTime=h;
   b.angularVelocity=(b.angle-b.anglePrev)*drag*ratio+b.torque/b.inertia*h2;
   b.anglePrev=b.angle;b.angle+=b.angularVelocity;
-  transform(b,v.x,v.y,b.angularVelocity)
+  transform(b,v.x,v.y,b.angularVelocity,frame)
  }
 }
-function joints(bodies,links,dt,n){
+function joints(bodies,links,dt,n,frame){
  // An impulse can outlive a removed pin. Do not skip its decay.
  Constraint.preSolveAll(bodies);
  if(links.length)for(let i=0;i<n;i++)Constraint.solveAll(links,dt);
@@ -69,7 +34,7 @@ function joints(bodies,links,dt,n){
   const b=bodies[i],imp=b.constraintImpulse;
   if(b.isStatic||(!imp.x&&!imp.y&&!imp.angle))continue;
   Sleeping.set(b,false);
-  transform(b,imp.x,imp.y,imp.angle);
+  transform(b,imp.x,imp.y,imp.angle,frame);
   imp.angle*=Constraint._warming;imp.x*=Constraint._warming;imp.y*=Constraint._warming
  }
 }
@@ -268,17 +233,23 @@ function step(engine,millis){
   Composite.setModified(world,false,false,true)
  }
  if(engine.enableSleeping)Sleeping.update(bodies,dt);
- integrate(bodies,dt,engine.gravity);
+ let frame=Geometry.begin();
+ integrate(bodies,dt,engine.gravity,frame);
+ // A callback can change a pose or replace geometry between passes.
+ if(engine.events?.beforeSolve?.length)frame=Geometry.begin();
  Events.trigger(engine,'beforeSolve',event);
- joints(bodies,links,dt,engine.constraintIterations);
+ joints(bodies,links,dt,engine.constraintIterations,frame);
  // If all bodies rest, there can be no new collisions. Still retire
  // old pairs and run callbacks, including sleepers supported by sand.
  let moving=false;
  for(let i=0;i<bodies.length;i++){
   if(!bodies[i].isStatic&&!bodies[i].isSleeping){moving=true;break}
  }
- if(!moving)detector.collisions.length=0;
- pairs.update(moving?Contours.search(detector):detector.collisions,stamp);
+ if(!moving){
+  detector.collisions.length=0;
+  const w=detector.contours;w.possible=w.tested=w.exact=0
+ }
+ pairs.update(moving?Contours.search(detector,frame):detector.collisions,stamp);
  const list=pairs.list;
  if(engine.enableSleeping)Sleeping.afterCollisions(list);
  notify(engine,'collisionStart',pairs.collisionStart,event);

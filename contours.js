@@ -3,6 +3,7 @@
 // Operate on the same live geometry as the tools and deformation system.
 (function(root,M){
 const {Detector}=M;
+const Geometry=typeof require==='function'?require('./geometry.js'):root.Geometry;
 const skins=new WeakMap();
 // Small convex decompositions cost less to test directly. A forced pass
 // is useful on the comparison bench for inspecting small cut pieces.
@@ -259,7 +260,34 @@ function supports(a,b,nx,ny,out,count){
  if(count<2&&insideConvex(a.vertices,neighbour))out[count++]=neighbour;
  return count
 }
-function collide(p,q,det,depth=measure(p,q,det.contours)){
+// Pick support indices in packed coordinates. Only the chosen corners
+// need their original live identities for friction and warm starts.
+function insideRecord(a,k,x,y){
+ const start=k+5,end=start+2*a[k+4];
+ let u=a[end-2],v=a[end-1];
+ for(let i=start;i<end;i+=2){
+  const px=a[i],py=a[i+1];
+  if((x-u)*(py-v)+(y-v)*(u-px)>0)return false;
+  u=px;v=py
+ }
+ return true
+}
+function pick(a,i,b,j,c,vertices,nx,ny,out,count){
+ const start=j+5,end=start+2*b[j+4];
+ let top=start,best=Infinity;
+ for(let k=start;k<end;k+=2){
+  const d=nx*(c.x-b[k])+ny*(c.y-b[k+1]);
+  if(d<best){best=d;top=k}
+ }
+ const prev=top===start?end-2:top-2,next=top+2===end?start:top+2;
+ const other=nx*(c.x-b[next])+ny*(c.y-b[next+1])<nx*(c.x-b[prev])+ny*(c.y-b[prev+1])?next:prev;
+ const first=vertices[(top-start)/2];
+ if(!count)out[0]=first;
+ if(insideRecord(a,i,b[top],b[top+1]))out[count++]=first;
+ if(count<2&&insideRecord(a,i,b[other],b[other+1]))out[count++]=vertices[(other-start)/2];
+ return count
+}
+function collide(p,q,det,depth=measure(p,q,det.contours),u,i,v,j){
  const work=det.contours;
  if(!depth)return null;
  const a=p.id<q.id?p:q,b=p.id<q.id?q:p;
@@ -273,8 +301,15 @@ function collide(p,q,det,depth=measure(p,q,det.contours)){
  c.normal.x=x;c.normal.y=y;
  c.tangent.x=-y;c.tangent.y=x;
  c.penetration.x=x*depth;c.penetration.y=y*depth;
- let count=supports(a,b,x,y,c.supports,0);
- if(count<2)count=supports(b,a,-x,-y,c.supports,count);
+ let count;
+ if(u){
+  if(a!==p){const d=u,k=i;u=v;i=j;v=d;j=k}
+  count=pick(u,i,v,j,a.position,b.vertices,x,y,c.supports,0);
+  if(count<2)count=pick(v,j,u,i,b.position,a.vertices,-x,-y,c.supports,count)
+ }else{
+  count=supports(a,b,x,y,c.supports,0);
+  if(count<2)count=supports(b,a,-x,-y,c.supports,count)
+ }
  c.supportCount=count||1;
  return c
 }
@@ -305,77 +340,86 @@ function near(a,b,gap){
    if(measure(a.parts[i],b.parts[j],null,gap))return true;
  return false
 }
-// A compound can meet several neighbours at once. Cache the exact
-// world boxes and vertices of its narrow-phase spans for this search
-// only. Detector bounds include velocity padding; that padding is needed
-// for sweeps, not for individual contact tests at the current pose.
-function pack(body,work){
- let entry=work.packed.get(body);
- if(entry&&entry.frame===work.frame)return entry.data;
- const parts=body.parts;
- if(!entry||entry.data.length<12*parts.length){
-  entry={data:new Float64Array(12*parts.length)};
-  work.packed.set(body,entry)
- }
- entry.frame=work.frame;
- const d=entry.data;
- for(let i=1;i<parts.length;i++){
-  const vertices=parts[i].vertices,k=12*i;
-  const p=vertices[0],q=vertices[1],u=vertices[2],v=vertices[3]||u;
-  let l=Math.min(p.x,q.x,u.x,v.x),r=Math.max(p.x,q.x,u.x,v.x);
-  let t=Math.min(p.y,q.y,u.y,v.y),b=Math.max(p.y,q.y,u.y,v.y);
-  for(let j=4;j<vertices.length;j++){
-   const h=vertices[j];l=Math.min(l,h.x);r=Math.max(r,h.x);
-   t=Math.min(t,h.y);b=Math.max(b,h.y)
-  }
-  d[k]=l;d[k+1]=r;d[k+2]=t;d[k+3]=b;
-  d[k+4]=p.x;d[k+5]=p.y;d[k+6]=q.x;d[k+7]=q.y;
-  d[k+8]=u.x;d[k+9]=u.y;d[k+10]=v.x;d[k+11]=v.y
- }
- return d
-}
-// Four lanes per projection. Duplicating the last vertex of a triangle
-// preserves both extremal projections and tie ordering.
-function packedDepth(p,q,a,i,b,j,work){
- if(p.vertices.length>4||q.vertices.length>4)return measure(p,q,work);
- let depth=Infinity,normal;
+// Project directly from compact records. Preserve both the within-face
+// tie order and the preference for the second shape at equal depth.
+function packedDepth(a,i,ae,b,j,be,work){
+ const an=i+5+2*a[i+4],bn=j+5+2*b[j+4];
+ const ax0=a[i+5],ay0=a[i+6],ax1=a[i+7],ay1=a[i+8];
+ const ax2=a[i+9],ay2=a[i+10],ax3=a[i+11],ay3=a[i+12];
+ const bx0=b[j+5],by0=b[j+6],bx1=b[j+7],by1=b[j+8];
+ const bx2=b[j+9],by2=b[j+10],bx3=b[j+11],by3=b[j+12];
+ let depth=Infinity,nx=0,ny=0;
  for(let side=0;side<2;side++){
-  const axes=side?q.axes:p.axes;
-  let best=Infinity,axis;
-  for(let m=0;m<axes.length;m++){
-   const h=axes[m],x=h.x,y=h.y;
-   const u=a[i+4]*x+a[i+5]*y,v=a[i+6]*x+a[i+7]*y,w=a[i+8]*x+a[i+9]*y,z=a[i+10]*x+a[i+11]*y;
-   const r=b[j+4]*x+b[j+5]*y,s=b[j+6]*x+b[j+7]*y,t=b[j+8]*x+b[j+9]*y,o=b[j+10]*x+b[j+11]*y;
-   const overlap=Math.min(Math.max(u,v,w,z)-Math.min(r,s,t,o),Math.max(r,s,t,o)-Math.min(u,v,w,z));
+  const h=side?b:a,end=side?be:ae;
+  let best=Infinity,ax=0,ay=0;
+  for(let m=side?Math.max(bn,j+13):Math.max(an,i+13);m<end;m+=2){
+   const x=h[m],y=h[m+1];
+   const u=ax0*x+ay0*y,v=ax1*x+ay1*y,w=ax2*x+ay2*y,z=ax3*x+ay3*y;
+   const r=bx0*x+by0*y,s=bx1*x+by1*y,t=bx2*x+by2*y,o=bx3*x+by3*y;
+   let lo=Math.min(u,v,w,z),hi=Math.max(u,v,w,z),low=Math.min(r,s,t,o),high=Math.max(r,s,t,o);
+   for(let k=i+13;k<an;k+=2){
+    const val=a[k]*x+a[k+1]*y;
+    if(val<lo)lo=val;if(val>hi)hi=val
+   }
+   for(let k=j+13;k<bn;k+=2){
+    const val=b[k]*x+b[k+1]*y;
+    if(val<low)low=val;if(val>high)high=val
+   }
+   const overlap=Math.min(hi-low,high-lo);
    if(overlap<=0)return 0;
-   if(overlap<best){best=overlap;axis=h}
+   if(overlap<best){best=overlap;ax=x;ay=y}
   }
-  if(best<=depth){depth=best;normal=axis}
+  if(best<=depth){depth=best;nx=ax;ny=ay}
  }
- work.axis=normal;
+ work.vector.x=nx;work.vector.y=ny;work.axis=work.vector;
  return depth
 }
 function compound(a,b,det,work,n){
  const left=a.parts,right=b.parts,out=det.collisions,candidates=work.spans;
- const x=pack(a,work),y=pack(b,work);
+ const ga=Geometry.read(a,work.frame),gb=Geometry.read(b,work.frame);
+ const x=ga.data,y=gb.data,aa=ga.offsets,bb=gb.offsets;
  const min=a.bounds.min,max=a.bounds.max;
  let count=0;
  for(let j=1;j<right.length;j++){
-  const k=j*12;
+  const k=bb[j];
   if(y[k]>max.x||y[k+1]<min.x||y[k+2]>max.y||y[k+3]<min.y)continue;
   candidates[count++]=j
  }
  if(!count)return n;
+ // Consecutive spans in a fracture usually occupy neighbouring strips.
+ // Group only the candidates inside this pair's window. Never sort them:
+ // the solver warm start depends on their original order.
+ const blocks=work.blocks;
+ const grouped=count>=16;
+ if(grouped)for(let h=0;h<count;h+=4){
+  const k=bb[candidates[h]],end=Math.min(h+4,count);
+  let l=y[k],r=y[k+1],u=y[k+2],d=y[k+3];
+  for(let t=h+1;t<end;t++){
+   const j=bb[candidates[t]];
+   if(y[j]<l)l=y[j];if(y[j+1]>r)r=y[j+1];
+   if(y[j+2]<u)u=y[j+2];if(y[j+3]>d)d=y[j+3]
+  }
+  blocks[h]=l;blocks[h+1]=r;blocks[h+2]=u;blocks[h+3]=d
+ }
  const lo=b.bounds.min,hi=b.bounds.max;
  for(let i=1;i<left.length;i++){
-  const k=i*12,l=x[k],r=x[k+1],u=x[k+2],d=x[k+3];
+  const k=aa[i],l=x[k],r=x[k+1],u=x[k+2],d=x[k+3];
   if(l>hi.x||r<lo.x||u>hi.y||d<lo.y)continue;
-  const p=left[i];
-  for(let h=0;h<count;h++){
-   const j=candidates[h],m=j*12;
-   if(l>y[m+1]||r<y[m]||u>y[m+3]||d<y[m+2])continue;
-   const q=right[j],depth=packedDepth(p,q,x,k,y,m,work);
-   if(depth)out[n++]=collide(p,q,det,depth)
+  work.possible+=count;
+  for(let first=0;first<count;){
+   const end=grouped?Math.min(first+4,count):count;
+   if(grouped&&(l>blocks[first+1]||r<blocks[first]||u>blocks[first+3]||d<blocks[first+2])){
+    first=end;continue
+   }
+   work.tested+=end-first;
+   for(let h=first;h<end;h++){
+    const j=candidates[h],m=bb[j];
+    if(l>y[m+1]||r<y[m]||u>y[m+3]||d<y[m+2])continue;
+    work.exact++;
+    const depth=packedDepth(x,k,aa[i+1],y,m,bb[j+1],work);
+    if(depth)out[n++]=collide(left[i],right[j],det,depth,x,k,y,m)
+   }
+   first=end
   }
  }
  return n
@@ -438,11 +482,11 @@ function group(hits,first,end,work){
   }
  }
 }
-function search(det){
+function search(det,frame=Geometry.begin()){
  const work=det.contours;
  const bodies=det.bodies,out=det.collisions;
  let n=0;
- work.frame++;
+ work.frame=frame;work.possible=work.tested=work.exact=0;
  bodies.sort(Detector._compareBoundsX);
  for(let i=0;i<bodies.length;i++){
   const a=bodies[i],box=a.bounds,fixed=a.isStatic||a.isSleeping;
@@ -542,7 +586,7 @@ function clearFlight(a,b,dx,dy,engine){
  return true
 }
 function attach(det,limit=threshold){
- det.contours={limit,axis:null,packed:new WeakMap(),frame:0,faces:[],left:[],right:[],spans:[],local:[],flight:{t:1,body:null},hints:new WeakMap()}
+ det.contours={limit,axis:null,vector:{x:0,y:0},blocks:[],possible:0,tested:0,exact:0,frame:0,faces:[],left:[],right:[],spans:[],local:[],flight:{t:1,body:null},hints:new WeakMap()}
 }
 const api={attach,search,boundary,overlaps,contains,insideConvex,near,firstDepth,sweep,clearFlight};
 if(typeof module!=='undefined')module.exports=api;else root.Contours=api

@@ -33,7 +33,7 @@ function buildStudy(source){
   .replace(/<script src="([^"?]+)[^"]*"><\/script>/g,(_,src)=>inline(source,src))
 }
 const study=buildStudy(test);
-if(scripts.length!==21||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
+if(scripts.length!==22||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
 fs.mkdirSync(folder);
 fs.writeFileSync(path.join(folder,game),page);
 fs.writeFileSync(path.join(folder,'test.html'),study);
@@ -138,16 +138,15 @@ if(process.argv.includes('--resize')){
  fs.writeFileSync(path.join(folder,'resize.html'),demo)
 }
 if(process.argv.includes('--contours')){
- // Isolate the frozen physics including all v117 sleep and pair callers.
- const ref=[...read('versions/v117/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
- const shared=['vendor/matter.min','flip','water','grains'];
- if(shared.some((file,i)=>read(file+'.js').trim()!==ref[i].trim())||
-    !ref[13].includes('M.Pairs.update')||!ref[14].includes('class Sandbox'))throw Error('Missing v117 reference');
- const reference='const Legacy117=((globalThis)=>{\n'+ref.slice(4,15).join('\n;\n')+
-  '\n;return globalThis\n})({Matter,Water,Grains});';
+ // Load archived callers together. Only the vendor build is shared.
+ const ref=[...read('versions/v118/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ if(ref[0].trim()!==read('vendor/matter.min.js').trim()||
+    !ref[14].includes('new PairStore()')||!ref[15].includes('class Sandbox'))throw Error('Missing v118 reference');
+ const reference='const Legacy118=((globalThis)=>{\n'+ref.slice(1,16).join('\n;\n')+
+  '\n;return globalThis\n})({Matter});';
  new vm.Script(reference);
  const demo=buildStudy('tests/contours.html')
-  .replace('<!-- v117 reference -->',()=>'<script>'+reference+'</script>')
+  .replace('<!-- v118 reference -->',()=>'<script>'+reference+'</script>')
   .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
   .replace(matter,()=>matter+font);
  if(/<script [^>]*src=/.test(demo))throw Error('Unresolved contours script');

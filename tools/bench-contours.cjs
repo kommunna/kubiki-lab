@@ -6,13 +6,12 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
 const M=require('../vendor/matter.min'),{Body}=M,A=require('../shapes');
 const make=require('../tests/contour-scene');
 const read=f=>fs.readFileSync(f,'utf8');
-const src=[...read('versions/v117/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1].trim());
-// Bind the entire control physics including the old sleep callers.
-// Only unchanged Matter, FLIP, water and grains are shared.
-const deps=['vendor/matter.min','flip','water','grains'];
-deps.forEach((f,i)=>assert(src[i]===read(f+'.js').trim(),'Changed v117 dependency '+f));
-const old={Matter:M,Water:require('../water'),Grains:require('../grains')};
-new Function('globalThis','require','module','exports',src.slice(4,15).join('\n;\n'))(old);
+const src=[...read('versions/v118/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1].trim());
+// Keep the control independent down to the contact store and geometry.
+assert.equal(src[0],read('vendor/matter.min.js').trim());
+assert(src[14].includes('new PairStore()')&&src[15].includes('class Sandbox'));
+const old={Matter:M};
+new Function('globalThis','require','module','exports',src.slice(1,16).join('\n;\n'))(old);
 const engines=[old.Sandbox,require('../physics')];
 const scenes=[make(old.Sandbox,old.Shapes,M),make(engines[1],A,M)];
 const times=new Map(),work=new Map(),now=()=>performance.now();
@@ -52,9 +51,12 @@ function trial(pass,setup,steps,label){
   if(key){
    const f=pair[1].engine.detector.contours.solver;
    assert(f.manifolds<=f.rows&&f.batches<=f.rows);
-   if(!work.has(key))work.set(key,[0,0,0]);
+   if(!work.has(key))work.set(key,[0,0,0,0,0,0]);
    const w=work.get(key);
-   w[0]+=f.rows;w[1]+=f.manifolds;w[2]+=f.batches
+   w[0]+=f.rows;w[1]+=f.manifolds;w[2]+=f.batches;
+   const c=pair[1].engine.detector.contours;
+   assert(c.possible>=c.tested&&c.tested>=c.exact);
+   w[3]+=c.possible;w[4]+=c.tested;w[5]+=c.exact
   }
  }
  return pair
@@ -79,6 +81,34 @@ if(process.argv[2]==='--rings'){
   }
  }
  output();
+ console.log('Verified body steps',verified);
+ return
+}
+// Diagnostic only. GC entries arrive asynchronously after the synchronous
+// trial loop. Report overlap, without attributing earlier allocations to
+// either engine in this shared process.
+if(process.argv[2]==='--wall-gc'){
+ const events=[],windows=[];
+ const observer=new (require('node:perf_hooks').PerformanceObserver)(list=>events.push(...list.getEntries()));
+ observer.observe({entryTypes:['gc']});
+ ringFlight(true,6,60,windows);
+ console.log('Verified body steps',verified);
+ setTimeout(()=>{
+  observer.disconnect();
+  for(let k=0;k<2;k++){
+   const rows=windows.filter(w=>w.k===k).sort((a,b)=>b.ms-a.ms);
+   for(const w of rows){
+    w.gc=0;
+    for(const e of events)w.gc+=Math.max(0,Math.min(w.t+w.ms,e.startTime+e.duration)-Math.max(w.t,e.startTime))
+   }
+   console.log('v'+(118+k),'steps with GC',rows.filter(w=>w.gc).length,'slowest [step ms, GC overlap ms]',
+    JSON.stringify(rows.slice(0,4).map(w=>[+w.ms.toFixed(3),+w.gc.toFixed(3)])))
+  }
+ },120);
+ return
+}
+if(process.argv[2]==='--wall'){
+ ringFlight(true,6,60);
  console.log('Verified body steps',verified);
  return
 }
@@ -139,10 +169,10 @@ for(const kind of ['iron','metal'])for(const hit of [false,true]){
  output()
 }
 // A real strike must retain four substeps. Both versions skip the void.
-for(const hit of [false,true]){
+function ringFlight(hit,warmup,samples,windows){
  const label=hit?'ring-wall':'ring-hole';
  const data=[[],[]];times.set(label,data);
- for(let pass=-3;pass<11;pass++){
+ for(let pass=-warmup;pass<samples;pass++){
   const pair=[];
   for(let j=0;j<2;j++){
    const k=(pass+j)&1,s=pair[k]=scenes[k].grid('metal');
@@ -158,13 +188,18 @@ for(const hit of [false,true]){
      if(c.parentA===chip||c.parentB===chip)touches++
    });
    const start=now();s.tick();const ms=now()-start;
-   if(pass>=0)data[k].push(ms);
+   if(pass>=0){
+    data[k].push(ms);
+    if(windows)windows.push({t:start,ms,k})
+   }
    assert.equal(steps,hit?4:1);
    assert.equal(touches>0,hit);
    assert.equal(s.bodies.length,98)
   }
   compare(...pair);
  }
- output()
+ output();
+ if(samples>=50)console.log('Worst and steps above 50 ms',JSON.stringify(data.map(a=>[+Math.max(...a).toFixed(3),a.filter(t=>t>50).length])))
 }
+for(const hit of [false,true])ringFlight(hit,3,11);
 console.log('Verified body steps',verified)
