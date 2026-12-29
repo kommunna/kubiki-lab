@@ -4,7 +4,7 @@
 (function(root){
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 const Flip=typeof require==='function'?require('./flip.js'):root.Flip;
-const {Body}=typeof require==='function'?require('./vendor/matter.min.js'):root.Matter;
+const {Body}=typeof require==='function'?require('./bodies.js'):root.RigidBodies;
 // Minimum contact ticks per patch. Tuned for the sandbox materials.
 const resistance={sponge:8,jelly:9,slime:10,mud:10,soil:12,ice:13,wood:15,coal:18,
  cube:20,plastic:22,rubber:25,brick:28,stone:37,iron:43};

@@ -3,7 +3,7 @@
 // Deformable solids use continuous outlines and independent contact proxies.
 (function(root,M){
 const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
-const {Body,Bodies}=M;
+const {Body,Bodies,Vertices}=typeof require==='function'?require('./bodies.js'):root.RigidBodies;
 const Fracture=typeof require==="function"?require("./fracture.js"):root.Fracture;
 const Iron=typeof require==="function"?require("./iron.js"):root.Iron;
 const Flex=typeof require==="function"?require("./flex.js"):root.Flex;
@@ -117,43 +117,6 @@ function resetIron(b){
  b.positionPrev.x-=pos.x;b.positionPrev.y-=pos.y;
  pos.x=pos.y=0
 }
-// Matter's polygon axes are keyed by normal slope rounded to .001.
-// For contact triangles and trapezoids a tiny numeric table suffices.
-// Keep signed zero and use the exact formatting rule at rounding ties.
-const slopes=new Float64Array(96);
-function refitAxes(axes,vertices){
- let count=0;
- for(let i=0;i<vertices.length;i++){
-  const p=vertices[i],q=vertices[(i+1)%vertices.length];
-  const dx=q.y-p.y,dy=p.x-q.x,d=Math.sqrt(dx*dx+dy*dy);
-  const x=d?dx/d:0,y=d?dy/d:0,s=y===0?Infinity:x/y;
-  const u=Math.abs(s)*1000;
-  let key=s<0?-Math.round(u):Math.round(u);
-  if(u-Math.floor(u)>.49999999&&u-Math.floor(u)<.50000001)key=Number(s.toFixed(3))*1000;
-  let j=0;
-  while(j<count&&!Object.is(slopes[j],key))j++;
-  if(j===count)slopes[count++]=key;
-  const axis=axes[j]??={};axis.x=x;axis.y=y
- }
- axes.length=count
-}
-// New contact spans have the same Matter defaults. Copy the immutable
-// scalar defaults once, but never share contacts, bounds or transforms.
-let ironDefaults;
-function freshIron(opts){
- if(!ironDefaults){
-  const first=Body.create(opts);
-  ironDefaults={...first,parent:null,vertices:null,parts:null,axes:null};
-  return first
- }
- const d=ironDefaults;
- const part={...d,...opts,id:M.Common.nextId(),parts:[],plugin:{},position:{x:0,y:0},
-  positionPrev:{x:0,y:0},force:{x:0,y:0},positionImpulse:{x:0,y:0},constraintImpulse:{x:0,y:0,angle:0},
-  velocity:{x:0,y:0},collisionFilter:{...d.collisionFilter},render:{...d.render,sprite:{...d.render.sprite}},
-  axes:[],bounds:{min:{x:0,y:0},max:{x:0,y:0}}};
- part.parts.push(part);
- return part
-}
 // A fracture is synchronous. Borrow only the old parent's surplus
 // collision parts, never a body from another break, frame or world.
 // A live (including sleeping) pair or a pending collisionEnd still owns
@@ -181,7 +144,7 @@ function hasPluginState(plugin){
  for(const key in plugin)return true;
  return false
 }
-// Only passive compound children qualify. Matter integrates their parent.
+// Only passive compound children qualify. Only the parent is integrated.
 // Preserve the allocated vectors, reset contact state and mint a new id.
 function renewIron(p,opts){
  p.id=M.Common.nextId();p.parent=p;
@@ -195,7 +158,7 @@ function renewIron(p,opts){
  p.timeScale=1;p.deltaTime=1000/60;p.slop=.05;p.sleepThreshold=60;
  return p
 }
-// Retain the density measured by Matter for the current stock size,
+// Retain the density measured by the factory for the current stock size,
 // including its area/mass rounding. No rigid body survives in this cache.
 let blankSize,blankDensity;
 function spawnPiece(sim,b,p,a,o,pool){
@@ -220,7 +183,7 @@ function refitIron(part,points,mesh,d,density,fresh,recycle){
   v.x=(p[0]-mesh.cx)*d;v.y=(p[1]-mesh.cy)*d;v.isInternal=false
  }
  vertices.length=points.length;
- const area=M.Vertices.area(vertices,true);
+ const area=Vertices.area(vertices,true);
  for(let i=0;i<vertices.length;i++){
   const a=vertices[i],b=vertices[(i+1)%vertices.length],cross=a.x*b.y-a.y*b.x;
   cx+=(a.x+b.x)*cross;cy+=(a.y+b.y)*cross
@@ -229,11 +192,11 @@ function refitIron(part,points,mesh,d,density,fresh,recycle){
  if(!fresh&&sq(part.position.x-cx)+sq(part.position.y-cy)>d*d*16)part.id=M.Common.nextId();
  part.position.x=part.positionPrev.x=cx;part.position.y=part.positionPrev.y=cy;
  part.angle=part.anglePrev=0;part.vertices=vertices;
- refitAxes(part.axes,vertices);
+ Vertices.axes(part.axes,vertices);
  part.area=Math.abs(area);Body.setMass(part,density*part.area);
- M.Vertices.translate(vertices,part.position,-1);
- Body.setInertia(part,Body._inertiaScale*M.Vertices.inertia(vertices,part.mass));
- M.Vertices.translate(vertices,part.position);
+ Vertices.translate(vertices,part.position,-1);
+ Body.setInertia(part,Body.inertiaScale*Vertices.inertia(vertices,part.mass));
+ Vertices.translate(vertices,part.position);
  // Body.setParts updates bounds after all parts have been refitted.
  return part
 }
@@ -252,7 +215,7 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
  else if(reuse){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}
  // Reset the old transform before a strip donates any local vertices.
  if(pool&&!reuse&&!refit){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}
- // Outside a fracture, a detached vertex is reusable only when Matter
+ // Outside a fracture, a detached vertex is reusable only when the solver
  // owns no live or retired collision supports. Never reuse the parent.
  const freeWood=refit&&flex&&b.label==='wood'&&!sim.engine.pairs.list.length&&!sim.engine.pairs.collisionEnd.length;
  let parts=mesh.rects.map((r,index)=>{
@@ -263,12 +226,12 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
    if((refit||pool)&&r.points.length<=4){
     const fresh=!prior||prior.vertices.length!==r.points.length;
     const donor=fresh&&pool?.free.pop();
-    const part=donor?renewIron(donor,opts):fresh?freshIron(opts):prior;
+    const part=donor?renewIron(donor,opts):fresh?Body.blank(opts):prior;
     const recycle=donor||(!fresh&&(freeWood||pool&&!pool.held?.has(part)));
     return refitIron(part,r.points,mesh,d,opts.density,fresh,recycle)
    }
    const vertices=r.points.map(([x,y])=>({x:(x-mesh.cx)*d,y:(y-mesh.cy)*d}));
-   const center=M.Vertices.centre(vertices);
+   const center=Vertices.centre(vertices);
    const part=reuse&&b.parts[index+1];
    if(part&&part.vertices.length===vertices.length){
     // Refit an existing hull. Never carry cached contact impulses across
@@ -278,47 +241,45 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
     part.angle=part.anglePrev=0;part.density=opts.density;
     Body.setVertices(part,vertices);return part
    }
-   return Body.create({...opts,position:center,vertices})
+   return Body.part({...opts,position:center,vertices})
   }
   const w=r.w*d,h=r.h*d;
-  return Body.create({...opts,position:{x:(r.x+r.w/2-mesh.cx)*d,y:(r.y+r.h/2-mesh.cy)*d},
-   vertices:[{x:0,y:0},{x:w,y:0},{x:w,y:h},{x:0,y:h}]})
+  return Bodies.rectangle((r.x+r.w/2-mesh.cx)*d,(r.y+r.h/2-mesh.cy)*d,w,h,opts,true)
  });
  if(mesh.primitive==='ellipse'){
-  const oval=Bodies.polygon(0,0,40,(mesh.right-mesh.left)*d/2,opts);
+  const oval=Bodies.polygon(0,0,40,(mesh.right-mesh.left)*d/2,opts,true);
   Body.scale(oval,1,(mesh.bottom-mesh.top)/(mesh.right-mesh.left));parts=[oval]
  }
  if(!pool&&!reuse&&!refit){Body.setAngle(b,0);Body.setPosition(b,{x:0,y:0})}b.circleRadius=0;
  const continuous=(reuse||mesh.sheetCut)&&mesh.rim;
  if(continuous||pool){
-  // Use the same extrema as before. Matter normally concatenates every
-  // part and angle-sorts the array before hull() sorts it by x/y again.
+  // Only the live rim contributes to a sheet's enclosing hull.
   const points=pool?pool.points:[];points.length=0;
   if(!continuous){
    for(const part of parts)for(const vertex of part.vertices)points.push(vertex)
   }else if(mesh.loops){
    for(const path of mesh.loops)for(const p of path)points.push({x:(p[0]-mesh.cx)*d,y:(p[1]-mesh.cy)*d})
   }else for(const p of mesh.rim)points.push({x:(p[0]-mesh.cx)*d,y:(p[1]-mesh.cy)*d});
-  const hull=M.Vertices.hull(points);
-  if(continuous&&b.label==='wood'&&parts.length&&hull.length<=slopes.length){
-   // The compound immediately takes its mass and inertia from the child
+  const hull=Vertices.hull(points);
+  if(continuous&&b.label==='wood'&&parts.length&&hull.length<=96){
+   // The compound takes its mass and inertia from the child
    // trapezoids in setParts. Keep the very same hull, normals and centre
    // rounding, without constructing a second copy as a temporary body.
-   const centre=M.Vertices.centre(hull);
+   const centre=Vertices.centre(hull);
    b.vertices=hull;
    for(let i=0;i<hull.length;i++){
     const v=hull[i];v.index=i;v.body=b;v.isInternal=false
    }
-   refitAxes(b.axes,hull);
-   M.Vertices.translate(hull,centre,-1);M.Vertices.translate(hull,centre)
+   Vertices.axes(b.axes,hull);
+   Vertices.translate(hull,centre,-1);Vertices.translate(hull,centre)
   }else{
-   Body.setVertices(b,hull);M.Vertices.translate(b.vertices,M.Vertices.centre(hull))
+   Body.setVertices(b,hull);Vertices.translate(b.vertices,Vertices.centre(hull))
   }
-  Body.setParts(b,parts,false)
- }else Body.setParts(b,parts);
+  Body.setParts(b,parts,false,true)
+ }else Body.setParts(b,parts,true,true);
  o.mesh=mesh;o.width=(mesh.right-mesh.left)/N;o.height=(mesh.bottom-mesh.top)/N;
  if(!reuse)inertia(b);
- Body.setAngle(b,angle);Body.setPosition(b,pos);
+ Body.place(b,angle,pos);
  Sleeping.set(b,false);
  Body.setVelocity(b,velocity);Body.setAngularVelocity(b,spin);
  if(pin)Body.setStatic(b,true);

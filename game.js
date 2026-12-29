@@ -603,8 +603,8 @@ function turnSelection(g,p,snap){
  }
  for(const {b,pos,angle,pins} of parts){
   const center=rotate(pos);
-  Matter.Body.setAngle(b,angle+a);Matter.Body.setPosition(b,center);
-  Matter.Body.setVelocity(b,{x:0,y:0});Matter.Body.setAngularVelocity(b,0);
+  RigidBodies.Body.setAngle(b,angle+a);RigidBodies.Body.setPosition(b,center);
+  RigidBodies.Body.setVelocity(b,{x:0,y:0});RigidBodies.Body.setAngularVelocity(b,0);
   Contacts.Sleeping.set(b,false);sim.contain(b);
   for(const {j,p} of pins){
    const q=rotate(p);q.x+=b.position.x-center.x;q.y+=b.position.y-center.y;
@@ -1423,7 +1423,7 @@ function end(e){
   }else if(g.mode==='resize'){
    if(Math.hypot(p.x-g.start.x,p.y-g.start.y)>.5/zoom)Shapes.resize(sim,g.session,p,e.shiftKey)
   }else if(g.mode==='swing'){
-   if(!sim.paused)Matter.Body.setAngularVelocity(g.pin.bodyB,g.spin)
+   if(!sim.paused)RigidBodies.Body.setAngularVelocity(g.pin.bodyB,g.spin)
   }else if(g.mode==='pencil'||g.mode==='eraser'){
    mark(g,p);
    if(g.mode==='pencil'&&!Shapes.draw(sim,g.kind,g.points,g.width,fillShape,{...defaultOptions,settings:prefs[g.kind]}))toast('На поле уже 300 предметов');

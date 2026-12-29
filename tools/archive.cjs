@@ -33,7 +33,7 @@ function buildStudy(source){
   .replace(/<script src="([^"?]+)[^"]*"><\/script>/g,(_,src)=>inline(source,src))
 }
 const study=buildStudy(test);
-if(scripts.length!==22||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
+if(scripts.length!==23||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
 fs.mkdirSync(folder);
 fs.writeFileSync(path.join(folder,game),page);
 fs.writeFileSync(path.join(folder,'test.html'),study);
@@ -139,14 +139,14 @@ if(process.argv.includes('--resize')){
 }
 if(process.argv.includes('--contours')){
  // Load archived callers together. Only the vendor build is shared.
- const ref=[...read('versions/v118/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+ const ref=[...read('versions/v119/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
  if(ref[0].trim()!==read('vendor/matter.min.js').trim()||
-    !ref[14].includes('new PairStore()')||!ref[15].includes('class Sandbox'))throw Error('Missing v118 reference');
- const reference='const Legacy118=((globalThis)=>{\n'+ref.slice(1,16).join('\n;\n')+
+    !ref[15].includes('new PairStore()')||!ref[16].includes('class Sandbox'))throw Error('Missing v119 reference');
+ const reference='const Legacy119=((globalThis)=>{\n'+ref.slice(1,17).join('\n;\n')+
   '\n;return globalThis\n})({Matter});';
  new vm.Script(reference);
  const demo=buildStudy('tests/contours.html')
-  .replace('<!-- v118 reference -->',()=>'<script>'+reference+'</script>')
+  .replace('<!-- v119 reference -->',()=>'<script>'+reference+'</script>')
   .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')
   .replace(matter,()=>matter+font);
  if(/<script [^>]*src=/.test(demo))throw Error('Unresolved contours script');

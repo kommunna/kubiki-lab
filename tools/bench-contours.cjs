@@ -3,17 +3,18 @@
 // Simulation only. The archived and current worlds share identical libraries.
 // Compare poses OUTSIDE each timing sample. Alternate tick and setup order.
 const fs=require('node:fs'),assert=require('node:assert/strict');
-const M=require('../vendor/matter.min'),{Body}=M,A=require('../shapes');
+const M=require('../vendor/matter.min'),A=require('../shapes');
 const make=require('../tests/contour-scene');
 const read=f=>fs.readFileSync(f,'utf8');
-const src=[...read('versions/v118/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1].trim());
+const src=[...read('versions/v119/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1].trim());
 // Keep the control independent down to the contact store and geometry.
 assert.equal(src[0],read('vendor/matter.min.js').trim());
-assert(src[14].includes('new PairStore()')&&src[15].includes('class Sandbox'));
+assert(src[15].includes('new PairStore()')&&src[16].includes('class Sandbox'));
 const old={Matter:M};
-new Function('globalThis','require','module','exports',src.slice(1,16).join('\n;\n'))(old);
+new Function('globalThis','require','module','exports',src.slice(1,17).join('\n;\n'))(old);
 const engines=[old.Sandbox,require('../physics')];
-const scenes=[make(old.Sandbox,old.Shapes,M),make(engines[1],A,M)];
+const api=[M,{Body:require('../bodies').Body,Sleeping:require('../contacts').Sleeping}];
+const scenes=[make(old.Sandbox,old.Shapes,M),make(engines[1],A,api[1])];
 const times=new Map(),work=new Map(),now=()=>performance.now();
 let verified=0;
 function compare(a,b){
@@ -101,7 +102,7 @@ if(process.argv[2]==='--wall-gc'){
     w.gc=0;
     for(const e of events)w.gc+=Math.max(0,Math.min(w.t+w.ms,e.startTime+e.duration)-Math.max(w.t,e.startTime))
    }
-   console.log('v'+(118+k),'steps with GC',rows.filter(w=>w.gc).length,'slowest [step ms, GC overlap ms]',
+   console.log('v'+(119+k),'steps with GC',rows.filter(w=>w.gc).length,'slowest [step ms, GC overlap ms]',
     JSON.stringify(rows.slice(0,4).map(w=>[+w.ms.toFixed(3),+w.gc.toFixed(3)])))
   }
  },120);
@@ -131,6 +132,7 @@ for(const name of ['iron','wood','ring','rock','timber','metal','mixed','arc']){
  output()
 }
 function strike(k,kind,n){
+ const {Body}=api[k];
  const A=k?require('../shapes'):old.Shapes;
  const s=new engines[k](2700,620*n,60);s.gravity(0,0);
  for(let i=0;i<n;i++){
@@ -157,7 +159,7 @@ for(const [kind,n] of [['strip',1],['strip',30],['wood',1],['wood',12]])impacts(
 for(const kind of ['iron','metal'])for(const hit of [false,true]){
  for(let pass=-3;pass<11;pass++){
   trial(pass,k=>{
-   const s=scenes[k].grid(kind),A=s.shapes;
+   const s=scenes[k].grid(kind),A=s.shapes,{Body}=api[k];
    for(let i=0;i<30;i++)s.tick();
    const a=A.create(s,'iron','rectangle',{x:275,y:60,w:80,h:10});
    Body.setStatic(A.create(s,'iron','rectangle',{x:hit?275:410,y:91,w:80,h:10}),true);
@@ -177,7 +179,7 @@ function ringFlight(hit,warmup,samples,windows){
   for(let j=0;j<2;j++){
    const k=(pass+j)&1,s=pair[k]=scenes[k].grid('metal');
    for(let i=0;i<30;i++)s.tick();
-   const A=s.shapes,ring=A.create(s,'iron','ring',{x:200,y:15,w:170,h:170});
+   const {Body}=api[k],A=s.shapes,ring=A.create(s,'iron','ring',{x:200,y:15,w:170,h:170});
    Body.setStatic(ring,true);
    const chip=A.create(s,'iron','rectangle',{x:hit?310:265,y:95,w:20,h:10});
    Body.setVelocity(chip,{x:22,y:0});

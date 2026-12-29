@@ -1,7 +1,8 @@
 'use strict';
 (function(root,M){
 const {Sleeping}=typeof require==='function'?require('./contacts.js'):root.Contacts;
-const {Body,Composite,Constraint}=M;
+const {Body}=typeof require==='function'?require('./bodies.js'):root.RigidBodies;
+const {Composite,Constraint}=M;
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const near=(a,b,r)=>Math.abs(a.x-b.x)<r&&Math.abs(a.y-b.y)<r&&dist(a,b)<r;

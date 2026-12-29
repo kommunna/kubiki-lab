@@ -53,21 +53,22 @@ label select{margin-left:5px}
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../contacts.js?v=118"></script>
+<script src="../geometry.js?v=120"></script>
+<script src="../bodies.js?v=120"></script>
 <script src="../flip.js"></script>
-<script src="../water.js"></script>
-<script src="../grains.js"></script>
-<script src="../pbd.js?v=118"></script>
-<script src="../lab.js?v=118"></script>
+<script src="../water.js?v=120"></script>
+<script src="../grains.js?v=120"></script>
+<script src="../pbd.js?v=120"></script>
+<script src="../lab.js?v=120"></script>
 <script src="../flex.js"></script>
 <script src="../surface.js"></script>
 <script src="../fracture.js"></script>
 <script src="../iron.js"></script>
-<script src="../shapes.js?v=118"></script>
-<script src="../buoyancy.js?v=118"></script>
-<script src="../geometry.js?v=119"></script>
+<script src="../shapes.js?v=120"></script>
+<script src="../buoyancy.js?v=120"></script>
 <script src="../contours.js?v=119"></script>
-<script src="../rigid.js?v=119"></script>
-<script src="../physics.js?v=118"></script>
+<script src="../rigid.js?v=120"></script>
+<script src="../physics.js?v=120"></script>
 <script src="../art.js"></script>
 <script>
 'use strict';
@@ -79,7 +80,7 @@ label select{margin-left:5px}
   const sim=new Sandbox(1100,900,60);sim.gravity(0,0);
   const wood=Shapes.create(sim,'wood','rectangle',{x:330,y:322.5,w:240,h:155},{seed,settings:{grain}});
   const striker=sim.add('iron',450,290.5);
-  Matter.Body.setVelocity(striker,{x:0,y:+speed.value});
+  RigidBodies.Body.setVelocity(striker,{x:0,y:+speed.value});
   const label=grain===90?'Вдоль волокон':grain===0?'Поперёк волокон':'По диагонали';
   el(id+'Title').textContent=label+' · '+grain+'°';
   return {sim,mass:wood.mass,id,ctx:el(id).getContext('2d')}

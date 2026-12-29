@@ -3,7 +3,7 @@
 // Positions and velocities share the sandbox coordinates and fixed tick.
 (function(root){
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
-const {Body}=typeof require==='function'?require('./vendor/matter.min.js'):root.Matter;
+const {Body}=typeof require==='function'?require('./bodies.js'):root.RigidBodies;
 const softness={sand:1,powder:1.13,snow:1.32,ash:1.26};
 // Sweep a grain centre through the expanded convex faces ahead of a plow.
 // Do this only for displaced grains near another solid, not for the bed.

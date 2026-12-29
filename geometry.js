@@ -22,17 +22,27 @@ function reserve(body,frame){
   g.data=null
  }
  g.used=n;g.frame=frame;
- // Reserve enough for ordinary quads. Larger polygons grow on demand.
- if(!g.data||g.data.length<21*n){
-  const root=parts[0];
-  g.data=new Float64Array(21*n+2*(root.vertices.length+root.axes.length))
- }
+ // Many spans have two or three distinct axes. Count their exact
+ // capacity once, rather than reserving space for four on every span.
+ if(!g.data)g.data=new Float64Array(required(parts));
  return g
 }
-function record(g,i,k,p){
+function required(parts){
+ let count=0;
+ for(let i=0;i<parts.length;i++){
+  const p=parts[i];count+=5+2*(Math.max(4,p.vertices.length)+p.axes.length)
+ }
+ return count
+}
+function invalidate(body){
+ const g=stores.get(body.parent||body);
+ if(g)g.frame=0
+}
+function record(g,i,k,p,parts){
  const v=p.vertices,a=p.axes,n=v.length,end=k+5+2*(Math.max(4,n)+a.length);
  if(end>g.data.length){
-  const next=new Float64Array(Math.max(end,g.data.length*2));
+  // Shape edited in place. Grow with some headroom for the next stroke.
+  const next=new Float64Array(Math.max(required(parts),Math.ceil(g.data.length*1.25)));
   next.set(g.data);g.data=next
  }
  g.offsets[i]=k;g.offsets[i+1]=end;
@@ -55,7 +65,7 @@ function read(body,frame=begin()){
  g.requested=true;
  let k=0;
  for(let i=0;i<parts.length;i++){
-  const p=parts[i],v=p.vertices,d=record(g,i,k,p);
+  const p=parts[i],v=p.vertices,d=record(g,i,k,p,parts);
   let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
   for(let j=0;j<v.length;j++){
    const q=v[j];d[k+5+2*j]=q.x;d[k+6+2*j]=q.y;
@@ -69,14 +79,39 @@ function read(body,frame=begin()){
  }
  return g
 }
+// Solver corrections are pure translations. There is no new query in
+// this pass. Do not fetch axes, compute angles, or repack for a search.
+// Keep velocity padding separate from the exact endpoints of each span.
+function translate(body,dx,dy){
+ const v=body.velocity;
+ const l=v.x>0?0:v.x,r=v.x>0?v.x:0,t=v.y>0?0:v.y,d=v.y>0?v.y:0;
+ const parts=body.parts;
+ for(let i=0;i<parts.length;i++){
+  const p=parts[i],vertices=p.vertices,box=p.bounds;
+  if(i){p.position.x+=dx;p.position.y+=dy}
+  const a=vertices[0],b=vertices[1],c=vertices[2];
+  const ax=a.x+=dx,ay=a.y+=dy,bx=b.x+=dx,by=b.y+=dy,cx=c.x+=dx,cy=c.y+=dy;
+  let left=Math.min(ax,bx,cx),right=Math.max(ax,bx,cx);
+  let top=Math.min(ay,by,cy),bottom=Math.max(ay,by,cy);
+  for(let j=3;j<vertices.length;j++){
+   const h=vertices[j],x=h.x+=dx,y=h.y+=dy;
+   if(x<left)left=x;if(x>right)right=x;
+   if(y<top)top=y;if(y>bottom)bottom=y
+  }
+  box.min.x=left+l;box.min.y=top+t;box.max.x=right+r;box.max.y=bottom+d
+ }
+}
 // Keep live support objects stable for events, joints, drawing and tools.
 // When a compound has needed narrow phase, produce the next geometry while
 // moving it. Free bodies need no allocation. Later solver passes write the
 // live view only: no new search can use that frame after the impulse pass.
 // Transform conventions adapted from Matter.js 0.20.0 (MIT, vendor/Matter-LICENSE.txt).
-function transform(body,dx,dy,angle,frame){
+// Integration translates before rotating about the new centre. A freshly
+// assembled local shape rotates first and is then placed in the world.
+function transform(body,dx,dy,angle,frame,editing=false){
  const c=Math.cos(angle),s=Math.sin(angle),v=body.velocity;
  const cx=body.position.x,cy=body.position.y,parts=body.parts;
+ const preX=editing?0:dx,preY=editing?0:dy,postX=editing?dx:0,postY=editing?dy:0;
  const prior=frame&&parts.length>2&&stores.get(body);
  // A joint can move a body again before this same search.
  const g=prior&&(prior.requested||prior.frame===frame)?reserve(body,frame):null;
@@ -84,27 +119,30 @@ function transform(body,dx,dy,angle,frame){
  let k=0;
  for(let i=0;i<parts.length;i++){
   const p=parts[i],vertices=p.vertices,box=p.bounds;
-  const d=g?record(g,i,k,p):null;
+  const d=g?record(g,i,k,p,parts):null;
   let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
   for(let j=0;j<vertices.length;j++){
    const q=vertices[j];
-   let x=q.x+dx,y=q.y+dy;
+   let x=q.x+preX,y=q.y+preY;
    if(angle){
     const u=x-cx,w=y-cy;
     x=cx+(u*c-w*s);y=cy+(u*s+w*c)
    }
+   x+=postX;y+=postY;
    q.x=x;q.y=y;
    if(d){d[k+5+2*j]=x;d[k+6+2*j]=y}
    if(x<left)left=x;if(x>right)right=x;
    if(y<top)top=y;if(y>bottom)bottom=y
   }
+  if(editing)p.angle+=angle;
   if(i){
    const pos=p.position;
-   pos.x+=dx;pos.y+=dy;
-   if(angle){
+   if(!editing){pos.x+=dx;pos.y+=dy}
+   if(angle||editing){
     const x=pos.x-cx,y=pos.y-cy;
     pos.x=cx+(x*c-y*s);pos.y=cy+(x*s+y*c)
    }
+   if(editing){pos.x+=dx;pos.y+=dy}
   }
   if(d)k=finish(d,k,p,left,right,top,bottom);
   if(angle||d)for(let j=0;j<p.axes.length;j++){
@@ -119,6 +157,6 @@ function transform(body,dx,dy,angle,frame){
   box.min.x=left;box.min.y=top;box.max.x=right;box.max.y=bottom
  }
 }
-const api={begin,read,transform};
+const api={begin,read,transform,translate,invalidate};
 if(typeof module!=='undefined')module.exports=api;else root.Geometry=api
 })(globalThis);

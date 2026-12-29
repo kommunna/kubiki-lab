@@ -228,4 +228,4 @@ class Buoyancy {
  }
 }
 if(typeof module!=='undefined')module.exports=Buoyancy;else root.Buoyancy=Buoyancy
-})(globalThis,typeof require==='function'?require('./vendor/matter.min.js'):globalThis.Matter);
+})(globalThis,typeof require==='function'?require('./bodies.js'):globalThis.RigidBodies);

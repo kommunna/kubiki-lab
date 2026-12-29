@@ -7,6 +7,7 @@
 const {Sleeping,PairStore}=typeof require==='function'?require('./contacts.js'):root.Contacts;
 const {Common,Composite,Events,Constraint,Detector,Resolver:R}=M;
 const Geometry=typeof require==='function'?require('./geometry.js'):root.Geometry;
+const {Body}=typeof require==='function'?require('./bodies.js'):root.RigidBodies;
 const {transform}=Geometry;
 function integrate(bodies,dt,g,frame){
  const scale=g.scale??.001,gravity=(g.x||g.y)&&scale;
@@ -44,7 +45,7 @@ function applyPositions(bodies){
   b.totalContacts=0;
   if(!x&&!y)continue;
   b.position.x+=x;b.position.y+=y;
-  transform(b,x,y,0);
+  Geometry.translate(b,x,y);
   b.positionPrev.x+=x;b.positionPrev.y+=y;
   if(x*b.velocity.x+y*b.velocity.y<0){p.x=0;p.y=0}
   else{p.x*=R._positionWarming;p.y*=R._positionWarming}
@@ -270,7 +271,7 @@ function step(engine,millis){
   for(let i=0;i<engine.velocityIterations;i++)solveVelocity(state,list);
   storeImpulses(state,list)
  }
- for(let i=0;i<bodies.length;i++)M.Body.updateVelocities(bodies[i]);
+ for(let i=0;i<bodies.length;i++)Body.updateVelocities(bodies[i]);
  notify(engine,'collisionActive',pairs.collisionActive,event);
  notify(engine,'collisionEnd',pairs.collisionEnd,event);
  for(let i=0;i<bodies.length;i++){

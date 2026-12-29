@@ -56,21 +56,22 @@ input[type=range]{width:100%;min-width:30px;cursor:ew-resize;touch-action:none;a
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../contacts.js?v=118"></script>
+<script src="../geometry.js?v=120"></script>
+<script src="../bodies.js?v=120"></script>
 <script src="../flip.js?v=47"></script>
-<script src="../water.js?v=103"></script>
-<script src="../grains.js?v=103"></script>
-<script src="../pbd.js?v=118"></script>
-<script src="../lab.js?v=118"></script>
+<script src="../water.js?v=120"></script>
+<script src="../grains.js?v=120"></script>
+<script src="../pbd.js?v=120"></script>
+<script src="../lab.js?v=120"></script>
 <script src="../flex.js?v=113"></script>
 <script src="../surface.js?v=114"></script>
 <script src="../fracture.js?v=115"></script>
 <script src="../iron.js?v=113"></script>
-<script src="../shapes.js?v=118"></script>
-<script src="../buoyancy.js?v=118"></script>
-<script src="../geometry.js?v=119"></script>
+<script src="../shapes.js?v=120"></script>
+<script src="../buoyancy.js?v=120"></script>
 <script src="../contours.js?v=119"></script>
-<script src="../rigid.js?v=119"></script>
-<script src="../physics.js?v=118"></script>
+<script src="../rigid.js?v=120"></script>
+<script src="../physics.js?v=120"></script>
 <script src="../art.js?v=115"></script>
 <!-- archived resize -->
 <script>
@@ -90,7 +91,7 @@ input[type=range]{width:100%;min-width:30px;cursor:ew-resize;touch-action:none;a
   const handle=A.startResize(sim,b,1,1);
   return (width,height)=>{
    A.resize(sim,handle,{x:handle.anchor.x+width,y:handle.anchor.y+height},false);
-   Matter.Body.setPosition(b,{x:230,y:138});
+   RigidBodies.Body.setPosition(b,{x:230,y:138});
    Art.draw(ctx,sim,null,null)
   }
  }

@@ -57,6 +57,17 @@ function mixed(){
  }
  return s
 }
-return {grid,mixed,cut,template}
+// Factory comparison: build the whole group inside the measured
+// interval, but initialise the world before the timer starts.
+function empty(){return new S(1340,1040,60)}
+function fill(s,label){
+ for(let i=0;i<96;i++){
+  const x=75+i%12*104,y=72+Math.floor(i/12)*110;
+  if(label==='ring')A.create(s,'iron','ring',{x,y,w:60,h:60},{seed:12});
+  else s.add(label,x,y,0,0,{seed:12})
+ }
+ return s
+}
+return {grid,mixed,cut,template,empty,fill}
 }
 if(typeof module!=='undefined')module.exports=contourScenes;

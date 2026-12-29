@@ -114,21 +114,22 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
 </main>
 <script src="../vendor/matter.min.js"></script>
 <script src="../contacts.js?v=118"></script>
+<script src="../geometry.js?v=120"></script>
+<script src="../bodies.js?v=120"></script>
 <script src="../flip.js"></script>
-<script src="../water.js"></script>
-<script src="../grains.js"></script>
-<script src="../pbd.js?v=118"></script>
-<script src="../lab.js?v=118"></script>
+<script src="../water.js?v=120"></script>
+<script src="../grains.js?v=120"></script>
+<script src="../pbd.js?v=120"></script>
+<script src="../lab.js?v=120"></script>
 <script src="../flex.js"></script>
 <script src="../surface.js"></script>
 <script src="../fracture.js"></script>
 <script src="../iron.js"></script>
-<script src="../shapes.js?v=118"></script>
-<script src="../buoyancy.js?v=118"></script>
-<script src="../geometry.js?v=119"></script>
+<script src="../shapes.js?v=120"></script>
+<script src="../buoyancy.js?v=120"></script>
 <script src="../contours.js?v=119"></script>
-<script src="../rigid.js?v=119"></script>
-<script src="../physics.js?v=118"></script>
+<script src="../rigid.js?v=120"></script>
+<script src="../physics.js?v=120"></script>
 <script src="../art.js"></script>
 <!-- archived iron -->
 <script>
@@ -162,15 +163,15 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
     A.draw(sim,'iron',[pt(420,355),pt(634,355)],14,false);
     if(mode==='branch'){
      const striker=A.create(sim,'iron','rectangle',{x:556,y:118,w:380,h:225});
-     Matter.Body.setVelocity(striker,pt(0,+el('speed').value))
+     RigidBodies.Body.setVelocity(striker,pt(0,+el('speed').value))
     }
    }else if(mode==='hit'){
     b=A.create(sim,'iron','ring',{x:350,y:260,w:200,h:200});
-    Matter.Body.setVelocity(sim.add('iron',450,226),pt(0,+el('speed').value))
+    RigidBodies.Body.setVelocity(sim.add('iron',450,226),pt(0,+el('speed').value))
    }else if(impact){
     b=A.create(sim,'iron','rectangle',{x:250,y:300,w:400,h:14});
     sim.nail(b,pt(265,307));sim.nail(b,pt(635,307));
-    for(const x of [362,538])Matter.Body.setVelocity(sim.add('iron',x,269),pt(0,+el('speed').value))
+    for(const x of [362,538])RigidBodies.Body.setVelocity(sim.add('iron',x,269),pt(0,+el('speed').value))
    }else if(mode==='ring'||mode==='cycle'){
     b=A.create(sim,'iron','ring',{x:350,y:200,w:200,h:200});anchor=pt(450,207)
    }else if(mode==='frameTest'||mode==='windows'||mode==='resume'){
@@ -369,7 +370,7 @@ article h2{font-size:16px;gap:7px}article p{font-size:13px}
       const y=300+620*q;
       const b=sim.shapes.create(sim,'iron','rectangle',{x:250,y,w:400,h:14});
       sim.nail(b,pt(265,y+7));sim.nail(b,pt(635,y+7));
-      for(const x of [362,538])Matter.Body.setVelocity(sim.add('iron',x,y-31),pt(0,26))
+      for(const x of [362,538])RigidBodies.Body.setVelocity(sim.add('iron',x,y-31),pt(0,26))
      }
      const start=performance.now();sim.tick();const elapsed=performance.now()-start;
      const shards=sim.bodies.filter(b=>b.art.torn);

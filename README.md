@@ -1,6 +1,6 @@
 # Кубики · Лаборатория
 
-[Играть в v119](https://kommunna.github.io/kubiki-lab/versions/v119/) · [Сравнить физику v118 и v119](https://kommunna.github.io/kubiki-lab/versions/v119/contours.html) · [Удар по дереву и опилки](https://kommunna.github.io/kubiki-lab/versions/v119/impact.html) · [Сравнить масштабирование в v113 и v114](https://kommunna.github.io/kubiki-lab/versions/v114/resize.html) · [Железо в v112 и v113](https://kommunna.github.io/kubiki-lab/versions/v113/deformation.html) · [Перемычки в v111 и v112](https://kommunna.github.io/kubiki-lab/versions/v112/wood-tools.html) · [Структура камня и сравнение с v108](https://kommunna.github.io/kubiki-lab/versions/v109/stone.html) · [Волокна дерева и сравнение с v107](https://kommunna.github.io/kubiki-lab/versions/v108/timber.html) · [Материалы и доставка](https://kommunna.github.io/kubiki-lab/versions/v119/parcels.html) · [Захват и бросок в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/drag.html) · [Сравнить направление волокон](https://kommunna.github.io/kubiki-lab/versions/v113/wood.html) · [Сравнить материалы](https://kommunna.github.io/kubiki-lab/versions/v113/materials.html) · [Сравнить железо в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/deformation.html) · [Сравнить сухой и влажный песок](https://kommunna.github.io/kubiki-lab/versions/v103/contact.html) · [Измерить скорость](https://kommunna.github.io/kubiki-lab/versions/v119/test.html)
+[Играть в v120](https://kommunna.github.io/kubiki-lab/versions/v120/) · [Сравнить физику v119 и v120](https://kommunna.github.io/kubiki-lab/versions/v120/contours.html) · [Удар по дереву и опилки](https://kommunna.github.io/kubiki-lab/versions/v120/impact.html) · [Сравнить масштабирование в v113 и v114](https://kommunna.github.io/kubiki-lab/versions/v114/resize.html) · [Железо в v112 и v113](https://kommunna.github.io/kubiki-lab/versions/v113/deformation.html) · [Перемычки в v111 и v112](https://kommunna.github.io/kubiki-lab/versions/v112/wood-tools.html) · [Структура камня и сравнение с v108](https://kommunna.github.io/kubiki-lab/versions/v109/stone.html) · [Волокна дерева и сравнение с v107](https://kommunna.github.io/kubiki-lab/versions/v108/timber.html) · [Материалы и доставка](https://kommunna.github.io/kubiki-lab/versions/v120/parcels.html) · [Захват и бросок в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/drag.html) · [Сравнить направление волокон](https://kommunna.github.io/kubiki-lab/versions/v113/wood.html) · [Сравнить материалы](https://kommunna.github.io/kubiki-lab/versions/v113/materials.html) · [Сравнить железо в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/deformation.html) · [Сравнить сухой и влажный песок](https://kommunna.github.io/kubiki-lab/versions/v103/contact.html) · [Измерить скорость](https://kommunna.github.io/kubiki-lab/versions/v120/test.html)
 
 Отдельный прототип физической песочницы. Откройте index.html в современном браузере. В репозитории находятся все зависимости, сервер и установка пакетов не требуются.
 
@@ -46,10 +46,11 @@
 - physics.js — шаг симуляции, состояния материалов, взрывы и частицы.
 - contacts.js — сон и пробуждение тел, хранение контактных пар и их импульсов.
 - rigid.js — движение и поворот твёрдых тел, опоры, трение, отскок и порядок обработки связей.
+- bodies.js — создание тел и составных деталей, масса, инерция, закрепление и изменение формы.
 - geometry.js — хранение вершин, осей и границ составных тел, обновление при движении.
 - contours.js — контуры, отверстия, поиск контактов, выбор предметов и проверка траекторий.
 - lab.js — новые материалы, превращения, соединения, устройства и локальные эффекты.
-- buoyancy.js — расчёт погружённой площади и центра плавучести по контурам Matter.js. Сила Архимеда направлена против гравитации и приложена к центру погружённой части. Уровень воды и наклон волны оцениваются по частицам по обе стороны тела.
+- buoyancy.js — расчёт погружённой площади и центра плавучести по физическим контурам тел. Сила Архимеда направлена против гравитации и приложена к центру погружённой части. Уровень воды и наклон волны оцениваются по частицам по обе стороны тела.
 - flip.js — общий расчёт давления всех жидкостей на сетке с учётом перемещения и вращения тел. Скорость переносится обратно на частицы по схеме 90% FLIP и 10% PIC.
 - water.js — движение жидкостей, поиск соседей на сетке, контакты с огнём и крупинками, компактное сохранение капель для отмены действий.
 - grains.js — движение сыпучих материалов. Для небольших порций и невесомости используется поиск соседей по сетке. От 320 частиц при наличии гравитации игра рассчитывает опору по слоям снизу вверх. Предметы опираются на слои крупинок под своим контуром. При ударе крайние зёрна разлетаются. Для больших объёмов это приближение, особенно заметное при наклонной гравитации. Отрисовка свыше 420 частиц выполняется на отдельном слое.
@@ -143,6 +144,15 @@
 - Когда на поле есть сыпучие материалы, панель показывает плотность их укладки. Для оценки суммируем площади песчинок и делим на площадь участка. Если получилось 150%, песчинкам нужно в полтора раза больше места, чем есть на участке. Это признак перекрытия. Силу давления этот показатель не измеряет.
 - «Пик плотности» показывает самый плотный участок поля. Сторона ячейки примерно равна половине стандартного кубика. Для горизонтального или вертикального бруска в руке дополнительно проверяем узкие полосы вдоль двух длинных граней. Полоса заканчивается у края поля, даже если зазор уже одной ячейки. «У грани» показывает среднее по полосе с самым высоким пиком. Если брусок наклонён или выделено несколько предметов, остаётся только замер по сетке.
 - При закрытой панели игра пропускает замер по всему полю. При открытой время этого замера входит в «Интерфейс».
+
+### Создание тел и обновление формы · версия 120
+
+[Играть в v120](https://kommunna.github.io/kubiki-lab/versions/v120/) · [Сравнить с v119](https://kommunna.github.io/kubiki-lab/versions/v120/contours.html) · [Результаты испытаний](tests/contours-v120.md)
+
+- Движок создаёт блоки, круглые предметы, стены, сложные формы и осколки. Для одинаковых примитивов он хранит до 64 локальных заготовок. У каждого предмета свои вершины, оси, масса, инерция и контакты.
+- После деформации и разрыва движок поворачивает и размещает новые части за один проход. При обычном сдвиге без поворота оси остаются прежними. Буферы для контактов учитывают фактическое число вершин и осей.
+- В сравнении доступны восемь сцен движения и три теста создания 96 предметов. Время создания и время шага физики измеряются отдельно.
+- Для проверки запустите `node tests/bodies.cjs`, `node tests/geometry.cjs`, `node tools/bench-bodies.cjs` и `node tools/bench-contours.cjs 4`. Сборка в новый каталог выполняется командой `node tools/archive.cjs v120 --contours --impact --parcels`.
 
 ### Геометрия и поиск пересечений · версия 119
 

@@ -7,11 +7,11 @@ const PBDSand=typeof require==='function'?require('./pbd.js'):root.PBDSand;
 const Shapes=typeof require==='function'?require('./shapes.js'):root.Shapes;
 const Buoyancy=typeof require==='function'?require('./buoyancy.js'):root.Buoyancy;
 const Lab=typeof require==='function'?require('./lab.js'):root.Lab;
-const {Bodies,Body,Composite}=M;
+const {Bodies,Body}=typeof require==='function'?require('./bodies.js'):root.RigidBodies;
+const {Composite}=M;
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const rand=(a,b)=>a+(b-a)*Math.random();
 const dt=1/60;
-const matterFills=['#f19648','#f5d259','#f55a3c','#063e7b','#ececd1'];
 // Compare the normal impact energy with the pane's capacity. Area and
 // the shorter side both matter: a long thin shard is still fragile.
 // Use the reference glass density for a fixed pane (Matter mass = Infinity).
@@ -123,8 +123,7 @@ class Sandbox{
    b=shell;
    b.friction=opt.friction;b.frictionStatic=opt.frictionStatic;
    b.restitution=opt.restitution;b.frictionAir=opt.frictionAir;
-   // Match the random draw used for Matter's default dynamic fill.
-   b.render.fillStyle=M.Common.choose(matterFills);
+   Body.appearance(b);
    b.render.sprite.xOffset=b.render.sprite.yOffset=.5
   }else b=kind==='bomb'?Bodies.circle(x,y,s*.445,opt):Bodies.rectangle(x,y,s*width,s*height,{...opt,chamfer:{radius:s*Math.min(height*.45,kind==='brick'||kind==='glass'?.09:.196),quality:4}});
   b.art={kind,s,color,width,height,life:4.7,fire:false,heat:0,smoke:0};
