@@ -36,11 +36,13 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
 }
 </style>
 <main>
-<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v136 ↗</a></header>
+<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v137 ↗</a></header>
 <h1>Как прогорает дерево</h1>
 <p>Одинаковые условия в двух версиях игры. Перетащите предмет в любом окне, и вторая сцена повторит ваш жест.</p>
 <nav aria-label="Выберите опыт">
 <button id="free" aria-pressed="true">Горение</button>
+<button id="board" aria-pressed="false">Трещина в доске</button>
+<button id="pile" aria-pressed="false">Сквозь кучу</button>
 <button id="residue" aria-pressed="false">Сколько золы</button>
 <button id="motion" aria-pressed="false">Движение и гравитация</button>
 <button id="lift" aria-pressed="false">Перенос угля</button>
@@ -49,13 +51,13 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
 </nav>
 <p id="info"></p>
 <div id="compare">
-<section><h2>v135</h2><canvas width="1080" height="564" id="a" aria-label="Предыдущая версия"></canvas>
+<section><h2>v136</h2><canvas width="1080" height="564" id="a" aria-label="Предыдущая версия"></canvas>
 <div class="facts"><span id="sa"></span><b id="ma"></b></div></section>
-<section><h2>v136</h2><canvas width="1080" height="564" id="b" aria-label="Новая версия"></canvas>
+<section><h2>v137</h2><canvas width="1080" height="564" id="b" aria-label="Новая версия"></canvas>
 <div class="facts"><span id="sb"></span><b id="mb"></b></div></section>
 </div>
 <div class="controls"><button id="restart">Заново</button><button id="pause">Пауза</button><button id="slow" aria-pressed="false">×0,25</button><button id="fast" aria-pressed="false">×4</button><span id="event"></span><span id="time"></span></div>
-<footer><a href="ash.html">Попробовать на трёх кубиках ↗</a> Опыты не меняют прогресс игры.<a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/fire-v136.md">Проверки и замеры ↗</a></footer>
+<footer><a href="ash.html">Попробовать на трёх кубиках ↗</a> Опыты не меняют прогресс игры.<a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/fire-v137.md">Проверки и замеры ↗</a></footer>
 </main>
 <!-- fire engines -->
 <script>
@@ -64,6 +66,8 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
  const el=id=>document.getElementById(id);
  const notes={
   free:'Кубики подожжены одновременно. Следите за трещинами и числом частей. Включите ×4, чтобы увидеть весь процесс примерно за восемь секунд.',
+  board:'Следите за линией поперёк доски. Линия отмечает место будущего разлома. Доска разделится, когда прогорит глубже.',
+  pile:'Одинаковым движением тянем левый осколок вправо. Красный кружок показывает цель захвата. Попробуйте провести через кучу свой кусочек.',
   residue:'Два одинаковых прогоревших кубика получат одинаковую ударную волну. Сравните число крупинок и сдвиньте их пальцем.',
   motion:'Дерево движется вправо, затем влево. В середине опыта гравитация повернётся на 90°, затем на 180°. Присмотритесь к направлению огня.',
   lift:'Дадим углю разделиться. Через полторы секунды попробуем поднять верхний кусочек и аккуратно перенести его вправо. Повторите жест в любом окне.',
@@ -76,7 +80,17 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
  function setup(engine,id){
   engine.resetSeed();
   const c=el(id),g=c.getContext('2d'),size=mode==='drop'?72:mode==='motion'?84:120;
-  const s=new engine.Sandbox(540,282,size),a=s.shapes,b=s.add('wood',270,mode==='motion'?155:282-size/2);
+  if(mode==='pile'){
+   const s=new engine.Sandbox(540,282,52),a=s.shapes;
+   for(let j=0;j<12;j++){
+    const b=s.add('wood',126+(j%6)*53,256-Math.floor(j/6)*53,0,0,{seed:349+j});
+    s.burnout(b)
+   }
+   return {s,a,c,g,id,art:engine.Art,mass:s.bodies.reduce((sum,b)=>sum+b.mass,0)}
+  }
+  const s=new engine.Sandbox(540,282,mode==='board'?88:size),a=s.shapes;
+  const b=mode==='board'?a.create(s,'wood','rectangle',{x:90,y:200,w:360,h:82},{seed:349}):
+   s.add('wood',270,mode==='motion'?155:282-size/2);
   a.initWood(b,349);
   if(mode==='lift'||mode==='drop'||mode==='residue')s.burnout(b);
   else s.ignite(b);
@@ -87,7 +101,22 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
   const b=s.pick(p);
   if(b)s.hold(b,p,[b],stamp)
  }
- function advance({s,a,b}){
+ function advance(lane){
+  const {s,a,b}=lane;
+  if(mode==='pile'&&!manual){
+   if(frame===33){
+    const piece=s.bodies.filter(b=>b.position.y>231).sort((a,b)=>a.position.x-b.position.x)[0];
+    if(piece){
+     lane.origin={...piece.position};
+     s.hold(piece,lane.origin,[piece],frame*1000/60)
+    }
+   }
+   if(lane.origin&&frame>=33&&frame<144){
+    lane.aim={x:lane.origin.x+Math.min(104,frame-33)*3,y:lane.origin.y};
+    if(s.grab)s.move(lane.aim,frame*1000/60)
+   }
+   if(frame===144)s.release()
+  }
   if(mode==='wet'){
    if(frame===60)for(let x=208;x<334;x+=17)for(let y=158;y<283;y+=17)a.wetFuel(s,b,{x,y});
    if(frame===755)s.ignite(b)
@@ -112,17 +141,21 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
   s.tick()
  }
  function paint(){
-  for(const {s,g,mass,id,art,a} of lanes){
+  for(const {s,g,mass,id,art,a,aim} of lanes){
    g.setTransform(2,0,0,2,0,0);art.draw(g,s);
    const wood=s.bodies.filter(b=>b.label==='wood');
    const burning=wood.some(b=>b.art.fire);
    const seam=wood[0]?.art.carbon;
    const stage=!wood.length?'Осталась зола':wood.length>1?(burning?'Горит · частей ':'Частей угля · ')+wood.length:
-    burning?(seam?.node&&seam.score>a.Ash.config.crackAt?'Растёт трещина':'Горит'):
+    burning?(seam?.node&&seam.score>a.Ash.config.crackAt?(a.Ash.trace?.(wood[0].art)===1?'Сквозная трещина':'Растёт трещина'):'Горит'):
     wood[0].art.brittle?'Хрупкий уголь':wood[0].art.damp?.size?'Тушение':wood[0].art.quenched?.size?'Подпалина':'Дерево';
    el('s'+id).textContent=stage;
    el('m'+id).textContent=s.pbd.items.length?'Крупинок · '+s.pbd.items.length:
     'Масса '+(100*wood.reduce((sum,b)=>sum+b.mass,0)/mass).toFixed(1).replace('.',',')+'%';
+   if(mode==='pile'&&aim&&!manual&&frame<145){
+    el('m'+id).textContent=s.grab?'В руке':'Захват потерян';
+    g.save();g.strokeStyle='#ad3e33';g.lineWidth=2;g.beginPath();g.arc(aim.x,aim.y,9,0,Math.PI*2);g.stroke();g.restore()
+   }
    if(mode==='lift'&&!manual&&frame>=78&&frame<205){
     g.save();g.strokeStyle='#ad3e33';g.fillStyle='#fffcf8c5';g.lineWidth=2;
     g.beginPath();g.arc(cursor.x,cursor.y,9,0,Math.PI*2);g.fill();g.stroke();g.restore()
@@ -130,6 +163,7 @@ footer{color:#786858;font-size:14px;border-top:1px solid #e0d4c7;padding-top:16p
   }
   elTime.textContent=(frame/60).toFixed(2).replace('.',',')+' с';
   el('event').textContent=manual?'Свободный опыт':mode==='motion'?(frame<=59?'Вниз ↓':frame<=107?'Влево ←':'Вверх ↑'):
+   mode==='pile'?(frame<=33?'Разделение':frame<=144?'Захват':'Отпустили'):
    mode==='lift'?(frame<=90?'Ожидание':frame<=204?'Захват':'Отпустили'):
    mode==='drop'?(frame<=100?'Ожидание':'Падение груза'):
    mode==='wet'?(frame<=60?'Поджиг':frame<=125?'Вода':frame<=680?'Сушка ×6':frame<=755?'Высохло':'Повторный розжиг'):

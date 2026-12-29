@@ -1,9 +1,9 @@
 'use strict';
 // Time in 60 Hz simulation ticks. The same torch, seed and shock run
-// against the frozen v135 solver and the current game.
+// against the frozen v135 solver and the archived v136 build.
 const assert=require('node:assert/strict');
 const reference=require('../tools/reference.cjs')(135);
-const current={Sandbox:require('../physics'),Shapes:require('../shapes')};
+const current=require('../tools/reference.cjs')(136);
 const original=Math.random;
 function measure({Sandbox,Shapes},kind){
  let z=175;

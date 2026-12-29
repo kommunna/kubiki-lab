@@ -317,8 +317,13 @@ workshop.clear();
 const log=workshop.add('wood',400,570);
 workshop.flame(400,570);
 torch(workshop,log,58);workshop.gravity(0,0);run(workshop,2150);
-assert(log.art.brittle&&workshop.bodies.includes(log));
-assert(workshop.bodies.length>=6&&!workshop.pbd.items.length);workshop.blast(400,570,false,false);run(workshop,60);
+function solidResidue(){
+ assert(workshop.bodies.length&&workshop.bodies.every(b=>b.art.brittle));
+ assert(workshop.bodies.every(b=>b.area>workshop.size**2*workshop.shapes.Ash.config.autoArea));
+ assert(workshop.pbd.items.every(p=>p.cinder&&p.kind==='ash'));
+ assert(workshop.bodies.length+workshop.pbd.items.length>=3)
+}
+solidResidue();workshop.blast(400,570,false,false);run(workshop,60);
 assert.equal(workshop.bodies.length,0);assert.ok(workshop.grains.items.length>0&&workshop.grains.items.every(g=>g.kind==='ash'));
 assert.equal(workshop.space,false);
 workshop.clear();
@@ -332,8 +337,7 @@ const loose=workshop.grains.items.length;
 assert.equal(loose,0);
 assert(workshop.bodies[0].art.s===60&&workshop.bodies[0].art.embers.size>10);
 run(workshop,2700);
-assert(workshop.bodies[0].art.brittle);
-assert(workshop.bodies.length>=6);workshop.blast(300,300,false,false);run(workshop,60);
+solidResidue();workshop.blast(300,300,false,false);run(workshop,60);
 assert.ok(workshop.grains.items.length>loose);assert.equal(workshop.bodies.length,0);assert.ok(workshop.grains.items.length>0&&workshop.grains.items.every(g=>g.kind==='ash'));
 workshop.clear();
 for(const x of [300,390,480,570])workshop.add('powder',x,300);

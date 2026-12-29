@@ -75,11 +75,16 @@ function gripPart(b,p,target,settings){
 }
 function gripSize(part){
  const b=part.b;
- let ex=0,ey=0;
+ let l=0,r=0,t=0,d=0;
  for(const v of b.vertices){
-  ex=Math.max(ex,Math.abs(v.x-b.position.x));
-  ey=Math.max(ey,Math.abs(v.y-b.position.y))
+  const x=v.x-b.position.x,y=v.y-b.position.y;
+  l=Math.max(l,-x);r=Math.max(r,x);t=Math.max(t,-y);d=Math.max(d,y)
  }
+ // A wedge can lie flat with its centre well below the midpoint of
+ // its bounds. Mirroring the long side lifts it off the floor on grab.
+ const chip=b.art.charPiece||b.art.mesh?.carbonCut;
+ const ex=chip?(r+l)*.5:Math.max(l,r),ey=chip?(d+t)*.5:Math.max(t,d);
+ part.offsetX=chip?(r-l)*.5:0;part.offsetY=chip?(d-t)*.5:0;
  part.ex=ex;part.ey=ey;part.mesh=b.art.mesh;part.scale=b.art.s
 }
 class Sandbox{
@@ -1114,7 +1119,7 @@ class Sandbox{
    }else if(part.mesh!==b.art.mesh){
     Shapes.followHandle(part);gripSize(part)
    }
-   const {dx,dy,ex,ey}=part;
+   const {ex,ey}=part,dx=part.dx+part.offsetX,dy=part.dy+part.offsetY;
    left=Math.max(left,ex-dx);right=Math.min(right,this.w-ex-dx);
    top=Math.max(top,ey-dy);bottom=Math.min(bottom,this.h-ey-dy)
   }
@@ -1163,7 +1168,10 @@ class Sandbox{
   const wasBlocked=g.safe;
   g.safe=false;
   let slide=false;
-  g.span=this.size;
+  // Measure the grip spring and pressure relief in units of the held
+  // chip. A whole-block dead band could swallow most of a small shard.
+  g.span=g.parts.length===1&&lead.b.art.charPiece?
+   clamp(Math.sqrt(lead.b.area),this.size*.1,this.size):this.size;
   // Test distant fixed stops on the original stroke, then bound only
   // the catch-up left by a blocked tick. A fresh free flick stays exact.
   let chase=false;
@@ -1313,6 +1321,7 @@ class Sandbox{
   if(short)for(const part of g.parts)part.contacts.clear();
   g.target.x=g.fromX+x;g.target.y=g.fromY+y;
   if(this.barriers.list.length&&!edit)this.barriers.limit(this,g);
+  g.particleStop=g.target.x!==g.fromX+x||g.target.y!==g.fromY+y;
   for(const part of g.parts)if(edit||part.b.isSensor)
    Body.setPosition(part.b,{x:g.target.x+part.dx,y:g.target.y+part.dy})
  }
@@ -1359,8 +1368,11 @@ class Sandbox{
   // Fluid forces and linked objects can couple distant bodies. Both
   // ends of any fibre or joint always stay on the fine clock.
   const links=this.engine.world.constraints;
+  // Loose ash is coupled before/after the rigid tick. With no supported
+  // sleepers it needs no intermediate solve on unrelated remote piles.
+  const ashOnly=g?.parts[0]?.b.art.charPiece&&!this.pbd.sleepers.size&&this.pbd.items.every(p=>p.cinder);
   const local=!this.links.size&&!this.balloons.length&&
-   !this.water.drops.length&&!this.pbd.items.length&&this.engine.timing.timeScale===1&&
+   !this.water.drops.length&&(!this.pbd.items.length||ashOnly)&&this.engine.timing.timeScale===1&&
    !this.engine.events.beforeSolve?.length;
   this.localSteps=local;
   for(const a of this.bodies){
@@ -1462,7 +1474,10 @@ class Sandbox{
   // The initial sweep finds the unobstructed prefix. Only subdivide the
   // remainder, rechecking live contours after each pressure response.
   // Particle barriers, sensors and fixed stops already own a limited target.
-  const projected=g.safe||g.sealed||g.parts.some(p=>p.b.isSensor||this.barriers.list.includes(p.b));
+  // Even one grain anywhere in the world registers every thin shard
+  // as a particle wall. Only a real grain stop should cancel its slices.
+  const projected=g.safe||g.sealed||g.particleStop||g.parts.some(p=>p.b.isSensor||
+   !p.b.art.charPiece&&this.barriers.list.includes(p.b));
   const incoming=projected?1:this.incomingSteps(g);
   const budget=Math.min(g.travel-g.clear,g.budget);
   const split=!projected&&(incoming>1||budget>g.pitch);
@@ -1600,8 +1615,8 @@ class Sandbox{
    f.intensity=secondary?.89-.53*taper:1
   }
  }
- heatAt(x,y,reach,power,weak=false){
-  for(let b of this.bodies){
+ heatAt(x,y,reach,power,weak=false,targets=this.bodies){
+  for(let b of targets){
    const o=b.art;if(b.isSensor||o.charring||o.brittle||o.fire&&weak)continue;
    if(o.mesh){
     if(x<b.bounds.min.x-reach||x>b.bounds.max.x+reach||y<b.bounds.min.y-reach||y>b.bounds.max.y+reach)continue;
@@ -1845,11 +1860,15 @@ class Sandbox{
   // Spent and already burning bodies are inert to weak airborne heat.
   // A fully engulfed pile has no receiver for these thousands of samples.
   if(this.particles.length){
-   const receptive=this.bodies.some(b=>!b.art.brittle&&!b.art.fire&&!b.isSensor);
+   // Secondary flames cannot heat an already burning chip. Filter once,
+   // keep the original order, and recheck ignition inside heatAt.
+   const receivers=this.heatReceivers??=[];
+   for(const b of this.bodies)if(!b.art.brittle&&!b.art.charring&&!b.art.fire&&!b.isSensor)receivers.push(b);
    for(const p of this.particles)if(p.type==='flame'){
     const weak=p.life<p.weakAt;
-    if(!weak||receptive)this.heatAt(p.x,p.y,p.r*.86,p.flux??.011,weak)
+    if(!weak||receivers.length)this.heatAt(p.x,p.y,p.r*.86,p.flux??.011,weak,weak?receivers:this.bodies)
    }
+   receivers.length=0;
   }
   const timing=this.profile;
   let start=timing&&performance.now();

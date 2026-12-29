@@ -759,14 +759,15 @@ class ParticleWalls{
  limit(sim,g){
   let dx=g.target.x-g.fromX,dy=g.target.y-g.fromY;
   if(!dx&&!dy)return;
-  for(const {b,ex,ey} of g.parts){
+  for(const {b,ex,ey,offsetX=0,offsetY=0} of g.parts){
    if(!this.list.includes(b))continue;
    const old=this.old.get(b);
    for(const axis of ['x','y']){
     const alongX=axis==='x',side=alongX?'y':'x',travel=alongX?dx:dy;
     if(!travel)continue;
-    const sign=Math.sign(travel),front=old[axis]+sign*(alongX?ex:ey);
-    const half=alongX?ey:ex,center=old[side]+(alongX?dy:dx);
+    const pose=g.steps>1?b.position:old;
+    const sign=Math.sign(travel),front=pose[axis]+(alongX?offsetX:offsetY)+sign*(alongX?ex:ey);
+    const half=alongX?ey:ex,center=pose[side]+(alongX?offsetY+dy:offsetX+dx);
     const extent=alongX?sim.h:sim.w;
     let allowed=Math.abs(travel);
     const stop=(edge,low,high)=>{
@@ -3010,6 +3011,7 @@ function kindle(b){
 const spreadDirs=[...neighbours,stride+1,stride-1,1-stride,-1-stride];
 function advanceFire(sim,b,m,life,interval,ageFuel=true){
  const o=b.art,embers=o.embers,spent=[],active=[],front=new Map(),edges=new Set();
+ const step=ageFuel?Ash.fuelStep(sim,b):0;
  const g=sim.engine.gravity,len=Math.hypot(g.x,g.y)||1;
  const gx=(g.x*Math.cos(b.angle)+g.y*Math.sin(b.angle))/len;
  const gy=(g.y*Math.cos(b.angle)-g.x*Math.sin(b.angle))/len;
@@ -3019,8 +3021,8 @@ function advanceFire(sim,b,m,life,interval,ageFuel=true){
  });
  for(const [i,age] of embers){
   if(!m.cells.has(i)){embers.delete(i);continue}
-  if(ageFuel&&(age+1)/(life+1)>=Ash.config.brittleAt){spent.push(i);continue}
-  if(ageFuel)embers.set(i,age+1);
+  if(ageFuel&&(age+step)/(life+1)>=Ash.config.brittleAt){spent.push(i);continue}
+  if(ageFuel)embers.set(i,age+step);
   if(ageFuel&&age>1&&age<life-2)active.push(i);
   // Enclosed embers keep ageing, but cannot spread. Reopen the edge
   // when a splash extinguishes a neighbour or the player adds material.
@@ -3084,6 +3086,9 @@ const Ash=(()=>{
   ignition:3.08,coalIgnition:1.55,spread:.55,wick:.014,
   stages:[0,.15,.45,.75,.95,1],partialLoss:.82,brittleAt:.95,smokeRate:.55,flakeRate:.23,
   localSoftening:.88,sectionLoss:.94,crackAt:.14,openAt:.34,lastCut:.92,splitDelay:.088,
+  // Projected area in standard cube units. Only detached chips burn
+  // faster. Keep the material's common age scale across cuts and edits.
+  crackSeconds:.80,fastArea:.15,autoArea:.105,chipRate:12,ashDelay:.55,
   maxBodies:274,fragmentBudget:122,maxCuts:4,maxDeposits:16,shock:4.7,shatter:8.6,crush:1.42,
   burnout:1, residualStrength:.045, density:.19, restitution:.08,
   glow:3.2,
@@ -3096,6 +3101,15 @@ const Ash=(()=>{
  const rand=(a,b)=>a+(b-a)*Math.random();
  function lifetime(o){
   return Math.max(3,Math.round((o.kind==='coal'?config.coalLife:config.woodLife)*config.burnout))
+ }
+ function chipArea(sim,b){
+  const o=b.art;
+  return o.charPiece||o.torn||o.chipAge!=null?b.area/sq(sim.size):Infinity
+ }
+ function fuelStep(sim,b){
+  const area=chipArea(sim,b);
+  if(area>=config.fastArea)return 1;
+  return 1+(config.chipRate-1)*sat(1.5*(1-area/config.fastArea))
  }
  function properties(b,m){
   const o=b.art,base=b._original||b;
@@ -3288,15 +3302,31 @@ const Ash=(()=>{
   const node=plan(skin(b,m),count,seed);
   return o.carbon={node,seed,after:sim.t+.07,score:0,revision:-1}
  }
+ // The fracture front crosses a seam at the old, short timescale.
+ // Its opening still waits for the local loss of strength. Tie the
+ // front to fuel age so dousing, pausing and undo freeze it in place.
+ function trace(o,node=o.carbon.node,score=o.carbon.score){
+  const dt=o.kind==='coal'?config.coalInterval:config.woodInterval;
+  const run=Math.min(node.at-node.start,config.crackSeconds/(dt*lifetime(o)));
+  return sat((score-node.start)/run+(node.start===config.crackAt?0:.22))
+ }
  function cracks(c,b,m){
-  const {node,score}=b.art.carbon;
-  const fade=sat((score-node.start)/(node.at-node.start));
+  const o=b.art,{node}=o.carbon,fade=trace(o);
   if(!fade)return;
-  c.save();c.lineJoin='round';c.lineCap='round';c.globalAlpha*=Math.min(1,fade*3);
+  c.save();c.lineJoin='round';c.lineCap='round';c.globalAlpha*=Math.min(1,fade*2);
   c.beginPath();
-  for(const [p,q] of node.seams){
-   const x=p[0]-m.cx,y=p[1]-m.cy;
-   c.moveTo(x,y);c.lineTo(x+(q[0]-p[0])*fade,y+(q[1]-p[1])*fade)
+  const draw=(seam,f)=>{
+   for(const [p,q] of seam.seams){
+    const x=p[0]-m.cx,y=p[1]-m.cy;
+    c.moveTo(x,y);c.lineTo(x+(q[0]-p[0])*f,y+(q[1]-p[1])*f)
+   }
+  };
+  draw(node,fade);
+  // Preview only the leading tip of the next seam as its parent
+  // separates. The detached piece resumes from the same material point.
+  if(fade===1)for(const child of node.children)if(child){
+   const f=trace(o,child);
+   if(f>0)draw(child,f)
   }
   c.lineWidth=.11+fade*.52;c.strokeStyle='#ff793c87';c.stroke();
   c.lineWidth=.085+fade*.32;c.strokeStyle='#19151c';c.stroke();c.restore()
@@ -3322,7 +3352,7 @@ const Ash=(()=>{
    const p=parts[j],o=p.art;
    const wait=config.splitDelay*(.68+noise(seed,137+j)*1.75);
    o.carbon={node:node.children[j],seed:seed*33+17+j*34|0,after:sim.t+wait,revision:-1,score:a.score};
-   o.charPiece=true;o.readyImpact=sim.t+(mechanical?.085:.049);
+   o.charPiece=true;delete o.flameCarry;o.readyImpact=sim.t+(mechanical?.085:.049);
    o.breakLine=null;delete o.inspectNeck;delete o.chipAge;delete o.fade;
    delete o.fracturing;o.nextImpact=sim.t+.12;
    if(Number.isFinite(mass)&&total>0&&Number.isFinite(total)){
@@ -3350,7 +3380,11 @@ const Ash=(()=>{
    const rotation=other.angularVelocity*q*otherRate-b.angularVelocity*r*rate;
    const approach=sign*((other.velocity.x*n.x+other.velocity.y*n.y)*otherRate-
     (b.velocity.x*n.x+b.velocity.y*n.y)*rate+rotation);
-   const v=Math.min(approach,speed+Math.abs(rotation));
+   // An incoming blow can still break the held chip. Do not count
+   // the handle's correction against a yielding sibling as a throw.
+   const guided=o.charPiece&&other.art?.charPiece&&!other.isStatic&&sim.grab?.members.has(b)&&!sim.grab.pins.has(other);
+   const inbound=sign*((other.velocity.x*n.x+other.velocity.y*n.y)*otherRate+other.angularVelocity*q*otherRate);
+   const v=Math.min(approach,speed+Math.abs(rotation),guided?Math.max(0,inbound):Infinity);
    if(v<sim.size*.041)continue;
    const inv=b.inverseMass+other.inverseMass+r*r*b.inverseInertia+q*q*other.inverseInertia;
    const impulse=v*(1+pair.restitution)/Math.max(inv,1e-8);
@@ -3372,14 +3406,22 @@ const Ash=(()=>{
  function face(sim,b,other,x,y,impulse,drag){
   const o=b.art;
   if(!o?.brittle||o.readyImpact>sim.t||b.isStatic||b.isSleeping)return;
+  if(o.charPiece&&other.art?.charPiece&&!other.isStatic&&sim.grab?.members.has(b)&&
+     !sim.lab.nails(other).length&&other.velocity.x*x+other.velocity.y*y<sim.size*.025)return;
   let f=pressure.get(b);
   if(!f){f={t:-1,r:new Float64Array(32)};pressure.set(b,f)}
   if(f.t!==sim.t){f.t=sim.t;f.n=0;f.load=0}
-  const move=drag&&(drag.members.has(other)?1:drag.members.has(b)?-1:0);
+  // A cursor command is not a second press on the gripped chip.
+  // Keep the actual solver reaction, and the drive on the pushed chips.
+  const move=drag&&(drag.members.has(other)?1:drag.members.has(b)&&!o.charPiece?-1:0);
   const inward=move?Math.max(0,move*(x*drag.vx+y*drag.vy)):0;
   const load=(impulse/b.mass+inward*.74)*60/sim.size;
   if(load<.035)return;
-  const active=Math.max(inward,(other.velocity.x-b.velocity.x)*x+(other.velocity.y-b.velocity.y)*y);
+  // The held chip's commanded motion against free neighbours isn't
+  // an external squeeze. Keep supports and actual incoming pressure.
+  const held=sim.grab?.members.has(b)&&o.charPiece;
+  const active=held?other.velocity.x*x+other.velocity.y*y:
+   Math.max(inward,(other.velocity.x-b.velocity.x)*x+(other.velocity.y-b.velocity.y)*y);
   const r=f.r;
   let slot=f.n;
   for(let i=0;i<f.n;i+=4){
@@ -3500,6 +3542,16 @@ const Ash=(()=>{
    }
    return
   }
+  // Never cull a live ember or an attached part. Small, fully spent
+  // fragments use the same bounded ash queue as impact debris.
+  if(o.brittle&&!a.node&&chipArea(sim,b)<=config.autoArea&&
+     sim.t>=Math.max(a.after,o.lastGlow||0)+config.ashDelay&&sim.deposits<config.maxDeposits&&
+     !b.isStatic&&!sim.grab?.members.has(b)&&!sim.finalSweep?.members.has(b)&&
+     !o.jet&&!o.motor&&!o.bubble&&!sim.lab.joints.some(j=>j.bodyA===b||j.bodyB===b)&&
+     !sim.balloons.some(f=>f.owner===b)){
+   if(sim.links.size)for(const link of sim.links.values())if(link.a===b||link.b===b)return;
+   sim.deposits++;deposit(sim,b,m);return
+  }
   if(!a.node||!o.fire&&!o.brittle&&!o.charred?.size)return;
   if(a.revision!==o.burnRevision){
    a.revision=o.burnRevision;
@@ -3525,7 +3577,8 @@ const Ash=(()=>{
  function smoulder(sim,b,m){
   const o=b.art;
   if(!o.embers?.size||sim.ashFx.length>=config.limit*.8)return;
-  const tag=(o.sheet?.source.seed??b.id)+Math.floor(sim.t*60);
+  const tag=(o.carbon?.seed??o.sheet?.source.seed??b.id)+Math.floor(sim.t*60);
+  if(o.charPiece&&noise(tag,209)>Math.max(.15,o.embers.size/72))return;
   const life=lifetime(o),g=sim.engine.gravity,len=Math.hypot(g.x,g.y)||1;
   let smoke,flake;
   if(noise(tag,211)<.21){
@@ -3588,7 +3641,7 @@ const Ash=(()=>{
   o.fire=false;o.embers=o.quenched=null;
   spent(sim,b,m,m.cells)
  }
- return {config,properties,spent,weaken,lifetime,damageAt,state,hit,loads,resistance,blast,advance,animate,smoulder,disturb,cracks,finish}
+ return {config,properties,spent,weaken,lifetime,fuelStep,trace,damageAt,state,hit,loads,resistance,blast,advance,animate,smoulder,disturb,cracks,finish}
 })();
 
 function burn(sim,b){
@@ -3624,7 +3677,15 @@ function burn(sim,b){
    }
   }
  }
- for(let j=0;j<Math.min(coal?2:3,Math.ceil(active.length/85));j++){
+ // Fracturing one burning surface into ten must not multiply its
+ // flame count by ten. Stagger the fractional emissions across chips.
+ let jets=Math.min(coal?2:3,Math.ceil(active.length/85));
+ if(o.charPiece&&active.length<85){
+  const budget=(o.flameCarry??noise(o.carbon?.seed??b.id,53))+Math.max(.1,active.length/85);
+  jets=active.length?Math.floor(budget):0;
+  o.flameCarry=active.length?budget-jets:0
+ }
+ for(let j=0;j<jets;j++){
   const i=active[Math.floor(Math.random()*active.length)];
   const p=world(b,X(i)+.5-m.cx,Y(i)+.5-m.cy);
   sim.flame(p.x,p.y,1,.05,true,b,o.embers.get(i)/Ash.lifetime(o))

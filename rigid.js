@@ -86,6 +86,13 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
   // Cache a run of parent pairs, never a pose across solver steps.
   const drive=grip&&!a.isStatic&&!b.isStatic&&!grip.pins.has(a)&&!grip.pins.has(b)
    ? Number(grip.members.has(a))-Number(grip.members.has(b)):0;
+  // A pointer is a position constraint. Its correction can be large
+  // even when the filtered velocity used by sleep is zero.
+  const chips=drive&&a.art?.charPiece&&b.art?.charPiece;
+  if(chips&&(grip.pending||depth>p.slop*2)){
+   const pushed=drive>0?b:a;
+   if(pushed.isSleeping||pushed.sleepCounter)Sleeping.set(pushed,false)
+  }
   // A fast release can meet the same freshly deformed surface on the
   // next tick. Keep a single outward face for that impact as well.
   if((a.parts.length>1||b.parts.length>1)&&(drive||
@@ -116,7 +123,7 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
     // A row of parallel faces can only relieve lateral pressure by
     // sliding up. Leave narrow channels and fixed contacts untouched.
     const ratio=depth/grip.span;
-    if(ratio>.21&&a.parts.length===1&&b.parts.length===1){
+    if(ratio>.21&&(a.parts.length===1&&b.parts.length===1||chips&&a.parts.length<=2&&b.parts.length<=2)){
      const u=grip.gravity.x,v=grip.gravity.y,L=Math.hypot(u,v);
      if(L&&Math.abs(f[g]*u+f[g+1]*v)<.5*L){
       const blend=Math.min(1.25,(ratio-.21)*4)*drive/L;
@@ -130,7 +137,7 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
     if(!grip.safe){
      // On a split stroke each smaller overlap is part of the same push.
      // Yield from the first slice, keeping a finite share on the handle.
-     const weight=grip.steps>1?Math.min(.86,.28+ratio)
+     const weight=chips?Math.min(.86,.38+ratio):grip.steps>1?Math.min(.86,.28+ratio)
       :Math.min(.64,Math.max(0,(ratio-.18)*1.7));
      f[g+2]*=1-drive*weight;f[g+3]*=1+drive*weight
     }

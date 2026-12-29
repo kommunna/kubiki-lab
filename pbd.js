@@ -215,12 +215,22 @@ class PressFlow {
   const dx=Math.max(0,Math.abs(u)-w+corner),dy=Math.max(0,Math.abs(v)-h+corner);
   return dx*dx+dy*dy<(r+corner*(o.kind==='bomb'?.89:1))**2
  }
- geometry(sim,solids){
+ geometry(sim,solids,occupancyOnly=false){
   const {W,H,sx,sy,near,free,links}=this;
   // Bit order is east, west, south, north. Mark closed forward links
   // first, then replace these with bidirectional open links.
   free.fill(0);links.fill(0);
   for(let j=1;j<H-1;j++)free.fill(1,j*W+1,(j+1)*W-1);
+  if(occupancyOnly){
+   // During assign a grain may reserve one adjacent site. crowded
+   // examines its 3x3 neighbourhood. The union therefore fits in
+   // radius two. Reuse the still-empty link array as a scratch mask.
+   for(const p of this.items){
+    const x=1+Math.floor(p.x/sx),y=1+Math.floor(p.y/sy);
+    const lo=Math.max(1,x-2),hi=Math.min(W-1,x+3);
+    for(let j=Math.max(1,y-2);j<=Math.min(H-2,y+2);j++)links.fill(1,j*W+lo,j*W+hi)
+   }
+  }
   // Mark the swept-disc clearance, not a body's bounding rectangle.
   // Continuous segment tests also cover thin or rotated walls.
   const r=sim.size*.049,span=Math.max(sx,sy);
@@ -238,6 +248,7 @@ class PressFlow {
    const c=Math.cos(b.angle),s=Math.sin(b.angle);
    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
     const k=j*W+i;
+    if(occupancyOnly&&!links[k])continue;
     near[k]=Math.max(near[k],proximity);
     if(!free[k])continue;
     probe.x=(i-.5)*sx;probe.y=(j-.5)*sy;
@@ -248,6 +259,7 @@ class PressFlow {
      free[k]=0;continue
     }
    }
+   if(occupancyOnly)continue;
    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
     const k=j*W+i;
     if(!free[k]||!free[k+1]&&!free[k+W])continue;
@@ -258,6 +270,7 @@ class PressFlow {
     if(free[k+W]&&faces.blocked(probe,0,sy,hits))links[k]|=4
    }
   }
+  if(occupancyOnly)return;
   for(let j=1;j<H-1;j++)for(let k=j*W+1;k<(j+1)*W-1;k++){
    const blocked=links[k];links[k]&=10;
    if(!free[k])continue;
@@ -523,8 +536,12 @@ class PressFlow {
  move(sand,sim,solids,press){
   const {items}=sand;
   this.time=sim.t;this.items=items;this.prepare(sim,items.length);
-  this.geometry(sim,solids);
-  this.guard(sim);
+  // A few grains of ash among many shards rarely need routing. The
+  // initial assignment uses occupancy, not the transfer graph. Build
+  // exactly the same links and guards if a transfer really starts.
+  const lazy=items.length<256&&solids.length>=8&&items.every(p=>p.cinder);
+  this.geometry(sim,solids,lazy);
+  if(!lazy)this.guard(sim);
   const end=this.assign(items,solids);
   const {W,H,sx,sy,at,extra,moved,near,owner}=this;
   this.pending=false;this.backlog=0;
@@ -537,7 +554,10 @@ class PressFlow {
   for(let i=0;i<end;i++){
    const a=extra[i],k=at[a];
    if(!(press&&near[k]===2)&&((items[a].rest&&near[k]!==2)||!this.crowded(k)))continue;
-   if(!started){this.distances();started=true}
+   if(!started){
+    if(lazy){this.geometry(sim,solids);this.guard(sim)}
+    this.distances();started=true
+   }
    // Cap repair work per tick. Under a deep press a fresh reverse
    // flood is cheaper than continually repairing every old label.
    if(budget<=0){
@@ -2152,7 +2172,7 @@ class PBDSand extends Grains {
    // The editable mask has staircase edges even on a perfect circle.
    // Use its smooth outer surface until the player cuts or deforms it.
    const disk=diskRadius(b);
-   if(!disk)this.contact.frame(b);
+   let prepared=false;
    const left=clamp(Math.floor((min.x-pad)/pitch)+2,0,cols-1),right=clamp(Math.floor((max.x+pad)/pitch)+2,0,cols-1);
    const top=Math.max(0,Math.floor((min.y-pad)/pitch)+2),bottom=Math.min(this.rows-1,Math.floor((max.y+pad)/pitch)+2);
    for(let j=top;j<=bottom;j++)for(let k=j*cols+left;k<=j*cols+right;k++){
@@ -2165,7 +2185,10 @@ class PBDSand extends Grains {
       if(d2>=(disk+r)**2)continue;
       const k=(disk+r)/Math.sqrt(d2||1);
       probe.x=b.position.x+(d2?dx*k:disk+r);probe.y=b.position.y+dy*k
-     }else if(!this.contact.resolve(sim,b,probe,r))continue;
+     }else{
+      if(!prepared){this.contact.frame(b);prepared=true}
+      if(!this.contact.resolve(sim,b,probe,r))continue
+     }
      if((probe.x-x[i])*gx+(probe.y-y[i])*gy<0){
       const p=items[i];
       if(!p.support&&!b.isSleeping&&!b.isStatic&&!sim.grab?.members.has(b)&&!sim.barriers?.list.includes(b))

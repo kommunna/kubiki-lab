@@ -271,6 +271,13 @@ class Grains{
    if(b.isStatic||b.isSensor||b.pocket||sim.grab?.parts.some(p=>p.b===b)||sim.lab.nails(b).length)continue;
    const lo=Math.max(0,Math.floor(b.bounds.min[u]/pitch)),hi=Math.min(cols-1,Math.floor(b.bounds.max[u]/pitch));
    if(hi<lo)continue;
+   // If the footprint covers no occupied column, the load pass below
+   // cannot find a hit. Avoid projecting every edge of a loose shard.
+   if(projectContacts&&b.art.charPiece){
+    let c=lo;
+    while(c<=hi&&surface[c]<0)c++;
+    if(c>hi)continue
+   }
    bottom.fill(Infinity,lo,hi+1);
    // Lower silhouette of the actual rotated convex parts in gravity coordinates.
    for(let j=b.parts.length>1?1:0;j<b.parts.length;j++){

@@ -64,6 +64,7 @@ console.log('OK: sand melt, cooling to shaped glass, snapshots, immersion heatin
  const sim=new S(900,600,60);
  const board=sim.shapes.create(sim,'wood','rectangle',{x:200,y:540,w:300,h:60});
  const area=board.art.mesh.cells.size;
+ let ash=0;sim.ashSound=cells=>{ash+=cells};
  for(let i=0;i<60;i++){
   sim.flame(210,570,3,.18);sim.tick();
   if(i===6)assert.ok(board.art.heat>0&&!board.art.fire)
@@ -77,9 +78,9 @@ console.log('OK: sand melt, cooling to shaped glass, snapshots, immersion heatin
  assert(sim.bodies.some(b=>b.art.charred?.size));
  assert(sim.bodies.some(b=>!b.art.brittle));
  run(sim,240);
- assert.equal(sim.bodies.reduce((n,b)=>n+b.art.mesh.cells.size,0),area);
+ assert.equal(sim.bodies.reduce((n,b)=>n+b.art.mesh.cells.size,ash),area);
  assert(sim.bodies.length>=12&&sim.bodies.length<=25);
- assert(!sim.grains.items.length);
+ assert(sim.grains.items.every(p=>p.kind==='ash'&&p.cinder));
  sim.restore(state);
  assert.ok(sim.bodies[0].art.embers instanceof Map);
  run(sim,20)

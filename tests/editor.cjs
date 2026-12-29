@@ -381,8 +381,12 @@ sim.gravity(0,0);
  mode('finger');world.pointerdown(event(400,130));window.pointerup(event(400,131));
  mode('pointer');world.pointerdown(event(480,150));window.pointerup(event(660,155));
  sim.gravity(0,0);
- for(let i=0;i<120;i++)sim.tick();
+ assert(sim.bodies.length===3&&sim.bodies.every(b=>b.art.brittle)&&!sim.pbd.items.length);
+ for(let i=0;i<35;i++)sim.tick();
  assert(sim.bodies.length>=18&&sim.bodies.every(b=>b.art.brittle)&&!sim.pbd.items.length);
+ for(let i=35;i<120;i++)sim.tick();
+ assert(sim.bodies.length&&sim.bodies.every(b=>b.art.brittle&&b.area>sim.size**2*sim.shapes.Ash.config.autoArea));
+ assert(sim.pbd.items.length&&sim.pbd.items.every(p=>p.cinder));
  sim.clear();selection.clear();undoStack.length=redoStack.length=0;
  console.log('OK: charcoal grab, pinch, finger, marquee, undo and no ash on contact')
 }

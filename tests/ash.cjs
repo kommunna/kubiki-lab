@@ -9,6 +9,18 @@ function tick(s,n=1){while(n-->0)s.tick()}
 function sample(s,x=450,y=570){
  const b=s.add('wood',x,y,0,0,{seed:349});s.burnout(b);return b
 }
+// Include chips already returned to PBD when checking material conservation.
+function collect(s){
+ const retired=[],remove=s.remove;
+ s.remove=function(b,...args){
+  if(b.art.brittle){
+   assert(b.area<=s.size*s.size*A.Ash.config.autoArea);
+   retired.push(b)
+  }
+  return remove.call(this,b,...args)
+ };
+ return retired
+}
 function single(){
  seed=175;
  const s=new S(900,600,60);
@@ -19,7 +31,7 @@ function single(){
 }
 {
  const s=new S(900,600,60),b=s.add('wood',450,570,0,0,{seed:349}),mass=b.mass,area=b.area;
- const changes=[];let ignition,cover,complete,last=1,cracks=0;
+ const retired=collect(s),changes=[];let ignition,cover,complete,last=1,cracks=0;
  for(let t=1;t<=2120;t++){
   if(t<=18)s.flame(450,570,3);
   s.tick();
@@ -27,8 +39,11 @@ function single(){
   if(!cover&&b.art.embers?.size>=.75*312)cover=t;
   if(!complete&&ignition&&!s.bodies.some(q=>q.art.fire))complete=t;
   if(!cracks&&b.art.carbon?.node&&b.art.carbon.score>A.Ash.config.crackAt)cracks=t;
-  if(last!==s.bodies.length)assert(s.bodies.every(q=>q.art.fire&&!q.art.brittle),'splits must precede burnout');
-  if(s.bodies.length!==last){last=s.bodies.length;changes.push(t)}
+  const count=s.bodies.length+retired.length;
+  if(count!==last){
+   assert(s.bodies.some(q=>q.art.fire&&!q.art.brittle),'splits must precede burnout');
+   last=count;changes.push(t)
+  }
  }
  assert(ignition>=9&&ignition<=18&&cover>=24&&cover<=48);
  assert(complete-ignition>=1750&&complete-ignition<=2000);
@@ -36,25 +51,33 @@ function single(){
  assert(changes[0]>cracks+100&&changes[0]<complete*.45);
  assert(changes.at(-1)-changes[0]>complete*.45&&changes.at(-1)<complete-60);
  assert(s.bodies.every(q=>q.art.brittle&&!q.art.fire&&q.art.mesh.carbonCut&&q.art.sheet.source===b.art.sheet.source));
- const cells=s.bodies.flatMap(p=>[...p.art.mesh.cells]);
+ const all=s.bodies.concat(retired);
+ assert(retired.length&&s.bodies.length);
+ const cells=all.flatMap(p=>[...p.art.mesh.cells]);
  assert.equal(cells.length,312);assert.equal(new Set(cells).size,312);
- assert(Math.abs(s.bodies.reduce((n,b)=>n+b.area,0)/area-1)<1e-6);
- assert(Math.abs(s.bodies.reduce((n,b)=>n+b.mass,0)/mass-A.Ash.config.density)<.002);
+ assert(Math.abs(all.reduce((n,b)=>n+b.area,0)/area-1)<1e-6);
+ assert(Math.abs(all.reduce((n,b)=>n+b.mass,0)/mass-A.Ash.config.density)<.002);
  assert(s.bodies.some(p=>p.art.mesh.rim.some(([x,y])=>Math.abs(x-Math.round(x))>.05&&Math.abs(y-Math.round(y))>.05)));
  assert(s.bodies.every(q=>s.engine.world.bodies.includes(q)&&s.pick(q.position)===q));
- assert.equal(s.pbd.items.length,0);
+ const grains=s.pbd.items.length;assert(grains>0);
  tick(s,600);
- assert.equal(s.bodies.length,last);assert(s.bodies.every(b=>b.isSleeping)&&!s.pbd.items.length);
+ assert.equal(s.bodies.length,last-retired.length);assert.equal(s.pbd.items.length,grains);
+ assert(s.bodies.every(b=>b.isSleeping));
  console.log('ignition, 75%, crack, burnout, split ticks',ignition,cover,cracks,complete,changes)
 }
 {
  const s=new S(1100,600,60),b=A.create(s,'wood','rectangle',{x:160,y:570,w:440,h:30},{seed:11});
+ const retired=collect(s);
  s.ignite(b);tick(s,2250);
- assert(s.bodies.length>=12&&s.bodies.length<=25);
- assert.equal(s.bodies.reduce((n,b)=>n+b.art.mesh.cells.size,0),132*9);
- assert(!s.pbd.items.length);
+ const all=s.bodies.concat(retired);
+ assert(all.length>=12&&all.length<=25);
+ assert.equal(all.reduce((n,b)=>n+b.art.mesh.cells.size,0),132*9);
+ assert(s.pbd.items.every(p=>p.kind==='ash'));
  console.log('long beam',s.bodies.length)
 }
+// The remaining fixtures isolate geometry, impact and identical PBD
+// initial conditions. Hold all chips until the scripted impact.
+A.Ash.config.autoArea=0;
 {
  const s=new S(900,600,60);s.gravity(0,0);
  const b=A.create(s,'wood','ring',{x:200,y:140,w:140,h:140},{seed:325});
