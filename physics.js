@@ -106,7 +106,7 @@ class Sandbox{
    }
    this.rebounds.clear()
   });
-  this.ashFx=[];this.ashPool=[];this.ashSequence=this.ashCarry=this.ashVolume=0;this.ashTime=-1;
+  this.ashFx=[];this.ashPool=[];this.ashCarry=this.ashVolume=0;
   this.blastTimes=[];this.bodies=[];this.walls=[];this.particles=[];this.rings=[];
   this.t=0;this.paused=false;this.grab=null;this.notify=notify;this.count=0;this.won=false;
   this.fusions=[];this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;this.cooling=false;
@@ -385,25 +385,12 @@ class Sandbox{
    }
   }
  }
- touchAsh(from,to=from,r=0,ms=16){
-  if(this.paused)return false;
-  let changed=false;
-  const pad=r+this.size*.07;
-  for(const b of this.bodies){
-   if(!b.art.charred?.size||b.pocket||b.isSensor)continue;
-   const {min,max}=b.bounds;
-   if(max.x<Math.min(from.x,to.x)-pad||min.x>Math.max(from.x,to.x)+pad||
-      max.y<Math.min(from.y,to.y)-pad||min.y>Math.max(from.y,to.y)+pad)continue;
-   if(Shapes.Ash.stroke(this,b,from,to,r,ms))changed=true
-  }
-  return changed
- }
  // A stroke supplies only the missing speed along the drag. No joints,
  // temporary bodies, teleports or impulses on a stationary press.
  pushFinger(from,to,r,ms){
   const dx=to.x-from.x,dy=to.y-from.y,len=Math.hypot(dx,dy);
   if(this.paused||!(r>0))return false;
-  if(!len)return this.touchAsh(from,to,r,ms);
+  if(!len)return false;
   const ux=dx/len,uy=dy/len,s=this.size;
   const speed=Math.min(s*.27,len*1000/(60*Math.max(5,ms||16)));
   const left=Math.min(from.x,to.x)-r,right=Math.max(from.x,to.x)+r;
@@ -412,7 +399,6 @@ class Sandbox{
   for(const b of this.bodies){
    const {min,max}=b.bounds;
    if(b.isSensor||b.pocket||max.x<left||max.y<top||min.x>right||min.y>bottom)continue;
-   if(b.art.charred?.size&&Shapes.Ash.stroke(this,b,from,to,r,ms)){changed=true;continue}
    if(b.isStatic)continue;
    const hit=fingerContact(b,from,ux,uy,len,r,left,top,right,bottom);
    if(!hit)continue;
@@ -673,7 +659,7 @@ class Sandbox{
      this.rebounds.set(obj,{nx,ny,incoming,out:incoming*obj.restitution,guard:true})
    }
    const shatters=obj.label==='glass'&&!obj.art.broken&&glassBreaks(obj,other,speed,this.size);
-   const crumbled=obj.art?.charred?.size&&Shapes.Ash.hit(this,obj,other,pair,speed);
+   const crumbled=obj.art?.brittle&&Shapes.Ash.hit(this,obj,other,pair,speed,side?rb:ra,side?ra:rb);
    const deforming=crumbled||!shatters&&Shapes.impact(this,obj,other,speed,pair);
    if(!deforming&&obj.label==='coal'&&obj.art&&!['sponge','rubber','slime','balloon','jelly'].includes(other.label)){
     const factor=other.isStatic?1:Math.min(1,Math.sqrt(2*other.mass/(obj.mass+other.mass)));
@@ -822,8 +808,10 @@ class Sandbox{
    for(const k of ['wetUntil','dryUntil','ready','nextDrip','dryAt','sticky','nextImpact','steamAt','biteAt','wakeUntil']){
     if(o[k]!=null)o[k]+=elapsed
    }
-   for(const map of [o.charred,o.ashWave])if(map)for(const [i,t] of map)map.set(i,t+elapsed);
-   if(o.ashNext!=null)o.ashNext+=elapsed;
+   if(o.charred)for(const [i,t] of o.charred)o.charred.set(i,t+elapsed);
+   if(o.carbon)o.carbon.after+=elapsed;
+   if(o.wicking)o.wicking+=elapsed;
+   if(o.readyImpact)o.readyImpact+=elapsed;
    if(o.lastGlow!=null)o.lastGlow+=elapsed;
    for(let r=o.relax;r;r=r.next)r.at+=elapsed
   }
@@ -844,7 +832,7 @@ class Sandbox{
  snapshot(){
   const {t,w,h,bodies,balloons,particles,rings,gusts,links,count}=this;
   const {queue,joints}=this.lab;
-  const snapshot=structuredClone({t,w,h,bodies,balloons,particles,rings,gusts,links,count,ashFx:this.ashFx,ashCarry:this.ashCarry,ashSequence:this.ashSequence,
+  const snapshot=structuredClone({t,w,h,bodies,balloons,particles,rings,gusts,links,count,ashFx:this.ashFx,ashCarry:this.ashCarry,
    queue,joints,items:this.grains.items,pbd:this.pbd.items,sandRest:this.pbd.restState(),
    gravity:this.engine.gravity,clock:this.engine.timing.timestamp});
   snapshot.drops=this.water.snapshot();return snapshot
@@ -854,7 +842,7 @@ class Sandbox{
   const {t,w,h,bodies,balloons,particles,rings,gusts,links,count}=state;
   if(this.w!==w||this.h!==h)this.setWalls(w,h);
   Object.assign(this,{t,w,h,bodies,balloons,particles,rings,gusts,links,count});
-  this.ashFx=state.ashFx||[];this.ashCarry=state.ashCarry||0;this.ashSequence=state.ashSequence||0;
+  this.ashFx=state.ashFx||[];this.ashCarry=state.ashCarry||0;
   this.crop=new WeakMap();this.engine.timing.timestamp=state.clock;
   Object.assign(this.engine.gravity,state.gravity);
   this.lab.queue=state.queue;this.lab.joints=state.joints;
@@ -912,7 +900,7 @@ class Sandbox{
  clear(){
   for(const f of [...this.balloons])this.pop(f);
   this.blastTimes=[];this.fusions.length=0;this.lab.clear();this.links.clear();this.pbd.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)this.engine.world.remove(b);
-  this.ashFx.length=this.ashPool.length=this.ashSequence=this.ashCarry=this.ashVolume=0;this.ashTime=-1;
+  this.ashFx.length=this.ashPool.length=this.ashCarry=this.ashVolume=0;
   this.bodies.length=this.particles.length=this.rings.length=this.gusts.length=0;this.launches.clear();this.count=0;
  }
  setWalls(w,h){
@@ -1060,7 +1048,6 @@ class Sandbox{
  hold(b,p,group=[b],time){
   this.release();
   this.finalSweep=null;
-  if(b.art.charred?.size&&Shapes.Ash.stroke(this,b,p))return;
   if((b.isStatic&&!b.isSensor)||this.lab.nails(b).length)return;
   const all=Array.from(group),target={x:p.x,y:p.y};
   // Keep the clicked member as the reference frame for a selection.
@@ -1583,22 +1570,37 @@ class Sandbox{
   }else this.throwGroup(g,k)
  }
  particle(x,y,vx,vy,r,life,type){
-  this.particles.push({x,y,vx,vy,r,life,total:life,type});
+  const p={x,y,vx,vy,r,life,total:life,type};
+  if(type==='flame'){
+   p.phase=0;p.curl=0;p.dx=vx;p.dy=vy;p.sx=0;p.sy=0;p.width=r
+  }
+  this.particles.push(p);
   if(this.particles.length>2200)this.particles.splice(0,100);
  }
- flame(x,y,n=6,spread=.14,secondary=false){
-  const s=this.size;
+ flame(x,y,n=6,spread=.14,secondary=false,source=null){
+  const s=this.size,g=this.engine.gravity,mag=Math.hypot(g.x,g.y);
+  const ux=mag?-g.x/mag:0,uy=mag?-g.y/mag:0;
+  // Rigid bodies store displacement per 60 Hz tick. The air field uses
+  // pixels per second. Take the velocity at the emitting point, not the COM.
+  const sx=source?60*(source.velocity.x-source.angularVelocity*(y-source.position.y)):0;
+  const sy=source?60*(source.velocity.y+source.angularVelocity*(x-source.position.x)):0;
   for(let i=0;i<n;i++){
-   let t=rand(0,6.283),r=rand(.02,spread)*s,k=rand(.3,1.55)*s;
-   this.particle(x+Math.cos(t)*r,y+Math.sin(t)*r,Math.cos(t)*k,Math.sin(t)*k-s*.64,s*rand(.085,.24),rand(.38,.9),'flame');
+   const t=rand(0,6.283),r=rand(.02,spread)*s,k=(secondary?rand(.21,.88):rand(.3,1.55))*s;
+   const lift=(secondary?rand(.36,1.18):.64)*s,rx=Math.cos(t),ry=Math.sin(t);
+   const vx=.36*sx+rx*k+ux*lift,vy=.36*sy+ry*k+uy*lift;
+   this.particle(x+rx*r,y+ry*r,vx,vy,s*(secondary?.122:rand(.14,.265)),secondary?rand(.31,.59):rand(.38,.9),'flame');
    const f=this.particles.at(-1);
-   f.weakAt=secondary?f.life+1:f.life-.14;
+   f.weakAt=secondary?f.life+1:f.life-(n>=6?.245:.14);
+   f.flux=secondary?.01:.011;f.phase=t;f.curl=(source?.angularVelocity||0)*60;
+   f.sx=sx;f.sy=sy;f.dx=vx-sx;f.dy=vy-sy;
+   f.width=s*(.166+.048*Math.sin(t*7));f.intensity=secondary?.89:1
   }
  }
  heatAt(x,y,reach,power,weak=false){
   for(let b of this.bodies){
-   const o=b.art;if(b.isSensor||o.charring||o.fire&&weak)continue;
+   const o=b.art;if(b.isSensor||o.charring||o.brittle||o.fire&&weak)continue;
    if(o.mesh){
+    if(x<b.bounds.min.x-reach||x>b.bounds.max.x+reach||y<b.bounds.min.y-reach||y>b.bounds.max.y+reach)continue;
     if(!Shapes.reaches(b,{x,y},reach))continue
    }else if((b.position.x-x)**2+(b.position.y-y)**2>(o.s*.55+reach)**2)continue;
    if(o.kind==='wood'||o.kind==='coal'){
@@ -1761,16 +1763,16 @@ class Sandbox{
   this.pbd.blast(this,x,y,reach,airborne);
   for(const a of [...this.bodies]){
    const dx=a.position.x-x,dy=a.position.y-y,d=Math.hypot(dx,dy),o=a.art;
-   if(o.charred?.size&&Shapes.Ash.blast(this,a,x,y,reach)){
+   if(o.brittle&&Shapes.Ash.blast(this,a,x,y,reach)){
     if(airborne)this.awardHouston();
-    if(o.brittle)continue
+    continue
    }
-   if(!o.ashWave?.size&&Shapes.deformable(a)&&o.kind!=='glass'&&o.kind!=='coal'&&
+   if(Shapes.deformable(a)&&o.kind!=='glass'&&o.kind!=='coal'&&
       (o.kind==='iron'||o.kind==='wood'||d<=s*(small?1.12:2.55)+Math.hypot(o.width,o.height)*o.s)){
     if(Shapes.blastDamage(this,a,{x,y},small)&&airborne)this.awardHouston();
     if(!this.bodies.includes(a))continue
    }
-   if(o.kind==='coal'&&!o.ashWave?.size&&d<s*(small?1.6:2.7)){
+   if(o.kind==='coal'&&d<s*(small?1.6:2.7)){
     const p=Shapes.local(a,{x,y}),scale=Math.max(1,Math.abs(p.x)/(o.width*9),Math.abs(p.y)/(o.height*9));
     if(o.custom&&o.mesh)Shapes.blastDamage(this,a,{x,y},small);
     else o.fracturing={x:p.x/scale,y:p.y/scale,nx:-p.x,ny:-p.y}
@@ -1809,9 +1811,10 @@ class Sandbox{
   this.pack();this.lab.before();this.inflate();this.pull();this.blow();this.stick();
   if(this.pbd.sleepers.size)this.pbd.beforeStep();
   this.barriers.begin(this);
-  let press=this.grab?.pending?this.grab:null;
+  const press=this.grab?.pending?this.grab:null;
   this.integrate();this.carry();
   Shapes.pressBeams(this);
+  Shapes.Ash.loads(this,press);
   if(this.fusions.length){
    const merged=new Map();
    for(const hit of this.fusions){
@@ -1835,7 +1838,15 @@ class Sandbox{
   }
   this.launches.clear();
   // Transfer energy before a water contact turns a flame into steam.
-  for(const p of this.particles)if(p.type==='flame')this.heatAt(p.x,p.y,p.r*.86,.011,p.life<p.weakAt);
+  // Spent and already burning bodies are inert to weak airborne heat.
+  // A fully engulfed pile has no receiver for these thousands of samples.
+  if(this.particles.length){
+   const receptive=this.bodies.some(b=>!b.art.brittle&&!b.art.fire&&!b.isSensor);
+   for(const p of this.particles)if(p.type==='flame'){
+    const weak=p.life<p.weakAt;
+    if(!weak||receptive)this.heatAt(p.x,p.y,p.r*.86,p.flux??.011,weak)
+   }
+  }
   const timing=this.profile;
   let start=timing&&performance.now();
   this.water.step(this);
@@ -1850,7 +1861,14 @@ class Sandbox{
   for(let p of this.particles){
    p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;
    if(p.type==='flame'){
-    p.vx*=.976;p.vy-=s*dt*2;
+    const g=this.engine.gravity,m=Math.hypot(g.x,g.y),a=dt*s*5.45/Math.max(.92,m);
+    const age=p.total-p.life,wobble=s*dt*1.94*Math.sin(16*age+p.phase);
+    // Keep old air moving while the new buoyancy vector turns the plume.
+    const rx=p.vx,ry=p.vy,k=clamp(p.curl*dt*.48,-.26,.26);
+    p.vx=.954*rx-g.x*a+g.y*wobble-ry*k;
+    p.vy=.954*ry-g.y*a-g.x*wobble+rx*k;
+    p.curl*=.94;p.sx*=.976;p.sy*=.976;
+    p.dx+=(p.vx-p.sx-p.dx)*.21;p.dy+=(p.vy-p.sy-p.dy)*.21;
    }else if(p.type==='air'){p.vx*=.98;p.vy*=.98}
    else if(p.type==='splinter'){
     const g=this.engine.gravity;
@@ -1901,8 +1919,7 @@ class Sandbox{
     }else Shapes.burn(this,b);
     if(!this.bodies.includes(b))continue
    }
-   if(press&&o.charred?.size){Shapes.Ash.press(this,press);press=null}
-   if(o.ashWave?.size){
+   if(o.fire||o.brittle||o.carbon){
     Shapes.Ash.advance(this,b);
     if(!this.bodies.includes(b))continue
    }

@@ -40,14 +40,14 @@ try{
   assert(mass<initial*.95&&b.art.fire&&!b.art.charred?.size);
   soak(s,b);tick(s,655);
   assert(!b.art.fire&&!b.art.damp.size&&b.art.quenched.size);
-  assert(!s.touchAsh({x:450,y:570}),'quenched wood must stay solid');
+  assert(s.pick({x:450,y:570})===b&&!s.pbd.items.length);
   const old=s.snapshot(),burns=new Map(b.art.quenched);
   const print=n=>(100*n/initial).toFixed(2)+'%';
   b.art.focus={x:0,y:0};s.ignite(b);tick(s);
   assert(b.art.fire&&b.mass<=mass+1e-8&&b.art.strength<=strength+1e-8,'relighting must not heal wood');
   for(const [id,age] of b.art.embers){
    assert(!b.art.quenched.has(id));
-   if(burns.has(id))assert(age>=Math.round(burns.get(id)*15))
+   if(burns.has(id))assert(age>=Math.round(burns.get(id)*A.Ash.lifetime(b.art)))
   }
   console.log('Dry and relit mass:',print(mass),print(b.mass));
   tick(s,360);
@@ -68,7 +68,7 @@ try{
   const {s,b}=cube();
   s.burnout(b);soak(s,b);
   assert.equal(b.art.damp.size,b.art.charred.size);
-  assert(s.touchAsh({x:424,y:570}));
+  tick(s,100);s.blast(450,570,false,false);
   for(let i=0;i<60;i++){
    s.tick();assert(!s.ashFx.some(p=>p.k===3),'wet ash emitted a spark')
   }
@@ -86,41 +86,5 @@ try{
   }
   assert(cold>0&&hot>0);
   console.log('Local splash preserves neighbouring hot cells OK')
- }
- {
-  reset();
-  const s=new S(900,600,60),b=A.create(s,'wood','rectangle',{x:200,y:540,w:300,h:60});
-  s.burnout(b);tick(s,100);
-  const left={x:205,y:570},right={x:495,y:570},middle={x:350,y:570};
-  assert(s.touchAsh(left));tick(s,6);
-  assert(!s.pick(left)&&s.pick(right));
-  const before=new Map(b.art.ashWave);
-  assert(s.touchAsh(right));
-  for(const [id,t] of b.art.ashWave)assert(t<=before.get(id),'second touch delayed existing wave');
-  const saved=s.snapshot();
-  let elapsed=0;
-  while(s.pick(right)&&elapsed<20){s.tick();elapsed++}
-  assert(elapsed<=4&&s.pick(middle));
-  console.log('Second end opened after',elapsed,'tick(s)');
-  s.restore(saved);
-  tick(s,12);
-  assert(!s.pick(right)&&!s.pick({x:479,y:570})&&s.pick(middle));
-  tick(s,140);
-  assert.equal(s.bodies.length,0);
-  assert(s.pbd.items.length>0&&s.pbd.items.length<=A.Ash.config.maxAsh);
-  console.log('Two merging fronts, restore and deposit OK')
- }
- {
-  reset();
-  const s=new S(900,600,60),b=A.create(s,'wood','rectangle',{x:200,y:540,w:300,h:60});
-  const m=b.art.mesh,X=i=>i-Math.round(i/65536)*65536;
-  const left=[...m.cells].filter(i=>X(i)<40),right=[...m.cells].filter(i=>X(i)>56);
-  A.Ash.spent(s,b,m,[...left,...right]);
-  assert(s.touchAsh({x:203,y:570}));
-  assert(s.touchAsh({x:325,y:570}));
-  tick(s,100);
-  assert(s.pick({x:350,y:570})&&s.pick({x:480,y:570}));
-  assert.equal(b.art.charred.size,right.length);
-  console.log('Extra touch cannot cross fresh wood OK')
  }
 }finally{Math.random=originalRandom}

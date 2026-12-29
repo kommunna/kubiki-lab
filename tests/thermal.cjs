@@ -59,31 +59,25 @@ function run(sim,n){for(let i=0;i<n;i++)sim.tick()}
 console.log('OK: sand melt, cooling to shaped glass, snapshots, immersion heating, large plate absorption');
 
 // A surface fire starts locally. The far end remains cold and the board
-// retains its area until the player touches the spent edge.
+// retains its total area through progressive cuts.
 {
  const sim=new S(900,600,60);
  const board=sim.shapes.create(sim,'wood','rectangle',{x:200,y:540,w:300,h:60});
  const area=board.art.mesh.cells.size;
  for(let i=0;i<60;i++){
   sim.flame(210,570,3,.18);sim.tick();
-  if(i===18)assert.ok(board.art.heat>0&&!board.art.fire)
+  if(i===6)assert.ok(board.art.heat>0&&!board.art.fire)
  }
  assert.ok(board.art.fire);
  const state=sim.snapshot();
- run(sim,200);
- const cells=board.art.mesh.cells;
- assert.equal(cells.size,area);
- assert(board.art.charred?.size>0&&!board.art.brittle);
+ assert([...board.art.embers.keys()].every(id=>id%65536<75));
+ run(sim,210);
+ assert(sim.bodies.some(b=>b.art.charred?.size));
+ assert(sim.bodies.some(b=>!b.art.brittle));
+ run(sim,240);
+ assert.equal(sim.bodies.reduce((n,b)=>n+b.art.mesh.cells.size,0),area);
+ assert(sim.bodies.length>=12&&sim.bodies.length<=25);
  assert(!sim.grains.items.length);
- const point=sim.shapes.world(board,2-board.art.mesh.cx,0);
- assert(sim.touchAsh(point));
- run(sim,35);
- const remainder=board.art.mesh.cells;
- assert(remainder.size<area&&remainder.size>area*.4);
- // A stochastic front may leave a thin lip at the edge.
- const xs=[...remainder].map(i=>i-Math.round(i/65536)*65536);
- assert.ok(xs.filter(x=>x<10).length<120&&xs.filter(x=>x>=80).length===180);
- assert.ok(sim.grains.items.some(p=>p.kind==='ash'));
  sim.restore(state);
  assert.ok(sim.bodies[0].art.embers instanceof Map);
  run(sim,20)
@@ -92,9 +86,9 @@ console.log('OK: sand melt, cooling to shaped glass, snapshots, immersion heatin
  const sim=new S(900,600,60);
  const first=sim.add('wood',300,570),second=sim.add('wood',360,570);
  const far=sim.add('wood',690,570);
- for(let i=0;i<60;i++){sim.flame(300,570,3,.18);sim.tick()}
+ for(let i=0;i<20;i++){sim.flame(300,570,3,.18);sim.tick()}
  assert.ok(first.art.fire&&!second.art.fire);
- run(sim,130);
+ run(sim,95);
  assert.ok(second.art.fire&&!far.art.fire);
  run(sim,180);assert.equal(sim.won,false,'one burning log cannot count as three')
 }

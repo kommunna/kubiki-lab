@@ -640,7 +640,7 @@ function stamped(c,b,m,path,detail,w,h,cx,cy,bake=false){
  // or relit faces immediately go back to the live overlay. Revision and
  // water stamp also cover changes to a reused map between two renders.
  const stain=o.quenched?.size&&!o.charred?.size&&!r&&!o.fire&&!o.heat&&!o.focus&&
-  !o.damp?.size&&!o.temper&&!o.ashWave?.size?o.quenched:null;
+  !o.damp?.size&&!o.temper?o.quenched:null;
  let item=stamps.get(b);
  if(!item||item.atlas!==atlas||atlas.owners[item.slot]!==item.ticket||item.path!==path||item.sheet!==o.sheet||
     item.stain!==stain||stain&&(item.scorchRevision!==o.burnRevision||item.wetFrame!==o.wetFrame)||
@@ -1823,6 +1823,76 @@ function drawCinders(c,sim){
  }
  c.globalAlpha=1
 }
+// Merge tapered, curved traces into a low resolution density field.
+// Heat transfer never samples this buffer. Reuse it across frames and
+// grow only in tile increments, even with a rapidly changing plume.
+const flames=new WeakMap();
+function firelight(c,particles,s,time,sim){
+ let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity,n=0;
+ for(const p of particles)if(p.type==='flame'){
+  l=Math.min(l,p.x);t=Math.min(t,p.y);r=Math.max(r,p.x);b=Math.max(b,p.y);n++
+ }
+ if(!n)return;
+ const step=Math.max(1/pixelScale,Math.min(1.65,s/62),Math.floor(s*Math.sqrt(n)/407*2)*.5,
+  Math.sqrt((r-l+s*3)*(b-t+s*3)/315000));
+ l=Math.floor((l-s*1.65)/step);t=Math.floor((t-s*1.65)/step);
+ const w=Math.ceil((r+s*1.65)/step)-l,h=Math.ceil((b+s*1.65)/step)-t;
+ if(!Number.isFinite(w+h)||w<1||h<1||w*h>850000)return;
+ let f=flames.get(sim);
+ if(!f||w>f.w||h>f.h){
+  // Do not thrash between a tall and a wide plume after a gravity turn.
+  let W=Math.max(f?.w||0,Math.ceil(w/64)*64),H=Math.max(f?.h||0,Math.ceil(h/64)*64);
+  if(W*H>930000){W=Math.ceil(w/64)*64;H=Math.ceil(h/64)*64}
+  const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(W,H):document.createElement('canvas');
+  canvas.width=W;canvas.height=H;
+  const ctx=canvas.getContext('2d');
+  f={w:W,h:H,canvas,ctx,buf:new Float32Array(W*H),img:ctx.createImageData(W,H)};
+  flames.set(sim,f)
+ }
+ const field=f.buf,a=f.img.data;
+ field.fill(0,0,w*h);
+ for(const p of particles){
+  if(p.type!=='flame')continue;
+  const life=p.life/p.total,heat=life*(p.intensity||1);
+  if(heat<.06)continue;
+  const speed=Math.hypot(p.dx,p.dy)||1;
+  const dx=p.dx/speed,dy=p.dy/speed,x=p.x/step-l,y=p.y/step-t;
+  const phase=p.phase+time*11;
+  const width=Math.max(1,p.width*(.38+.96*life)/step);
+  const length=width*(1.72+Math.min(3.3,speed/s*.67)+.39*Math.sin(phase));
+  const bow=width*(.58*Math.sin(phase*.75)+.68*Math.tanh(p.curl*.4));
+  const power=(.23+heat*.86)*Math.min(1,heat*3);
+  const samples=Math.ceil(length/width*(step>2.6?2.23:3.15));
+  for(let i=0;i<samples;i++){
+   const k=i/samples,v=k*length,z=bow*k*(2.5*k-1.6);
+   const cx=x+dx*v+dy*z,cy=y+dy*v-dx*z,rad=width*(1-k*k*.92),inv=1/(rad*rad);
+   const x0=Math.max(0,Math.floor(cx-rad)),x1=Math.min(w-1,Math.ceil(cx+rad));
+   const y0=Math.max(0,Math.floor(cy-rad)),y1=Math.min(h-1,Math.ceil(cy+rad));
+   const strength=power*(1-k*.63);
+   for(let j=y0;j<=y1;j++){
+    const row=j*w,d=1-(j-cy)*(j-cy)*inv;
+    for(let i=x0;i<=x1;i++){
+     const v=d-(i-cx)*(i-cx)*inv;
+     if(v>0){
+      const add=v*strength,old=field[row+i];
+      field[row+i]=Math.max(old,add)+.054*Math.min(old,add)
+     }
+    }
+   }
+  }
+ }
+ for(let y=0;y<h;y++)for(let x=0,i=y*f.w*4;x<w;x++,i+=4){
+  const v=field[y*w+x];
+  if(v<.083){a[i+3]=0;continue}
+  const hot=Math.min(1,Math.max(0,(v-.585)*9)),core=Math.min(1,Math.max(0,(v-.87)*7));
+  a[i]=Math.min(255,215+v*88);a[i+1]=Math.min(139,36+v*173)+hot*64+core*39;
+  a[i+2]=Math.max(16,54-v*72)+hot*32+core*113;
+  a[i+3]=Math.min(248,(v-.083)*970)
+ }
+ f.ctx.putImageData(f.img,0,0,0,0,w,h);
+ c.save();c.imageSmoothingEnabled=true;c.globalAlpha=1;
+ c.drawImage(f.canvas,0,0,w,h,l*step,t*step,w*step,h*step);c.restore()
+}
 function draw(c,sim,preview,metal){
  const {w,h,bodies,particles,rings,size:s}=sim;
  pixelScale=Math.abs(c.getTransform?.()?.a)||1;paintBudget=24;paintFrame++;
@@ -1880,7 +1950,7 @@ function draw(c,sim,preview,metal){
    paint(c,o.kind,0,0,o.s,o.pair??o.color,sim.t);c.restore()
   }
   if(o.charred?.size||o.temper||o.fire||o.focus||o.damp?.size||
-     o.quenched?.size&&stamps.get(b)?.dryPaint!==paintFrame)Shapes.scorch(c,b,sim.t);
+     o.quenched?.size&&stamps.get(b)?.dryPaint!==paintFrame)Shapes.scorch(c,b,sim.t,false,sim.burning>8);
   if(o.heat>.02&&!o.focus&&o.kind!=='iron'&&o.kind!=='ice'&&!o.fire){
    c.save();c.globalAlpha=.52*o.heat*(o.fade??1);c.fillStyle='#ff5a17';
    if(o.mesh){
@@ -1929,7 +1999,9 @@ function draw(c,sim,preview,metal){
   c.beginPath();c.arc(r.x,r.y,s*(.42+7*r.t),0,Math.PI*2);c.stroke()
  }
  if(sim.ashFx?.length)drawCinders(c,sim);
+ if(particles.length)firelight(c,particles,s,sim.t,sim);
  for(let p of particles){
+  if(p.type==='flame')continue;
   const f=p.life/p.total,rad=p.r*(.28+f*.8);
   c.globalAlpha=Math.min(1,f*3)*.84;
   if(p.type==='sawdust'){

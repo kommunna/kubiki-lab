@@ -195,7 +195,7 @@ if(process.argv.includes('--fragments')){
 if(process.argv.includes('--fire')){
  // Run the two complete engines with private global objects and independent,
  // reproducible streams of random numbers. No patching of window.Math.
- const lanes=[read('versions/v133/test.html'),study].map(html=>{
+ const lanes=[read('versions/v134/test.html'),study].map(html=>{
   const code=Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1]);
   if(!code[18].includes('class Sandbox')||!code[19].includes('const Art='))throw Error('Missing fire reference');
   const seed='const Math=Object.create(globalThis.math);let value;globalThis.resetSeed=()=>value=175;globalThis.resetSeed();Math.random=()=>((value=Math.imul(value,1664525)+1013904223>>>0)/4294967296);';

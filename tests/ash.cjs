@@ -1,158 +1,178 @@
 'use strict';
-// Run separately from the benchmark so frame timing never decides correctness.
+// Exercise the ordinary body, constraint, contact and PBD paths. No
+// injected contact events or calls to the fragmentation implementation.
 const assert=require('node:assert/strict');
-const S=require('../physics'),Shapes=require('../shapes'),{Body}=require('../bodies');
-const {Ash}=Shapes;
+const S=require('../physics'),A=require('../shapes'),{Body}=require('../bodies'),{Sleeping}=require('../contacts');
 let seed=175;
 Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
 function tick(s,n=1){while(n-->0)s.tick()}
 function sample(s,x=450,y=570){
- const b=s.add('wood',x,y);s.burnout(b);return b
+ const b=s.add('wood',x,y,0,0,{seed:349});s.burnout(b);return b
 }
-function duration(s,b){
- let ticks=0;
- while(s.bodies.includes(b)&&ticks<120){tick(s);ticks++}
- assert(!s.bodies.includes(b));return ticks
+function single(){
+ seed=175;
+ const s=new S(900,600,60);
+ sample(s);tick(s,140);
+ const b=s.bodies.sort((a,b)=>b.mass-a.mass)[0];
+ for(const p of [...s.bodies])if(p!==b)s.remove(p);
+ assert(b.art.charPiece);return {s,b}
 }
-const at=(x,y)=>({x,y});
 {
- const s=new S(900,600,60),b=s.add('wood',450,570),before=[b.mass,b.density,b.restitution];
- for(let j=0;j<60;j++){s.flame(450,570,3);s.tick()}
- assert(b.art.fire);tick(s,100);
- assert(b.art.embers.size&&b.art.charred.size&&!b.art.brittle);
- assert(b.mass<before[0]&&b.mass>before[0]*Ash.config.density);
- tick(s,370);
- assert(b.art.brittle&&!b.art.fire&&b.art.charred.size===312);
- assert(!s.ashFx.length&&!s.pbd.items.length&&s.bodies.length===1);
- assert(b.density<before[1]&&b.restitution<=before[2]&&b.art.strength<.05);
- const original=structuredClone(s.snapshot());
- const p=at(b.position.x-29,b.position.y);
- for(let i=0;i<100;i++)assert.equal(s.pick(p),b);
- assert(!b.art.ashWave);s.hold(b,p);
- assert(!s.grab&&b.art.ashWave.size===312);tick(s,6);
- assert(!s.pick(p)&&s.pick(at(472,570))===b);
- assert(s.pbd.items.every(p=>p.x<445));
- assert(!s.ashFx.some(p=>p.k===3));
- s.paused=true;const stopped=s.snapshot();tick(s,60);
- assert.deepEqual(s.snapshot(),stopped);
- s.paused=false;
- const elapsed=6+duration(s,b);
- assert(elapsed>=18&&elapsed<=48);
- tick(s,155);
- assert(!s.ashFx.length&&s.pbd.items.length>30);
- assert(!s.pick(at(450,570))&&!s.engine.world.bodies.includes(b));
+ const s=new S(900,600,60),b=s.add('wood',450,570,0,0,{seed:349}),mass=b.mass,area=b.area;
+ const changes=[];let ignition,cover,complete,last=1,cracks=false;
+ for(let t=1;t<=260;t++){
+  if(t<=18)s.flame(450,570,3);
+  s.tick();
+  if(!ignition&&b.art.fire)ignition=t;
+  if(!cover&&b.art.embers?.size>=.75*312)cover=t;
+  if(!complete&&ignition&&!s.bodies.some(q=>q.art.fire))complete=t;
+  if(last===1&&b.art.carbon?.node&&b.art.carbon.score>A.Ash.config.crackAt)cracks=true;
+  if(s.bodies.length!==last){last=s.bodies.length;changes.push(t)}
+ }
+ assert(ignition>=9&&ignition<=18&&cover>=24&&cover<=48);
+ assert(complete-ignition>=120&&complete-ignition<=240);
+ assert(cracks&&changes.length>=4&&last>=6&&last<=12);
+ assert(s.bodies.every(q=>q.art.brittle&&!q.art.fire&&q.art.mesh.carbonCut&&q.art.sheet.source===b.art.sheet.source));
+ const cells=s.bodies.flatMap(p=>[...p.art.mesh.cells]);
+ assert.equal(cells.length,312);assert.equal(new Set(cells).size,312);
+ assert(Math.abs(s.bodies.reduce((n,b)=>n+b.area,0)/area-1)<1e-6);
+ assert(Math.abs(s.bodies.reduce((n,b)=>n+b.mass,0)/mass-A.Ash.config.density)<.002);
+ assert(s.bodies.some(p=>p.art.mesh.rim.some(([x,y])=>Math.abs(x-Math.round(x))>.05&&Math.abs(y-Math.round(y))>.05)));
+ assert(s.bodies.every(q=>s.engine.world.bodies.includes(q)&&s.pick(q.position)===q));
+ assert.equal(s.pbd.items.length,0);
+ tick(s,600);
+ assert.equal(s.bodies.length,last);assert(s.bodies.every(b=>b.isSleeping)&&!s.pbd.items.length);
+ console.log('ignition, 75%, burnout, split ticks',ignition,cover,complete,changes)
+}
+{
+ const s=new S(1100,600,60),b=A.create(s,'wood','rectangle',{x:160,y:570,w:440,h:30},{seed:11});
+ s.ignite(b);tick(s,450);
+ assert(s.bodies.length>=12&&s.bodies.length<=25);
+ assert.equal(s.bodies.reduce((n,b)=>n+b.art.mesh.cells.size,0),132*9);
+ assert(!s.pbd.items.length);
+ console.log('long beam',s.bodies.length)
+}
+{
+ const s=new S(900,600,60);s.gravity(0,0);
+ const b=A.create(s,'wood','ring',{x:200,y:140,w:140,h:140},{seed:325});
+ Body.setAngle(b,.73);s.burnout(b);
+ const center={...b.position},count=b.art.mesh.cells.size;
+ tick(s,13);
+ const snap=s.snapshot();tick(s,115);
+ const pattern=()=>s.bodies.map(b=>b.art.mesh.loops);
+ const first=pattern();
+ assert(!s.pick(center)&&s.bodies.length>5);
+ assert.equal(s.bodies.reduce((n,b)=>n+b.art.mesh.cells.size,0),count);
+ s.restore(snap);tick(s,115);
+ assert.deepEqual(pattern(),first);
+ console.log('rotated hole, deterministic replay',s.bodies.length)
+}
+{
+ const {s,b}=single();
+ const start={...b.position};
+ s.hold(b,start,[b],0);assert(s.grab);
+ for(let i=1;i<=110;i++){
+  s.move({x:start.x+1.2*i,y:start.y-60*Math.sin(i*Math.PI/110)},i*16.66);tick(s)
+ }
+ s.release();tick(s,130);
+ assert(s.bodies.includes(b)&&b.position.x>start.x+92&&!s.pbd.items.length);
+ const p={...b.position};
+ s.pushFinger(p,p,7,16);s.pushFinger(p,{x:p.x+.5,y:p.y},7,16);
+ assert(!A.bendHandle(s,b,p));A.displace(s,b,p,{x:p.x+1,y:p.y},8);
+ tick(s,25);assert(s.bodies.includes(b)&&!s.pbd.items.length);
+ s.paused=true;const snapshot=s.snapshot();tick(s,60);assert.deepEqual(s.snapshot(),snapshot);
+ console.log('carry, place, finger, editor and pause OK')
+}
+function strike(speed){
+ const {s,b}=single();
+ Body.setPosition(b,{x:450,y:560});Body.setVelocity(b,{x:0,y:speed});tick(s,16);
+ return {s,b}
+}
+{
+ assert.equal(strike(1).s.bodies.length,1);
+ assert.equal(strike(6).s.bodies.length,2);
+ const {s,b}=strike(16);
+ assert(!s.bodies.length&&s.pbd.items.length>1&&!s.engine.world.bodies.includes(b));
  assert(!s.engine.pairs.list.some(p=>p.collision.parentA===b||p.collision.parentB===b));
- assert(s.pbd.items.every(p=>p.kind==='ash'&&p.y>535));
+ assert(s.pbd.items.every(p=>p.kind==='ash'&&p.r>=2.61&&p.r<=3.33&&p.loadFactor===.26));
+ console.log('soft, medium and hard drop',s.pbd.items.length,'grains')
+}
+for(const side of [false,true]){
+ const {s,b}=single();
+ Body.setPosition(b,{x:side?899-(b.bounds.max.x-b.position.x):450,y:599-(b.bounds.max.y-b.position.y)});
+ const w=side?s.add('iron',b.bounds.min.x-32,570):s.add('iron',450,b.bounds.min.y-32);
+ const {x,y}=w.position;s.hold(w,{x,y},[w],0);
+ for(let i=1;i<=45&&s.bodies.includes(b);i++){
+  s.move({x:x+(side?2*i:0),y:y+(side?0:2*i)},i*16.67);s.tick()
+ }
+ assert(!s.bodies.includes(b)&&s.pbd.items.length&&s.bodies.includes(w));
+ assert(b.art.crush?.damage>=1);
+ console.log(side?'sweep against wall':'vertical compression',b.art.crush.damage)
+}
+{
+ const {s,b}=single();Sleeping.set(b,false);
+ Body.setPosition(b,{x:455,y:60});tick(s,110);
+ assert(!s.bodies.includes(b)&&s.pbd.items.length);
+ const other=single();tick(other.s,160);
+ other.s.add('iron',other.b.position.x,65);tick(other.s,130);
+ assert(other.s.pbd.items.length&&!other.s.bodies.includes(other.b));
+ console.log('gravity and iron strike OK')
+}
+{
+ const s=new S(900,600,60);sample(s,270);sample(s,780);tick(s,260);
+ const far=s.bodies.filter(b=>b.position.x>600);
+ s.blast(270,570,true,false);tick(s,1);
+ assert(s.pbd===s.grains&&s.pbd.items.length>=15&&s.pbd.items.length<=32);
+ assert(far.every(b=>s.bodies.includes(b)));for(const b of far)s.remove(b);
+ const control=new S(900,600,60);
+ const initial=s.snapshot();
+ initial.particles=[];initial.ashFx=[];
+ s.restore(structuredClone(initial));control.restore(initial);
+ const source=s.pbd.items;
+ control.pbd.items.length=0;
+ // Identical positions, velocities and distribution of the standard
+ // particle diameters. Keep the extra provenance flags only on residue.
+ const rng=Math.random;
+ for(const p of source){
+  // Replay only the random size draw of put(). A changed radius, load
+  // factor or velocity on the production route will fail this comparison.
+  const roll=(p.r/3-.87)/.24;
+  assert(roll>=0&&roll<1);
+  Math.random=()=>roll;
+  const q=control.pbd.put(control,'ash',p.x,p.y,p.vx,p.vy);
+  assert.equal(q.loadFactor,p.loadFactor)
+ }
+ Math.random=rng;
+ for(const v of [s,control]){
+  seed=522;v.grains.pour(v,280,496,45,'sand');
+  tick(v,380)
+ }
+ const coords=v=>v.pbd.items.map(p=>[p.x,p.y,p.rest,p.kind,p.loadFactor]);
+ assert.deepEqual(coords(s),coords(control));
  const bed=s.snapshot(),floor=s.pbd.items.reduce((v,p)=>v+p.y,0);
+ assert(s.pbd.items.some(p=>p.rest&&p.kind==='ash')&&s.pbd.items.some(p=>p.rest&&p.kind==='sand'));
  s.gravity(9.81,180);tick(s,55);
  assert(s.pbd.items.reduce((v,p)=>v+p.y,0)<floor-1000);
  s.restore(bed);const x0=s.pbd.items.map(p=>p.x);
- const driver=s.add('cube',370,570);
+ const driver=s.add('cube',190,570);
  s.hold(driver,driver.position);
- for(let i=0;i<28;i++){s.move(at(370+6*i,570),i*16);s.tick()}
- assert(s.pbd.items.some((p,i)=>p.x>x0[i]+15));
+ for(let i=0;i<28;i++){s.move({x:190+6*i,y:570},i*16);s.tick()}
+ assert(s.pbd.items.some((p,i)=>p.kind==='ash'&&p.x>x0[i]+15));
  s.release();
- s.restore(stopped);assert(s.bodies[0].art.ashWave?.size);
- tick(s,90);assert.equal(s.bodies.length,0);
- s.restore(original);assert(s.pbd.items.length===0&&s.bodies[0].art.brittle);
- s.ignite(s.bodies[0]);assert(!s.bodies[0].art.fire);
- console.log('burn, rest, edge, pause, deposit, gravity, plow and undo',elapsed,'ticks')
+ console.log('standard ash, mixed sand, sleep, gravity, plow and blast OK')
 }
 {
- const s=new S(900,600,60),base=s.add('cube',450,570),b=s.add('wood',450,510);
- tick(s,120);s.ignite(b);tick(s,600);
- assert(b.art.brittle&&s.bodies.includes(b)&&!s.pbd.items.length);
- const weight=s.add('iron',450,170);let wait=0;
- while(!b.art.ashWave?.size&&wait++<90)s.tick();
- assert(b.art.ashWave?.size&&b.art.ashY<5);
- const dt=duration(s,b);assert(dt<30);
- assert(s.bodies.includes(base)&&s.bodies.includes(weight));
- console.log('resting on another object and impact from above',dt,'ticks')
-}
-{
- const s=new S(900,600,60),b=sample(s,420,150);
- tick(s,16);assert(!b.art.ashWave);
- const t=duration(s,b);assert(t>30&&t<95);
- assert(s.pbd.items.length>15);
- const a=sample(s,310,570),c=sample(s,775,570);
- s.blast(230,560,false,false);assert(a.art.ashWave?.size&&!c.art.ashWave);
- tick(s,60);assert(!s.bodies.includes(a)&&s.bodies.includes(c));
- console.log('fall and blast')
-}
-{
- const s=new S(900,600,60),b=Shapes.create(s,'wood','rectangle',{x:200,y:540,w:300,h:60});
- const m=b.art.mesh,initial=m.cells.size;
- const x=i=>i-Math.round(i/65536)*65536;
- const left=[...m.cells].filter(i=>x(i)<16),right=[...m.cells].filter(i=>x(i)>72);
- Ash.spent(s,b,m,[...left,...right]);
- assert(!s.touchAsh(at(350,570)));assert(s.touchAsh(at(202,570)));
- assert.equal(b.art.ashWave.size,left.length);
- tick(s,70);
- assert.equal(b.art.mesh.cells.size,initial-left.length);
- assert.equal(b.art.charred.size,right.length);
- assert(s.pick(at(350,570))&&s.pick(at(490,570))&&!s.pick(at(225,570)));
- assert(Shapes.bendHandle(s,b,at(330,570)));
- console.log('disconnected spent ends, intact flexible core')
-}
-{
- const s=new S(900,600,60);
- const items=[200,320,460,650].map(x=>sample(s,x));
- assert(s.pushFinger(at(135,570),at(215,570),8,80));
- assert(items[0].art.ashWave?.size&&!items[1].art.ashWave);
- tick(s,5);assert(s.touchAsh(at(215,570),at(490,570),0,100));
- assert(items[1].art.ashWave&&items[2].art.ashWave&&!items[3].art.ashWave);
- assert(items[1].art.ashVX>0);
- let sparks=false,types=new Set();
- for(let i=0;i<60;i++){
-  tick(s);
-  for(const p of s.ashFx){types.add(p.k);if(p.k===3)sparks=true}
- }
- assert(sparks&&types.size===4);
- assert.equal(s.bodies.length,1);assert.equal(s.bodies[0],items[3]);
- tick(s,130);assert(!s.ashFx.length&&s.ashPool.length);
- s.pushFinger(at(120,590),at(520,590),25,70);
- assert(s.ashFx.some(p=>p.k===2));
- s.clear();assert.equal(s.ashFx.length+s.ashPool.length,0);
- console.log('continuous swipe, hot particles, pool and lifting settled ash')
-}
-{
- const s=new S(900,600,60);
- s.gravity(0,0);
- const b=Shapes.create(s,'wood','ring',{x:220,y:200,w:160,h:160});
- s.burnout(b);Body.setAngle(b,.56);
- assert(!s.touchAsh(b.position));
- const c=s.copySelection([b]);
- const clone=s.pasteSelection(c,300,0).bodies[0];
- assert.notEqual(b.art.charred,clone.art.charred);
- assert(s.touchAsh(at(150,280),at(280,280)));tick(s,120);
- assert(!s.bodies.includes(b)&&s.bodies.includes(clone)&&clone.art.brittle);
- console.log('rotated ring, opening and independent copy')
-}
-{
- // The two bodies start in contact. Let the island sleep before pressing.
- const s=new S(900,600,60),b=sample(s),weight=s.add('cube',450,510);
- tick(s,180);
- assert(b.art.brittle&&!b.art.ashWave&&!s.pbd.items.length);
- s.hold(weight,weight.position,[weight],0);
- tick(s,4);
- assert(!b.art.ashWave);
- for(let i=1;i<=6;i++){s.move(at(450,510+5*i),16*i);s.tick()}
- assert(b.art.ashWave?.size||!s.bodies.includes(b));
- s.release();tick(s,70);
- assert(!s.bodies.includes(b)&&s.bodies.includes(weight)&&s.pbd.items.length>30);
- console.log('resting load, then renewed pressure')
-}
-{
- const s=new S(900,600,60),b=sample(s);
- const top=at(450,542);
- s.paused=true;assert(!s.touchAsh(top));s.paused=false;
- assert(s.touchAsh(top));tick(s,8);
- const before=s.snapshot(),particles=s.ashFx.length;
- s.wind(420,535,1,0,1.3,4);s.blow();
- assert(s.ashFx.some((p,i)=>p.vx>before.ashFx[i].vx));
- assert.equal(s.ashFx.length,particles);
- const vx=s.ashFx[0].vx;
- s.resize(1800,1200,120);assert.equal(s.ashFx[0].vx,2*vx);
- tick(s,100);assert(!s.bodies.includes(b)&&s.pbd.items.length>30);
- console.log('air flow, protected pause, rescale during collapse')
+ // A simultaneous shock must drain the queue, not discard excess hits.
+ const s=new S(960,580,60);seed=175;
+ for(let j=0;j<4;j++)sample(s,350+75*j,550);
+ tick(s,220);
+ const total=s.bodies.length,cap=A.Ash.config.maxDeposits;
+ assert(total>cap&&s.bodies.every(b=>b.art.brittle));
+ s.blast(465,500,false,false);tick(s);
+ assert.equal(s.bodies.length,total-cap);
+ assert(s.bodies.every(b=>b.art.coalBlow&&s.engine.world.bodies.includes(b)));
+ tick(s,Math.ceil(total/cap));
+ assert(!s.bodies.length&&!s.engine.world.bodies.some(b=>b.label==='wood'));
+ assert(s.pbd.items.length>60);
+ console.log('batched impacts',total,cap,s.pbd.items.length)
 }

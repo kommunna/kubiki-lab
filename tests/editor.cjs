@@ -367,33 +367,24 @@ sim.gravity(0,0);
  const blocks=[220,400,580].map(x=>sim.add('wood',x,290));
  for(const b of blocks)sim.burnout(b);
  const event=(x,t,kind='mouse')=>({...pointer(x,290),timeStamp:t,pointerType:kind});
- window.pointermove(event(220,0));assert(!blocks[0].art.ashWave);
+ window.pointermove(event(220,0));
  world.pointerdown(event(220,10));
- assert(gesture.mode==='crumble'&&blocks[0].art.ashWave&&!sim.grab);
- window.pointermove(event(425,60));
- assert(blocks[1].art.ashWave&&!blocks[2].art.ashWave);
- window.pointerup(event(550,85));assert(blocks[2].art.ashWave);
- for(let i=0;i<60;i++)sim.tick();
- assert.equal(sim.bodies.length,0);
- undoKey();assert.equal(sim.bodies.length,3);assert(!sim.bodies[0].art.ashWave);
- const tap=(x,id)=>({...event(x,95,'touch'),pointerId:id});
- world.pointerdown(tap(204,11));world.pointerdown(tap(235,12));
- assert(gesture.second&&!pinch);
- assert.equal([...sim.bodies[0].art.ashWave.values()].filter(t=>t<=sim.t).length,2);
- window.pointerup(tap(204,11));window.pointermove(tap(400,12));window.pointerup(tap(400,12));
- assert(!gesture&&!touches.size&&sim.bodies[1].art.ashWave);
- undoKey();assert(!sim.bodies[0].art.ashWave&&!sim.bodies[1].art.ashWave);
- world.pointerdown(tap(204,13));world.pointerdown(tap(310,14));
- assert(pinch&&!gesture);window.pointerup(tap(310,14));window.pointerup(tap(204,13));undoKey();
- assert(!pinch&&!sim.bodies[0].art.ashWave);
- world.pointerdown(event(220,110,'touch'));window.pointerup(event(220,111,'touch'));
- assert(sim.bodies[0].art.ashWave&&!sim.bodies[1].art.ashWave);
+ assert(gesture.mode==='grab'&&sim.grab);
+ window.pointermove(event(244,80));window.pointerup(event(244,110));
+ assert(!gesture&&!sim.grab);undoKey();
+ assert.equal(sim.bodies.length,3);
+ const tap=(x,id)=>({...event(x,125,'touch'),pointerId:id});
+ world.pointerdown(tap(220,11));assert(sim.grab);
+ world.pointerdown(tap(400,12));assert(pinch&&!gesture);
+ window.pointerup(tap(400,12));window.pointerup(tap(220,11));
+ assert(!pinch&&!touches.size);
  mode('finger');world.pointerdown(event(400,130));window.pointerup(event(400,131));
- assert(sim.bodies[1].art.ashWave&&!sim.bodies[2].art.ashWave);
  mode('pointer');world.pointerdown(event(480,150));window.pointerup(event(660,155));
- assert(sim.bodies[2].art.ashWave);
+ sim.gravity(0,0);
+ for(let i=0;i<120;i++)sim.tick();
+ assert(sim.bodies.length>=18&&sim.bodies.every(b=>b.art.brittle)&&!sim.pbd.items.length);
  sim.clear();selection.clear();undoStack.length=redoStack.length=0;
- console.log('OK: ash hover, press, swipe, touch, finger, undo and crossing from outside')
+ console.log('OK: charcoal grab, pinch, finger, marquee, undo and no ash on contact')
 }
 sim.add('cube',200,300);
 for(const cancel of ['pointercancel','blur','undo']){

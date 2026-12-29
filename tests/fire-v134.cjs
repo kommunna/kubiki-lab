@@ -1,6 +1,5 @@
 'use strict';
-// Extra integration cases for v134. Keep the supplied fire-memory suite
-// unmodified so it can also run on the isolated patch.
+// Retain the v134 beam and editor regressions at several degrees of burn.
 const assert=require('node:assert/strict');
 const S=require('../physics'),A=require('../shapes'),old=require('../tools/reference.cjs')(133).Sandbox;
 const initialRandom=Math.random;
@@ -11,7 +10,7 @@ function reset(){
 function tick(s,n=1){while(n-->0)s.tick()}
 function plank(Engine,burnTicks,loose=false){
  reset();
- const s=new Engine(540,282,60),a=s.shapes,b=a.create(s,'wood','rectangle',{x:70,y:175,w:400,h:14});
+ const s=new Engine(540,282,60),a=s.shapes,b=a.create(s,'wood','rectangle',{x:70,y:175,w:400,h:14},{seed:349});
  if(loose){
   for(const x of [100,440])require('../bodies').Body.setStatic(s.add('cube',x,b.bounds.max.y+30),true)
  }else for(const x of [85,455])s.nail(b,{x,y:182});
@@ -39,10 +38,10 @@ function plank(Engine,burnTicks,loose=false){
  return {sag,split:0}
 }
 try{
- const before=plank(old,95),sound=plank(S,0),warm=plank(S,55),after=plank(S,95);
+ const before=plank(old,95),sound=plank(S,0),warm=plank(S,55),mid=plank(S,95),after=plank(S,140);
  assert.equal(before.split+sound.split+warm.split,0);
- assert(warm.sag>sound.sag&&after.split>0);
- console.log('beam', {before,sound,warm,after});
+ assert(warm.sag>sound.sag&&mid.sag>warm.sag&&after.split>0);
+ console.log('beam', {before,sound,warm,mid,after});
  const piers=plank(S,95,true);
  assert(piers.split>0);
  console.log('two supports',piers)
@@ -90,23 +89,4 @@ try{
   assert(used.density<fresh.density);
   console.log('cold seam, cut, local strength and density OK')
  }
- {
-  reset();
-  const s=new S(1100,600,60),b=A.create(s,'wood','rectangle',{x:110,y:540,w:840,h:60});
-  s.burnout(b);
-  assert(s.touchAsh({x:114,y:570}));
-  assert(b.art.ashWave.size<b.art.charred.size);
-  tick(s,185);assert(!s.pick({x:130,y:570})&&s.pick({x:910,y:570}));
-  assert(s.touchAsh({x:475,y:570},{x:955,y:570},5,50));
-  tick(s,150);assert(!s.bodies.length);
-  console.log('weak touch fades on oversized board, swipe follows through')
- }
- {
-  for(const [x,y] of [[450,570],[421,570],[430,541]]){
-   const s=new S(900,600,60),b=s.add('wood',450,570);
-   s.burnout(b);s.touchAsh({x,y});
-   let n=0;while(s.bodies.length&&n<60){s.tick();n++}
-   assert(n>=21&&n<=39);console.log('normal touch',x,y,n)
-  }
- }
-}finally{Math.random=initialRandom}
+ }finally{Math.random=initialRandom}
