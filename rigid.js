@@ -58,7 +58,7 @@ const stride=23;
 // its two products separate to preserve the addition order at each depth.
 // Per-point weights still apply in creation order, including multiple
 // contacts on separated feet. Merging their arms would change torque.
-function preparePositions(state,list,dt,grip,damping){
+function preparePositions(state,list,dt,grip,damping,faces=list.length){
  const scale=Math.min(1,Math.max(0,dt/Runtime.delta)),factor=positionDamping*(damping||1);
  if(state.data.length<list.length*stride){
   const n=Math.max(16,2**Math.ceil(Math.log2(list.length)));
@@ -68,7 +68,11 @@ function preparePositions(state,list,dt,grip,damping){
   state.index=new Int32Array(n)
  }
  const r=state.points,f=state.faces,index=state.index;
- if(list.length)index.fill(-1,0,list.length);
+ // Face numbers refer to the unpartitioned detector output.
+ if(list.length){
+  if(index.length<faces)state.index=new Int32Array(faces);
+  state.index.fill(-1,0,faces)
+ }
  let k=0,g=0,lastA,lastB,outerDepth,outerAxis;
  for(let i=0;i<list.length;i++){
   const p=list[i];
@@ -91,9 +95,9 @@ function preparePositions(state,list,dt,grip,damping){
    }
    if(outerDepth){depth=outerDepth;axis=outerAxis}
   }
-  let j=index[c.face];
+  let j=state.index[c.face];
   if(j===-1){
-   j=index[c.face]=g;
+   j=state.index[c.face]=g;
    state.a[g/8]=a.positionImpulse;state.b[g/8]=b.positionImpulse;
    f[g]=c.normal.x;f[g+1]=c.normal.y;
    if(axis){
@@ -263,6 +267,101 @@ function storeImpulses(state,list){
 function notify(engine,name,pairs,event){
  if(pairs.length)Events.emit(engine,name,{pairs,timestamp:event.timestamp,delta:event.delta})
 }
+// A slice advances the driven bodies and all their potential neighbours.
+// The rest keep their own full tick, including sleep, gravity, friction and
+// impact speed. Static walls are available to both sets but never connect them.
+function partition(engine,seeds,grip,dx,dy,steps){
+ const bodies=engine.world.bodies,n=bodies.length;
+ const z=engine.region??={boxes:[],queue:[],far:[],fast:[],slow:[],sweep:[],
+  deferred:[],coarse:new Set(),finePairs:[],coarsePairs:[],solver:{a:[],b:[],data:new Float64Array(0)}};
+ const {boxes,queue,far,fast,slow,coarse}=z;
+ let count=0,left=0;
+ for(let i=0;i<n;i++){
+  const b=bodies[i];
+  if(b.isStatic)continue;
+  const box=boxes[count+left]??={};
+  const v=b.velocity,drive=grip?.members.has(b);
+  const x=drive?dx:0,y=drive?dy:0;
+  const pad=1+Contours.flightMargin(b,engine.gravity);
+  box.b=b;
+  // Bounds may already include a velocity extension from the previous
+  // substep. Derive a tight sweep from the live outer hull only.
+  let l=Infinity,r=-Infinity,u=Infinity,d=-Infinity;
+  for(const point of b.vertices){
+   if(point.x<l)l=point.x;if(point.x>r)r=point.x;
+   if(point.y<u)u=point.y;if(point.y>d)d=point.y
+  }
+  box.l=l+Math.min(0,x,v.x)-pad;box.r=r+Math.max(0,x,v.x)+pad;
+  box.u=u+Math.min(0,y,v.y)-pad;box.d=d+Math.max(0,y,v.y)+pad;
+  if(drive||seeds.has(b))queue[count++]=box;else far[left++]=box
+ }
+ // Flood through the whole chain, including sleepers. A neighbour can
+ // transmit a push across many objects within a single pointer stroke.
+ for(let i=0;i<count&&left;i++){
+  const a=queue[i];
+  for(let j=left-1;j>=0;j--){
+   const b=far[j];
+   if(a.r<b.l||a.l>b.r||a.d<b.u||a.u>b.d)continue;
+   queue[count++]=b;far[j]=far[--left]
+  }
+ }
+ if(!count||!left){for(let i=0;i<count+left;i++)boxes[i].b=null;return}
+ queue.length=count;far.length=left;
+ for(let i=0;i<left;i++)coarse.add(far[i].b);
+ for(let i=0;i<n;i++){
+  const b=bodies[i];
+  if(coarse.has(b))slow.push(b);else fast.push(b)
+ }
+ z.remaining=steps;z.elapsed=0;z.join=false;z.first=true;
+ engine.local=z
+}
+// A ricochet or a solver push may change the direction after partitioning.
+// If its new corridor approaches a deferred body, synchronise on the very
+// next slice and do all remaining slices together.
+function approaching(z,g){
+ const ratio=z.remaining/(z.remaining+z.elapsed);
+ for(let i=0;i<z.queue.length;i++){
+  const a=z.queue[i],b=a.b;
+  if(b.isSleeping)continue;
+  const p=b.bounds,x=b.velocity.x*ratio,y=b.velocity.y*ratio;
+  const pad=Contours.flightMargin(b,g);
+  const l=p.min.x+Math.min(x,0)-pad,r=p.max.x+Math.max(x,0)+pad;
+  const u=p.min.y+Math.min(y,0)-pad,d=p.max.y+Math.max(y,0)+pad;
+  if(l>=a.l&&r<=a.r&&u>=a.u&&d<=a.d)continue;
+  for(let j=0;j<z.far.length;j++){
+   const q=z.far[j];
+   if(l<=q.r&&r>=q.l&&u<=q.d&&d>=q.u)return true
+  }
+ }
+ return false
+}
+function defer(engine,z){
+ const list=engine.pairs.list;
+ // Keep cached impulses and the pair index intact. A skipped contact is
+ // neither a collisionEnd nor a fresh impact when it comes back.
+ let k=0;
+ for(let i=0;i<list.length;i++){
+  const p=list[i],c=p.collision;
+  if(z.coarse.has(c.parentA)||z.coarse.has(c.parentB))z.deferred.push(p);
+  else list[k++]=p
+ }
+ list.length=k;
+ for(const b of engine.detector.bodies)if(!z.coarse.has(b))z.sweep.push(b);
+ z.first=false
+}
+function resume(engine,z){
+ const list=engine.pairs.list;
+ for(let i=0;i<z.deferred.length;i++)list.push(z.deferred[i]);
+ z.deferred.length=0
+}
+function finishLocal(engine){
+ const z=engine.local;
+ if(!z)return;
+ resume(engine,z);
+ for(let i=0;i<z.queue.length+z.far.length;i++)z.boxes[i].b=null;
+ z.fast.length=z.slow.length=z.sweep.length=z.finePairs.length=z.coarsePairs.length=0;
+ z.coarse.clear();engine.local=null
+}
 function step(engine,millis,grip){
  const start=now(),{timing,detector,world}=engine;
  const stamp=timing.timestamp,dt=millis*timing.timeScale;
@@ -271,18 +370,36 @@ function step(engine,millis,grip){
  Events.emit(engine,'beforeUpdate',event);
  world.begin(detector);
  try{
-  advance(engine,world.readBodies,world.readLinks,event,stamp,grip)
+  const z=engine.local;
+  if(z){
+   if(z.first)defer(engine,z);
+   z.elapsed++;z.remaining--;
+   if(!z.remaining||z.join){
+    z.join=true;resume(engine,z)
+   }
+  }
+  advance(engine,z&&!z.join?z.fast:world.readBodies,world.readLinks,event,stamp,grip,z);
+  if(z){
+   if(z.join)finishLocal(engine);
+   else if(z.remaining>1)z.join=world.isModified||approaching(z,engine.gravity)
+  }
  }finally{
   world.end()
  }
  timing.lastElapsed=now()-start
 }
-function advance(engine,bodies,links,event,stamp,grip){
+function advance(engine,bodies,links,event,stamp,grip,z){
  const {detector,pairs}=engine,dt=event.delta;
- if(engine.enableSleeping)Sleeping.update(bodies,dt);
+ const join=z?.join,fast=join?z.fast:bodies;
+ const full=join?(z.remaining?dt*z.elapsed:Runtime.delta):dt;
+ if(engine.enableSleeping){
+  Sleeping.update(fast,dt);
+  if(join)Sleeping.update(z.slow,full)
+ }
  if(grip)for(const part of grip.parts)Sleeping.set(part.b,false);
  let frame=Geometry.begin();
- integrate(bodies,dt,engine.gravity,frame);
+ integrate(fast,dt,engine.gravity,frame);
+ if(join)integrate(z.slow,full,engine.gravity,frame);
  // A callback can change a pose or replace geometry between passes.
  if(engine.events?.beforeSolve?.length)frame=Geometry.begin();
  Events.emit(engine,'beforeSolve',event);
@@ -297,7 +414,7 @@ function advance(engine,bodies,links,event,stamp,grip){
   detector.collisions.length=0;
   const w=detector.contours;w.possible=w.tested=w.exact=0
  }
- pairs.update(moving?Contours.search(detector,frame):detector.collisions,stamp);
+ pairs.update(moving?Contours.search(detector,frame,z&&!join?z.sweep:detector.bodies):detector.collisions,stamp);
  const list=pairs.list;
  if(engine.enableSleeping)Sleeping.afterCollisions(list);
  notify(engine,'collisionStart',pairs.collisionStart,event);
@@ -309,14 +426,33 @@ function advance(engine,bodies,links,event,stamp,grip){
   p.collision.parentA.totalContacts+=p.contactCount;
   p.collision.parentB.totalContacts+=p.contactCount
  }
- preparePositions(state,list,dt,grip,Math.min(1,20/engine.positionIterations));
+ const fine=join?z.finePairs:list;
+ if(join)for(let i=0;i<list.length;i++){
+  const p=list[i],c=p.collision;
+  if(z.coarse.has(c.parentA)||z.coarse.has(c.parentB))z.coarsePairs.push(p);
+  else fine.push(p)
+ }
+ preparePositions(state,fine,dt,grip,Math.min(1,20/engine.positionIterations),list.length);
  if(state.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(state);
+ if(join){
+  preparePositions(z.solver,z.coarsePairs,full,null,Math.min(1,20/engine.positionIterations),list.length);
+  if(z.solver.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(z.solver)
+ }
  applyPositions(bodies,frame);
  engine.joints.solve(bodies,links,dt,engine.constraintIterations,undefined,grip);
  if(state.end){
-  prepareVelocities(state,list,dt);
+  prepareVelocities(state,fine,dt);
   for(let i=0;i<engine.velocityIterations;i++)solveVelocity(state);
-  storeImpulses(state,list)
+  storeImpulses(state,fine)
+ }
+ if(join){
+  const other=z.solver;
+  if(other.end){
+   prepareVelocities(other,z.coarsePairs,full);
+   for(let i=0;i<engine.velocityIterations;i++)solveVelocity(other);
+   storeImpulses(other,z.coarsePairs)
+  }
+  state.rows+=other.rows;state.manifolds+=other.manifolds;state.batches+=other.batches
  }
  for(let i=0;i<bodies.length;i++)Body.updateVelocities(bodies[i]);
  notify(engine,'collisionActive',pairs.collisionActive,event);
@@ -339,10 +475,11 @@ function create(options={}){
  }
 }
 function clear(engine){
+ finishLocal(engine);
  engine.pairs.clear();
  engine.detector.bodies.length=engine.detector.collisions.length=0;
 }
-const api={create,clear,step};
+const api={create,clear,step,partition,finishLocal};
 if(typeof module!=='undefined')module.exports=api;else root.Rigid=api
 })(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld,
  typeof require==='function'?require('./contours.js'):globalThis.Contours);

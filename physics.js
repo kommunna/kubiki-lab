@@ -88,6 +88,7 @@ class Sandbox{
   this.engine=Rigid.create({reuseContacts:true,enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
   this.engine.gravity.y=.9;
   this.rebounds=new Map();
+  this.fastBodies=new Set();
   this.rubberTotal=0;this.restless=this.oppenheimer=this.fifty=false;
   Runtime.Events.on(this.engine,'afterUpdate',()=>{
    // Compound shapes have several contacts per face. Resolve the requested
@@ -614,13 +615,16 @@ class Sandbox{
    this.fusions.push({a,b,p:{x:(p.x+q.x)/2,y:(p.y+q.y)/2,nx:n.x,ny:n.y}});
    pair.isSensor=true;return
   }
-  let speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y)*(this.flightRate||1);
+  const region=this.engine.local;
+  const rate=region?.join&&(region.coarse.has(a)||region.coarse.has(b))
+   ?this.flightRate/region.elapsed:this.flightRate||1;
+  let speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y)*rate;
   // A projection that only pays off target error is not a new blow.
   // Preserve the actual incoming speed of a free striking body.
   const g=this.grab||this.finalSweep;
   if(g&&(g.members.has(a)||g.members.has(b))){
    const other=g.members.has(a)?b:a;
-   const incoming=Math.abs(other.velocity.x*n.x+other.velocity.y*n.y)*(this.flightRate||1);
+   const incoming=Math.abs(other.velocity.x*n.x+other.velocity.y*n.y)*rate;
    const stroke=g.pending?Math.abs(g.vx*n.x+g.vy*n.y):0;
    speed=Math.min(speed,incoming+Math.min(stroke,this.size*.25))
   }
@@ -632,13 +636,12 @@ class Sandbox{
     const incoming=-obj.velocity.x*nx-obj.velocity.y*ny;
     if(incoming>this.size*.024)this.rebound(obj,this.walls.indexOf(other));
     if(incoming>(this.rebounds.get(obj)?.incoming||0)){
-     const rate=obj.art.thrown?(this.flightRate||1):1;
-     this.rebounds.set(obj,{nx,ny,incoming,out:incoming*rate*obj.restitution})
+     this.rebounds.set(obj,{nx,ny,incoming,out:incoming*(obj.art.thrown?rate:1)*obj.restitution})
     }
    }
    if(obj.art?.thrown&&other.isStatic&&obj.label!=='rubber'&&obj.label!=='sponge'){
     const sign=obj===a?1:-1,nx=sign*n.x,ny=sign*n.y;
-    const incoming=-(obj.velocity.x*nx+obj.velocity.y*ny)*(this.flightRate||1);
+    const incoming=-(obj.velocity.x*nx+obj.velocity.y*ny)*rate;
     if(incoming>(this.rebounds.get(obj)?.incoming||0))
      this.rebounds.set(obj,{nx,ny,incoming,out:incoming*obj.restitution,guard:true})
    }
@@ -1329,6 +1332,15 @@ class Sandbox{
  // liquids still advance once, regardless of the number of solver steps.
  flightSteps(){
   let steps=1;
+  const seeds=this.fastBodies,g=this.grab||this.finalSweep;
+  seeds.clear();
+  // Fluid forces and linked objects can couple distant bodies. Both
+  // ends of any fibre or joint always stay on the fine clock.
+  const links=this.engine.world.constraints;
+  const local=!this.links.size&&!this.balloons.length&&
+   !this.water.drops.length&&!this.pbd.items.length&&this.engine.timing.timeScale===1&&
+   !this.engine.events.beforeSolve?.length;
+  this.localSteps=local;
   for(const a of this.bodies){
    if(a.isSensor||a.isStatic||a.pocket||a.isSleeping||(this.grab||this.finalSweep)?.members.has(a))continue;
    const span=a.art.s*Math.min(a.art.width,a.art.height);
@@ -1340,24 +1352,39 @@ class Sandbox{
     const dx=v.x-b.velocity.x,dy=v.y-b.velocity.y;
     if(a.bounds.max.x+Math.max(0,dx)<b.bounds.min.x||a.bounds.min.x+Math.min(0,dx)>b.bounds.max.x||
        a.bounds.max.y+Math.max(0,dy)<b.bounds.min.y||a.bounds.min.y+Math.min(0,dy)>b.bounds.max.y)continue;
+    const n=Math.min(a.art.thrown?16:10,Math.ceil(Math.hypot(dx,dy)/((a.art.thrown?.44:.55)*span)));
+    if(n<=1||!Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
     if(a.art.thrown){
      // A fast throw can cross even a full block. Verify the actual
      // swept parts before splitting time for the rest of the world.
-     if(!Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
      const work=this.engine.detector.contours,hit=work.flight;
      hit.t=1;
      Contours.sweep(a,b,0,0,dx,dy,hit,work,true);
      hit.body=null;
      if(hit.t===1)continue
+    }else if(local&&!g?.members.has(b)&&
+     !(links.length&&links.some(j=>j.bodyA===a||j.bodyB===a||j.bodyA===b||j.bodyB===b))){
+     if(Contours.missesFlight(a,b,dx,dy,this.engine.gravity))continue
     }else if(b.isStatic&&b.parts.length>2&&!this.grab&&!this.finalSweep&&
              !this.lab.joints.length&&!this.balloons.length&&!this.water.drops.length&&!this.links.size&&
              Contours.clearFlight(a,b,dx,dy,this.engine))continue;
-    const n=Math.ceil(Math.hypot(dx,dy)/((a.art.thrown?.44:.55)*span));
-    steps=Math.max(steps,Math.min(a.art.thrown?16:10,n));
-    if(steps>=16)return 16
+    if(local){seeds.add(a);if(!b.isStatic)seeds.add(b)}
+    steps=Math.max(steps,n);
+    if(steps>=16&&!local)return 16
    }
   }
   return steps
+ }
+ startSlices(steps,g,dx,dy){
+  if(steps>1&&this.localSteps&&this.bodies.length>2){
+   for(const j of this.engine.world.constraints){
+    if(j.bodyA)this.fastBodies.add(j.bodyA);
+    if(j.bodyB)this.fastBodies.add(j.bodyB)
+   }
+   Rigid.partition(this.engine,this.fastBodies,g,dx,dy,steps)
+  }
+  this.fastBodies.clear();
+  this.flightRate=steps
  }
  // Even a stationary handle can be crossed by an incoming body. Use the
  // relative sweep against real convex parts, including off-axis approaches.
@@ -1399,9 +1426,13 @@ class Sandbox{
   if(!g){
    this.buoyancy.prepare(this);
    const n=this.flightSteps();
-   this.flightRate=n;
-   for(let i=0;i<n;i++)Rigid.step(this.engine,1000*dt/n);
-   this.flightRate=1;
+   this.startSlices(n,null,0,0);
+   try{
+    for(let i=0;i<n;i++)Rigid.step(this.engine,1000*dt/n)
+   }finally{
+    if(this.engine.local)Rigid.finishLocal(this.engine);
+    this.flightRate=1
+   }
    return
   }
   this.guide(g);
@@ -1421,7 +1452,7 @@ class Sandbox{
   }
   this.buoyancy.prepare(this);
   const steps=Math.max(this.flightSteps(),incoming,split?Math.min(9,Math.ceil(budget/g.pitch)):1);
-  this.flightRate=steps;
+  this.startSlices(steps,g,dx,dy);
   for(const part of g.parts){
    const b=part.b;
    part.mask=b.collisionFilter.mask;
@@ -1446,6 +1477,7 @@ class Sandbox{
     g.limited=limited
    }else for(let i=0;i<steps;i++)Rigid.step(this.engine,1000*dt/steps,g)
   }finally{
+   if(this.engine.local)Rigid.finishLocal(this.engine);
    g.fromX=x0;g.fromY=y0;g.steps=1;
    this.flightRate=1;
    for(const part of g.parts)part.b.collisionFilter.mask=part.mask

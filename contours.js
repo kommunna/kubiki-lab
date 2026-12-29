@@ -483,9 +483,9 @@ function group(hits,first,end,work){
   }
  }
 }
-function search(det,frame=Geometry.begin()){
+function search(det,frame=Geometry.begin(),bodies=det.bodies){
  const work=det.contours;
- const bodies=det.bodies,out=det.collisions;
+ const out=det.collisions;
  let n=0;
  work.frame=frame;work.possible=work.tested=work.exact=0;
  bodies.sort(byLeftEdge);
@@ -573,6 +573,80 @@ function sweep(a,b,x,y,dx,dy,hit,work,any=false){
   }
  }
 }
+// A velocity-padded bounding box is only a candidate. Project both shapes
+// over the same time interval. Unlike a pointer sweep, keep initial overlap
+// and grazing contact. Include uncertainty from turning and acceleration.
+// Interpolate a vertex between its current pose and its rotated endpoint.
+// The interpolation error of a circular arc is bounded by radius*w²/8.
+// Extend the interval for torque, drag and forces we have not integrated yet.
+function flightMargin(b,g,chord=false){
+ if(b.isStatic)return 0;
+ const h=Runtime.delta*b.timeScale,h2=h*h,r=b.bounds,p=b.positionImpulse,q=b.constraintImpulse;
+ const angle=Math.abs(b.angularVelocity),drag=b.frictionAir+Math.abs(1-b.timeScale);
+ const turn=(chord?angle*(angle/8+drag):angle)+Math.abs(b.torque*b.inverseInertia)*h2+2*Math.abs(q.angle);
+ const spin=turn?Math.hypot(Math.max(b.position.x-r.min.x,r.max.x-b.position.x),
+  Math.max(b.position.y-r.min.y,r.max.y-b.position.y))*Math.min(turn,2):0;
+ return .05+spin+Math.hypot(p.x,p.y)+2*Math.hypot(q.x,q.y)+
+  h2*Math.hypot(g.x*g.scale+b.force.x*b.inverseMass,g.y*g.scale+b.force.y*b.inverseMass)+
+  Math.hypot(b.velocity.x,b.velocity.y)*drag
+}
+// Swept SAT on the actual convex pieces. For each fixed axis interpolate
+// upper/lower supports, clipping a common time window across both bodies.
+// Never discard initial overlap, tangency or a possible rotating-tip hit.
+function possibleFlight(a,b,dx,dy,pad,ca,sa,cb,sb){
+ let enter=0,exit=1;
+ const pa=a.parent.position,pb=b.parent.position;
+ for(let side=0;side<2;side++)for(const axis of (side?b:a).axes){
+  const u=axis.x,v=axis.y,speed=dx*u+dy*v;
+  const ax=ca*u+sa*v,ay=ca*v-sa*u,bx=cb*u+sb*v,by=cb*v-sb*u;
+  let al=Infinity,ar=-Infinity,bl=Infinity,br=-Infinity;
+  let la=Infinity,ra=-Infinity,lb=Infinity,rb=-Infinity;
+  for(const p of a.vertices){
+   const x=p.x-pa.x,y=p.y-pa.y,s=x*u+y*v,t=x*ax+y*ay;
+   if(s<al)al=s;if(s>ar)ar=s;if(t<la)la=t;if(t>ra)ra=t
+  }
+  for(const p of b.vertices){
+   const x=p.x-pb.x,y=p.y-pb.y,s=x*u+y*v,t=x*bx+y*by;
+   if(s<bl)bl=s;if(s>br)br=s;if(t<lb)lb=t;if(t>rb)rb=t
+  }
+  const offset=(pb.x-pa.x)*u+(pb.y-pa.y)*v;
+  const left=offset+bl-ar-pad,right=al-offset-br-pad;
+  const endL=offset+lb-ra-speed-pad,endR=la-offset-rb+speed-pad;
+  if(left>0){
+   if(endL>0)return false;
+   enter=Math.max(enter,left/(left-endL))
+  }else if(endL>0)exit=Math.min(exit,left/(left-endL));
+  if(right>0){
+   if(endR>0)return false;
+   enter=Math.max(enter,right/(right-endR))
+  }else if(endR>0)exit=Math.min(exit,right/(right-endR));
+  if(enter>exit)return false
+ }
+ return true
+}
+function missesFlight(a,b,dx,dy,g){
+ const pad=flightMargin(a,g,true)+flightMargin(b,g,true);
+ const ca=Math.cos(a.angularVelocity),sa=Math.sin(a.angularVelocity);
+ const cb=Math.cos(b.angularVelocity),sb=Math.sin(b.angularVelocity);
+ if(!possibleFlight(a,b,dx,dy,pad,ca,sa,cb,sb))return true;
+ const x=a.parts,y=b.parts;
+ if(x.length===1&&y.length===1)return false;
+ // Bound the extra test for very complex shapes. Uncertain pairs retain
+ // the original steps, even if a more expensive test could rule them out.
+ if(x.length*y.length>512)return false;
+ const margin=flightMargin(a,g)+flightMargin(b,g);
+ const l=Math.min(0,dx)-margin,r=Math.max(0,dx)+margin;
+ const u=Math.min(0,dy)-margin,d=Math.max(0,dy)+margin;
+ for(let i=x.length>1?1:0;i<x.length;i++){
+  const p=x[i].bounds;
+  for(let j=y.length>1?1:0;j<y.length;j++){
+   const q=y[j].bounds;
+   if(p.max.x+r<q.min.x||p.min.x+l>q.max.x||p.max.y+d<q.min.y||p.min.y+u>q.max.y)continue;
+   if(possibleFlight(x[i],y[j],dx,dy,pad,ca,sa,cb,sb))return false
+  }
+ }
+ return true
+}
 // A free splinter may be well inside a hole in a stationary compound.
 // Only reject if the entire padded corridor misses every solid span.
 // Leave linked, driven and fluid-loaded scenes on the conservative path.
@@ -606,6 +680,6 @@ function compact(b){
  // Require at least 83% material coverage of the enclosing hull.
  return b.area>=Math.abs(area)*.5*.83
 }
-const api={measure,compact,sweepPart,attach,search,boundary,overlaps,contains,insideConvex,near,firstDepth,sweep,clearFlight};
+const api={measure,compact,sweepPart,attach,search,boundary,overlaps,contains,insideConvex,near,firstDepth,sweep,clearFlight,flightMargin,missesFlight};
 if(typeof module!=='undefined')module.exports=api;else root.Contours=api
 })(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);

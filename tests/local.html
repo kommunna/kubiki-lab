@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Локальные шаги физики</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4efe8;color:#524437;font:16px/1.45 system-ui,sans-serif}
+main{width:min(980px,94%);margin:clamp(14px,3vw,38px) auto}
+header,nav,footer,h2,.metric{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+a,header{color:#a63c30;font-weight:700;text-decoration:none}
+header{font-size:14px;letter-spacing:.04em}
+h1{font-size:clamp(26px,4vw,36px);line-height:1.15;letter-spacing:-.04em;margin:16px 0 6px}
+p{margin:4px 0 16px}
+nav{justify-content:flex-start;gap:6px;margin-bottom:16px}
+button{color:inherit;font:inherit;font-weight:650;cursor:pointer;background:#fffcf8;border:1px solid #e6d9c7;padding:8px 14px;border-radius:12px}
+button:hover{border-color:#b14a35}
+button[aria-pressed=true]{color:white;background:#a73b30;border-color:#a73b30}
+button:focus-visible,a:focus-visible{outline:3px solid #4d86a9}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article{background:#fffcf8;border-radius:21px;padding:14px 18px 16px;box-shadow:0 3px #e6dac9}
+h2{font-size:21px;margin:0 0 10px}
+h2 span{font-size:14px;border-radius:20px;padding:4px 10px;background:#efe8de}
+canvas{display:block;width:100%;height:auto;border-radius:13px;background:#f6f1ea;margin:0 0 6px}
+.metric{font-size:15px;line-height:1.35;padding:6px 0;border-bottom:1px solid #ede5dc}
+.metric:last-child{border:0;padding-bottom:0}
+b{font-variant-numeric:tabular-nums;font-size:19px}
+article:last-child b,article:last-child h2{color:#17695f}
+#note{margin:19px 0 10px;font-weight:600}
+small,footer{font-size:14px;color:#786858}
+footer{margin-top:16px}
+@media(max-width:670px){section{grid-template-columns:1fr}button{padding:7px 10px;font-size:14px}article{padding:12px}canvas{max-height:230px;object-fit:contain}}
+</style>
+<main>
+<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v128 ↗</a></header>
+<h1>Сколько раз движок пересчитает кучу?</h1>
+<p>Щепка движется на 20 пикселей за такт. Внизу лежат 96 железных осколков. Выберите траекторию и сравните работу двух движков за один и тот же такт.</p>
+<nav aria-label="Траектория">
+<button aria-pressed="false">Свободный путь</button>
+<button aria-pressed="true">Мимо шара</button>
+<button aria-pressed="false">Удар о шар</button>
+</nav>
+<section id="compare"></section>
+<p id="note" role="status">Готовлю две одинаковые сцены…</p>
+<small>Сверху увеличена зона полёта. Пунктир показывает начальное положение щепки. Каждая точка под кучей обозначает один её пересчёт. Контакты считаются по частям осколков, включая повторные проверки с контактом на каждом шаге.</small>
+<footer><a href="grip.html">Сравнение захвата ↗</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/local-v128.md">Все замеры ↗</a></footer>
+</main>
+<script src="contour-scene.js"></script>
+<!-- local engines -->
+<script>
+'use strict';
+if(typeof LocalEngines==='undefined')location.replace('../versions/v128/local.html');
+else{
+ const root=document.getElementById('compare'),note=document.getElementById('note');
+ const buttons=Array.from(document.querySelectorAll('button'));
+ function build(api,id){
+  const {Sandbox,Shapes,RigidBodies:{Body},Contacts:{Sleeping},KubikiWorld:{Events}}=api;
+  const make=contourScenes(Sandbox,Shapes,{Body,Sleeping});
+  const initial=make.grid('metal');
+  for(let i=0;i<40;i++)initial.tick();
+  const snap=initial.snapshot(),panel=document.createElement('article');
+  panel.innerHTML='<h2>v'+id+'<span></span></h2><canvas width="840" height="652" aria-label="Полёт щепки и куча железа в версии '+id+'"></canvas>'+
+   ['Шаги щепки','Шаги кучи','Контакты в куче'].map(k=>'<div class="metric">'+k+'<b></b></div>').join('');
+  root.appendChild(panel);
+  const c=panel.querySelector('canvas').getContext('2d');
+  function shape(v,color,line){
+   c.beginPath();c.moveTo(v[0].x,v[0].y);
+   for(let i=1;i<v.length;i++)c.lineTo(v[i].x,v[i].y);
+   c.closePath();c.fillStyle=color;c.fill();c.strokeStyle=line;c.stroke()
+  }
+  return mode=>{
+   const s=new Sandbox(snap.w,snap.h,60);s.restore(structuredClone(snap));
+   const a=Shapes.create(s,'wood','rectangle',{x:200,y:40,w:10,h:38},{seed:11});
+   const b=Shapes.create(s,'iron','ellipse',{x:mode===0?305:224,y:mode===2?30:74,w:60,h:60},{seed:11});
+   Body.setVelocity(a,{x:20,y:0});
+   let steps=0,local=0,contacts=0,impact=false;
+   Events.on(s.engine,'afterUpdate',()=>{
+    steps++;
+    if(!s.engine.local||s.engine.local.join)local++;
+    for(const h of s.engine.detector.collisions){
+     if(h.parentA===a||h.parentB===a)impact=true;
+     else contacts++
+    }
+   });
+   s.tick();
+   panel.querySelector('span').textContent=impact?'Есть касание':'Без касания';
+   panel.querySelectorAll('b').forEach((el,k)=>el.textContent=[steps,local,contacts][k].toLocaleString('ru-RU'));
+   c.setTransform(2,0,0,2,0,0);c.clearRect(0,0,420,326);
+   c.save();c.translate(202,60);c.scale(1.05,1.05);c.translate(-242,-82);
+   c.lineWidth=1.6;c.setLineDash([3,3]);c.strokeStyle='#bd8960';c.strokeRect(200,40.67,10,36.66);c.setLineDash([]);
+   shape(b.vertices,'#94aec8','#6885a4');shape(a.vertices,'#e39b54','#ae612c');
+   c.fillStyle='#fffcf8aa';c.beginPath();c.arc(b.position.x-10,b.position.y-10,6,0,7);c.fill();
+   c.restore();c.fillStyle='#e2dacf';c.fillRect(18,122,384,1);
+   c.save();c.translate(210,130);c.scale(.35,.35);c.translate(-s.w/2,-195);
+   c.lineWidth=3;c.lineJoin='round';
+   for(let i=0;i<96;i++){
+    const q=s.bodies[i],m=q.art.mesh;
+    c.save();c.translate(q.position.x,q.position.y);c.rotate(q.angle);
+    c.scale(q.art.s/Shapes.N,q.art.s/Shapes.N);
+    const p=Shapes.outline(m);c.fillStyle=['#a5bacd','#9ab0c8','#b0bfd0'][i%3];
+    c.fill(p,'evenodd');c.strokeStyle='#6b849c';c.lineWidth=.68;c.stroke(p);c.restore()
+   }
+   c.restore();
+   for(let i=0;i<local;i++){
+    c.fillStyle=id===128?'#247567':'#a47854';c.beginPath();c.arc(210+(i-(local-1)/2)*15,313,4.2,0,7);c.fill()
+   }
+   return {local,steps,contacts}
+  }
+ }
+ const pair=LocalEngines.map((api,i)=>build(api,127+i));
+ function show(k){
+  buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(j===k)));
+  const [a,b]=pair.map(run=>run(k));
+  note.textContent=[
+   'Путь свободен. Для обеих сцен хватает одного шага.',
+   'Щепка проходит рядом с шаром. В v127 пересекаются прямоугольные границы, и движок запускает лишние шаги. В v128 проверка формы исключает касание.',
+   'Щепка попадает в шар. Обе версии сохраняют четыре шага удара. В v128 удалённая куча движется независимо.'
+  ][k]+' Контактов в куче за такт — '+a.contacts+' в v127 и '+b.contacts+' в v128.'
+ }
+ buttons.forEach((button,k)=>button.onclick=()=>show(k));
+ show(1)
+}
+</script>
+</html>

@@ -6,6 +6,8 @@ const reference=require('../tools/reference.cjs'),scene=require('./grip-scene.js
 const current={Sandbox:require('../physics'),RigidBodies:require('../bodies'),
  Contours:require('../contours'),Rigid:require('../rigid'),KubikiWorld:require('../world')};
 const tick=1000/60;
+const remote=process.argv.includes('--local');
+let partitioned=0;
 function duel(api,width,u,v,gap,release=false){
  const M=api.Matter,s=M?null:new api.Sandbox(3600,1200,60);
  const engine=M?M.Engine.create():s.engine;
@@ -23,6 +25,17 @@ function duel(api,width,u,v,gap,release=false){
   return b
  }
  const a=add(1200,60,60),b=add(1230+gap+width/2,width,width===60?60:120);
+ if(remote&&!M){
+  // With only two bodies there is no remote region to defer. Repeat
+  // these very same trajectories with a third body outside their path.
+  const far=add(3200,60,60);
+  Body.setVelocity(far,{x:-1,y:0});
+  let seen=false;
+  api.KubikiWorld.Events.on(engine,'afterUpdate',()=>{
+   const z=engine.local;
+   if(z&&!z.join&&!seen&&z.coarse.has(far)){partitioned++;seen=true}
+  })
+ }
  Body.setVelocity(b,{x:-v,y:0});
  if(release)b.art.thrown=v>60*.38;
  const mouse={position:{...a.position},button:0,sourceEvents:{}};
@@ -61,6 +74,7 @@ function duel(api,width,u,v,gap,release=false){
  return contact?'held':'noContact'
 }
 function matrix(id,api,release=false){
+ partitioned=0;
  const counts={held:0,swapped:0,missed:0,noContact:0};
  const speeds=release?[75,120,180,240,360,600]:[0,20,45,75,120,165,240];
  const gaps=release?[.1,10,30,50,80,120,160]:[.1,10,30,50,80,120,160,210,310];
@@ -73,15 +87,19 @@ function matrix(id,api,release=false){
   }
  }
  console.log(id,counts)
+ if(remote&&api===current){
+  console.log(id,'duels with local steps',partitioned);
+  assert(partitioned>0)
+ }
 }
 if(process.argv.includes('--compare')){
- const base=reference(126);
- matrix('v126',base);
- matrix('v126 release',base,true);
+ const base=reference(127);
+ matrix('v127',base);
+ matrix('v127 release',base,true);
  matrix('Matter.js',{Matter:reference(121).Matter})
 }
-matrix('v127',current);
-matrix('v127 release',current,true);
+matrix('v128',current);
+matrix('v128 release',current,true);
 for(const [name,peak] of [['flick',10],['rush',30],['burst',120],['push',8],['228',9]]){
  const test=scene(current,name);
  let max=0,passes=0;

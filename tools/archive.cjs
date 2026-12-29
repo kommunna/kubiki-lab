@@ -157,10 +157,21 @@ if(process.argv.includes('--contours')){
 }
 if(process.argv.includes('--grip')){
  const scriptsOf=v=>Array.from(read('versions/v'+v+'/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1]);
- const old=scriptsOf(126),vendor=scriptsOf(121)[0];
+ const old=scriptsOf(127),vendor=scriptsOf(121)[0];
  if(!old[18].includes('class Sandbox')||!vendor.includes('0.20.0'))throw Error('Missing capture controls');
  const reference='const OldGrip='+frozen(old.slice(0,19))+',ReferenceGrip='+frozen([vendor])+';';
  new vm.Script(reference);
  const demo=buildStudy('tests/grip.html').replace('<!-- controls -->',()=>'<script>'+reference+'</script>');
  fs.writeFileSync(path.join(folder,'grip.html'),demo)
+}
+if(process.argv.includes('--local')){
+ const runtimes=[127,128].map(v=>{
+  const code=Array.from(read('versions/v'+v+'/test.html').matchAll(/<script>([\s\S]*?)<\/script>/g),m=>m[1]);
+  if(!code[18].includes('class Sandbox'))throw Error('Missing local reference '+v);
+  return frozen(code.slice(0,19))
+ });
+ const controls='const LocalEngines=['+runtimes.join(',')+'];';
+ new vm.Script(controls);
+ const demo=buildStudy('tests/local.html').replace('<!-- local engines -->',()=>'<script>'+controls+'</script>');
+ fs.writeFileSync(path.join(folder,'local.html'),demo)
 }
