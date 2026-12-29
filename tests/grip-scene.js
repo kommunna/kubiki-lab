@@ -2,8 +2,9 @@
 // The same script drives the interactive comparison and the command-line run.
 // Time a whole input + tick, with optional instrumentation outside game code.
 function gripScene(api,name,stiffness,trace=false){
+ const flick=name==='flick',rush=name==='rush',burst=name==='burst',fast=flick||rush||burst;
  const push=name==='push',wood=name==='wood';
- const M=api.Matter,stack=push||name==='stack',lock=name==='lock',start=wood||name==='start';
+ const M=api.Matter,stack=fast||push||name==='stack',lock=name==='lock',start=wood||name==='start';
  const n=stack?50:lock?6:start?9:+name;
  const size=stack?40:60,cols=stack?10:n===228?19:n===300?20:Math.min(n,10*(n>100?2:1));
  const w=stack?800:lock?900:start?1365:1500,h=stack?600:start?805:n===300?1000:800;
@@ -72,8 +73,8 @@ function gripScene(api,name,stiffness,trace=false){
   if(M)mouse.button=-1;else s.release(time);
   held=pointer=null
  }
- const drag=push?16:wood||n===228?18:stack?100:lock?193:45;
- const end=drag+(push||wood?16:stack||lock?0:n===228?8:15);
+ const drag=flick?9:rush?6:burst?3:push?16:wood||n===228?18:stack?100:lock?193:45;
+ const end=drag+(fast||push||wood?16:stack||lock?0:n===228?8:15);
  function depth(body=block){
   let d=0;
   for(const b of s?.bodies||blocks)if(b!==body){
@@ -82,6 +83,23 @@ function gripScene(api,name,stiffness,trace=false){
   }
   return d
  }
+ // Independent display diagnostic for identical cubes. During a horizontal
+ // replay count changes of order through the central half of a neighbour.
+ // Compare the same outer tick samples for engines with different substeps.
+ const track=stack||n===228;
+ const previous=track?new Float64Array(2*blocks.length):null;
+ function crossings(){
+  let count=0;
+  if(!track)return count;
+  for(let i=0;i<blocks.length;i++){
+   const a=blocks[i].position,x=a.x-block.position.x,y=a.y-block.position.y;
+   const k=i*2,u=previous[k],v=previous[k+1];
+   if(u>0&&x<=0&&Math.abs(v+(y-v)*u/(u-x))<size*.5)count++;
+   previous[k]=x;previous[k+1]=y
+  }
+  return count
+ }
+ crossings();
  let sweep=0,chain=0,core=0,grip=0;
  const restore=[];
  function hook(obj,key,fn){
@@ -113,22 +131,22 @@ function gripScene(api,name,stiffness,trace=false){
   // Two real sticking cases from v125. Continue measuring during the
   // stationary hold so a jam and a delayed jump cannot hide in a median.
   const f=Math.min(1,i/drag);
-  const x=lock?(i>192?-20:630):push?25*Math.min(i,drag):stack?2*i:(wood?400:n===228?900:300)*f;
-  const y=wood||n===228?-20*f:0;
+  const x=fast?450*f:lock?(i>192?-20:630):push?25*Math.min(i,drag):stack?2*i:(wood?400:n===228?900:300)*f;
+  const y=flick?-5*f:wood||n===228?-20*f:0;
   const p={x:x0+x,y:y0+y};
   const t=now();
   if(i===end+1)release(frame*i);
   if(i<=drag&&(!lock||i===1||i===drag))move(p,i*frame);
   step();const ms=now()-t;
   return {i,ms,core:M?ms:core,grip,sweep,chain,lag:i<=end?Math.hypot(p.x-block.position.x,p.y-block.position.y):0,
-   depth:depth(),x:block.position.x,y:block.position.y,speed:block.speed}
+   depth:depth(),passes:crossings(),x:block.position.x,y:block.position.y,speed:block.speed}
  }
  function anchor(){
   if(!held)return;
   const c=Math.cos(held.angle-startAngle),d=Math.sin(held.angle-startAngle);
   return {x:held.position.x+c*offsetX-d*offsetY,y:held.position.y+d*offsetX+c*offsetY}
  }
- return {s,e,blocks,walls,w,h,block,hold,move,release,step,depth,run,end,anchor,
+ return {s,e,blocks,walls,w,h,block,hold,move,release,step,depth,run,end,anchor,track,
   get target(){return pointer},get held(){return held},dispose(){for(const f of restore)f()}}
 }
 if(typeof module!=='undefined')module.exports=gripScene;

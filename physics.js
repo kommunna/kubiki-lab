@@ -63,7 +63,8 @@ function fingerContact(body,start,ux,uy,length,r,left,top,right,bottom){
 // Tuning for the transient cursor constraint. Distances are multiples of
 // the local contact span or the scene unit, never absolute pixel cutoffs.
 const pointer={stiffness:.16,damping:.22,angularStiffness:1,length:.01,
- correction:24,catchUp:1.2,impact:.76,penetration:.98,slides:2};
+ correction:24,catchUp:1.2,impact:.76,penetration:.98,slides:2,
+ contactStep:.405,initialPush:1.5,maxPush:3.6};
 function gripPart(b,p,target,settings){
  const dx=b.position.x-p.x,dy=b.position.y-p.y;
  const joint=Joints.create({...settings,label:'Pointer',pointA:target,bodyB:b,pointB:{x:-dx,y:-dy}});
@@ -974,7 +975,7 @@ class Sandbox{
    arr.length=n
   }
   if(this.finalSweep){
-   const g=this.finalSweep;g.x+=dx;g.fromX+=dx;g.y+=dy;g.fromY+=dy
+   const g=this.finalSweep;g.x+=dx;g.fromX+=dx;g.lastX+=dx;g.y+=dy;g.fromY+=dy;g.lastY+=dy
   }
  }
  gravity(force,angle){
@@ -1054,7 +1055,8 @@ class Sandbox{
    }
   }
   this.grab={parts,members:new Map(parts.map(p=>[p.b,p])),target,hit:{},pins:new Set(),
-   x:p.x,y:p.y,fromX:p.x,fromY:p.y,vx:0,vy:0,last:time,pending:false}
+   x:p.x,y:p.y,fromX:p.x,fromY:p.y,vx:0,vy:0,last:time,pending:false,
+   lastX:p.x,lastY:p.y,steps:1,goal:{},lastTravel:0}
  }
  rebindGrip(g,part,piece,mark){
   const i=g.parts.indexOf(part);
@@ -1073,8 +1075,8 @@ class Sandbox{
  // Restrict only the requested translation, never move a neighbour.
  // Static contours get a hard stop, moving ones a finite contact interval.
  // A second sweep covers a change of direction along an oblique wall.
- guide(g,edit=false){
-  const config=this.pointer,hit=g.hit,pins=g.pins;
+ guide(g,edit=false,goal=g){
+  const config=this.pointer,hit=g.hit,pins=g.pins,plan=goal===g&&!edit;
   pins.clear();
   for(const j of this.lab.joints)if(!j.bodyA)pins.add(j.bodyB);
   let left=-Infinity,right=Infinity,top=-Infinity,bottom=Infinity;
@@ -1093,9 +1095,9 @@ class Sandbox{
   }
   const lead=g.parts[0];
   g.fromX=lead.b.position.x-lead.dx;g.fromY=lead.b.position.y-lead.dy;
-  let dx=clamp(g.x,left,right)-g.fromX,dy=clamp(g.y,top,bottom)-g.fromY;
-  if(g.x>right||g.x<left)g.vx=0;
-  if(g.y>bottom||g.y<top)g.vy=0;
+  let dx=clamp(goal.x,left,right)-g.fromX,dy=clamp(goal.y,top,bottom)-g.fromY;
+  if(goal.x>right||goal.x<left)g.vx=0;
+  if(goal.y>bottom||goal.y<top)g.vy=0;
   const step=Math.min(1,this.size*config.correction/(Math.hypot(dx,dy)||1));
   if(!edit){dx*=step;dy*=step}
   let x=0,y=0;
@@ -1139,8 +1141,24 @@ class Sandbox{
   g.span=this.size;
   // Test distant fixed stops on the original stroke, then bound only
   // the catch-up left by a blocked tick. A fresh free flick stays exact.
-  const chase=g.limited&&!wasBlocked&&!edit&&length>config.catchUp*this.size;
-  if(chase){dx=ux*this.size*config.catchUp;dy=uy*this.size*config.catchUp}
+  let chase=false;
+  if(plan){
+   // Pay off old error gradually, but keep up with *new* pointer motion.
+   const fresh=g.pending?Math.max(0,ux*(g.x-g.lastX)+uy*(g.y-g.lastY)):0;
+   const catchUp=Math.max(config.catchUp*this.size,fresh+this.size*.15);
+   chase=g.limited&&!wasBlocked&&length>catchUp;
+   if(chase){dx=ux*catchUp;dy=uy*catchUp}
+   g.travel=Math.hypot(dx,dy);g.clear=g.travel;g.pitch=this.size*config.contactStep;
+   g.planX=dx;g.planY=dy;
+   // An isolated cursor jump may be a dropped input frame. Only sustain
+   // the higher contact speed while receiving motion in this direction.
+   g.budget=clamp(Math.min(g.lastTravel,fresh)+this.size*.4,this.size*config.initialPush,this.size*config.maxPush);
+   // Keep the correction steady through the end of a flick, and fade
+   // it back to the standard spring as pressure subsides.
+   g.drive=Math.max((g.drive||0)*.90,clamp((fresh/this.size-.08)*3,0,1));
+   g.lastTravel=fresh;
+   g.lastX=g.x;g.lastY=g.y
+  }
   g.limited=chase||step<1;g.touch=false;g.speed=this.size*config.impact;
   // Continue short strokes through an established compound contact.
   // Never use the width of one interior triangle as a speed limit.
@@ -1196,7 +1214,7 @@ class Sandbox{
        hit.y<-.96?this.h-b.bounds.max.y:hit.y>.96?b.bounds.min.y:Infinity;
       const span=Math.min(this.size,hit.width*.5);
       const trapped=aligned&&(stop||sealed||clearance<span*.15);
-      const travel=-(hit.x*b.velocity.x+hit.y*b.velocity.y);
+      const travel=-(hit.x*b.velocity.x+hit.y*b.velocity.y)/g.steps;
       let room;
       if(trapped){
        room=Math.max(0,span*.05-hit.overlap);
@@ -1206,11 +1224,23 @@ class Sandbox{
        // A chip with a 1px facet must not limit a 60px block to 1px/tick.
        // Use the two projected radii, account for existing compression
        // and follow the normal velocity of a yielding thin obstacle.
+       // A short stroke between large concave pieces still gets the
+       // exact sweep and room limit below. An interior facet is not
+       // the thickness of either object and must not split world time.
+       const seam=short&&compound&&!solid&&length<.2*Math.min(
+        a.art.s*Math.min(a.art.width,a.art.height),b.art.s*Math.min(b.art.width,b.art.height));
+       if(plan&&pass===0&&!seam&&speed>.14*span){
+        g.clear=Math.min(g.clear,entry*g.travel);
+        g.pitch=Math.min(g.pitch,span*config.contactStep)
+       }
        const thin=hit.span<span*.68||compound;
        if(thin){
         const compression=compound&&!solid ? .49 : .78;
         room=Math.max(0,compression*span-hit.overlap+clamp(travel,-span*.15,span*1.35))
        }else room=config.penetration*span+clamp(travel*.8,0,span*.26);
+       // Do not advance to the far side of the separating plane when
+       // the previous slice has already used some of the clearance.
+       if(g.steps>1)room=Math.min(room,Math.max(0,span*.86-hit.overlap+clamp(travel,-span*.42,span*.35)));
        if(clearance<span&&aligned)room=Math.min(room,Math.max(0,clearance-hit.overlap+span*.035));
        // A floor contact must not discard the entire tangent stroke.
        if(!room&&!aligned)slideFace=true
@@ -1218,7 +1248,7 @@ class Sandbox{
       t+=room/speed;
       if(compound&&!solid){
        const length=Math.hypot(dx,dy);
-       const ahead=(dx*b.velocity.x+dy*b.velocity.y)/length;
+       const ahead=(dx*b.velocity.x+dy*b.velocity.y)/(length*g.steps);
        const approach=Math.min(span,.5*(a.art.s*Math.min(a.art.width,a.art.height)+
         b.art.s*Math.min(b.art.width,b.art.height)));
        t=Math.min(t,entry+(.36*approach+Math.max(0,ahead))/length)
@@ -1291,7 +1321,7 @@ class Sandbox{
    for(const f of this.balloons)if(g.members.has(f.owner)){
     Body.translate(f.orb,{x:g.target.x-g.fromX,y:g.target.y-g.fromY});this.contain(f.orb)
    }
-   g.pending=false
+   g.pending=false;g.lastX=g.x;g.lastY=g.y;g.lastTravel=0
   }
  }
  // A thin thrown piece can cross a thin wall in one tick. Only subdivide
@@ -1329,6 +1359,40 @@ class Sandbox{
   }
   return steps
  }
+ // Even a stationary handle can be crossed by an incoming body. Use the
+ // relative sweep against real convex parts, including off-axis approaches.
+ // No hit means no extra work for the solver, even on a long empty stroke.
+ incomingSteps(g){
+  let steps=1;
+  const hit=g.hit;
+  for(const {b:a} of g.parts){
+   if(a.isSensor)continue;
+   for(const b of this.bodies){
+    if(b.isStatic||b.isSleeping||b.isSensor||b.pocket||b.art.broken||g.members.has(b)||g.pins.has(b)||
+       b.label==='jelly'&&a.label!=='jelly'||a.label==='plastic'&&b.label==='plastic')continue;
+    const vx=b.velocity.x,vy=b.velocity.y;
+    if(Math.abs(vx)+Math.abs(vy)<this.size*.08)continue;
+    const dx=g.planX-vx,dy=g.planY-vy;
+    if(a.bounds.max.x+Math.max(0,dx)<b.bounds.min.x||a.bounds.min.x+Math.min(0,dx)>b.bounds.max.x||
+       a.bounds.max.y+Math.max(0,dy)<b.bounds.min.y||a.bounds.min.y+Math.min(0,dy)>b.bounds.max.y||
+       !Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
+    hit.t=1;
+    Contours.sweep(a,b,0,0,dx,dy,hit,this.engine.detector.contours);
+    hit.body=null;
+    if(hit.t>=1)continue;
+    const speed=vx*hit.x+vy*hit.y;
+    if(speed<=this.size*.08)continue;
+    const span=Math.min(this.size,hit.width*.5);
+    const distance=Math.max(0,-(g.planX*hit.x+g.planY*hit.y));
+    const closing=speed+Math.min(distance,g.budget);
+    if(closing<=span*.43)continue;
+    g.clear=0;
+    steps=Math.max(steps,Math.min(16,Math.ceil(closing/(span*.43))));
+    if(steps===16)return steps
+   }
+  }
+  return steps
+ }
  integrate(){
   const g=this.grab||this.finalSweep;
   this.water.motion.clear();
@@ -1341,14 +1405,22 @@ class Sandbox{
    return
   }
   this.guide(g);
-  const dx=g.target.x-g.fromX,dy=g.target.y-g.fromY;
+  const x0=g.fromX,y0=g.fromY;
+  // The initial sweep finds the unobstructed prefix. Only subdivide the
+  // remainder, rechecking live contours after each pressure response.
+  // Particle barriers, sensors and fixed stops already own a limited target.
+  const projected=g.safe||g.sealed||g.parts.some(p=>p.b.isSensor||this.barriers.list.includes(p.b));
+  const incoming=projected?1:this.incomingSteps(g);
+  const budget=Math.min(g.travel-g.clear,g.budget);
+  const split=!projected&&(incoming>1||budget>g.pitch);
+  const amount=split&&g.travel?(g.clear+budget)/g.travel:1;
+  const dx=split?g.planX*amount:g.target.x-x0,dy=split?g.planY*amount:g.target.y-y0;
   if(this.water.drops.length){
    const k=Math.min(1,this.size*.32/(Math.hypot(dx,dy)||1));
    for(const {b} of g.parts)this.water.motion.set(b,{x:dx*k,y:dy*k})
   }
   this.buoyancy.prepare(this);
-  // Only free projectiles can request smaller world steps.
-  const steps=this.flightSteps();
+  const steps=Math.max(this.flightSteps(),incoming,split?Math.min(9,Math.ceil(budget/g.pitch)):1);
   this.flightRate=steps;
   for(const part of g.parts){
    const b=part.b;
@@ -1356,8 +1428,25 @@ class Sandbox{
    if(b.label!=='jelly')b.collisionFilter.mask&=~2
   }
   try{
-   for(let i=0;i<steps;i++)Rigid.step(this.engine,1000*dt/steps,g)
+   if(split){
+    const goal=g.goal;
+    g.steps=steps;
+    // A sub-target is internal. Keep the outer handle velocity, elapsed
+    // time and full displacement for one plough pass and one release.
+    let limited=amount<1||g.travel<Math.hypot(g.x-x0,g.y-y0)-1e-6;
+    for(let i=1;i<=steps;i++){
+     if(g.parts.length){
+      const f=(g.clear+budget*i/steps)/(g.clear+budget||1);
+      goal.x=x0+dx*f;goal.y=y0+dy*f;
+      this.guide(g,false,goal);
+      limited||=g.limited
+     }
+     Rigid.step(this.engine,1000*dt/steps,g.parts.length?g:null)
+    }
+    g.limited=limited
+   }else for(let i=0;i<steps;i++)Rigid.step(this.engine,1000*dt/steps,g)
   }finally{
+   g.fromX=x0;g.fromY=y0;g.steps=1;
    this.flightRate=1;
    for(const part of g.parts)part.b.collisionFilter.mask=part.mask
   }

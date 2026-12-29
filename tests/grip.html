@@ -37,12 +37,15 @@ td,th{padding:7px 4px;text-align:right}td:first-child,th:first-child{text-align:
 <main>
 <header><div class="brand">КУБИКИ / ЛАБОРАТОРИЯ</div><a href="../">К игре ↗</a></header>
 <h1>Как тянется кубик</h1>
-<p>Потяните любой кубик или нажмите «Сравнить все». Красный кубик повторит один и тот же путь в каждом движке. Пик лага показывает, насколько далеко он отстал от курсора в худший момент.</p>
+<p>Потяните любой кубик или нажмите «Сравнить все». Красный кубик повторит один и тот же путь в каждом движке. Сравните максимальное отставание от курсора и число проходов сквозь соседние кубики.</p>
 <nav>
 <div id="versions" aria-label="Движок">
-<button data-key="A">A · v125</button><button data-key="B">B · Matter.js</button><button data-key="C" aria-pressed="true">C · v126</button>
+<button data-key="A">A · v126</button><button data-key="B">B · Matter.js</button><button data-key="C" aria-pressed="true">C · v127</button>
 </div>
 <select id="scene" aria-label="Сцена">
+<option value="flick">Резкий рывок · 450 px за 9 тактов</option>
+<option value="rush">Быстрее · 450 px за 6 тактов</option>
+<option value="burst">Предельный рывок · 450 px за 3 такта</option>
 <option value="push">Быстрое проталкивание · Stack</option>
 <option value="wood">Сдвиг под деревом</option>
 <option value="stack">Stack · 50 кубиков</option><option value="228">Плотная куча · 228</option>
@@ -63,8 +66,8 @@ td,th{padding:7px 4px;text-align:right}td:first-child,th:first-child{text-align:
 </dl>
 <footer><span id="status" role="status">Ручное управление</span><progress value="0" max="1"></progress><span>Шаг 1/60 с · Matter.js 0.20.0</span></footer>
 <p id="report"></p>
-<div style="overflow-x:auto"><table hidden><thead><tr><th>Движок</th><th>FPS</th><th>Такт, мс</th><th>P95</th><th>Макс.</th><th>Лаг, px</th><th>Пик лага, px</th></tr></thead><tbody></tbody></table></div>
-<small>В повторе такт включает ввод и физику. Во время повтора один такт приходится на кадр. Медианы и P95 рассчитаны по тактам захвата. Через секунду симуляции измеряется остаточное пересечение. Во всех режимах используется одна упрощённая отрисовка для сравнения движков.</small>
+<div style="overflow-x:auto"><table hidden><thead><tr><th>Движок</th><th>FPS</th><th>Такт, мс</th><th>P95</th><th>Макс.</th><th>Отставание, px</th><th>Пик отставания, px</th><th>Проходы</th></tr></thead><tbody></tbody></table></div>
+<small>В сценах Stack, рывках и куче из 228 кубиков столбец «Проходы» показывает, сколько раз красный кубик обогнал соседа при расстоянии по вертикали меньше половины стороны. Это оценка по положению центров между кадрами. В повторе такт включает ввод и физику. Во время повтора один такт приходится на кадр. Медианы и P95 рассчитаны по тактам захвата. Через секунду симуляции измеряется остаточное пересечение. Во всех режимах используется одна упрощённая отрисовка для сравнения движков.</small>
 </main>
 <!-- controls -->
 <script src="../world.js?v=122"></script>
@@ -75,7 +78,7 @@ td,th{padding:7px 4px;text-align:right}td:first-child,th:first-child{text-align:
 <script src="../water.js?v=120"></script>
 <script src="../grains.js?v=120"></script>
 <script src="../pbd.js?v=120"></script>
-<script src="../joints.js?v=125"></script>
+<script src="../joints.js?v=127"></script>
 <script src="../lab.js?v=122"></script>
 <script src="../flex.js?v=113"></script>
 <script src="../surface.js?v=114"></script>
@@ -84,12 +87,12 @@ td,th{padding:7px 4px;text-align:right}td:first-child,th:first-child{text-align:
 <script src="../shapes.js?v=125"></script>
 <script src="../buoyancy.js?v=120"></script>
 <script src="../contours.js?v=126"></script>
-<script src="../rigid.js?v=126"></script>
-<script src="../physics.js?v=126"></script>
-<script src="grip-scene.js?v=126"></script>
+<script src="../rigid.js?v=127"></script>
+<script src="../physics.js?v=127"></script>
+<script src="grip-scene.js?v=127"></script>
 <script>
 'use strict';
-if(typeof OldGrip==='undefined')location.replace('../versions/v126/grip.html');
+if(typeof OldGrip==='undefined')location.replace('../versions/v127/grip.html');
 const byId=id=>document.getElementById(id),canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
 const table=document.querySelector('table'),summary=document.querySelector('tbody');
 let comparison=false;
@@ -172,16 +175,18 @@ byId('auto').onclick=()=>{summary.replaceChildren();table.hidden=true;comparison
 function show(fps){
  if(!stats.length)return;
  const times=stats.map(a=>a.ms).sort((a,b)=>a-b),mid=times.length>>1;
- const median=key=>stats.map(a=>a[key]).sort((a,b)=>a-b)[mid];
+ const median=a=>stats.length%2?a[mid]:(a[mid-1]+a[mid])/2;
+ const typical=key=>median(stats.map(a=>a[key]).sort((a,b)=>a-b));
  byId('fps').textContent=decimal(fps);
- byId('cost').textContent=decimal(times[mid]);
+ byId('cost').textContent=decimal(median(times));
  byId('tail').textContent=decimal(times[Math.ceil(times.length*.95)-1]);
- byId('lag').textContent=decimal(median('lag'));
- byId('depth').textContent=decimal(median('depth'))
+ byId('lag').textContent=decimal(typical('lag'));
+ byId('depth').textContent=decimal(typical('depth'))
 }
 function record(){
  const row=summary.insertRow(),peak=Math.max(...stats.map(r=>r.ms));
- for(const value of [{A:'v125',B:'Matter.js',C:'v126'}[version],...['fps','cost','tail'].map(k=>byId(k).textContent),decimal(peak),byId('lag').textContent,decimal(Math.max(...stats.map(a=>a.lag)))]){
+ const passes=trial.track?stats.reduce((n,r)=>n+r.passes,0):'—';
+ for(const value of [{A:'v126',B:'Matter.js',C:'v127'}[version],...['fps','cost','tail'].map(k=>byId(k).textContent),decimal(peak),byId('lag').textContent,decimal(Math.max(...stats.map(a=>a.lag))),passes]){
   row.insertCell().textContent=value
  }
  table.hidden=false

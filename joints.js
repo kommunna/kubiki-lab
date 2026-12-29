@@ -140,8 +140,10 @@ class Solver{
   const j=parts[0].joint,p=j.pointA;
   x/=mass;y/=mass;
   const dx=p.x-x,dy=p.y-y,d=Math.hypot(dx,dy);
-  // dt-normalised projection, including the two passes on a split step.
-  const k=1-Math.pow(1-j.stiffness,iterations*h);
+  // Each contact slice supplies a different absolute goal. Solve it as
+  // a position constraint. Impact speed below still uses physical dt.
+  const passes=g.steps>1?1.8:!first&&g.touch&&!g.safe?(1+.4*g.drive)*h:h;
+  const k=1-Math.pow(1-j.stiffness,iterations*passes);
   const gain=!first&&!g.touch?1:d>j.length?Math.max(k*(1-j.length/d),1-g.span*.18/d):0;
   x+=dx*gain;y+=dy*gain;
   if(g.safe){

@@ -80,7 +80,10 @@ function preparePositions(state,list,dt,grip,damping){
   // Cache a run of parent pairs, never a pose across solver steps.
   const drive=grip&&!a.isStatic&&!b.isStatic&&!grip.pins.has(a)&&!grip.pins.has(b)
    ? Number(grip.members.has(a))-Number(grip.members.has(b)):0;
-  if(drive&&(a.parts.length>1||b.parts.length>1)){
+  // A fast release can meet the same freshly deformed surface on the
+  // next tick. Keep a single outward face for that impact as well.
+  if((a.parts.length>1||b.parts.length>1)&&(drive||
+     !a.isStatic&&!b.isStatic&&(a.art?.thrown||b.art?.thrown))){
    if(a!==lastA||b!==lastB){
     lastA=a;lastB=b;
     outerDepth=Contours.compact(a)&&Contours.compact(b)?Contours.measure(a,b,state):0;
@@ -115,7 +118,10 @@ function preparePositions(state,list,dt,grip,damping){
     // joint pass. Let the movable partner absorb more of a deep overlap
     // now, without changing either body's mass, friction or throw speed.
     if(!grip.safe){
-     const weight=Math.min(.64,Math.max(0,(ratio-.18)*1.7));
+     // On a split stroke each smaller overlap is part of the same push.
+     // Yield from the first slice, keeping a finite share on the handle.
+     const weight=grip.steps>1?Math.min(.86,.28+ratio)
+      :Math.min(.64,Math.max(0,(ratio-.18)*1.7));
      f[g+2]*=1-drive*weight;f[g+3]*=1+drive*weight
     }
    }
