@@ -52,7 +52,38 @@ function run(key){
    })
   }
  }
- console.log(version,key,{bodies,counts,physics:stats(steps),draw:paint&&runs.map(r=>[r.share,stats(r.times)])})
+ console.log(JSON.stringify({version,key,bodies,counts,physics:stats(steps),draw:paint&&runs.map(r=>[r.share,stats(r.times)])}))
+}
+// Optional update-only control. Retire selected sawdust exactly once
+// after the identical impact, never during the timed ticks.
+function updateOnly(){
+ const shares=[100,50,0],worlds=shares.map(()=>reference(version)),times=shares.map(()=>[]),count=[];
+ const pose=s=>s.bodies.map(b=>[b.id,b.position.x,b.position.y,b.angle,b.mass]);
+ const assert=require('node:assert/strict');
+ for(let round=0;round<5;round++){
+  const group=worlds.map((engine,j)=>{
+   let seed=175;Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+   const s=create(engine,'hit').s;
+   for(let i=0;i<5;i++)s.tick();
+   let index=0;
+   if(j)s.particles=s.particles.filter(p=>p.type!=='sawdust'||j===1&&index++%2===0);
+   count[j]=s.particles.filter(p=>p.type==='sawdust').length;
+   return s
+  });
+  for(let i=0;i<64;i++){
+   for(let j=0;j<3;j++){
+    const m=(round+i+j)%3,start=performance.now();
+    group[m].tick();
+    const ms=performance.now()-start;
+    if(round&&i>=4)times[m].push(ms)
+   }
+   for(let j=1;j<3;j++)assert.deepEqual(pose(group[0]),pose(group[j]))
+  }
+ }
+ console.log(JSON.stringify({version,count,ticks:times[0].length,physics:times.map(stats)}))
 }
 const random=Math.random;
-try{for(const key of ['hit','many','pile'])run(key)}finally{Math.random=random}
+try{
+ if(process.argv.includes('--updates'))updateOnly();
+ else for(const key of ['hit','many','pile'])run(key)
+}finally{Math.random=random}
