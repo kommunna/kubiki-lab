@@ -624,7 +624,7 @@ function stamped(c,b,m,path,detail,w,h,cx,cy,bake=false){
  const o=b.art,r=o.flex,scale=o.s/18,span=Math.max(w,h);
  let atlas=w>=4.2*h?planks:squares;
  const pixels=span*scale*pixelScale;
- if(pixels>atlas.side-6&&bake)atlas=large;
+ if(pixels>atlas.side-6&&(bake||b.label==='wood'&&m))atlas=large;
  if(pixels>atlas.side-6)return false;
  // Animated or zooming faces must not churn the atlas. Wait for three
  // matching draws before promoting a deformed face or a fractional LOD.
@@ -1796,6 +1796,18 @@ function metalMap(ctx,b,view){
  ctx.restore()
 }
 const carbonInks=['#282630','#39353e','#494652','#24232a'],flakeInks=['#87818a','#c3bdba','#706b77','#a6a2a4'];
+// A warm dot plus its halo in one blit. Reuse the two tiny source
+// images for every spark, including many simultaneous combustion fronts.
+const sparkStamps=[];
+function sparkStamp(i){
+ if(sparkStamps[i])return sparkStamps[i];
+ const a=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(32,32):document.createElement('canvas');
+ a.width=a.height=32;
+ const c=a.getContext('2d'),g=c.createRadialGradient(16,16,0,16,16,16);
+ g.addColorStop(0,i?'#fff5b6':'#ff9640');g.addColorStop(.21,i?'#ffc457':'#e35529');
+ g.addColorStop(.29,'#ff762e68');g.addColorStop(1,'#ff6a1e00');
+ c.fillStyle=g;c.fillRect(0,0,32,32);sparkStamps[i]=a;return a
+}
 function drawCinders(c,sim){
  for(const p of sim.ashFx){
   const life=p.life/p.total,k=p.k,r=p.r;
@@ -1813,12 +1825,11 @@ function drawCinders(c,sim){
    c.globalAlpha=.31*life;c.fillStyle=flakeInks[p.shade];
    c.beginPath();c.arc(p.x,p.y,r*(1.9-life),0,6.29);c.fill()
   }else{
-   if(k===4){
-    c.globalAlpha=.15*life;c.fillStyle='#79685f';
-    c.beginPath();c.arc(p.x,p.y,r*(2.1-1.42*life),0,6.29);c.fill();continue
-   }
-   c.globalAlpha=life*life;c.fillStyle='#ff692830';c.beginPath();c.arc(p.x,p.y,3.2*r,0,6.29);c.fill();
-   c.fillStyle=life>.6?'#ffad51':'#e35529';c.beginPath();c.arc(p.x,p.y,r*(.5+.5*life),0,6.29);c.fill()
+   if(k===4)continue; // diffuse smoke is included in the flame pass
+   if(life<.08)continue;
+   c.globalAlpha=life*life;
+   const size=r*(2.5+1.25*life);
+   c.drawImage(sparkStamp(life>.6?1:0),p.x-size,p.y-size,2*size,2*size)
   }
  }
  c.globalAlpha=1
@@ -1826,15 +1837,15 @@ function drawCinders(c,sim){
 // Display-only plume. Field positions are measured in texels, flow in
 // standard blocks/second. No simulation writes, wall clock or gameplay RNG.
 const flames=new WeakMap();
-const plume={pixels:45500,mobile:30000,wide:31700,detail:36,grid:.43,lift:3.85,pull:3.15,cooling:1.55,
+const plume={pixels:163840,mobile:94000,wide:33400,detail:38,grid:.43,lift:3.85,pull:3.15,cooling:1.55,
  point:.36,wind:1.22,rise:.65,fade:.355};
 const plumeBudget=typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches?plume.mobile:plume.pixels;
 const fireLUT=(()=>{
  const c=new Uint8ClampedArray(1024);
- const stops=[[0,244,62,20,0],[.045,249,73,4,0],[.1,251,79,6,130],
- [.16,254,96,5,195],[.23,255,124,3,231],[.30,255,150,4,245],
- [.39,255,185,12,249],[.55,255,207,31,249],[.69,255,222,72,250],
- [.835,255,239,125,252],[.94,255,249,189,252],[1,255,253,218,253]];
+ const stops=[[0,244,62,20,0],[.033,244,64,5,0],[.1,251,79,6,70],
+ [.16,254,91,5,116],[.23,255,112,3,161],[.30,255,144,4,201],
+ [.39,255,169,9,221],[.55,255,195,24,237],[.69,255,219,64,244],
+ [.835,255,239,121,250],[.94,255,250,178,252],[1,255,255,232,253]];
  let k=1;
  for(let i=0;i<256;i++){
   const t=i/255;while(stops[k][0]<t)k++;
@@ -1845,13 +1856,13 @@ const fireLUT=(()=>{
 })();
 const fireSine=Float32Array.from({length:1024},(_,i)=>Math.sin(i*2*Math.PI/1024));
 function makePlume(sim,W,H,step,s,time){
- const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(W,H):document.createElement('canvas');
- canvas.width=W;canvas.height=H;
- const ctx=canvas.getContext('2d'),img=ctx.createImageData(W,H);
+ const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(1,1):document.createElement('canvas');
+ const ctx=canvas.getContext('2d');
  const unit=s/step,grid=Math.max(3,unit*plume.grid);
  const nx=Math.ceil(W/grid)+3,ny=Math.ceil(H/grid)+3,n=nx*ny;
  const tw=Math.ceil(W/4),th=Math.ceil(H/4);
- return {W,H,step,unit,grid,nx,ny,tw,th,bodies:sim.bodies,canvas,ctx,img,rgba:new Uint32Array(img.data.buffer),
+ return {W,H,step,unit,grid,nx,ny,tw,th,bodies:sim.bodies,canvas,ctx,pitch:0,rows:0,
+  light:new Float32Array(W*H),skin:new Float32Array(W*H),face:new Float32Array(W*H),
   prev:new Float32Array(W*H),next:new Float32Array(W*H),mask:new Uint8Array(W*H),
   live:new Uint8Array(tw*th),work:new Uint8Array(tw*th),fed:new Uint8Array(tw*th),
   fx:new Float32Array(n),fy:new Float32Array(n),weight:new Float32Array(n),area:new Float32Array(n),
@@ -1901,13 +1912,18 @@ function steady(f,sim,gx,gy){
 function fireSources(f,sim,particles,gx,gy,time){
  const {W,H,grid,nx,ny,unit,step,weight,area,fx,fy,mask,next:out,fed,tw}=f;
  const s=sim.size,tab=fireSine;
+ const {skin,face}=f,reuse=steady(f,sim,gx,gy);
+ face.fill(0);
  let roots=f.roots,count=0,primary=false;
- fx.fill(0);fy.fill(0);weight.fill(0);fed.fill(0);
- if(steady(f,sim,gx,gy)){
-  count=f.count;mask.set(f.warm)
+ fed.fill(0);
+ if(reuse){
+  count=f.count;mask.set(f.warm);
+  fx.set(f.sx);fy.set(f.sy);weight.set(f.sw)
  }else{
+  fx.fill(0);fy.fill(0);weight.fill(0);
   f.epoch++;f.gx=gx;f.gy=gy;f.sources=0;f.until=time+.4;
-  area.fill(0);mask.fill(0);
+  area.fill(0);mask.fill(0);skin.fill(0);
+  f.sl=W;f.sr=0;f.st=H;f.sb=0;
   // Sum physical cell areas across *all* burning pieces before selecting
   // exposed emitters. A cut does not create a new source of energy.
   for(const b of sim.bodies){
@@ -1943,6 +1959,9 @@ function fireSources(f,sim,particles,gx,gy,time){
    const interval=o.kind==='coal'?Shapes.Ash.config.coalInterval:Shapes.Ash.config.woodInterval;
    const vx=b.velocity.x*60/s,vy=b.velocity.y*60/s,omega=b.angularVelocity*60/unit;
    const mass=sc*sc/(grid*grid);
+   // Project the entire active area onto the face. The squared kernel is
+   // area-normalised so overlapping grains and new seams do not add fuel.
+   const spread=Math.max(1.45,sc*2.1),inv=1/(spread*spread),density=3*sc*sc*inv/Math.PI;
    if(o.damp?.size)for(const id of o.damp.keys()){
     const row=Math.round(id/65536),x=id-65536*row+.5-cx,y=row+.5-cy;
     const px=dx+sc*(ca*x-sa*y),py=dy+sc*(sa*x+ca*y);
@@ -1962,7 +1981,19 @@ function fireSources(f,sim,particles,gx,gy,time){
     const vol=mass*fuel;
     area[k]+=vol*(1-ax)*(1-ay);area[k+1]+=vol*ax*(1-ay);
     area[k+nx]+=vol*(1-ax)*ay;area[k+nx+1]+=vol*ax*ay;
-    // Interior cells mark warm wood, not outlets through an internal seam.
+    const strength=Math.min(1,.37+age*interval/plume.rise)*fuel;
+    const xi=Math.max(1,Math.ceil(px-spread)),xe=Math.min(W-2,Math.floor(px+spread));
+    const yi=Math.max(1,Math.ceil(py-spread)),ye=Math.min(H-2,Math.floor(py+spread));
+    if(xi<f.sl)f.sl=xi;if(xe>f.sr)f.sr=xe;if(yi<f.st)f.st=yi;if(ye>f.sb)f.sb=ye;
+    const gain=density*strength;
+    for(let j=yi;j<=ye;j++){
+     const a=1-(py-j)*(py-j)*inv;
+     for(let q=xi;q<=xe;q++){
+      const v=a-(px-q)*(px-q)*inv;
+      if(v>0)skin[j*W+q]+=gain*v*v
+     }
+    }
+    // Only the exposed rim adds a jet to the surrounding air.
     const mx=Math.round(px),my=Math.round(py);
     if(!mask[my*W+mx])mask[my*W+mx]=2;
     if(o.charPiece&&sc>1.3){
@@ -1975,13 +2006,33 @@ function fireSources(f,sim,particles,gx,gy,time){
      const more=new Float32Array(roots.length*2);more.set(roots);f.roots=roots=more
     }
     roots[count++]=px;roots[count++]=py;roots[count++]=sc;
-    roots[count++]=Math.min(1,.37+age*interval/plume.rise)*fuel;
+    roots[count++]=strength;
     roots[count++]=vx-omega*(py-dy);roots[count++]=vy+omega*(px-dx)
    }
   }
   if(f.sources&&f.until){
    f.count=count;(f.warm??=new Uint8Array(mask.length)).set(mask)
   }else f.until=0
+ }
+ // Broad luminous core on the face, narrow travelling tongues inside
+ // it. Do not select one centre per body: the peak follows contiguous fuel.
+ const angleX=gx||gy?gx:0,angleY=gx||gy?gy:-1,T=time*1024;
+ for(let j=f.st;j<=f.sb;j++){
+  const y=j*W;
+  for(let i=f.sl;i<=f.sr;i++){
+   const k=y+i;
+   if(skin[k]<.025)continue;
+   const d=(-angleY*i+angleX*j)*1024/unit,h=(angleX*i+angleY*j)*1024/unit;
+   const curl=tab[(d*.75+h*.53-T*1.12)&1023];
+   const band=tab[(d*1.53+h*.35-T*.83+curl*175)&1023];
+   const thin=tab[(d*3.46-h*.89+T*1.8+band*109)&1023];
+   const u=i/grid,v=j/grid,ix=u|0,iy=v|0,p=ix+iy*nx,x=u-ix,b=v-iy;
+   const coverage=(area[p]*(1-x)+area[p+1]*x)*(1-b)+(area[p+nx]*(1-x)+area[p+nx+1]*x)*b;
+   const hot=Math.min(1,skin[k])*(.12+.79*coverage+.32*band+.105*thin);
+   face[k]=Math.max(.18*skin[k],hot);
+   out[k]=Math.max(out[k],hot*.57);
+   fed[(j>>2)*tw+(i>>2)]=1
+  }
  }
  // The solver has already consumed gusts. Sample the moving air locally.
  function flow(x,y,vx,vy,power,wind=false){
@@ -2029,9 +2080,15 @@ function fireSources(f,sim,particles,gx,gy,time){
   const z=tab[(1024*along*1.52+time*2080+140*tab[(time*1080+along*762)&1023])&1023];
   const q=tab[(1024*along*2.94-time*3050+z*109)&1023];
   const slow=tab[(along*922+time*830+z*131)&1023];
-  const strength=power*(.78+.22*z+.145*q+.095*slow);
+  const strength=power*(.647+.246*z+.156*q+.114*slow);
   feed(x,y,Math.max(1.34,.86*sc,unit*(.066+.079*power)),strength);
-  flow(x,y,roots[a+4],roots[a+5],.26*power)
+  if(!reuse)flow(x,y,roots[a+4],roots[a+5],.26*power)
+ }
+ // Reuse the static pull before adding this frame's breeze.
+ if(!reuse&&f.until){
+  (f.sx??=new Float32Array(fx.length)).set(fx);
+  (f.sy??=new Float32Array(fy.length)).set(fy);
+  (f.sw??=new Float32Array(weight.length)).set(weight)
  }
  // Rasterise cold obstacles before adding independent sparks. A torch
  // touching a cold plate is visible on the plate but cannot flow through it.
@@ -2054,26 +2111,143 @@ function fireSources(f,sim,particles,gx,gy,time){
   fx[i]*=q;fy[i]*=q
  }
 }
+// A cool wisp follows the same air field as the flame, without feeding
+// energy back into the thermal solver. The pool stores world coordinates.
+function vapour(f,sim,time,dt){
+ const {step,unit,grid,W,H,nx,fx,fy,bx,by,fed,tw}=f;
+ let pool=f.puffs,n=f.puffCount||0;
+ const t=Math.floor(time*24+.0001);
+ if(t!==f.smokeTime){
+  f.smokeTime=t;
+  for(const b of sim.bodies){
+   const o=b.art;
+   if(!smoking(o)||b.pocket||n>=96*7)continue;
+   if(!pool)pool=f.puffs=new Float32Array(96*7);
+   const p=o.focus,cs=Math.cos(b.angle),sn=Math.sin(b.angle),d=o.s/Shapes.N;
+   const x=(p.x*cs-p.y*sn)*d,y=(p.x*sn+p.y*cs)*d;
+   const a=fireSine[(t*57+b.id*251)&1023];
+   pool[n++]=b.position.x+x;pool[n++]=b.position.y+y;
+   pool[n++]=18*(b.velocity.x-b.angularVelocity*y);
+   pool[n++]=18*(b.velocity.y+b.angularVelocity*x);
+   pool[n++]=0;pool[n++]=Math.min(1,(o.heat-.055)*2.65)*(.8+.2*a);
+   pool[n++]=a
+  }
+ }
+ if(!n&&!sim.ashFx?.some(p=>p.k===4))return false;
+ const cloud=f.cloud??=new Float32Array(W*H);
+ cloud.fill(0);
+ function puff(x,y,r,z){
+  const inv=1/(r*r),x0=Math.max(1,Math.ceil(x-r)),x1=Math.min(W-2,Math.floor(x+r));
+  for(let j=Math.max(1,Math.ceil(y-r));j<=Math.min(H-2,y+r);j++){
+   const h=1-(y-j)*(y-j)*inv;
+   for(let i=x0;i<=x1;i++){
+    const v=h-(x-i)*(x-i)*inv;
+    if(v>0){cloud[j*W+i]+=z*v*v;fed[(j>>2)*tw+(i>>2)]=1}
+   }
+  }
+ }
+ let count=0;
+ for(let i=0;i<n;i+=7){
+  let x=pool[i],y=pool[i+1];
+  const age=pool[i+4]+dt,a=pool[i+6];
+  if(age>1.17||x<0||x>sim.w||y<0||y>sim.h)continue;
+  const u=(x/step+.5)/grid,v=(y/step+.5)/grid,j=Math.round(v)*nx+Math.round(u);
+  const twist=fireSine[(time*103+x*2.7+y*2.4+a*92)&1023]*.36+.25*a;
+  const s=sim.size,k=1-Math.exp(-dt*6.8),lift=.94+.2*a;
+  const vx=pool[i+2]*(1-k)+s*k*(bx*lift-by*twist+fx[j]);
+  const vy=pool[i+3]*(1-k)+s*k*(by*lift+bx*twist+fy[j]);
+  x+=dt*vx;y+=dt*vy;
+  const strength=pool[i+5];
+  pool[count++]=x;pool[count++]=y;pool[count++]=vx;pool[count++]=vy;
+  pool[count++]=age;pool[count++]=strength;pool[count++]=a;
+  puff(x/step+.5,y/step+.5,Math.max(1.45,unit*(.067+.213*age)),strength*.091*(1-age*.77))
+ }
+ f.puffCount=count;
+ if(sim.ashFx)for(const p of sim.ashFx)if(p.k===4){
+  const age=1-p.life/p.total;
+  puff(p.x/step+.5,p.y/step+.5,Math.max(1.6,p.r/step*(2.2+age*2.4)),.076*(1-age))
+ }
+ return true
+}
+function smoking(o){
+ return !o.fire&&o.focus&&o.heat>.068&&!o.brittle&&(o.kind==='wood'||o.kind==='coal')
+}
+// Reconstruct half-steps in density before applying the steep colour
+// ramp. The highlight is then evaluated at four samples per flow cell.
+const smokeLUT=Uint32Array.from({length:128},(_,i)=>(i<<24)|0x56545a);
+function present(f,l,t,r,b){
+ // Upload only the visible plume rectangle. Retain the high-water
+ // size in 64-pixel blocks so a flickering tip cannot resize each frame.
+ const w=2*(r-l)+2,h=2*(b-t)+2;
+ if(w>f.pitch||h>f.rows){
+  f.pitch=Math.max(f.pitch,Math.ceil(w/64)*64);
+  f.rows=Math.max(f.rows,Math.ceil(h/64)*64);
+  f.canvas.width=f.pitch;f.canvas.height=f.rows;
+  f.img=f.ctx.createImageData(f.pitch,f.rows);
+  f.rgba=new Uint32Array(f.img.data.buffer)
+ }
+ const {W,light,rgba,pitch}=f;
+ function ink(v){return v<0?smokeLUT[Math.min(112,-v*216)|0]:fireLUT[Math.min(255,v*240)|0]}
+ for(let j=t;j<b;j++){
+  let k=j*W+l,p=(j-t)*2*pitch;
+  for(let i=l;i<r;i++,k++,p+=2){
+   const a=light[k],c=light[k+1],d=light[k+W],e=light[k+W+1];
+   if(!(a||c||d||e)){
+    rgba[p]=rgba[p+1]=rgba[p+pitch]=rgba[p+pitch+1]=0;continue
+   }
+   rgba[p]=ink(a);rgba[p+1]=ink(.5*(a+c));
+   rgba[p+pitch]=ink(.5*(a+d));rgba[p+pitch+1]=ink(.25*(a+c+d+e))
+  }
+  // Bilinear sampling can read past a shrinking crop. Erase the guard
+  // pixels so a bright edge from the preceding frame never leaks in.
+  rgba[p]=rgba[p+1]=rgba[p+pitch]=rgba[p+pitch+1]=0
+ }
+ rgba.fill(0,(h-2)*pitch,h*pitch)
+}
+function carryPlume(f,old){
+ const {W,H,step}=f,scale=step/old.step;
+ for(let j=1;j<H-1;j++){
+  const y=(j-.5)*scale+.5,yy=y|0,v=y-yy;
+  for(let i=1;i<W-1;i++){
+   const x=(i-.5)*scale+.5,xx=x|0,u=x-xx,k=yy*old.W+xx,z=old.prev;
+   if(xx+1>=old.W||yy+1>=old.H)continue;
+   const e=(z[k]*(1-u)+z[k+1]*u)*(1-v)+(z[k+old.W]*(1-u)+z[k+old.W+1]*u)*v;
+   if(e>.001){f.prev[j*W+i]=e;f.live[(j>>2)*f.tw+(i>>2)]=1}
+  }
+ }
+ f.on=old.on;f.bx=old.bx;f.by=old.by;f.puffs=old.puffs;f.puffCount=old.puffCount;f.smokeTime=old.smokeTime
+}
 function firelight(c,particles,s,time,sim){
  let f=flames.get(sim);
- const active=sim.bodies.some(b=>b.art.fire)||particles.some(p=>p.type==='flame');
+ let cells=0,active=false;
+ for(const b of sim.bodies){
+  const o=b.art;
+  if(o.fire){cells+=o.embers?.size||1;active=true}
+  else if(smoking(o))active=true
+ }
+ active=active||particles.some(p=>p.type==='flame')||sim.ashFx?.some(p=>p.k===4);
  if(!active&&!f?.on)return;
  if(!active&&!sim.bodies.length&&!particles.length){flames.delete(sim);return}
  if(!(s>0&&sim.w>0&&sim.h>0&&Number.isFinite(s+sim.w+sim.h+time)))return;
  // World coordinates keep the texture stable under camera zoom.
- const budget=sim.w*sim.h>s*s*125?Math.min(plume.wide,plumeBudget):plumeBudget;
+ const busy=cells>(f?.busy?1250:2200)||!!(f?.busy&&!active);
+ const budget=busy?Math.min(plume.wide,plumeBudget===plume.mobile?30000:plumeBudget):plumeBudget;
  const step=Math.max(s/plume.detail,Math.sqrt(sim.w*sim.h/budget),1);
  const W=Math.ceil(sim.w/step)+2,H=Math.ceil(sim.h/step)+2,unit=s/step;
- if(!f||f.W!==W||f.H!==H||f.step!==step||f.unit!==unit||time<f.t||time-f.t>.2||f.bodies!==sim.bodies){
-  f=makePlume(sim,W,H,step,s,time);flames.set(sim,f)
+ const reset=!f||time<f.t||time-f.t>.2||f.bodies!==sim.bodies;
+ if(reset||f.W!==W||f.H!==H||f.step!==step||f.unit!==unit){
+  const old=f;
+  f=makePlume(sim,W,H,step,s,time);flames.set(sim,f);
+  if(!reset&&old.busy!==!!busy)carryPlume(f,old)
  }
+ f.busy=!!busy;
  if(time-f.t>1/60-1e-6){
   const dt=Math.min(.05,time-f.t);f.t=time;
   const g=sim.engine.gravity,gm=Math.hypot(g.x,g.y),gx=-g.x/(gm||1),gy=-g.y/(gm||1);
   const old=f.prev,out=f.next;
   out.fill(0);
   fireSources(f,sim,particles,gx,gy,time);
-  const {mask,tw,th,work,live,fed,rgba,grid,nx,fx,fy}=f;
+  const {mask,tw,th,work,live,fed,light,grid,nx,fx,fy}=f;
   // Cool the field locally, including the wake left by doused wood.
   for(const p of sim.water.drops)if(!p.fluid){
    const x=p.x/step+.5,y=p.y/step+.5,r=Math.max(1,unit*.076);
@@ -2084,7 +2258,7 @@ function firelight(c,particles,s,time,sim){
   }
   // Grow only occupied tiles by the maximum back-trace distance.
   // Empty space between two fires never runs the transport kernel.
-  const vel=unit*dt,pad=Math.ceil((vel*14+1)/4);
+  const vel=unit*dt,pad=Math.ceil(vel*15/4);
   work.fill(0);
   if(f.on)for(let y=0;y<th;y++)for(let x=0;x<tw;x++)if(live[y*tw+x]){
    const a=Math.max(0,x-pad),b=Math.min(tw,x+pad+1);
@@ -2097,7 +2271,8 @@ function firelight(c,particles,s,time,sim){
   f.by=(f.by||0)*(1-follow)+gy*Math.min(1,gm*1.25)*follow;
   const bx=f.bx,by=f.by;
   let l=W,r=0,top=H,bottom=0;
-  live.fill(0);rgba.fill(0);
+  const smoke=vapour(f,sim,time,dt);
+  live.fill(0);light.fill(0);
   for(let ty=0;ty<th;ty++)for(let tx=0;tx<tw;tx++){
    const tile=ty*tw+tx;
    if(!work[tile]&&!fed[tile])continue;
@@ -2108,10 +2283,11 @@ function firelight(c,particles,s,time,sim){
     let h=(ux*x0+uy*j)*a,d=(-uy*x0+ux*j)*a;
     for(let i=x0,k=j*W+i;i<x1;i++,k++,h+=ux*a,d-=uy*a){
      if(mask[k]&1){
-      if(mask[k]===3){rgba[k]=fireLUT[Math.min(255,out[k]*240)|0];live[tile]=1}
+      if(mask[k]===3){light[k]=out[k];live[tile]=1}
+      else if(smoke&&f.cloud[k]>.005){light[k]=-f.cloud[k];live[tile]=1}
       out[k]=0;continue
      }
-     if(work[tile]){
+     if(work[tile]&&f.skin[k]<.87){
       const roll=tab[(d*.67+h*.49-T*1.83)&1023];
       const wave=tab[(d*.31-h*1.17+T*3.1+roll*112)&1023];
       const small=tab[(d*2.35+h*1.74-T*4.85+wave*190)&1023];
@@ -2138,9 +2314,15 @@ function firelight(c,particles,s,time,sim){
        }
       }
      }
-     if(out[k]<.031){out[k]=0;continue}
+     if(out[k]<.031){
+      out[k]=0;
+      if(smoke&&f.cloud[k]>.005){light[k]=-f.cloud[k];live[tile]=1}
+      continue
+     }
      live[tile]=1;
-     rgba[k]=fireLUT[Math.min(255,out[k]*240)|0]
+     const hot=f.face[k];
+     const t=Math.min(1,f.skin[k]*1.3);
+     light[k]=Math.max(hot,out[k]+(hot-out[k])*.21*t)
     }
    }
    if(live[tile]){
@@ -2149,13 +2331,15 @@ function firelight(c,particles,s,time,sim){
   }
   f.prev=out;f.next=old;f.on=l<r;
   if(f.on){
-   f.l=l-1;f.u=top-1;f.w=r-l+2;f.h=bottom-top+2;
-   f.ctx.putImageData(f.img,0,0,f.l,f.u,f.w,f.h)
+   l--;top--;
+   present(f,l,top,r,bottom);
+   f.l=2*l;f.u=2*top;f.w=2*(r-l);f.h=2*(bottom-top);
+   f.ctx.putImageData(f.img,0,0,0,0,f.w+2,f.h+2)
   }
  }
  if(!f.on)return;
  c.save();c.imageSmoothingEnabled=true;c.globalAlpha=1;
- c.drawImage(f.canvas,f.l,f.u,f.w,f.h,(f.l-1)*step,(f.u-1)*step,f.w*step,f.h*step);c.restore()
+ c.drawImage(f.canvas,0,0,f.w,f.h,(f.l-1.5)*step*.5,(f.u-1.5)*step*.5,f.w*step*.5,f.h*step*.5);c.restore()
 }
 function draw(c,sim,preview,metal){
  const {w,h,bodies,particles,rings,size:s}=sim;
@@ -2262,8 +2446,8 @@ function draw(c,sim,preview,metal){
   c.strokeStyle='rgba(255,154,38,'+(.65-r.t*1.65)+')';c.lineWidth=2+s*(.39-r.t)*.32;
   c.beginPath();c.arc(r.x,r.y,s*(.42+7*r.t),0,Math.PI*2);c.stroke()
  }
- if(sim.ashFx?.length)drawCinders(c,sim);
  firelight(c,particles,s,sim.t,sim);
+ if(sim.ashFx?.length)drawCinders(c,sim);
  for(let p of particles){
   if(p.type==='flame')continue;
   const f=p.life/p.total,rad=p.r*(.28+f*.8);

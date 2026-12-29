@@ -10,20 +10,32 @@ const FlameScenes=(()=>{
   wind:['Ветер','Два встречных порыва по очереди отклоняют вершину.',310],
   water:['Вода','Капля попадает в середину доски. Огонь гаснет по мере того, как дерево намокает.',345],
   split:['Раскол','Опыт начинается за секунду до первого откола. Посмотрите на яркость вдоль нового шва.',570],
+  smoke:['Дым','Короткий контакт с огнём. Древесина нагревается ниже порога воспламенения, затем остывает.',225],
+  hit:['Опилки','Двенадцать ударов железом поперёк волокон. Выберите долю видимых опилок или запустите замер ниже.',104],
   many:['24 кубика','Один шаг физики на оба окна. Все 24 кубика подожжены одновременно.',390]
  };
  function create(engine,key,bench=false){
   engine.resetSeed?.();
   const {Sandbox,RigidBodies:{Body},Shapes}=engine;
-  const many=key==='many',w=bench?1280:many?840:540,h=bench?720:many?462:297;
-  const u=many?Math.floor(h/11):bench?68:key==='plank'||key==='water'?86:key==='gravity'?51:key==='spin'?62:82;
+  const many=key==='many',big=bench||key==='hit',w=big?1280:many?840:540,h=big?720:many?462:297;
+  const u=key==='hit'?60:many?Math.floor(h/11):bench?68:key==='smoke'?100:key==='plank'||key==='water'?86:key==='gravity'?51:key==='spin'?62:82;
   const s=new Sandbox(w,h,u),x=w*.5,objects=[];
   function add(b,fixed){
    objects.push(b);
    if(fixed)Body.setStatic(b,true);
    s.ignite(b)
   }
-  if(many){
+  if(key==='hit'){
+   s.gravity(0,0);
+   for(let j=0;j<3;j++)for(let i=0;i<4;i++){
+    const x=160+320*i,y=130+240*j;
+    const board=Shapes.create(s,'wood','rectangle',{x:x-120,y:y-77.5,w:240,h:155},{seed:12,settings:{grain:0}});
+    objects.push(board);
+    Body.setVelocity(s.add('iron',x,y-109.5),{x:0,y:30})
+   }
+  }else if(key==='smoke'){
+   objects.push(s.add('wood',x,h-.5*u,0,0,{seed:349}))
+  }else if(many){
    for(let j=0;j<3;j++)for(let i=0;i<8;i++){
     const b=s.add('wood',(i+.5)*w/8,(j+1)*h/3-u*.53,0,0,{seed:231+j*8+i});
     add(b,true)
@@ -43,6 +55,7 @@ const FlameScenes=(()=>{
  }
  function step(scene){
   const {s,key,w,h,u,objects,Body}=scene,t=scene.t++,b=objects[0];
+  if(key==='smoke'&&t===7)s.flame(w*.5,h-.88*u,3,.14);
   if(key==='pair'){
    const k=Math.max(0,Math.min(1,(t-42)/93,(303-t)/97));
    const span=u*(1.48-.936*(.5-.5*Math.cos(k*Math.PI)));
@@ -59,6 +72,14 @@ const FlameScenes=(()=>{
   }else if(key==='water'&&t===130)s.water.pour(w*.5,112,u,1);
   s.tick()
  }
- return {modes,create,step}
+ // Only the drawing sees the filtered list. No tick, particle lifetime
+ // or collision may depend on the displayed proportion.
+ function dustView(s,percent,paint){
+  const original=s.particles;
+  let amount=0;
+  if(percent!==100)s.particles=original.filter(p=>p.type!=='sawdust'||percent===50&&amount++%2===0);
+  try{return paint()}finally{s.particles=original}
+ }
+ return {modes,create,step,dustView}
 })();
 if(typeof module!=='undefined')module.exports=FlameScenes;

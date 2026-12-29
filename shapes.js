@@ -3723,9 +3723,18 @@ function thermalLayer(c,b,m,compact){
  const cache=compact&&!o.damp?.size&&!o.temper;
  if(!buf||buf.image.width!==w||buf.image.height!==h){
   buf={image:g.createImageData(w,h)};heatBuffers.set(layer,buf)
- }else if(cache&&buf.rev===o.burnRevision&&buf.mesh===m&&buf.lit===o.embers&&buf.wet===o.wetFrame){
+ }else if(cache&&buf.mesh===m&&buf.lit===o.embers&&buf.wet===o.wetFrame&&buf.rev>=0&&(
+    buf.rev===o.burnRevision||(!o.charPiece&&o.burnRevision>buf.rev&&o.burnRevision<buf.until&&
+    buf.count===o.embers.size&&buf.spent===o.charred?.size&&buf.cooled===o.quenched?.size))){
+  // Only the slowly changing underlying stain can be reused. Cuts,
+  // wetting, a moving front and the animated flame are always live.
   c.imageSmoothingEnabled=true;c.drawImage(layer,m.left-m.cx,m.top-m.cy,w,h);
   return
+ }
+ if(cache){
+  buf.count=o.embers.size;buf.spent=o.charred?.size;buf.cooled=o.quenched?.size;
+  // Stagger dry texture uploads across the 30 Hz combustion ticks.
+  buf.until=o.burnRevision+5-((b.id+o.burnRevision)%5)
  }
  buf.rev=cache?o.burnRevision:-1;buf.mesh=m;buf.lit=o.embers;buf.wet=o.wetFrame;
  const image=buf.image,pixels=image.data;pixels.fill(0);
