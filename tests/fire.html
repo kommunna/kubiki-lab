@@ -2,7 +2,7 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Кубики · Как меняется пламя</title>
+<title>Кубики · Что остаётся после огня</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;color:#423832;background:#f6f1e9;font:16px/1.45 system-ui,sans-serif}
@@ -48,13 +48,13 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
 }
 </style>
 <main>
-<header><span>КУБИКИ / ЛАБОРАТОРИЯ</span><a href="../">Играть в v140 ↗</a></header>
-<h1>Как меняется пламя</h1>
-<p>Потяните брусок или замедлите огонь. Для сравнения пламени окна делят одну сцену. В опыте «Обломки» каждая версия рассчитывает свою физику.</p>
+<header><span>КУБИКИ / ЛАБОРАТОРИЯ</span><a href="../">Играть в v141 ↗</a></header>
+<h1>Что остаётся после огня</h1>
+<p>В опыте «Обломки» каждая версия рассчитывает горение двух одинаковых брусков. В других опытах оба окна показывают одну сцену, и предметы можно двигать мышью.</p>
 <nav id="modes" aria-label="Опыты"></nav>
 <div class="pair">
-<figure><figcaption><strong>v139</strong>Равномерные языки</figcaption><canvas width="1080" height="594" id="a" aria-label="Прежний огонь"></canvas></figure>
-<figure><figcaption><strong>v140</strong>Общий поток</figcaption><canvas width="1080" height="594" id="b" aria-label="Новое пламя"></canvas></figure>
+<figure><figcaption><strong>v140</strong><span id="leftLabel"></span></figcaption><canvas width="1080" height="594" id="a" aria-label="Сцена в v140"></canvas></figure>
+<figure><figcaption><strong>v141</strong><span id="rightLabel"></span></figcaption><canvas width="1080" height="594" id="b" aria-label="Сцена в v141"></canvas></figure>
 </div>
 <div class="row"><div class="tools"><button id="restart">Заново</button><button id="pause">Пауза</button>
 <button id="half" aria-pressed="false">×0,5</button><button id="normal" aria-pressed="true">×1</button><button id="fast" aria-pressed="false">×4</button></div><output id="time"></output></div>
@@ -72,7 +72,7 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
 <div id="dustRows"></div>
 <small>Один удар по каждой из 12 досок. Для каждого кадра меняется только доля видимых опилок. Время физики одинаково для трёх вариантов. Щепки и зола остаются на месте.</small>
 </aside>
-<footer><a href="ash.html">Попробовать на трёх кубиках ↗</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/fire-v140.md">Методика и результаты ↗</a></footer>
+<footer><a href="ash.html">Попробовать на трёх кубиках ↗</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/fire-v141.md">Методика и результаты ↗</a></footer>
 </main>
 <!-- fire engines -->
 <script src="flame-scenes.js"></script>
@@ -90,7 +90,11 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
   drag=null;manual=false;paused=false;prev=null;lag=0;
   scene=create(FireEngines[1],key);
   other=key==='breakup'?create(FireEngines[0],key):null;
-  for(const g of views)g.canvas.style.cursor=other?'default':'grab';
+  for(const g of views){
+   g.canvas.style.cursor=other?'default':'grab';
+   g.canvas.height=Math.round(g.canvas.width*scene.h/scene.w)
+  }
+  if(!other)el('leftLabel').textContent=el('rightLabel').textContent='Общая сцена';
   el('amounts').hidden=key!=='hit';
   el('pause').textContent='Пауза';el('note').textContent=modes[key][1];
   for(const name in modes)el(name).setAttribute('aria-pressed',String(name===key));
@@ -99,13 +103,16 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
  function show(){
   const {s,w,h,t,key}=scene;
   for(let i=0;i<2;i++){
-   const c=views[i];c.setTransform(1080/w,0,0,594/h,0,0);
+   const c=views[i];c.setTransform(c.canvas.width/w,0,0,c.canvas.height/h,0,0);
    const sim=i===0&&other?other.s:s;
    FlameScenes.dustView(sim,percent,()=>FireEngines[i].Art.draw(c,sim))
   }
   el('timeline').value=t/modes[key][2];
   if(other){
-   el('time').textContent=s.t.toFixed(2).replace('.',',')+' с  ·  Тел слева '+other.s.bodies.length+'  ·  Справа '+s.bodies.length
+   const count=sim=>'Кусков '+sim.bodies.length+' · Крупинок золы '+sim.pbd.items.length;
+   el('leftLabel').textContent=count(other.s);
+   el('rightLabel').textContent=count(s);
+   el('time').textContent=s.t.toFixed(2).replace('.',',')+' с  ·  v140 и v141  ·  Кусков '+other.s.bodies.length+' и '+s.bodies.length
   }else if(key==='hit'){
    const n=s.particles.filter(p=>p.type==='sawdust').length;
    el('time').textContent='Видно опилок '+Math.ceil(n*percent/100)+' из '+n
@@ -118,9 +125,12 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
     while(lag>=tick){
      if(manual){scene.s.tick();scene.t++}else step(scene);
      if(other)step(other);
-     lag-=tick
+     lag-=tick;
+     if(other&&scene.t>=modes[scene.key][2]){
+      paused=true;el('pause').textContent='Повторить';break
+     }
     }
-    if(!manual&&scene.t>=modes[scene.key][2])reset(scene.key);
+    if(!manual&&!other&&scene.t>=modes[scene.key][2])reset(scene.key);
     else show()
    }
   }
@@ -149,7 +159,10 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
   const button=document.createElement('button');button.id=key;button.textContent=modes[key][0];
   button.onclick=()=>reset(key);el('modes').append(button)
  }
- el('pause').onclick=()=>{release();paused=!paused;el('pause').textContent=paused?'Продолжить':'Пауза'};
+ el('pause').onclick=()=>{
+  if(other&&scene.t>=modes[scene.key][2])return reset(scene.key);
+  release();paused=!paused;el('pause').textContent=paused?'Продолжить':'Пауза'
+ };
  el('restart').onclick=()=>reset(scene.key);
  const speeds={half:.5,normal:1,fast:4};
  for(const id in speeds)el(id).onclick=()=>{
@@ -192,7 +205,7 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
     }
     for(const [j,r] of runs.entries()){
      const row=table.insertRow();
-     for(const cell of [n,'v'+(139+j),stats(r.fire),stats(r.total)])row.insertCell().textContent=cell
+     for(const cell of [n,'v'+(140+j),stats(r.fire),stats(r.total)])row.insertCell().textContent=cell
     }
    }
    el('status').textContent='Готово · 144 кадра на опыт · 1280 × 720'
@@ -260,7 +273,7 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
  }
  el('dustRun').onclick=measureDust;
  el('run').onclick=measure;
- reset('large');requestAnimationFrame(loop)
+ reset('breakup');el('fast').click();requestAnimationFrame(loop)
 })();
 </script>
 </html>

@@ -2444,7 +2444,6 @@ function draw(c,sim,preview,metal){
   if(o.kind==='ice')c.globalAlpha=1-o.heat*.14;
 
   if(o.fade!=null)c.globalAlpha*=o.fade;
-  if(o.carbon?.fade!=null)c.globalAlpha*=o.carbon.fade;
   if(o.relax?.elastic){
    const f=o.relax,t=Math.max(0,1-(f.at-sim.t)/f.duration);
    const strain=f.amount*(1-t)**2*Math.cos(t*6.6);

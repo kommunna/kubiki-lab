@@ -10,15 +10,11 @@ function sample(s,x=450,y=570){
  const b=s.add('wood',x,y,0,0,{seed:349});s.burnout(b);return b
 }
 // Include chips already returned to PBD when checking material conservation.
-function collect(s,large=false){
+function collect(s){
  const retired=[],remove=s.remove;
  s.remove=function(b,...args){
   if(b.art.brittle){
-   const config=A.Ash.config;
-   if(large&&b.area>s.size*s.size*config.autoArea){
-    assert(b.art.charPiece&&b.art.largeFire&&!b.art.fire&&!b.art.carbon.node);
-    assert(b.art.carbon.rest>=config.settleDelay+config.settleFade)
-   }else assert(b.area<=s.size*s.size*config.autoArea);
+   assert(b.area<=s.size*s.size*A.Ash.config.autoArea);
    retired.push(b)
   }
   return remove.call(this,b,...args)
@@ -71,7 +67,7 @@ function single(){
 }
 {
  const s=new S(1100,600,60),b=A.create(s,'wood','rectangle',{x:160,y:570,w:440,h:30},{seed:11});
- const retired=collect(s,true);
+ const retired=collect(s);
  s.ignite(b);tick(s,2250);
  const all=s.bodies.concat(retired);
  assert(all.length>=12&&all.length<=25);

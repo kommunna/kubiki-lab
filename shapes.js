@@ -3117,7 +3117,7 @@ const Ash=(()=>{
   // Projected area in standard cube units. Only detached chips burn
   // faster. Keep the material's common age scale across cuts and edits.
   crackSeconds:.80,fastArea:.15,autoArea:.105,chipRate:12,ashDelay:.55,
-  largeArea:3,spentFraction:.98,settleDelay:4,settleJitter:3,settleFade:.6,maxSettled:2,cutCells:1550,
+  largeArea:3,spentFraction:.98,cutCells:1550,
   maxBodies:274,fragmentBudget:122,maxCuts:4,maxDeposits:16,shock:4.7,shatter:8.6,crush:1.42,
   burnout:1, residualStrength:.045, density:.19, restitution:.08,
   glow:3.2,
@@ -3588,9 +3588,8 @@ const Ash=(()=>{
    }
    return
   }
-  // Large stock hits the fragment cap long before the usual tiny-chip
-  // threshold. Let detached, exhausted remnants cool and shed ash in
-  // staggered batches. A player can still pick them up or pin them.
+  // Finishing isolated fuel only changes brittleness. A large parent
+  // never exempts a fragment from the usual ash size limit.
   if(o.charPiece&&o.largeFire&&!o.fire&&!o.brittle&&o.charred?.size&&
      o.charred.size>=m.cells.size*config.spentFraction&&!o.quenched?.size&&!o.damp?.size&&
      !(o.wetUntil>sim.t)&&
@@ -3601,32 +3600,16 @@ const Ash=(()=>{
    for(const i of m.cells)if(!o.charred.has(i))rest.push(i);
    if(rest.length)spent(sim,b,m,rest)
   }
-  if(o.brittle&&!a.node){
-   const tiny=chipArea(sim,b)<=config.autoArea;
-   const remnant=o.largeFire&&o.charPiece&&o.kind==='wood';
-   if(!tiny&&!remnant)return;
+  // Only free, fully spent chips shed ash without an impact.
+  if(!a.node){
+   if(!o.brittle||chipArea(sim,b)>config.autoArea||sim.deposits>=config.maxDeposits||
+      sim.t<Math.max(a.after,o.lastGlow||0)+config.ashDelay)return;
    if(b.isStatic||sim.grab?.members.has(b)||sim.finalSweep?.members.has(b)||
-      o.jet||o.motor||o.bubble||(!tiny&&(o.damp?.size||o.wetUntil>sim.t))||
-      sim.lab.joints.some(j=>j.bodyA===b||j.bodyB===b)||sim.balloons.some(f=>f.owner===b)||
-      linked(sim,b)){
-    a.rest=0;delete a.fade;return
-   }
-   if(tiny){
-    if(sim.t<Math.max(a.after,o.lastGlow||0)+config.ashDelay)return
-   }else{
-    // A neighbouring chunk dropping away may wake the pile repeatedly.
-    // Pause the clock during a fall, without losing accumulated rest.
-    if(b.speed>sim.size*.015)return;
-    a.rest=(a.rest||0)+1/60;
-    const age=a.rest-config.settleDelay-config.settleJitter*noise(a.seed,281);
-    if(age<0)return;
-    a.fade=Math.max(.22,1-age/config.settleFade);
-    if(age<config.settleFade||sim.deposits>=config.maxSettled)return
-   }
-   if(sim.deposits>=config.maxDeposits)return;
+      o.jet||o.motor||o.bubble||sim.lab.joints.some(j=>j.bodyA===b||j.bodyB===b)||
+      sim.balloons.some(f=>f.owner===b)||linked(sim,b))return;
    sim.deposits++;deposit(sim,b,m);return
   }
-  if(!a.node||!o.fire&&!o.brittle&&!o.charred?.size)return;
+  if(!o.fire&&!o.brittle&&!o.charred?.size)return;
   if(a.revision!==o.burnRevision){
    a.revision=o.burnRevision;
    let total=0,n=0;

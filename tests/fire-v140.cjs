@@ -49,7 +49,7 @@ function visual(){
   rows.push([measure(a),measure(b)])
  }
  const mean=(j,k)=>rows.reduce((s,row)=>s+row[j][k],0)/rows.length;
- for(const i of [0,1])console.log(139+i,...['white','heat','width','tip','side'].map(k=>[k,mean(i,k).toFixed(3)]));
+ for(const i of [0,1])console.log(i?'current':'v139',...['white','heat','width','tip','side'].map(k=>[k,mean(i,k).toFixed(3)]));
  assert(mean(1,'white')<.25*mean(0,'white')&&mean(1,'white')>.001);
  assert(mean(1,'heat')<mean(0,'heat')*.75);
  assert(rows.every(([,b])=>b.width<90),'multiple bright columns');
@@ -61,15 +61,14 @@ function visual(){
  for(let i=0;i<60;i++)step(pair);
  assert.equal(now(pair.s).groups,2,'separate sources')
 }
-function cleanup(){
+function cleanup(engine){
  reset();
- const s=new game.Sandbox(960,600,60);
- for(const x of [40,520])s.ignite(game.Shapes.create(s,'wood','rectangle',{x,y:359,w:360,h:240},{seed:349}));
+ const {s}=create(engine,'breakup');
  const seen=new Set(),counts=[];
  let peak=0,cuts=0;
  for(let i=0;i<2650;i++){
   s.tick();
-  if(s.cutCells>game.Shapes.Ash.config.cutCells)assert.equal(s.coalCuts,1);
+  if(s.cutCells>engine.Shapes.Ash.config.cutCells)assert.equal(s.coalCuts,1);
   if(s.coalCuts)for(const b of s.bodies){
    const o=b.art;
    seen.add(b);
@@ -78,20 +77,30 @@ function cleanup(){
   }
   peak=Math.max(peak,s.bodies.length);cuts+=s.coalCuts;
   if(i===1920)assert(s.bodies.every(b=>b.art.brittle)&&s.bodies.length===50);
-  if(i>1920)counts.push(s.bodies.length)
+  if(i>1920){
+   counts.push(s.bodies.length);
+   if(engine===game)assert(s.bodies.every(b=>b.art.carbon.fade==null))
+  }
  }
  assert.equal(peak,50);assert.equal(cuts,48);assert.equal(seen.size,50);
- assert.equal(s.bodies.length,0);assert(!s.engine.world.bodies.some(b=>seen.has(b)));
- assert(new Set(counts).size>=10);
- assert(s.pbd===s.grains&&s.pbd.items.length>50);
- assert(s.pbd.items.every(p=>p.cinder&&p.loadFactor===.26&&p.r>=2.61&&p.r<=3.33));
+ if(engine===game){
+  assert(counts.every(n=>n===50));
+  assert(s.bodies.every(b=>seen.has(b)&&s.engine.world.bodies.includes(b)&&
+   b.area>s.size*s.size*engine.Shapes.Ash.config.autoArea));
+  assert.equal(s.pbd.items.length,0)
+ }else{
+  assert.equal(s.bodies.length,0);assert(!s.engine.world.bodies.some(b=>seen.has(b)));
+  assert(new Set(counts).size>=10);
+  assert(s.pbd===s.grains&&s.pbd.items.length>50);
+  assert(s.pbd.items.every(p=>p.cinder&&p.loadFactor===.26&&p.r>=2.61&&p.r<=3.33))
+ }
  console.log('cuts, peak, remaining, grains',cuts,peak,s.bodies.length,s.pbd.items.length)
 }
-function protect(){
+function protect(engine){
  reset();
- const s=new game.Sandbox(600,400,60);
+ const s=new engine.Sandbox(600,400,60);
  s.gravity(0,0);
- const b=game.Shapes.create(s,'wood','rectangle',{x:120,y:100,w:290,h:105},{seed:349});
+ const b=engine.Shapes.create(s,'wood','rectangle',{x:120,y:100,w:290,h:105},{seed:349});
  s.burnout(b);
  const tick=n=>{while(n-->0)s.tick()};
  tick(90);
@@ -103,17 +112,25 @@ function protect(){
   const o=piece.art,i=o.charred.keys().next().value;
   o.charred.delete(i);
   if(piece===doused)o.quenched=new Map([[i,.68]]);
-  game.Shapes.Ash.properties(piece,o.mesh);
+  engine.Shapes.Ash.properties(piece,o.mesh);
   assert(!o.brittle)
  }
- game.RigidBodies.Body.setStatic(pin,true);
+ engine.RigidBodies.Body.setStatic(pin,true);
  s.hold(held,{...held.position},[held],0);
  tick(490);
  assert(s.bodies.includes(pin)&&s.bodies.includes(held)&&s.grab);
  s.release();s.paused=true;tick(500);
  assert(s.bodies.includes(held));
  s.paused=false;tick(550);
- assert(!s.bodies.includes(held)&&s.bodies.includes(pin));
- assert(!s.bodies.includes(dry)&&s.bodies.includes(doused)&&!doused.art.fire)
+ assert(s.bodies.includes(pin)&&s.bodies.includes(doused)&&!doused.art.fire&&!doused.art.brittle);
+ assert(dry.art.brittle);
+ assert.equal(s.bodies.includes(held),engine===game);
+ assert.equal(s.bodies.includes(dry),engine===game)
 }
-try{visual();cleanup();protect()}finally{Math.random=random}
+try{
+ visual();
+ // Preserve the v140 control and compare the same cuts with the live solver.
+ for(const engine of [require('../tools/reference.cjs')(140),game]){
+  cleanup(engine);protect(engine)
+ }
+}finally{Math.random=random}
