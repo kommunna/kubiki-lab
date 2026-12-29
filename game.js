@@ -145,6 +145,7 @@ const price=2,found=new Set(),book=$('progress'),offer=$('offer');
 let focusHint=null,adBusy=false,adApi;
 const read=k=>{try{return localStorage.getItem('kubiki-lab.'+k)}catch{return null}};
 function remember(k,v){try{localStorage.setItem('kubiki-lab.'+k,String(v))}catch{}}
+const ashAudio=Art.makeAshAudio(read,remember,toast);
 function readHints(){
  for(const [id,a] of Object.entries(awards)){
   for(const key of [id,id+'.riddle',...a.items.map((_,j)=>id+'.'+j)])if(read('hint.'+key))found.add(key)
@@ -329,7 +330,7 @@ function resize(){
  world.width=Math.round(w*dpr);world.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
  view=world.getBoundingClientRect();
  if(sim){end();camera(zoom);shelf();if(book.open){stopPageTurn();drawBook()}}else{
-  sim=new Sandbox(w,h,s,unlock);
+  sim=new Sandbox(w,h,s,unlock);sim.ashSound=ashAudio.play;
   restoreAwards();
   const cx=w*.54,cy=h-s*.5;
   // Nine pieces. The three wood faces can be reached with one brush stroke.
@@ -858,7 +859,7 @@ function setupShelfIcon(b,kind){
   const splitNames={ferro:'Ферро­жидкость',attract:'Притя­жение',plastic:'Пласти­лин',};
   if(splitNames[kind])b.children[1].textContent=splitNames[kind];
   b.setAttribute('aria-label',materials[kind]);b.setAttribute('aria-pressed',kind===tool);
-  b.title=notes[kind]||({sponge:'Впитывает воду, сохнет от огня и отжимается при сильном ударе',slime:'Склеивает предметы при касании',powder:'Вспыхивает от огня, боится воды',wood:'Сырая древесина сначала сохнет. Раскалённое железо может поджечь сухое дерево.',coal:'Долго тлеет',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
+  b.title=notes[kind]||({sponge:'Впитывает воду, сохнет от огня и отжимается при сильном ударе',slime:'Склеивает предметы при касании',powder:'Вспыхивает от огня, боится воды',wood:'Сырая древесина сначала сохнет. Коснитесь прогоревшей древесины, чтобы она осыпалась. M — звук пепла.',coal:'Долго тлеет. После прогорания рассыпается от касания.',nail:'Закрепить или освободить предмет',balloon:'Привязать шарик к предмету',water:'Лейте воду, чтобы потушить огонь',fire:'Удерживайте и ведите по полю',wind:'Ведите по полю в направлении ветра',bomb:'Бомба с таймером',magnet:'Магнит с выбором целей',spring:'Подбрасывает предметы',glass:'Разбивается от удара',brick:'Кирпич'})[kind]||materials[kind];
   b.onpointerdown=e=>startShelfDrag(e,kind,b,false);
   b.onclick=e=>{if(!e.detail)focusSlot(kind)};
 }
@@ -937,8 +938,8 @@ const selection=new Set(),touches=new Map();
 const undoStack=[],redoStack=[];
 function captureStep(){
  const state=sim.snapshot();
- let cost=state.items.length+state.drops.length+state.particles.length;
- for(const b of state.bodies)cost+=40+b.parts.length*25+(b.art.mesh?.cells.size||0)*.35;
+ let cost=state.items.length+state.drops.length+state.particles.length+state.ashFx.length;
+ for(const b of state.bodies)cost+=40+b.parts.length*25+(b.art.mesh?.cells.size||0)*.35+(b.art.charred?.size||0)+(b.art.ashWave?.size||0);
  return {state,cost,force,angle,zoom,selected:[...selection].map(b=>b.id),
   settings:structuredClone({prefs,defaultOptions})}
 }
@@ -1280,7 +1281,16 @@ function fingerStroke(g,p,time,final=false){
  }
  g.last=p;g.time=time
 }
+function ashStroke(g,p,time){
+ if(g.last.x===p.x&&g.last.y===p.y)return;
+ if(g.mode==='select'&&!g.before&&sim.bodies.some(b=>b.art.charred?.size))g.before=captureStep();
+ if(sim.touchAsh(g.last,p,0,time-g.time)&&g.mode==='select'){
+  checkpoint(g.before);g.before=null;g.mode='crumble'
+ }
+ g.last=p;g.time=time
+}
 world.addEventListener('pointerdown',e=>{
+ ashAudio.unlock();
  if(expanded){expanded=false;refreshOptions(true)}
  if(!$('progress').hidden){dialog();return}
  if(e.pointerType==='touch'){
@@ -1300,6 +1310,12 @@ world.addEventListener('pointerdown',e=>{
  if(e.button===1||e.altKey){
   gesture={id,mode:'pan',focus:p};world.style.cursor='grabbing';return
  }
+ if(!sim.paused&&!tool&&!e.shiftKey&&b?.art.charred?.size&&['pointer','bend','deform'].includes(editor)){
+  const before=captureStep();
+  if(Shapes.Ash.stroke(sim,b,p)){
+   checkpoint(before);gesture={id,mode:'crumble',last:p,time:e.timeStamp};return
+  }
+ }
  if(editor==='deform'){
   if(!Shapes.deformable(b)||b.isStatic||b.pocket){toast('Начните движение внутри твёрдой детали.',1800);return}
   gesture={id,mode:'deform',b,last:p,width:penWidth(),before:captureStep()};return
@@ -1312,6 +1328,9 @@ world.addEventListener('pointerdown',e=>{
  if(editor==='finger'){
   if(sim.paused){toast('Снимите паузу, чтобы толкать материалы',1600);return}
   gesture={id,mode:'finger',width:penWidth(),last:p,time:e.timeStamp,before:captureStep()};
+  if(sim.touchAsh(p,p,gesture.width/2)){
+   checkpoint(gesture.before);gesture.before=null
+  }
   return
  }
  const corner=handleAt(p,e.pointerType==='touch'?15:9);
@@ -1365,7 +1384,7 @@ world.addEventListener('pointerdown',e=>{
   beginGrab(id,b,p,e.timeStamp);world.style.cursor='grabbing'
  }else{
   if(!e.shiftKey)selection.clear();
-  gesture={id,mode:'select',base:[...selection],start:p,to:p}
+  gesture={id,mode:'select',base:[...selection],start:p,to:p,last:p,time:e.timeStamp,skipAsh:e.shiftKey}
  }
 });
 window.addEventListener('pointermove',e=>{
@@ -1390,7 +1409,11 @@ window.addEventListener('pointermove',e=>{
   case 'rope':gesture.to=p;break;
   case 'shelf':moveShelfDrag(gesture,e,p);break;
   case 'pan':sim.expand(sim.w,sim.h,p.x-gesture.focus.x,p.y-gesture.focus.y);gesture.focus=p;break;
-  case 'select':marquee(gesture,p);break;
+  case 'crumble':ashStroke(gesture,p,e.timeStamp);break;
+  case 'select':
+   if(!gesture.skipAsh)ashStroke(gesture,p,e.timeStamp);
+   if(gesture.mode==='select')marquee(gesture,p);
+   break;
   case 'duplicate':dragCopy(gesture,p);break;
   case 'grab':if(e.altKey)changeToCopy(gesture,p);else dragSelection(gesture,p,e.timeStamp);break;
   case 'paint':stroke(gesture,p,e.timeStamp);break
@@ -1411,6 +1434,7 @@ function end(e){
   }
   if(g.mode==='deform')deformStroke(g,p,true);
   if(g.mode==='finger')fingerStroke(g,p,e.timeStamp,true);
+  if(g.mode==='crumble'||g.mode==='select'&&!g.skipAsh)ashStroke(g,p,e.timeStamp);
   if(g.mode==='rotate'||g.mode==='resize')trackDrag(g,p);
   if(shapeMode(g.mode)){
    const opts={...defaultOptions,settings:prefs[g.kind]};
@@ -1472,6 +1496,7 @@ window.addEventListener('keydown',e=>{
  if(e.code==='KeyP')mode('pencil');
  if(e.code==='KeyV')mode('pointer');
  if(e.code==='KeyF')mode('finger');
+ if(e.code==='KeyM')ashAudio.toggle();
  if(e.code==='KeyD')mode('deform');
  if(e.code==='KeyG')mode('bend');
  if(e.code==='KeyE')mode('eraser');

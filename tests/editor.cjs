@@ -7,7 +7,7 @@ insertBefore(b,ref){if(this.children.includes(b))this.removeChild(b);this.childr
 replaceChildren(...nodes){this.children=nodes},addEventListener(k,f){this[k]=f},querySelector(){return create()},setAttribute(k,v){this[k]=v},getBoundingClientRect(){return {left:0,top:0,width:1365,height:805}}}}
 const els=Object.fromEntries([...html.matchAll(/ id="(.*?)"/g)].map(g=>[g[1],create()]));
 const store=new Map();
-const env={getComputedStyle:()=>({getPropertyValue:()=>"#fff"}),structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},assert,console,atob,Path2D:class{ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{location:{reload(){this.calls=(this.calls||0)+1}},innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
+const env={getComputedStyle:()=>({getPropertyValue:()=>"#fff"}),structuredClone,localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},assert,console,atob,Path2D:class{rect(){}ellipse(){}quadraticCurveTo(){}moveTo(){}lineTo(){}closePath(){}},performance,devicePixelRatio:1,requestAnimationFrame(){},clearTimeout(){},setTimeout(){},window:{location:{reload(){this.calls=(this.calls||0)+1}},innerWidth:1365,innerHeight:900,addEventListener(k,f){this[k]=f}},document:{createElement:create,getElementById:id=>els[id]}};
 env.window=Object.assign(env,env.window);
 const scripts=Array.from(html.matchAll(/<script defer src="([^"?]+)/g),m=>fs.readFileSync(m[1],'utf8'));
 vm.runInNewContext(scripts.join('\n;\n')+`
@@ -362,7 +362,30 @@ undoKey();assert.equal(sim.bodies.length,2);
 world.pointerdown(alt(400,700));assert.equal(gesture.mode,'pan');window.pointerup(alt(400,700));
 window.keydown({ctrlKey:true,code:'KeyV',target:{tagName:'INPUT'},preventDefault(){throw Error('intercepted text')}});
 sim.clear();sim.paused=false;mode('pointer');undoStack.length=redoStack.length=0;
-sim.gravity(0,0);sim.add('cube',200,300);
+sim.gravity(0,0);
+{
+ const blocks=[220,400,580].map(x=>sim.add('wood',x,290));
+ for(const b of blocks)sim.burnout(b);
+ const event=(x,t,kind='mouse')=>({...pointer(x,290),timeStamp:t,pointerType:kind});
+ window.pointermove(event(220,0));assert(!blocks[0].art.ashWave);
+ world.pointerdown(event(220,10));
+ assert(gesture.mode==='crumble'&&blocks[0].art.ashWave&&!sim.grab);
+ window.pointermove(event(425,60));
+ assert(blocks[1].art.ashWave&&!blocks[2].art.ashWave);
+ window.pointerup(event(550,85));assert(blocks[2].art.ashWave);
+ for(let i=0;i<60;i++)sim.tick();
+ assert.equal(sim.bodies.length,0);
+ undoKey();assert.equal(sim.bodies.length,3);assert(!sim.bodies[0].art.ashWave);
+ world.pointerdown(event(220,110,'touch'));window.pointerup(event(220,111,'touch'));
+ assert(sim.bodies[0].art.ashWave&&!sim.bodies[1].art.ashWave);
+ mode('finger');world.pointerdown(event(400,130));window.pointerup(event(400,131));
+ assert(sim.bodies[1].art.ashWave&&!sim.bodies[2].art.ashWave);
+ mode('pointer');world.pointerdown(event(480,150));window.pointerup(event(660,155));
+ assert(sim.bodies[2].art.ashWave);
+ sim.clear();selection.clear();undoStack.length=redoStack.length=0;
+ console.log('OK: ash hover, press, swipe, touch, finger, undo and crossing from outside')
+}
+sim.add('cube',200,300);
 for(const cancel of ['pointercancel','blur','undo']){
  const a=sim.bodies[0],x=a.position.x,y=a.position.y;
  world.pointerdown({...pointer(x,y),timeStamp:20});

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Кубики · Хрупкий уголь</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4efe8;color:#524437;font:16px/1.5 system-ui,sans-serif}
+main{width:min(960px,94%);margin:clamp(16px,5vh,56px) auto}
+header,footer,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+a,header{color:#aa4134;font-weight:700;text-decoration:none}
+header{font-size:14px;letter-spacing:.04em}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.15;letter-spacing:-.04em;margin:28px 0 8px}
+p{margin:8px 0 20px}
+canvas{display:block;width:100%;height:auto;background:linear-gradient(#fffaf4,#f8f3ec);touch-action:none;cursor:grab}
+section{overflow:hidden;border-radius:22px;border:1px solid #e8ddce;box-shadow:0 4px #dfcebb85}
+.row{background:#fffcf8;border-top:4px solid #e7d4be;padding:13px 20px;color:#716254;font-size:15px}
+nav{margin:22px 0 16px;justify-content:flex-start;gap:9px}
+button{color:inherit;background:#fffcf8;border:1px solid #e6d9c7;box-shadow:0 2px #ddcdbb78;padding:11px 16px;border-radius:14px;font:inherit;font-weight:650;cursor:pointer}
+button:hover{background:#fff5e0}button:active{transform:translateY(2px);box-shadow:none}
+#reset{color:white;background:#ad3e33}#reset:hover{background:#983628}
+#sound{margin-left:auto}
+footer{color:#786858;font-size:14px}strong{color:#a63c30}#state{font-weight:620}
+@media(max-width:640px){nav{display:grid;grid-template-columns:1fr 1fr}button{padding:10px 4px;font-size:14px}#sound{margin-left:0}.row{padding:10px;font-size:13px}h1{margin-top:20px}}
+</style>
+<main>
+<header>КУБИКИ / ЛАБОРАТОРИЯ<a href="../">Играть в v133 ↗</a></header>
+<h1>Хрупкий уголь</h1>
+<p>Коснитесь края кубика или проведите по всему ряду. Проведите ещё раз по полу, чтобы смахнуть золу.</p>
+<section>
+<canvas id="field" width="1920" height="760" aria-label="Поле с тремя прогоревшими деревянными кубиками"></canvas>
+<div class="row"><span id="state" role="status">Уголь готов</span><span>Частиц золы <strong id="grains">0</strong></span></div>
+</section>
+<nav>
+<button id="reset">Новый ряд</button><button id="light">Зажечь дерево</button><button id="drop">Уронить груз</button><button id="sound">Звук включён</button>
+</nav>
+<footer>В этой сцене можно экспериментировать без изменения прогресса игры.<a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/ash-v133.md">Как это устроено ↗</a></footer>
+</main>
+<script src="../world.js?v=122"></script>
+<script src="../contacts.js?v=124"></script>
+<script src="../geometry.js?v=123"></script>
+<script src="../bodies.js?v=122"></script>
+<script src="../flip.js?v=47"></script>
+<script src="../water.js?v=120"></script>
+<script src="../grains.js?v=120"></script>
+<script src="../pbd.js?v=120"></script>
+<script src="../joints.js?v=127"></script>
+<script src="../lab.js?v=122"></script>
+<script src="../flex.js?v=113"></script>
+<script src="../surface.js?v=114"></script>
+<script src="../fracture.js?v=115"></script>
+<script src="../iron.js?v=124"></script>
+<script src="../shapes.js?v=133"></script>
+<script src="../buoyancy.js?v=120"></script>
+<script src="../contours.js?v=131"></script>
+<script src="../rigid.js?v=132"></script>
+<script src="../physics.js?v=133"></script>
+<script src="../art.js?v=133"></script>
+
+<script>
+'use strict';
+(()=>{
+ const el=id=>document.getElementById(id);
+ const c=el('field'),g=c.getContext('2d'),s=new Sandbox(720,285,90);
+ const sound=Art.makeAshAudio(()=>null,()=>{},()=>{});
+ const update=()=>{el('sound').textContent=sound.muted?'Звук выключен':'Звук включён'};
+ s.ashSound=sound.play;
+ let drag=null,prev,acc=0;
+ function row(fire){
+  s.clear();s.gravity(9.81,0);drag=null;
+  for(const x of [180,360,540]){
+   const b=s.add('wood',x,240);
+   if(fire){b.art.focus={x:-6,y:-6};s.ignite(b)}else s.burnout(b)
+  }
+ }
+ function control(id,fn){el(id).onclick=()=>{sound.unlock();fn();update()}}
+ control('reset',()=>row(false));control('light',()=>row(true));
+ control('drop',()=>{
+  const b=s.bodies.filter(b=>b.label==='wood').sort((a,b)=>Math.abs(a.position.x-360)-Math.abs(b.position.x-360))[0];
+  if(b&&!s.bodies.some(q=>q.label==='iron'))s.add('iron',b.position.x,49)
+ });
+ control('sound',sound.toggle);
+ function point(e){
+  const r=c.getBoundingClientRect();
+  return {x:(e.clientX-r.left)*s.w/r.width,y:(e.clientY-r.top)*s.h/r.height}
+ }
+ c.onpointerdown=e=>{
+  if(drag||e.button!==0)return;
+  sound.unlock();update();c.setPointerCapture(e.pointerId);
+  const p=point(e);drag={id:e.pointerId,p,time:e.timeStamp};
+  s.touchAsh(p,p,5);c.style.cursor='grabbing'
+ };
+ c.onpointermove=e=>{
+  if(!drag||drag.id!==e.pointerId)return;
+  const p=point(e);
+  if(p.x!==drag.p.x||p.y!==drag.p.y)s.pushFinger(drag.p,p,10,e.timeStamp-drag.time);
+  drag.p=p;drag.time=e.timeStamp
+ };
+ c.onpointerup=e=>{c.onpointermove(e);c.onpointercancel(e)};
+ c.onlostpointercapture=c.onpointercancel=e=>{
+  if(drag?.id===e.pointerId){drag=null;c.style.cursor='grab'}
+ };
+ function frame(now){
+  acc+=Math.min(100,now-(prev??now));prev=now;
+  let changed=!prev;
+  while(acc>=1000/60){s.tick();acc-=1000/60;changed=true}
+  if(changed){
+   g.setTransform(c.width/s.w,0,0,c.height/s.h,0,0);Art.draw(g,s);
+   const state=s.bodies.some(b=>b.art.ashWave?.size)?'Осыпается':s.bodies.some(b=>b.art.fire)?'Дерево горит':
+    s.bodies.some(b=>b.art.brittle)?'Уголь готов':'Осталась зола';
+   if(el('state').textContent!==state)el('state').textContent=state;
+   el('grains').textContent=s.pbd.items.length
+  }
+  requestAnimationFrame(frame)
+ }
+ row(false);update();requestAnimationFrame(frame)
+})();
+</script>
+</html>

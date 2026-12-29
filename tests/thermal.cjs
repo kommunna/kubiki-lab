@@ -59,7 +59,7 @@ function run(sim,n){for(let i=0;i<n;i++)sim.tick()}
 console.log('OK: sand melt, cooling to shaped glass, snapshots, immersion heating, large plate absorption');
 
 // A surface fire starts locally. The far end remains cold and the board
-// loses area rather than being scaled down about its centre.
+// retains its area until the player touches the spent edge.
 {
  const sim=new S(900,600,60);
  const board=sim.shapes.create(sim,'wood','rectangle',{x:200,y:540,w:300,h:60});
@@ -72,9 +72,16 @@ console.log('OK: sand melt, cooling to shaped glass, snapshots, immersion heatin
  const state=sim.snapshot();
  run(sim,200);
  const cells=board.art.mesh.cells;
- assert.ok(cells.size<area&&cells.size>area*.4);
+ assert.equal(cells.size,area);
+ assert(board.art.charred?.size>0&&!board.art.brittle);
+ assert(!sim.grains.items.length);
+ const point=sim.shapes.world(board,2-board.art.mesh.cx,0);
+ assert(sim.touchAsh(point));
+ run(sim,35);
+ const remainder=board.art.mesh.cells;
+ assert(remainder.size<area&&remainder.size>area*.4);
  // A stochastic front may leave a thin lip at the edge.
- const xs=[...cells].map(i=>i-Math.round(i/65536)*65536);
+ const xs=[...remainder].map(i=>i-Math.round(i/65536)*65536);
  assert.ok(xs.filter(x=>x<10).length<120&&xs.filter(x=>x>=80).length===180);
  assert.ok(sim.grains.items.some(p=>p.kind==='ash'));
  sim.restore(state);

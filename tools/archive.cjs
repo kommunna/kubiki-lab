@@ -37,6 +37,10 @@ if(scripts.length!==24||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw 
 fs.mkdirSync(folder);
 fs.writeFileSync(path.join(folder,game),page);
 fs.writeFileSync(path.join(folder,'test.html'),study);
+if(process.argv.includes('--ash')){
+ const ash=buildStudy('tests/ash.html');
+ fs.writeFileSync(path.join(folder,'ash.html'),ash)
+}
 if(process.argv.includes('--parcels')){
  const preview=buildStudy('tests/parcels.html')
   .replace(/<link rel="stylesheet" [^>]+>/,()=>'<style>'+css+'</style>')

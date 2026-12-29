@@ -1786,6 +1786,30 @@ function metalMap(ctx,b,view){
  ctx.drawImage(layer.canvas,x-box.cx,y-box.cy,w,h);
  ctx.restore()
 }
+const carbonInks=['#282630','#39353e','#494652','#24232a'],flakeInks=['#87818a','#c3bdba','#706b77','#a6a2a4'];
+function drawCinders(c,sim){
+ for(const p of sim.ashFx){
+  const life=p.life/p.total,k=p.k,r=p.r;
+  if(r*pixelScale<.39&&k!==3)continue;
+  if(k<2){
+   c.save();c.globalAlpha=Math.min(1,life*4)*(k?.84:.99);
+   c.translate(p.x,p.y);c.rotate(p.angle);
+   c.scale(r,r*(k?.29+.37*Math.abs(Math.sin(p.phase+p.life*8)):.8));
+   c.fillStyle=(k?flakeInks:carbonInks)[p.shade];
+   c.beginPath();c.moveTo(-1,-.38);c.lineTo(-.12,-1);c.lineTo(1,-.42);
+   c.lineTo(.79,.46);c.lineTo(p.shade*.21-.56,1);c.lineTo(-.94,.28);c.fill();
+   if(!k){c.fillStyle='#ffffff2e';c.beginPath();c.moveTo(-1,-.38);c.lineTo(-.12,-1);c.lineTo(.73,-.52);c.lineTo(-.12,-.49);c.fill()}
+   c.restore()
+  }else if(k===2){
+   c.globalAlpha=.35*life;c.fillStyle=flakeInks[p.shade];
+   c.beginPath();c.arc(p.x,p.y,r*(1.9-life),0,6.29);c.fill()
+  }else{
+   c.globalAlpha=life;c.fillStyle='#ff692830';c.beginPath();c.arc(p.x,p.y,3.2*r,0,6.29);c.fill();
+   c.fillStyle='#ff883a';c.beginPath();c.arc(p.x,p.y,r,0,6.29);c.fill()
+  }
+ }
+ c.globalAlpha=1
+}
 function draw(c,sim,preview,metal){
  const {w,h,bodies,particles,rings,size:s}=sim;
  pixelScale=Math.abs(c.getTransform?.()?.a)||1;paintBudget=24;paintFrame++;
@@ -1842,7 +1866,7 @@ function draw(c,sim,preview,metal){
    c.save();c.scale(o.width*(1+wobble),o.height*(1-wobble));
    paint(c,o.kind,0,0,o.s,o.pair??o.color,sim.t);c.restore()
   }
-  if(o.temper||o.fire||o.focus||o.damp?.size)Shapes.scorch(c,b);
+  if(o.charred?.size||o.temper||o.fire||o.focus||o.damp?.size)Shapes.scorch(c,b,sim.t);
   if(o.heat>.02&&!o.focus&&o.kind!=='iron'&&o.kind!=='ice'&&!o.fire){
    c.save();c.globalAlpha=.52*o.heat*(o.fade??1);c.fillStyle='#ff5a17';
    if(o.mesh){
@@ -1890,6 +1914,7 @@ function draw(c,sim,preview,metal){
   c.strokeStyle='rgba(255,154,38,'+(.65-r.t*1.65)+')';c.lineWidth=2+s*(.39-r.t)*.32;
   c.beginPath();c.arc(r.x,r.y,s*(.42+7*r.t),0,Math.PI*2);c.stroke()
  }
+ if(sim.ashFx?.length)drawCinders(c,sim);
  for(let p of particles){
   const f=p.life/p.total,rad=p.r*(.28+f*.8);
   c.globalAlpha=Math.min(1,f*3)*.84;
@@ -1924,5 +1949,48 @@ function draw(c,sim,preview,metal){
 }
 // Report which renderer the comparison page actually exercised.
 function sandAccelerated(system){return !!grainLayers.get(system)?.kernel}
-return {badge,draw,range,ink,sandAccelerated};
+// A short, band-limited noise bed with a handful of dry crackles. The
+// audio context is created only on a user gesture and shared across waves.
+function makeAshAudio(read,remember,toast){
+ let context,buffer,next=0,volume=0,muted=read('ashMuted')==='1';
+ function unlock(){
+  const Audio=window.AudioContext||window.webkitAudioContext;
+  if(muted||!Audio)return;
+  try{
+   if(!context){
+    context=new Audio();
+    buffer=context.createBuffer(1,Math.floor(context.sampleRate*.19),context.sampleRate);
+    const data=buffer.getChannelData(0);
+    let dark=0,light=0,snap=0,seed=59;
+    const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+    for(let i=0;i<data.length;i++){
+     const noise=random()*2-1,t=i/context.sampleRate;
+     dark+=.07*(noise-dark);light+=.52*(noise-light);
+     snap=random()<.00094?.72:snap*.973;
+     data[i]=(light-dark)*(.25+snap)*Math.exp(-14*t)*Math.min(1,t*650)
+    }
+   }
+   if(context.state==='suspended')context.resume().catch(()=>{})
+  }catch{muted=true}
+ }
+ function play(amount){
+  if(muted||context?.state!=='running'||!buffer)return;
+  volume=Math.min(300,volume+amount);
+  if(context.currentTime<next)return;
+  try{
+   const source=context.createBufferSource(),gain=context.createGain();
+   source.buffer=buffer;source.playbackRate.value=.78+Math.random()*.4;
+   gain.gain.value=.032+Math.sqrt(volume/300)*.21;
+   source.connect(gain);gain.connect(context.destination);
+   source.start();volume=0;next=context.currentTime+.046
+  }catch{muted=true}
+ }
+ function toggle(){
+  muted=!muted;remember('ashMuted',muted?'1':'0');
+  if(!muted)unlock();
+  toast(muted?'Шорох пепла выключен':'Шорох пепла включён',1100)
+ }
+ return {unlock,play,toggle,get muted(){return muted}}
+}
+return {badge,draw,range,ink,sandAccelerated,makeAshAudio};
 })();
