@@ -1,7 +1,9 @@
 'use strict';
-// The two views share a single physical world, including the RNG stream.
+// Share a single physical world for visual studies. Only breakup replays both engines.
 const FlameScenes=(()=>{
  const modes={
+  large:['Большой брусок','Сравните высоту боковых языков и движение самой светлой области. Можно потянуть брусок в любом окне.',420],
+  breakup:['Обломки','Здесь работают два независимых движка без ручного захвата. Нажмите ×4 и сравните число тел после остывания.',2000],
   one:['Кубик','Огонь поднимается от дерева. Дождитесь первых трещин или включите ускорение.',2120],
   pair:['Два очага','Сначала встречаются верхушки. При расхождении кубиков между ними снова виден просвет.',355],
   plank:['Доска','Поджиг в центре. Огонь расширяется по мере распространения по доске.',2050],
@@ -18,14 +20,16 @@ const FlameScenes=(()=>{
   engine.resetSeed?.();
   const {Sandbox,RigidBodies:{Body},Shapes}=engine;
   const many=key==='many',big=bench||key==='hit',w=big?1280:many?840:540,h=big?720:many?462:297;
-  const u=key==='hit'?60:many?Math.floor(h/11):bench?68:key==='smoke'?100:key==='plank'||key==='water'?86:key==='gravity'?51:key==='spin'?62:82;
+  const u=key==='large'||key==='breakup'?48:key==='hit'?60:many?Math.floor(h/11):bench?68:key==='smoke'?100:key==='plank'||key==='water'?86:key==='gravity'?51:key==='spin'?62:82;
   const s=new Sandbox(w,h,u),x=w*.5,objects=[];
   function add(b,fixed){
    objects.push(b);
    if(fixed)Body.setStatic(b,true);
    s.ignite(b)
   }
-  if(key==='hit'){
+  if(key==='large'||key==='breakup'){
+   add(Shapes.create(s,'wood','rectangle',{x:x-150,y:h-146,w:300,h:146},{seed:349}))
+  }else if(key==='hit'){
    s.gravity(0,0);
    for(let j=0;j<3;j++)for(let i=0;i<4;i++){
     const x=160+320*i,y=130+240*j;
@@ -50,7 +54,7 @@ const FlameScenes=(()=>{
    const fixed=key==='gravity'||key==='wind';
    add(s.add('wood',x,key==='gravity'?h*.5:h-u*.5,0,0,{seed:349}),fixed)
   }
-  if(key==='split')for(let t=0;t<620;t++)s.tick();
+  if(key==='split'||key==='breakup')for(let t=0;t<620;t++)s.tick();
   return {s,key,w,h,u,objects,Body,t:0}
  }
  function step(scene){

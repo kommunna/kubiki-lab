@@ -2,7 +2,7 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Кубики · Огонь и дым</title>
+<title>Кубики · Как меняется пламя</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;color:#423832;background:#f6f1e9;font:16px/1.45 system-ui,sans-serif}
@@ -48,13 +48,13 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
 }
 </style>
 <main>
-<header><span>КУБИКИ / ЛАБОРАТОРИЯ</span><a href="../">Играть в v139 ↗</a></header>
-<h1>Огонь и дым</h1>
-<p>Сравните покрытие материала огнём и дым после короткого нагрева. Потяните кубик в любом окне или замедлите движение.</p>
+<header><span>КУБИКИ / ЛАБОРАТОРИЯ</span><a href="../">Играть в v140 ↗</a></header>
+<h1>Как меняется пламя</h1>
+<p>Потяните брусок или замедлите огонь. Для сравнения пламени окна делят одну сцену. В опыте «Обломки» каждая версия рассчитывает свою физику.</p>
 <nav id="modes" aria-label="Опыты"></nav>
 <div class="pair">
-<figure><figcaption><strong>v138</strong>По кромке</figcaption><canvas width="1080" height="594" id="a" aria-label="Прежний огонь"></canvas></figure>
-<figure><figcaption><strong>v139</strong>По всей поверхности</figcaption><canvas width="1080" height="594" id="b" aria-label="Новое пламя"></canvas></figure>
+<figure><figcaption><strong>v139</strong>Равномерные языки</figcaption><canvas width="1080" height="594" id="a" aria-label="Прежний огонь"></canvas></figure>
+<figure><figcaption><strong>v140</strong>Общий поток</figcaption><canvas width="1080" height="594" id="b" aria-label="Новое пламя"></canvas></figure>
 </div>
 <div class="row"><div class="tools"><button id="restart">Заново</button><button id="pause">Пауза</button>
 <button id="half" aria-pressed="false">×0,5</button><button id="normal" aria-pressed="true">×1</button><button id="fast" aria-pressed="false">×4</button></div><output id="time"></output></div>
@@ -72,7 +72,7 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
 <div id="dustRows"></div>
 <small>Один удар по каждой из 12 досок. Для каждого кадра меняется только доля видимых опилок. Время физики одинаково для трёх вариантов. Щепки и зола остаются на месте.</small>
 </aside>
-<footer><a href="ash.html">Попробовать на трёх кубиках ↗</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/fire-v139.md">Методика и результаты ↗</a></footer>
+<footer><a href="ash.html">Попробовать на трёх кубиках ↗</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/tests/fire-v140.md">Методика и результаты ↗</a></footer>
 </main>
 <!-- fire engines -->
 <script src="flame-scenes.js"></script>
@@ -83,12 +83,14 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
  const {create,step,modes}=FlameScenes;
  const views=['a','b'].map(id=>el(id).getContext('2d'));
  let percent=100;
- let scene,paused=false,busy=false,rate=1,prev,lag=0,drag=null,manual=false;
+ let scene,other,paused=false,busy=false,rate=1,prev,lag=0,drag=null,manual=false;
  const tick=1000/60;
  function reset(key){
   if(busy)return;
   drag=null;manual=false;paused=false;prev=null;lag=0;
   scene=create(FireEngines[1],key);
+  other=key==='breakup'?create(FireEngines[0],key):null;
+  for(const g of views)g.canvas.style.cursor=other?'default':'grab';
   el('amounts').hidden=key!=='hit';
   el('pause').textContent='Пауза';el('note').textContent=modes[key][1];
   for(const name in modes)el(name).setAttribute('aria-pressed',String(name===key));
@@ -98,13 +100,16 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
   const {s,w,h,t,key}=scene;
   for(let i=0;i<2;i++){
    const c=views[i];c.setTransform(1080/w,0,0,594/h,0,0);
-   FlameScenes.dustView(s,percent,()=>FireEngines[i].Art.draw(c,s))
+   const sim=i===0&&other?other.s:s;
+   FlameScenes.dustView(sim,percent,()=>FireEngines[i].Art.draw(c,sim))
   }
   el('timeline').value=t/modes[key][2];
-  if(key==='hit'){
+  if(other){
+   el('time').textContent=s.t.toFixed(2).replace('.',',')+' с  ·  Тел слева '+other.s.bodies.length+'  ·  Справа '+s.bodies.length
+  }else if(key==='hit'){
    const n=s.particles.filter(p=>p.type==='sawdust').length;
    el('time').textContent='Видно опилок '+Math.ceil(n*percent/100)+' из '+n
-  }else el('time').textContent=(s.t).toFixed(2).replace('.',',')+' с  ·  Горящих ячеек '+s.bodies.reduce((n,b)=>n+(b.art.embers?.size||0),0)
+  }else el('time').textContent=(s.t).toFixed(2).replace('.',',')+' с  ·  Тел '+s.bodies.length+'  ·  Горящих ячеек '+s.bodies.reduce((n,b)=>n+(b.art.embers?.size||0),0)
  }
  function loop(now){
   if(!paused&&!busy){
@@ -112,6 +117,7 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
    if(lag>=tick){
     while(lag>=tick){
      if(manual){scene.s.tick();scene.t++}else step(scene);
+     if(other)step(other);
      lag-=tick
     }
     if(!manual&&scene.t>=modes[scene.key][2])reset(scene.key);
@@ -130,7 +136,7 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
    return {x:(e.clientX-r.left)*scene.w/r.width,y:(e.clientY-r.top)*scene.h/r.height}
   };
   c.onpointerdown=e=>{
-   if(busy||paused||drag!=null||e.button!==0)return;
+   if(other||busy||paused||drag!=null||e.button!==0)return;
    const s=scene.s,p=point(e),b=s.pick(p);if(!b)return;
    manual=true;
    for(const body of s.bodies)if(body.isStatic)FireEngines[1].RigidBodies.Body.setStatic(body,false);
@@ -186,7 +192,7 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
     }
     for(const [j,r] of runs.entries()){
      const row=table.insertRow();
-     for(const cell of [n,'v'+(138+j),stats(r.fire),stats(r.total)])row.insertCell().textContent=cell
+     for(const cell of [n,'v'+(139+j),stats(r.fire),stats(r.total)])row.insertCell().textContent=cell
     }
    }
    el('status').textContent='Готово · 144 кадра на опыт · 1280 × 720'
@@ -254,7 +260,7 @@ footer{flex-wrap:wrap}footer a{font-size:14px}
  }
  el('dustRun').onclick=measureDust;
  el('run').onclick=measure;
- reset('one');requestAnimationFrame(loop)
+ reset('large');requestAnimationFrame(loop)
 })();
 </script>
 </html>

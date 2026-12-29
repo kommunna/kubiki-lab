@@ -1843,8 +1843,8 @@ const plumeBudget=typeof matchMedia==='function'&&matchMedia('(pointer:coarse)')
 const fireLUT=(()=>{
  const c=new Uint8ClampedArray(1024);
  const stops=[[0,244,62,20,0],[.033,244,64,5,0],[.1,251,79,6,70],
- [.16,254,91,5,116],[.23,255,112,3,161],[.30,255,144,4,201],
- [.39,255,169,9,221],[.55,255,195,24,237],[.69,255,219,64,244],
+ [.16,241,72,5,96],[.23,247,88,3,135],[.30,255,116,4,174],
+ [.39,255,144,9,201],[.55,255,186,24,228],[.69,255,219,64,244],
  [.835,255,239,121,250],[.94,255,250,178,252],[1,255,255,232,253]];
  let k=1;
  for(let i=0;i<256;i++){
@@ -1866,7 +1866,7 @@ function makePlume(sim,W,H,step,s,time){
   prev:new Float32Array(W*H),next:new Float32Array(W*H),mask:new Uint8Array(W*H),
   live:new Uint8Array(tw*th),work:new Uint8Array(tw*th),fed:new Uint8Array(tw*th),
   fx:new Float32Array(n),fy:new Float32Array(n),weight:new Float32Array(n),area:new Float32Array(n),
-  stamps:new WeakMap(),epoch:0,roots:new Float32Array(512),t:time-1/60,on:false}
+  zones:new Int32Array(n),queue:new Int32Array(n),cores:[],stamps:new WeakMap(),epoch:0,roots:new Float32Array(512),t:time-1/60,on:false}
 }
 // Scan the existing convex pieces once. Never test a particle or trace
 // a ray against the physics engine. Concave outlines retain their holes.
@@ -1909,6 +1909,50 @@ function steady(f,sim,gx,gy){
  }
  return n===f.sources
 }
+// Fixed, smooth noise in world space. Keep the simulation RNG untouched.
+// Each row has an independent phase, including the rows sampled over time.
+const eddies=Float32Array.from({length:16384},(_,i)=>{
+ let v=Math.imul(i+349,0x9e3779b1);v=Math.imul(v^(v>>>16),0x7feb352d);
+ return (v^(v>>>15))/2147483648
+});
+function swirl(u,v){
+ const x=Math.floor(u),y=Math.floor(v),a=u-x,b=v-y;
+ const s=a*a*(3-2*a),t=b*b*(3-2*b),k=(y&127)<<7,j=(k+128)&16383;
+ const l=x&127,r=(x+1)&127;
+ return (eddies[k+l]*(1-s)+eddies[k+r]*s)*(1-t)+(eddies[j+l]*(1-s)+eddies[j+r]*s)*t
+}
+// A shared updraft per connected patch of heat, irrespective of how
+// many colliders it spans. Only traverse the coarse airflow lattice.
+// Weighted moments keep a thin board distinct from a deep block.
+function gather(f,ax,ay){
+ const {area,nx,grid,unit,zones,queue,cores}=f,scale=grid/unit;
+ zones.fill(0);
+ let count=0;
+ for(let k=0;k<area.length;k++){
+  if(area[k]<.004||zones[k])continue;
+  const id=++count;
+  let m=0,x=0,y=0,xx=0,yy=0,n=1;
+  queue[0]=k;zones[k]=id;
+  for(let i=0;i<n;i++){
+   const j=queue[i],a=area[j],u=(j%nx)*scale,v=(j/nx|0)*scale;
+   const d=ax*v-ay*u,h=ax*u+ay*v;
+   x+=a*d;y+=a*h;xx+=a*d*d;yy+=a*h*h;m+=a;
+   if(j>=nx)visit(j-nx);
+   if(j+nx<area.length)visit(j+nx);
+   if(j%nx)visit(j-1);
+   if(j%nx<nx-1)visit(j+1)
+  }
+  function visit(j){
+   if(!zones[j]&&area[j]>=.004){zones[j]=id;queue[n++]=j}
+  }
+  const p=cores[id]??={};
+  p.x=x/m;p.y=y/m;
+  p.w=Math.sqrt(Math.max(.12,3*(xx/m-p.x*p.x)-.5*scale*scale));
+  p.h=Math.sqrt(Math.max(.043,3*(yy/m-p.y*p.y)-.5*scale*scale));
+  p.fuel=Math.min(1,Math.sqrt(m)*scale*1.35)
+ }
+ f.groups=count
+}
 function fireSources(f,sim,particles,gx,gy,time){
  const {W,H,grid,nx,ny,unit,step,weight,area,fx,fy,mask,next:out,fed,tw}=f;
  const s=sim.size,tab=fireSine;
@@ -1930,7 +1974,7 @@ function fireSources(f,sim,particles,gx,gy,time){
    const o=b.art,embers=o.embers;
    if(!o.fire||b.pocket)continue;
    f.sources++;
-   if(!embers?.size||o.charring||o.charPiece||o.torn||o.chipAge!=null||o.damp?.size||
+   if(!embers?.size||o.charring||o.damp?.size||
       b.velocity.x||b.velocity.y||b.angularVelocity)f.until=0;
    if(f.until){
     let a=f.stamps.get(b);if(!a)f.stamps.set(b,a={});
@@ -1957,6 +2001,9 @@ function fireSources(f,sim,particles,gx,gy,time){
    const up=Math.round(gx*ca+gy*sa)+65536*Math.round(gy*ca-gx*sa);
    const life=Shapes.Ash.lifetime(o),end=Shapes.Ash.config.brittleAt;
    const interval=o.kind==='coal'?Shapes.Ash.config.coalInterval:Shapes.Ash.config.woodInterval;
+   // Small detached chips can age several fuel units per tick. The
+   // cached projection must expire before any one enters its taper.
+   const advance=f.until?(1+.4/interval)*Shapes.Ash.fuelStep(sim,b)/life:0;
    const vx=b.velocity.x*60/s,vy=b.velocity.y*60/s,omega=b.angularVelocity*60/unit;
    const mass=sc*sc/(grid*grid);
    // Project the entire active area onto the face. The squared kernel is
@@ -1970,7 +2017,7 @@ function fireSources(f,sim,particles,gx,gy,time){
    }
    for(const [id,age] of embers){
     const t=age/life;
-    if(f.until&&(.37+age*interval/plume.rise<1||t+(1+.4/interval)/life>=end-plume.fade))f.until=0;
+    if(f.until&&(.37+age*interval/plume.rise<1||t+advance>=end-plume.fade))f.until=0;
     if(t>=end||o.damp?.has(id))continue;
     const row=Math.round(id/65536),x=id-65536*row+.5-cx,y=row+.5-cy;
     const px=dx+sc*(ca*x-sa*y),py=dy+sc*(sa*x+ca*y);
@@ -2014,23 +2061,42 @@ function fireSources(f,sim,particles,gx,gy,time){
    f.count=count;(f.warm??=new Uint8Array(mask.length)).set(mask)
   }else f.until=0
  }
- // Broad luminous core on the face, narrow travelling tongues inside
- // it. Do not select one centre per body: the peak follows contiguous fuel.
- const angleX=gx||gy?gx:0,angleY=gx||gy?gy:-1,T=time*1024;
+ // Streamlines converge from the lower flanks. The hot spot follows
+ // the centre of the fuel, with a slower wander than the tip above it.
+ const ax=gx||gy?gx:0,ay=gx||gy?gy:-1,{zones,cores}=f;
+ if(!reuse)gather(f,ax,ay);
+ for(let i=1;i<=f.groups;i++){
+  const p=cores[i],seed=p.x*.49+p.y*.23;
+  p.focus=p.x+Math.min(.64,p.w*.35)*swirl(seed,time*1.42);
+  p.rise=p.y+p.h*(.625+.106*swirl(seed+17,time*1.86));
+  p.radius=1/(.116+.119*p.w);
+  p.height=1/(.19+.327*p.h);
+  p.tip=p.focus+Math.min(.38,p.w*.27)*swirl(seed+43,time*2.7);
+  p.pulse=swirl(seed+79,time*3.4)
+ }
+ const invU=1/unit;
  for(let j=f.st;j<=f.sb;j++){
-  const y=j*W;
+  const y=j*W,iy=Math.round(j/grid)*nx;
   for(let i=f.sl;i<=f.sr;i++){
    const k=y+i;
    if(skin[k]<.025)continue;
-   const d=(-angleY*i+angleX*j)*1024/unit,h=(angleX*i+angleY*j)*1024/unit;
-   const curl=tab[(d*.75+h*.53-T*1.12)&1023];
-   const band=tab[(d*1.53+h*.35-T*.83+curl*175)&1023];
-   const thin=tab[(d*3.46-h*.89+T*1.8+band*109)&1023];
-   const u=i/grid,v=j/grid,ix=u|0,iy=v|0,p=ix+iy*nx,x=u-ix,b=v-iy;
-   const coverage=(area[p]*(1-x)+area[p+1]*x)*(1-b)+(area[p+nx]*(1-x)+area[p+nx+1]*x)*b;
-   const hot=Math.min(1,skin[k])*(.12+.79*coverage+.32*band+.105*thin);
-   face[k]=Math.max(.18*skin[k],hot);
-   out[k]=Math.max(out[k],hot*.57);
+   const p=cores[zones[iy+Math.round(i/grid)]];
+   let hot=.179;
+   if(p){
+    const d=(ax*j-ay*i)*invU-p.focus,h=(ax*i+ay*j)*invU-p.rise;
+    const u=d/(.45+p.w),v=h/(.45+p.h);
+    const wave=swirl(2.6*u+.32*v+p.x,1.8*v-time*1.9);
+    const offset=d+(.081+.056*p.w)*wave;
+    const a=offset*p.radius,b=h*p.height;
+    const core=Math.max(0,1-.38*a*a-.34*b*b);
+    const reach=Math.abs(u)+.59*v+wave*.087;
+    const flame=Math.max(0,1-8.6*reach*reach);
+    const flicker=swirl(6*u+wave*.61+p.x,3*v-time*3.3);
+    hot+=p.fuel*(.089+.105*wave+.075*flicker+flame*(.36+.14*flicker)+(.507+.079*flicker)*core*core)
+   }
+   hot=Math.max(.127,hot)*Math.min(1,skin[k]);
+   face[k]=hot;
+   out[k]=Math.max(out[k],hot*.51);
    fed[(j>>2)*tw+(i>>2)]=1
   }
  }
@@ -2072,17 +2138,23 @@ function fireSources(f,sim,particles,gx,gy,time){
    const i=Math.round(x+reach*gx),j=Math.round(y+reach*gy);
    if(i>0&&i<W-1&&j>0&&j<H-1&&mask[j*W+i]===2)continue
   }
-  const u=x/grid,v=y/grid,ix=u|0,iy=v|0,k=ix+iy*nx,ax=u-ix,ay=v-iy;
-  const fill=(area[k]*(1-ax)+area[k+1]*ax)*(1-ay)+(area[k+nx]*(1-ax)+area[k+nx+1]*ax)*ay;
+  const u=x/grid,v=y/grid,ix=u|0,iy=v|0,k=ix+iy*nx,rx=u-ix,ry=v-iy;
+  const fill=(area[k]*(1-rx)+area[k+1]*rx)*(1-ry)+(area[k+nx]*(1-rx)+area[k+nx+1]*rx)*ry;
   const burn=roots[a+3],volume=Math.min(1.06,Math.sqrt(fill*2.35));
   const power=(.26+.74*volume)*burn;
-  const along=(gx||gy?(-gy*x+gx*y):x+y*.52)/unit;
-  const z=tab[(1024*along*1.52+time*2080+140*tab[(time*1080+along*762)&1023])&1023];
-  const q=tab[(1024*along*2.94-time*3050+z*109)&1023];
-  const slow=tab[(along*922+time*830+z*131)&1023];
-  const strength=power*(.647+.246*z+.156*q+.114*slow);
-  feed(x,y,Math.max(1.34,.86*sc,unit*(.066+.079*power)),strength);
-  if(!reuse)flow(x,y,roots[a+4],roots[a+5],.26*power)
+  const along=(ax*y-ay*x)/unit;
+  const p=cores[zones[Math.round(v)*nx+Math.round(u)]];
+  const d=p?along-p.tip:0,width=p?.w||.42;
+  const near=1/(1+d*d/((.25+.29*width)**2));
+  const wave=swirl(along*1.57,time*2.7),burst=swirl(along*3.71+wave*.8,time*4.85);
+  const pulse=p?.pulse||0;
+  const side=Math.max(0,wave*.36+burst*.24+.05);
+  const strength=power*(.078+side*(1-.74*near)+near*(.882+.18*pulse+.114*burst));
+  feed(x,y,Math.max(1.34,.86*sc,unit*(.064+.096*power)),strength);
+  if(!reuse){
+   const pull=p?Math.max(-2.9,Math.min(2.9,(p.x-along)*1.78)):0;
+   flow(x,y,roots[a+4]-gy*pull,roots[a+5]+gx*pull,.26*power)
+  }
  }
  // Reuse the static pull before adding this frame's breeze.
  if(!reuse&&f.until){
@@ -2288,12 +2360,12 @@ function firelight(c,particles,s,time,sim){
       out[k]=0;continue
      }
      if(work[tile]&&f.skin[k]<.87){
-      const roll=tab[(d*.67+h*.49-T*1.83)&1023];
-      const wave=tab[(d*.31-h*1.17+T*3.1+roll*112)&1023];
+      const roll=swirl(d*.00113+T*.00034,h*.00112-T*.00245);
+      const wave=swirl(d*.00207+.82*roll,h*.00193-T*.00415);
       const small=tab[(d*2.35+h*1.74-T*4.85+wave*190)&1023];
       const fast=tab[(d*3.16-h*.64+T*1.33+roll*204)&1023];
-      const speed=plume.lift+.75*roll+.78*fast+.48*small+old[k];
-      const bend=.8*wave+.58*roll+.3*small;
+      const speed=plume.lift+1.04*roll+.59*fast+.46*small+old[k];
+      const bend=1.28*wave+1.31*roll+.25*small;
       const u=i/grid,ix=u|0,ax=u-ix,r0=row+ix,r1=r0+nx;
       const p=(1-ax)*(1-ay),q=ax*(1-ay),z=(1-ax)*ay,w=ax*ay;
       const dx=vel*(bx*speed+(gm?-by*bend:roll)+p*fx[r0]+q*fx[r0+1]+z*fx[r1]+w*fx[r1+1]);
@@ -2322,7 +2394,7 @@ function firelight(c,particles,s,time,sim){
      live[tile]=1;
      const hot=f.face[k];
      const t=Math.min(1,f.skin[k]*1.3);
-     light[k]=Math.max(hot,out[k]+(hot-out[k])*.21*t)
+     light[k]=Math.max(hot,.86*out[k]+(hot-.86*out[k])*.21*t)
     }
    }
    if(live[tile]){
@@ -2372,6 +2444,7 @@ function draw(c,sim,preview,metal){
   if(o.kind==='ice')c.globalAlpha=1-o.heat*.14;
 
   if(o.fade!=null)c.globalAlpha*=o.fade;
+  if(o.carbon?.fade!=null)c.globalAlpha*=o.carbon.fade;
   if(o.relax?.elastic){
    const f=o.relax,t=Math.max(0,1-(f.at-sim.t)/f.duration);
    const strain=f.amount*(1-t)**2*Math.cos(t*6.6);

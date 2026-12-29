@@ -318,7 +318,7 @@ function followHandle(part){
  part.joint.pointB.x=-(part.dx=b.position.x-p.x);
  part.joint.pointB.y=-(part.dy=b.position.y-p.y)
 }
-function replace(sim,b,source,groups,mode,contours){
+function replace(sim,b,source,groups,mode,contours,splitEmbers){
  const prior={bounds:{min:{...b.bounds.min},max:{...b.bounds.max}}};
  const o=b.art,a=b.angle,v={...b.velocity},spin=b.angularVelocity,ratio=source.cells.size;
  if(mode==='edit'&&o.chipAge!=null){delete o.chipAge;delete o.fade}
@@ -392,6 +392,8 @@ function replace(sim,b,source,groups,mode,contours){
      // A single remnant keeps its map. Splitting needs independent maps.
      if(meshes.length===1){
       for(const cell of old.embers.keys())if(!m.cells.has(cell))old.embers.delete(cell)
+     }else if(splitEmbers){
+      art.embers=splitEmbers[i]
      }else{
       art.embers=new Map();
       for(const [cell,age] of old.embers)if(m.cells.has(cell))art.embers.set(cell,age)
@@ -3009,6 +3011,32 @@ function kindle(b){
 // Each frontier cell gets a single temperature-weighted trial per burn
 // step. Orthogonal bridges prevent diagonal jumps across air gaps.
 const spreadDirs=[...neighbours,stride+1,stride-1,1-stride,-1-stride];
+// Once every site is burning the frontier is empty. Age the same Map
+// in insertion order, collecting mass, emitters and surface samples in
+// one pass. Water, edits and the last cooling cells use the general path.
+const fireLists=new WeakMap();
+function fullFire(sim,b,m,life){
+ const o=b.art,embers=o.embers,c=Ash.config,step=Ash.fuelStep(sim,b);
+ let active=fireLists.get(b);
+ if(!active)fireLists.set(b,active=[]);
+ active.length=0;
+ const spent=[];
+ let used=0,smoke,flake;
+ for(const [i,age] of embers){
+  const next=age+step;
+  if(next/(life+1)>=c.brittleAt){spent.push(i);continue}
+  embers.set(i,next);
+  if(age>1&&age<life-2)active.push(i);
+  const t=next/life;
+  used+=c.partialLoss*Math.min(1,t);
+  if(smoke==null&&t>=c.stages[1]&&t<c.stages[2])smoke=i;
+  if(flake==null&&t>=c.stages[3]&&neighbours.some(d=>!m.cells.has(i+d)))flake=i
+ }
+ for(const i of spent)embers.delete(i);
+ o.fire=embers.size>0;
+ // Preserve floating-point accumulation order when a site burns out.
+ return {active,spent,used:spent.length?undefined:used,smoke,flake,full:true}
+}
 function advanceFire(sim,b,m,life,interval,ageFuel=true){
  const o=b.art,embers=o.embers,spent=[],active=[],front=new Map(),edges=new Set();
  const step=ageFuel?Ash.fuelStep(sim,b):0;
@@ -3089,6 +3117,7 @@ const Ash=(()=>{
   // Projected area in standard cube units. Only detached chips burn
   // faster. Keep the material's common age scale across cuts and edits.
   crackSeconds:.80,fastArea:.15,autoArea:.105,chipRate:12,ashDelay:.55,
+  largeArea:3,spentFraction:.98,settleDelay:4,settleJitter:3,settleFade:.6,maxSettled:2,cutCells:1550,
   maxBodies:274,fragmentBudget:122,maxCuts:4,maxDeposits:16,shock:4.7,shatter:8.6,crush:1.42,
   burnout:1, residualStrength:.045, density:.19, restitution:.08,
   glow:3.2,
@@ -3111,12 +3140,12 @@ const Ash=(()=>{
   if(area>=config.fastArea)return 1;
   return 1+(config.chipRate-1)*sat(1.5*(1-area/config.fastArea))
  }
- function properties(b,m){
+ function properties(b,m,loss){
   const o=b.art,base=b._original||b;
   if(!o.fuelBase)o.fuelBase={density:base.density,bounce:base.restitution};
-  let used=o.charred?.size||0;
+  let used=loss??(o.charred?.size||0);
   const life=fuelLife(o);
-  if(o.embers)for(const age of o.embers.values())used+=config.partialLoss*sat(age/life);
+  if(loss==null&&o.embers)for(const age of o.embers.values())used+=config.partialLoss*sat(age/life);
   if(o.quenched)for(const fraction of o.quenched.values())used+=config.partialLoss*fraction;
   const f=sat(used/m.cells.size),density=o.fuelBase.density*(1-(1-config.density)*f);
   o.strength=1-(1-config.residualStrength)*f;
@@ -3130,7 +3159,7 @@ const Ash=(()=>{
   base.restitution=o.fuelBase.bounce*(1-(1-config.restitution)*f);
   if(o.brittle){o.fracturing=o.impact=o.relax=null;delete o.chipAge;delete o.fade}
  }
- function spent(sim,b,m,ids){
+ function spent(sim,b,m,ids,loss){
   const o=b.art;
   if(ids.length||ids.size){
    const map=o.charred??=new Map();
@@ -3143,7 +3172,7 @@ const Ash=(()=>{
   }
   o.burnRevision=(o.burnRevision||0)+1;
   if(o.flex&&o.flex.loaded)o.flex.idle=0;
-  properties(b,m);
+  properties(b,m,loss);
   if(!o.fire){o.heat=0;o.focus=null;o.front=o.edgeSources=null}
  }
  // Map the irreversible burn field onto the existing mechanical samples.
@@ -3335,23 +3364,36 @@ const Ash=(()=>{
   if(!node||sim.bodies.length>=300)return false;
   const {nx,ny,d}=node,cut=bisect(skin(b,m),nx,ny,d);
   if(!cut)return false;
-  const sets=[new Set(),new Set()],meshes=[];
-  for(const i of m.cells)sets[+((X(i)+.5)*nx+(Y(i)+.5)*ny>d)].add(i);
+  // Classify each cell once. Carry only the live entries into the
+  // child maps and retain the original iteration order for heat transfer.
+  const sets=[new Set(),new Set()],meshes=[],embers=b.art.embers;
+  const boxes=sets.map(cells=>({cells,left:Infinity,top:Infinity,right:-Infinity,bottom:-Infinity}));
+  for(const i of m.cells){
+   const y=Y(i),x=i-y*stride,z=boxes[+((x+.5)*nx+(y+.5)*ny>d)];
+   z.cells.add(i);
+   if(x<z.left)z.left=x;if(x>=z.right)z.right=x+1;
+   if(y<z.top)z.top=y;if(y>=z.bottom)z.bottom=y+1
+  }
   for(let j=0;j<2;j++){
    if(!sets[j].size)return false;
    const mesh=contactSkin(cut.halves[j],false,true,true);
    if(!mesh||!mesh.rects.length)return false;
    mesh.sheetCut=mesh.carbonCut=true;
-   meshes.push(maskBounds(mesh,sets[j]))
+   meshes.push(Object.assign(mesh,boxes[j]))
   }
   const {x,y}=b.position,vx=b.velocity.x,vy=b.velocity.y,omega=b.angularVelocity,mass=b.mass;
   const a=b.art.carbon,seed=a.seed;
-  const parts=replace(sim,b,m,sets,'edit',meshes);
+  const hot=embers&&[new Map(),new Map()];
+  if(embers)for(const [i,age] of embers)hot[sets[0].has(i)?0:1].set(i,age);
+  const large=b.label==='wood'&&(b.art.largeFire||b.area>=config.largeArea*sq(sim.size));
+  const parts=replace(sim,b,m,sets,'edit',meshes,hot);
+  sim.cutCells+=m.cells.size;
   const total=parts.reduce((sum,p)=>sum+p.mass,0);
   for(let j=0;j<parts.length;j++){
    const p=parts[j],o=p.art;
    const wait=config.splitDelay*(.68+noise(seed,137+j)*1.75);
    o.carbon={node:node.children[j],seed:seed*33+17+j*34|0,after:sim.t+wait,revision:-1,score:a.score};
+   if(large)o.largeFire=true;
    o.charPiece=true;delete o.flameCarry;o.readyImpact=sim.t+(mechanical?.085:.049);
    o.breakLine=null;delete o.inspectNeck;delete o.chipAge;delete o.fade;
    delete o.fracturing;o.nextImpact=sim.t+.12;
@@ -3446,7 +3488,7 @@ const Ash=(()=>{
  }
  function loads(sim,drag){
   let spent=0,pending=0,burning=0,reserved=0;
-  sim.coalCuts=sim.deposits=0;
+  sim.cutCells=sim.coalCuts=sim.deposits=0;
   for(const b of sim.bodies){
    if(b.art.brittle)spent++;
    if(b.art.fire)burning++;
@@ -3518,6 +3560,10 @@ const Ash=(()=>{
   sim.ashVolume+=m.cells.size;
   sim.remove(b,true);wakeNearby(sim,[b])
  }
+ function linked(sim,b){
+  for(const link of sim.links.values())if(link.a===b||link.b===b)return true;
+  return false
+ }
  function advance(sim,b){
   const o=b.art;
   if(o.charring||b.pocket||b.isSensor)return;
@@ -3542,14 +3588,42 @@ const Ash=(()=>{
    }
    return
   }
-  // Never cull a live ember or an attached part. Small, fully spent
-  // fragments use the same bounded ash queue as impact debris.
-  if(o.brittle&&!a.node&&chipArea(sim,b)<=config.autoArea&&
-     sim.t>=Math.max(a.after,o.lastGlow||0)+config.ashDelay&&sim.deposits<config.maxDeposits&&
-     !b.isStatic&&!sim.grab?.members.has(b)&&!sim.finalSweep?.members.has(b)&&
-     !o.jet&&!o.motor&&!o.bubble&&!sim.lab.joints.some(j=>j.bodyA===b||j.bodyB===b)&&
-     !sim.balloons.some(f=>f.owner===b)){
-   if(sim.links.size)for(const link of sim.links.values())if(link.a===b||link.b===b)return;
+  // Large stock hits the fragment cap long before the usual tiny-chip
+  // threshold. Let detached, exhausted remnants cool and shed ash in
+  // staggered batches. A player can still pick them up or pin them.
+  if(o.charPiece&&o.largeFire&&!o.fire&&!o.brittle&&o.charred?.size&&
+     o.charred.size>=m.cells.size*config.spentFraction&&!o.quenched?.size&&!o.damp?.size&&
+     !(o.wetUntil>sim.t)&&
+     sim.t-(o.lastGlow??sim.t)>config.glow){
+   // A diagonal cut can isolate a few dry cells from the old frontier.
+   // Finish the residual fuel locally, never override a quenched site.
+   const rest=[];
+   for(const i of m.cells)if(!o.charred.has(i))rest.push(i);
+   if(rest.length)spent(sim,b,m,rest)
+  }
+  if(o.brittle&&!a.node){
+   const tiny=chipArea(sim,b)<=config.autoArea;
+   const remnant=o.largeFire&&o.charPiece&&o.kind==='wood';
+   if(!tiny&&!remnant)return;
+   if(b.isStatic||sim.grab?.members.has(b)||sim.finalSweep?.members.has(b)||
+      o.jet||o.motor||o.bubble||(!tiny&&(o.damp?.size||o.wetUntil>sim.t))||
+      sim.lab.joints.some(j=>j.bodyA===b||j.bodyB===b)||sim.balloons.some(f=>f.owner===b)||
+      linked(sim,b)){
+    a.rest=0;delete a.fade;return
+   }
+   if(tiny){
+    if(sim.t<Math.max(a.after,o.lastGlow||0)+config.ashDelay)return
+   }else{
+    // A neighbouring chunk dropping away may wake the pile repeatedly.
+    // Pause the clock during a fall, without losing accumulated rest.
+    if(b.speed>sim.size*.015)return;
+    a.rest=(a.rest||0)+1/60;
+    const age=a.rest-config.settleDelay-config.settleJitter*noise(a.seed,281);
+    if(age<0)return;
+    a.fade=Math.max(.22,1-age/config.settleFade);
+    if(age<config.settleFade||sim.deposits>=config.maxSettled)return
+   }
+   if(sim.deposits>=config.maxDeposits)return;
    sim.deposits++;deposit(sim,b,m);return
   }
   if(!a.node||!o.fire&&!o.brittle&&!o.charred?.size)return;
@@ -3567,6 +3641,9 @@ const Ash=(()=>{
    a.score=o.brittle?1:total/Math.max(1,n)
   }
   if(a.score<a.node.at||sim.t<a.after||sim.coalCuts>=config.maxCuts)return;
+  // Always allow the first thermal cut, however large. Defer another
+  // costly rebuild to the next tick without dropping the pending seam.
+  if(sim.coalCuts&&sim.cutCells+m.cells.size>config.cutCells)return;
   if(sim.bodies.length>=config.maxBodies){a.node=null;return}
   if(divide(sim,b,m,a.node))sim.coalCuts++;
   else a.node=null
@@ -3574,18 +3651,18 @@ const Ash=(()=>{
 
  // Sample an exposed ember without touching the collision mask. Keep
  // purely visual effects independent of the fire spread random stream.
- function smoulder(sim,b,m){
+ function smoulder(sim,b,m,sample){
   const o=b.art;
   if(!o.embers?.size||sim.ashFx.length>=config.limit*.8)return;
   const tag=(o.carbon?.seed??o.sheet?.source.seed??b.id)+Math.floor(sim.t*60);
   if(o.charPiece&&noise(tag,209)>Math.max(.15,o.embers.size/72))return;
   const life=lifetime(o),g=sim.engine.gravity,len=Math.hypot(g.x,g.y)||1;
-  let smoke,flake;
+  let smoke=sample?.smoke,flake=sample?.flake;
   if(noise(tag,211)<.21){
    const id=o.embers.keys().next().value,p=world(b,X(id)+.5-m.cx,Y(id)+.5-m.cy);
    emit(sim,3,p.x,p.y,.41*b.velocity.x-g.x*.85,.41*b.velocity.y-g.y*.85,.81,tag)
   }
-  for(const [i,age] of o.embers){
+  if(!sample?.full)for(const [i,age] of o.embers){
    const f=age/life;
    if(f<config.stages[1])continue;
    if(f<config.stages[2]&&smoke==null)smoke=i;
@@ -3650,7 +3727,11 @@ function burn(sim,b){
  if(!o.fire)return;
  o.burnWait-=1/60;if(o.burnWait>0)return;
  o.burnWait+=interval;
- const m=fuelMask(b),{spent,active}=advanceFire(sim,b,m,Ash.lifetime(o),interval);
+ const m=fuelMask(b),life=Ash.lifetime(o);
+ const full=o.embers.size===m.cells.size&&o.edgeSources?.size===0&&!o.front?.size&&
+  !o.damp?.size&&!o.breakLine&&!o.quenched?.size&&!o.charred?.size;
+ const sample=full?fullFire(sim,b,m,life):advanceFire(sim,b,m,life,interval);
+ const {spent,active}=sample;
  // A thick cross-section gains extra ignition passes, never extra
  // fuel ticks. Long thin strips still propagate along their length.
  const thickness=Math.min(m.right-m.left,m.bottom-m.top)/N;
@@ -3690,8 +3771,8 @@ function burn(sim,b){
   const p=world(b,X(i)+.5-m.cx,Y(i)+.5-m.cy);
   sim.flame(p.x,p.y,1,.05,true,b,o.embers.get(i)/Ash.lifetime(o))
  }
- Ash.spent(sim,b,m,spent);
- Ash.smoulder(sim,b,m)
+ Ash.spent(sim,b,m,spent,sample.used);
+ Ash.smoulder(sim,b,m,sample)
 }
 // Render a small, interpolated colour field clipped to the actual silhouette.
 // No per-cell edges are drawn at display resolution.
@@ -3724,7 +3805,7 @@ function thermalLayer(c,b,m,compact){
  if(!buf||buf.image.width!==w||buf.image.height!==h){
   buf={image:g.createImageData(w,h)};heatBuffers.set(layer,buf)
  }else if(cache&&buf.mesh===m&&buf.lit===o.embers&&buf.wet===o.wetFrame&&buf.rev>=0&&(
-    buf.rev===o.burnRevision||(!o.charPiece&&o.burnRevision>buf.rev&&o.burnRevision<buf.until&&
+    buf.rev===o.burnRevision||(o.burnRevision>buf.rev&&o.burnRevision<buf.until&&
     buf.count===o.embers.size&&buf.spent===o.charred?.size&&buf.cooled===o.quenched?.size))){
   // Only the slowly changing underlying stain can be reused. Cuts,
   // wetting, a moving front and the animated flame are always live.
@@ -3877,7 +3958,7 @@ function scorch(c,b,time=0,materialSpace=false,crowded=false){
  c.save();c.scale(d,d);
  if(o.mesh)c.clip(outline(m),'evenodd');
  else{c.beginPath();c.roundRect(-m.cx,-m.cy,m.right,m.bottom,3);c.clip()}
- const compact=crowded&&o.fire&&o.embers?.size;
+ const compact=(crowded||o.embers?.size>540)&&o.fire&&o.embers?.size;
  if(o.charred?.size&&!compact)charcoal(c,b,m,time);
  if(o.temper||o.damp?.size||o.quenched?.size||o.fire&&o.embers)thermalLayer(c,b,m,compact);
  if(o.carbon?.node)Ash.cracks(c,b,m);
