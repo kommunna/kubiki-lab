@@ -2,27 +2,31 @@
 const Art=(()=>{
 const tune=globalThis.__K144||{},lowCost=(tune.stages??7)>=4&&!tune.no4;
 let detailLoss=0;
-// The dry fibre pattern is immutable across thermal cuts. Store it
-// independently of the bevel, stress and stain, in material coordinates.
-const boards=new WeakMap();
-function fibres(c,sheet,layers,m,d,scale){
- const box=sheet.source.box;
- if(!box||!m||d!==1||typeof OffscreenCanvas==='undefined')return false;
- const l=box.left-1,t=box.top-1,w=box.right-l+1,h=box.bottom-t+1;
- if(w*h<3200||w*h>160000||scale>6)return false;
- let board=boards.get(sheet);
- if(!board){
-  const k=Math.min(5,1900/Math.max(w,h)),canvas=new OffscreenCanvas(Math.ceil(w*k),Math.ceil(h*k)),g=canvas.getContext('2d');
-  if(!g?.setTransform)return false;
-  g.setTransform(k,0,0,k,-l*k,-t*k);
-  for(const i of [2,5,4,3])if(layers[i]){g.fillStyle=sheet.source.tones[i===5?2:i];g.fill(layers[i])}
-  boards.set(sheet,board={canvas,k})
+// A sheet is immutable, including after a cut. Index the convex hull
+// bounds of the Bezier control points once. A child may safely omit a
+// ribbon only when its entire hull misses the clipping path.
+const fibreIndex=new WeakMap(),localPaths=new WeakMap();
+function localSheet(sheet,m){
+ let data=fibreIndex.get(sheet);
+ if(!data){
+  const {xy}=sheet;
+  data=sheet.source.paths.map(({start,end})=>{
+   let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
+   for(let j=start;j<end;j+=2){
+    l=Math.min(l,xy[j]);r=Math.max(r,xy[j]);t=Math.min(t,xy[j+1]);b=Math.max(b,xy[j+1])
+   }
+   return {l,r,t,b}
+  });
+  fibreIndex.set(sheet,data)
  }
- const {canvas,k}=board;
- const x=Math.max(l,m.left-2),y=Math.max(t,m.top-2);
- const u=Math.min(l+w,m.right+2)-x,v=Math.min(t+h,m.bottom+2)-y;
- if(u<=0||v<=0)return false;
- c.drawImage(canvas,(x-l)*k,(y-t)*k,u*k,v*k,x,y,u,v);return true
+ let l=m.left,r=m.right,t=m.top,b=m.bottom;
+ for(const ring of m.faces||m.loops||(m.rim?[m.rim]:[]))for(const point of ring){
+  l=Math.min(l,point[0]);r=Math.max(r,point[0]);t=Math.min(t,point[1]);b=Math.max(b,point[1])
+ }
+ // Include AA coverage and the raised bevel. Never resample a bitmap
+ // from another camera scale or transfer a parent's silhouette.
+ const pad=4+sheet.source.unit*.067;
+ return sheet.source.paths.filter((_,i)=>data[i].l<=r+pad&&data[i].r>=l-pad&&data[i].t<=b+pad&&data[i].b>=t-pad)
 }
 const palette=[['#df8281','#c45555'],['#9dcc7b','#7bb254'],['#7892e0','#506ebe'],['#f0d071','#e1b543']];
 function paint(c,kind,x,y,size,variant=0,t=0){
@@ -568,13 +572,14 @@ function movingMarks(r,frame,spec,path){
 // The two caches are deliberately outside the serializable simulation.
 const sheetPaths=new WeakMap(),surfaceLoads=new WeakMap();
 let sampleWood,sampleStone,pixelScale=1;
-function surfacePaths(sheet,r,outline){
- const key=r||sheet;
- let saved=sheetPaths.get(key);
+function surfacePaths(sheet,r,outline,m){
+ const local=!tune.undo1&&!r&&m?.carbonCut&&!sheet.source.stone&&sheet.source.paths.length>30;
+ const key=local?m:r||sheet,cache=local?localPaths:sheetPaths;
+ let saved=cache.get(key);
  if(saved&&saved.sheet===sheet&&(!r||saved.outline===outline))return saved;
  const {source,cuts}=sheet,xy=r?Fracture.Surface.project(sheet,r,Iron,Flex):sheet.xy;
  const layers=[];
- for(const {start,end,style,detail,radius} of source.paths){
+ for(const {start,end,style,detail,radius} of local?localSheet(sheet,m):source.paths){
   const index=source.stone&&!radius?style+4:detail?5:style;
   const path=layers[index]??=new Path2D();
   if(source.stone){
@@ -608,7 +613,7 @@ function surfacePaths(sheet,r,outline){
    }
   }
  }
- saved={sheet,outline,layers,edge,teeth};sheetPaths.set(key,saved);return saved
+ saved={sheet,outline,layers,edge,teeth};cache.set(key,saved);return saved
 }
 // Stress is a reversible sheen. Only propagated fronts draw fissures.
 function surfaceLoad(c,b){
@@ -743,7 +748,7 @@ function surfaceFace(c,b,m,path,detail,width,height,cx,cy,sheet){
  const o=b?.art,r=m&&o.flex;
  const {source}=sheet,{tones,unit}=source;
  const size=Math.min(width,height),lift=Math.min(unit*.067,size*.095);
- const {layers,edge,teeth}=surfacePaths(sheet,r,path);
+ const {layers,edge,teeth}=surfacePaths(sheet,r,path,m);
  c.save();
  function face(){
   if(path){c.fill(path,'evenodd');c.clip(path,'evenodd')}
@@ -772,7 +777,7 @@ function surfaceFace(c,b,m,path,detail,width,height,cx,cy,sheet){
   c.globalAlpha=alpha*.85;
   for(let i=2;i<=4;i++)if(layers[i]){c.fillStyle=tones[i];c.fill(layers[i])}
   c.globalAlpha=alpha
- }else if(!lowCost||!tune.experimentalFibres||!o||!m||r||!fibres(c,sheet,layers,m,detail,pixelScale*o.s/18)){
+ }else{
   c.fillStyle=tones[2];c.fill(layers[2]);
   if(detail&&layers[5]){
    const alpha=c.globalAlpha;c.globalAlpha=alpha*detail;c.fill(layers[5]);c.globalAlpha=alpha
@@ -796,7 +801,7 @@ function contactShade(c,sim){
  const pairs=sim.engine?.pairs?.list;
  if(!pairs?.length)return;
  let lastA,lastB;
- const seen=lowCost&&pairs.length>40?new Map():null;
+ const seen=null;
  for(const pair of pairs){
   if(!pair.isActive||pair.isSensor)continue;
   const {parentA:a,parentB:b,normal,supports,supportCount}=pair.collision;
@@ -1892,7 +1897,7 @@ function drawCinders(c,sim){
 const flames=new WeakMap();
 const plume={pixels:163840,mobile:94000,wide:33400,detail:38,grid:.43,lift:3.85,pull:3.15,cooling:1.55,
  point:.36,wind:1.22,rise:.65,fade:.355,softSides:true};
-const plumeBudget=typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches?plume.mobile:plume.pixels;
+
 const fireLUT=(()=>{
  const c=new Uint8ClampedArray(1024);
  const stops=[[0,244,62,20,0],[.033,244,64,5,0],[.1,251,79,6,70],
@@ -2047,7 +2052,13 @@ function burners(p,time,seed){
   }
  }
 }
-function sourcesWorthCaching(f,sim){return sim.burning>1&&f.W*f.H<=48000}
+// A stationary source is independent of its moving neighbours. Charge
+// the optional cache in bytes, never by limiting emitters or fragments.
+// If a projection does not fit, rasterise it directly at the same detail.
+function sourcesWorthCaching(f,sim){
+ if(tune.undo4)return sim.burning>1&&f.W*f.H<=48000;
+ return sim.burning>1
+}
 function addProjection(f,a){
  const {area,mask,skin,W}=f;
  for(let i=0;i<area.length;i++)area[i]+=a.area[i];
@@ -2068,7 +2079,7 @@ function fireSources(f,sim,particles,gx,gy,time){
   fx.set(f.sx);fy.set(f.sy);weight.set(f.sw)
  }else{
   fx.fill(0);fy.fill(0);weight.fill(0);
-  f.epoch++;f.gx=gx;f.gy=gy;f.sources=0;f.until=time+.4;f.ageSensitive=false;
+  f.cacheBytes=0;f.epoch++;f.gx=gx;f.gy=gy;f.sources=0;f.until=time+.4;f.ageSensitive=false;
   area.fill(0);mask.fill(0);skin.fill(0);
   f.sl=W;f.sr=0;f.st=H;f.sb=0;
   // Sum physical cell areas across *all* burning pieces before selecting
@@ -2112,13 +2123,14 @@ function fireSources(f,sim,particles,gx,gy,time){
    const rate=60*(b.timeScale??1)*(sim.engine.timing.timeScale??1);
    const vx=b.velocity.x*rate/s,vy=b.velocity.y*rate/s,omega=b.angularVelocity*rate/unit;
    const mass=sc*sc/(grid*grid);
-   const still=lowCost&&sourcesWorthCaching(f,sim)&&embers.size>=270&&!vx&&!vy&&!omega&&!o.damp?.size;
+   const still=lowCost&&embers.size>=270&&!vx&&!vy&&!omega&&!o.damp?.size&&sourcesWorthCaching(f,sim)&&
+    (tune.undo4||(f.cacheBytes+=mask.length*5+area.byteLength+embers.size*24)<=12*1024*1024);
    let tile,offset=count,changed=false;
    if(still){
     const map=f.staticSources??=new WeakMap();
     tile=map.get(b);
     if(tile&&tile.embers===embers&&tile.mesh===o.mesh&&tile.count===embers.size&&tile.x===dx&&tile.y===dy&&
-       tile.sc===sc&&tile.angle===b.angle&&tile.up===up&&tile.until>time&&
+       tile.sc===sc&&tile.angle===b.angle&&tile.up===up&&tile.until>time&&tile.wet===o.wetFrame&&tile.spent===(o.charred?.size||0)&&
        (!tile.dynamic||tile.revision===o.burnRevision)){
      if(tile.dynamic)f.ageSensitive=true;
      if(count+tile.jets.length>roots.length){
@@ -2131,7 +2143,7 @@ function fireSources(f,sim,particles,gx,gy,time){
      map.set(b,tile)
     }else{tile.area.fill(0);tile.mask.fill(0);tile.skin.fill(0)}
     Object.assign(tile,{x:dx,y:dy,mesh:o.mesh,sc,angle:b.angle,up,count:embers.size,embers,until:time+.4,
-     revision:o.burnRevision,l:W,r:0,t:H,b:0});
+     wet:o.wetFrame,spent:o.charred?.size||0,revision:o.burnRevision,l:W,r:0,t:H,b:0});
     area=tile.area;mask=tile.mask;skin=tile.skin
    }
    // Project the entire active area onto the face. The squared kernel is
@@ -2484,11 +2496,11 @@ function firelight(c,particles,s,time,sim){
  // World coordinates keep the texture stable under camera zoom.
  const busy=cells>(f?.busy?1250:2200)||!!(f?.busy&&!active);
  // Many simultaneous emitters cover more tiles than a single slab.
- // Reduce only their visual grid, with hysteresis at both transitions.
+ // Retain slab heat dynamics at a fixed spatial resolution.
  const crowded=busy&&(sources>=(f?.crowded?8:14)||!!(f?.crowded&&!active));
- const mobile=plumeBudget===plume.mobile;
+
  const slab=busy&&!crowded&&(cells>(f?.slab?3450:4850)||!!(f?.slab&&!active));
- const budget=crowded?(mobile?21500:26200):slab?(mobile?19500:24200):busy?(mobile?30000:plume.wide):plumeBudget;
+ const budget=plume.pixels;
  const step=Math.max(s/plume.detail,Math.sqrt(sim.w*sim.h/budget),1);
  const W=Math.ceil(sim.w/step)+2,H=Math.ceil(sim.h/step)+2,unit=s/step;
  const reset=!f||time<f.t||time-f.t>.2||f.bodies!==sim.bodies;
@@ -2498,40 +2510,7 @@ function firelight(c,particles,s,time,sim){
   if(!reset&&(old.busy!==busy||old.crowded!==crowded||old.slab!==slab))carryPlume(f,old)
  }
  f.busy=busy;f.crowded=crowded;f.slab=slab;
- const half=lowCost&&(tune.half||detailLoss>.68)&&busy&&active&&!sim.water.drops.length&&
-  !particles.some(p=>p.type==='air')&&sim.bodies.every(b=>!b.art.fire||
-  Math.hypot(b.velocity.x,b.velocity.y)+Math.abs(b.angularVelocity)*b.art.s*Math.max(b.art.width,b.art.height)<step);
- const delta=time-f.t;
- if(half&&f.on&&delta>1/60-1e-6&&delta<1/30-1e-6&&f.anchor&&
-    sim.engine.gravity.x===f.gravityX&&sim.engine.gravity.y===f.gravityY){
-  // Interpolate the transported plume while pushing each emitter's foot
-  // by its own rigid delta. Never smear a newly opened seam or a splash.
-  const emitters=sim.bodies.filter(b=>b.art.fire);
-  if(emitters.length===f.anchor.size&&emitters.every(b=>{
-   const a=f.anchor.get(b);return a&&a.mesh===b.art.mesh&&!b.art.damp?.size&&
-    Math.hypot(b.position.x-a.x,b.position.y-a.y)<step
-  })){
-   c.save();c.imageSmoothingEnabled=true;
-   const args=[0,0,f.w,f.h,(f.l-1.5)*step*.5,(f.u-1.5)*step*.5,f.w*step*.5,f.h*step*.5];
-   if(f.endpoint)f.ctx.putImageData(f.endpoint,0,0);
-   c.drawImage(f.canvas,...args);
-   c.globalAlpha=.26;
-   for(const b of emitters){
-    const a=f.anchor.get(b);
-    if(!b.art.mesh||a.x===b.position.x&&a.y===b.position.y&&a.angle===b.angle)continue;
-    c.save();c.translate(b.position.x,b.position.y);c.rotate(b.angle);
-    c.scale(b.art.s/18,b.art.s/18);c.clip(Shapes.outline(b.art.mesh),'evenodd');
-    c.scale(18/b.art.s,18/b.art.s);c.rotate(-a.angle);c.translate(-a.x,-a.y);
-    c.drawImage(f.canvas,...args);c.restore()
-   }
-   c.restore();return
-  }
- }
  if(time-f.t>1/60-1e-6){
-  if(half){
-   f.anchor??=new Map();f.anchor.clear();f.gravityX=sim.engine.gravity.x;f.gravityY=sim.engine.gravity.y;
-   for(const b of sim.bodies)if(b.art.fire)f.anchor.set(b,{...b.position,mesh:b.art.mesh,angle:b.angle})
-  }else f.anchor=null;
   const dt=Math.min(.05,time-f.t);f.t=time;
   // Let the emitter, convergence, colour and air rotate together. Keep
   // the old wake in world coordinates, even as the driving force fades.
@@ -2557,11 +2536,29 @@ function firelight(c,particles,s,time,sim){
   // Empty space between two fires never runs the transport kernel.
   const vel=unit*dt,pad=Math.ceil(vel*15/4),heatGain=1-Math.exp(-dt*(slab?8.2:21));
   work.fill(0);
-  if(f.on)for(let y=0;y<th;y++)for(let x=0;x<tw;x++)if(live[y*tw+x]){
+  // Dilation of the live set by the full transport radius. Every
+  // merged run has exactly the same union as the individual rectangles.
+  if(!tune.undo4){
+   if(f.on)for(let y=0;y<th;y++){
+    const row=y*tw;
+    for(let x=0;x<tw;x++){
+     if(!live[row+x])continue;
+     const a=Math.max(0,x-pad);
+     while(x+1<tw&&live[row+x+1])x++;
+     const b=Math.min(tw,x+pad+1);
+     for(let j=Math.max(0,y-pad);j<=Math.min(th-1,y+pad);j++)work.fill(1,j*tw+a,j*tw+b)
+    }
+   }
+  }else if(f.on)for(let y=0;y<th;y++)for(let x=0;x<tw;x++)if(live[y*tw+x]){
    const a=Math.max(0,x-pad),b=Math.min(tw,x+pad+1);
    for(let j=Math.max(0,y-pad);j<=Math.min(th-1,y+pad);j++)work.fill(1,j*tw+a,j*tw+b)
   }
   const tab=fireSine,T=time*1024,a=1024/unit;
+  if(!f.frac){
+   f.frac=new Float64Array(Math.max(W,H));f.cell=new Int32Array(f.frac.length);
+   for(let i=0;i<f.frac.length;i++){f.cell[i]=i/grid|0;f.frac[i]=i/grid-f.cell[i]}
+  }
+  const {frac,cell}=f;
   // Sample eddies in world space so turning gravity cannot spin the
   // texture around the screen origin. At rest use unbiased local drift.
   const drift=Math.max(0,1-gm*2);
@@ -2574,7 +2571,7 @@ function firelight(c,particles,s,time,sim){
    const x0=Math.max(1,4*tx),x1=Math.min(W-1,4*tx+4);
    const y0=Math.max(1,4*ty),y1=Math.min(H-1,4*ty+4);
    for(let j=y0;j<y1;j++){
-    const v=j/grid,iy=v|0,ay=v-iy,row=iy*nx;
+    const ay=frac[j],row=cell[j]*nx;
     const h=-j*a;let d=x0*a;
     for(let i=x0,k=j*W+i;i<x1;i++,k++,d+=a){
      if(mask[k]&1){
@@ -2590,7 +2587,7 @@ function firelight(c,particles,s,time,sim){
       const fast=tab[(d*3.16-h*.64+T*1.33+roll*204)&1023];
       const speed=plume.lift+1.04*roll+.59*fast+.46*small+1.59*old[k]-(slab?.55:1.23)*contact;
       const bend=(1.28+.58*contact)*wave+1.31*roll+.25*small;
-      const u=i/grid,ix=u|0,ax=u-ix,r0=row+ix,r1=r0+nx;
+      const ax=frac[i],r0=row+cell[i],r1=r0+nx;
       const p=(1-ax)*(1-ay),q=ax*(1-ay),z=(1-ax)*ay,w=ax*ay;
       const dx=vel*(bx*speed+(-by*bend+drift*fast)+p*fx[r0]+q*fx[r0+1]+z*fx[r1]+w*fx[r1+1]);
       const dy=vel*(by*speed+(bx*bend+drift*small)+p*fy[r0]+q*fy[r0+1]+z*fy[r1]+w*fy[r1+1]);
@@ -2638,18 +2635,6 @@ function firelight(c,particles,s,time,sim){
   if(f.on){
    l--;top--;
    present(f,l,top,r,bottom);
-   if(half){
-    const rgba=f.img.data;
-    if(!f.endpoint||f.endpoint.data.length!==rgba.length){
-     f.endpoint=f.ctx.createImageData(f.pitch,f.rows);f.endpoint.data.set(rgba)
-    }else if(delta>.025&&f.lastL===l&&f.lastT===top){
-     const prior=f.endpoint.data;
-     for(let k=0;k<rgba.length;k++){
-      const v=rgba[k];rgba[k]=(v+prior[k]+1)>>1;prior[k]=v
-     }
-    }else f.endpoint.data.set(rgba);
-    f.lastL=l;f.lastT=top
-   }else f.endpoint=null;
    f.l=2*l;f.u=2*top;f.w=2*(r-l);f.h=2*(bottom-top);
    f.ctx.putImageData(f.img,0,0,0,0,f.w+2,f.h+2)
   }
@@ -2660,7 +2645,7 @@ function firelight(c,particles,s,time,sim){
 }
 function draw(c,sim,preview,metal){
  const {w,h,bodies,particles,rings,size:s}=sim;
- detailLoss=lowCost?sim.visualLevel||0:0;
+ detailLoss=0;
  pixelScale=Math.abs(c.getTransform?.()?.a)||1;paintBudget=24;paintFrame++;
  c.clearRect(0,0,w,h);
  for(let b of bodies){

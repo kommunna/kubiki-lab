@@ -1499,6 +1499,7 @@ class Sandbox{
    }
    return
   }
+  if(!root.__K144?.undo5&&Shapes.refineSupport(this,g))g.refined=true;
   this.guide(g);
   const x0=g.fromX,y0=g.fromY;
   // The initial sweep finds the unobstructed prefix. Only subdivide the
@@ -1519,7 +1520,7 @@ class Sandbox{
   }
   this.buoyancy.prepare(this);
   const drive=Math.max(incoming,split?Math.min(9,Math.ceil(budget/g.pitch)):1);
-  const steps=Math.max(this.flightSteps(),drive);
+  const steps=Math.max(this.flightSteps(),drive,g.refined&&g.touch?3:1);
   this.startSlices(steps,g,dx,dy,drive);
   for(const part of g.parts){
    const b=part.b;
@@ -1620,7 +1621,6 @@ class Sandbox{
    p.phase=0;p.curl=0;p.dx=vx;p.dy=vy;p.sx=0;p.sy=0;p.width=r
   }
   this.particles.push(p);
-  if(this.particles.length>2200)this.particles.splice(0,100);
  }
  flame(x,y,n=6,spread=.14,secondary=false,source=null,burn=0){
   const s=this.size,g=this.engine.gravity,mag=Math.hypot(g.x,g.y);
@@ -1861,7 +1861,9 @@ class Sandbox{
   if(this.pbd.sleepers.size)this.pbd.beforeStep();
   this.barriers.begin(this);
   const press=this.grab?.pending?this.grab:null;
+  const pressX=press?.fromX,pressY=press?.fromY;
   this.integrate();this.carry();
+  if(press){press.pressX=press.fromX-pressX;press.pressY=press.fromY-pressY}
   Shapes.pressBeams(this);
   Shapes.Ash.loads(this,press);
   if(this.fusions.length){

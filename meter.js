@@ -215,78 +215,23 @@ class FrameMeter{
  }
 }
 
-// Keep the physics clock fixed. Rendering a recent pointer position takes
-// priority over replaying a queue of expensive ticks after a slow frame.
+// Accumulate whole fixed ticks across expensive frames. Never discard
+// elapsed simulation time to improve the frame counter. Yield to input
+// after a bounded burst and keep any outstanding debt for the next rAF.
 class FrameBudget{
  constructor(){this.reset()}
- reset(){
-  this.fade=this.strain=this.grace=this.target=0;
-  this.credit=this.paint=this.slow=this.cool=this.level=0
- }
- begin(ms,hasSand,bodies=0){
+ reset(){this.credit=0}
+ begin(ms){
   this.credit+=ms*.06;
-  // Busy solid scenes can otherwise add catch-up debt faster than they
-  // retire it. Allow short stalls to catch up normally in lighter scenes.
-  this.limited=hasSand||bodies>=64;
-  const due=Math.floor(this.credit+1e-8);
-  this.credit-=this.limited?due:Math.min(6,due);
-  // A 30 Hz display may have time for two steps. Don't keep increasing
-  // the catch-up budget if the steps themselves are slowing the display.
-  this.budget=Math.max(15,Math.min(29,ms*.9));
-  return Math.min(hasSand?3:6,due)
+  const due=Math.min(6,Math.floor(this.credit+1e-8));
+  this.credit-=due;
+  return due
  }
- fits(steps,spent){
-  // A single costly contact can exhaust the frame even with two bodies.
-  // Drop only whole overdue ticks when overloaded. Keep the fractional
-  // clock and normal catch-up for inexpensive simulations.
-  if(spent+spent/steps+this.paint<=this.budget)return true;
-  this.credit%=1;
-  return false
- }
+ fits(){return true}
  apply(sim){
-  const q=sim.pbd;
-  // Graphics only. The physical clock and the original sand policy
-  // are independent of this visual quality state.
-  this.fade+=Math.max(-.022,Math.min(.065,this.target-this.fade));
-  sim.visualLevel=Math.max(0,Math.min(1,this.fade));
-  if(sim.paused||q.idle||q.items.length<2048)this.level=this.slow=this.cool=0;
-  q.coarse=this.level>=1;
-  q.relaxed=this.level>=2
+  sim.visualLevel=0;
+  sim.pbd.coarse=false;sim.pbd.relaxed=false
  }
- sample(sim,steps,spent,paint){
-  this.paint=paint;
-  if(!steps||sim.paused)return;
-  const q=sim.pbd,large=q.workCount>=2048&&!q.idle;
-  const cost=spent/steps+paint;
-  const opt=globalThis.__K144;
-  if((opt?.stages??7)>=7&&!opt?.no7&&sim.bodies){
-   let cells=0,parts=0,pairs=0,wood=false;
-   for(const b of sim.bodies){
-    if(b.art.fire)cells+=b.art.embers?.size||1;
-    if(b.art.charPiece||b.art.fire||b.art.brittle)wood=true;
-    parts+=b.parts.length-1
-   }
-   for(const p of sim.engine.pairs.list)if(p.isActive)pairs++;
-   const risk=parts/280+pairs/240+cells/19000+(sim.lastSubsteps||1)*.12+(q.workCount||0)/1400;
-   if(wood&&cost>(risk>1?12.4:15)){
-    this.grace=0;
-    if(++this.strain>=5){this.target=Math.min(1,this.target+.5);this.strain=0}
-   }else{
-    this.strain=Math.max(0,this.strain-1);
-    if(wood&&cost>9.5)this.grace=0;
-    else if(++this.grace>=48){this.target=Math.max(0,this.target-.5);this.grace=0}
-   }
-  }
-  // Reduce the surface first. Require another sustained overrun before
-  // reducing contact passes. Different exit thresholds avoid flicker.
-  if(large&&cost>(this.level?16:14)){
-   this.cool=0;
-   if(++this.slow>=5&&this.level<2){this.level++;this.slow=0}
-  }else{
-   this.slow=Math.max(0,this.slow-1);
-   if(large&&cost>9)this.cool=0;
-   else if(++this.cool>=45){this.cool=0;this.level=Math.max(0,this.level-1)}
-  }
- }
+ sample(){}
 }
 if(typeof module!=='undefined')module.exports=FrameBudget;

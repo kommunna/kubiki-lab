@@ -77,6 +77,11 @@ class PressureFaces {
  constructor(){this.cache=new WeakMap()}
  prepare(b){
   let faces=this.cache.get(b);
+  // No time or viewport key. A cached support must have the same pose,
+  // collision parts and material as when the planes were computed.
+  const fixed=!options144.undo3&&(b.isStatic||b.isSleeping)&&b.art?.mesh?.carbonCut;
+  if(fixed&&faces?.fixed&&faces.mesh===b.art.mesh&&faces.parts===b.parts&&
+     faces.x===b.position.x&&faces.y===b.position.y&&faces.angle===b.angle)return faces;
   if(!faces)this.cache.set(b,faces=[]);
   let count=0;
   for(let i=b.parts.length===1?0:1;i<b.parts.length;i++){
@@ -92,7 +97,8 @@ class PressureFaces {
    data.reject=0;
    count++
   }
-  faces.length=count;
+  faces.length=count;faces.fixed=fixed;
+  if(fixed){faces.mesh=b.art.mesh;faces.parts=b.parts;faces.x=b.position.x;faces.y=b.position.y;faces.angle=b.angle}
   return faces
  }
  blocked(p,dx,dy,hits){
@@ -239,26 +245,43 @@ class PressFlow {
   for(const b of solids)faces.prepare(b);
   const large=solids.some(b=>b.parts.length>12);
   this.index=solids.length>=8||large?(this.allIndex??=new PressureIndex()).build(solids,sim,span,faces):null;
+  const raster=this.raster??=new WeakMap();
   for(const b of solids){
    const {min,max}=b.bounds,probe={x:0,y:0,r},one=[b];
-   const index=b.parts.length<=12?null:solids.length===1?this.index:
+   const index=occupancyOnly||b.parts.length<=12?null:solids.length===1?this.index:
     (this.partIndex??=new PressureIndex()).build(one,sim,span,faces);
    const proximity=sim.grab?.members.has(b)?2:1;
    const i0=Math.max(1,Math.floor(min.x/sx)-1),i1=Math.min(W-2,Math.ceil(max.x/sx)+2);
    const j0=Math.max(1,Math.floor(min.y/sy)-1),j1=Math.min(H-2,Math.ceil(max.y/sy)+2);
+   // Recompose every footprint into a clean grid. Vacated cells and
+   // overlapping solids then need no invalidation list. Unknown cells
+   // (lazy query) are filled on first use, including later full floods.
+   let stamp;
+   if(!options144.undo3&&b.art.mesh?.carbonCut&&(b.isSleeping||b.isStatic)){
+    stamp=raster.get(b);
+    if(!stamp||stamp.mesh!==b.art.mesh||stamp.x!==b.position.x||stamp.y!==b.position.y||
+       stamp.angle!==b.angle||stamp.r!==r||stamp.sx!==sx||stamp.sy!==sy||stamp.scale!==b.art.s||
+       stamp.i0!==i0||stamp.i1!==i1||stamp.j0!==j0||stamp.j1!==j1){
+     stamp={mesh:b.art.mesh,x:b.position.x,y:b.position.y,angle:b.angle,r,sx,sy,scale:b.art.s,i0,i1,j0,j1,
+      hit:new Uint8Array(Math.max(0,i1-i0+1)*Math.max(0,j1-j0+1))};raster.set(b,stamp)
+    }
+   }
    const c=Math.cos(b.angle),s=Math.sin(b.angle);
    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
     const k=j*W+i;
     if(occupancyOnly&&!links[k])continue;
     near[k]=Math.max(near[k],proximity);
     if(!free[k])continue;
+    const lane=(j-j0)*(i1-i0+1)+i-i0;
+    if(stamp&&stamp.hit[lane]){if(stamp.hit[lane]===2)free[k]=0;continue}
     probe.x=(i-.5)*sx;probe.y=(j-.5)*sy;
     const x=probe.x-b.position.x,y=probe.y-b.position.y;
     const u=c*x+s*y,v=c*y-s*x;
     if(b.art.mesh?sim.shapes.probe(b,u,v,r,"occupancy"):
        this.inside(b.art,u,v,r)){
-     free[k]=0;continue
+     free[k]=0;if(stamp)stamp.hit[lane]=2;continue
     }
+    if(stamp)stamp.hit[lane]=1
    }
    if(occupancyOnly)continue;
    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
@@ -540,7 +563,7 @@ class PressFlow {
   // A few grains of ash among many shards rarely need routing. The
   // initial assignment uses occupancy, not the transfer graph. Build
   // exactly the same links and guards if a transfer really starts.
-  const lazy=items.length<256&&solids.length>=8&&items.every(p=>p.cinder);
+  const lazy=(items.length<256||!options144.undo3)&&solids.length>=8&&items.every(p=>p.cinder);
   this.geometry(sim,solids,lazy);
   if(!lazy)this.guard(sim);
   const end=this.assign(items,solids);
