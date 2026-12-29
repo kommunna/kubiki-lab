@@ -39,7 +39,7 @@ function observe({Sandbox,Shapes},kind){
   if(Shapes.Ash.fuelStep)for(const p of s.bodies)if(p.art.fire)maxRate=Math.max(maxRate,Shapes.Ash.fuelStep(s,p));
   if(!firstAsh&&s.pbd.items.length)firstAsh=t;
   if(start&&!end&&s.bodies.every(p=>!p.art.fire))end=t;
-  if(end&&t>end+180)break
+  if(end&&t>end+Math.max(180,60*(config.ashDelay+config.ashJitter+config.ashFade+.3)))break
  }
  assert(cover&&start&&line&&split&&end);
  assert(s.bodies.length&&s.bodies.every(p=>p.art.brittle));
@@ -70,6 +70,8 @@ function carry(){
  s.release();s.paused=true;tick(s,50);
  assert(s.bodies.includes(chip));
  s.paused=false;tick(s,60);
+ assert(s.bodies.includes(chip));
+ tick(s,Math.ceil(60*(config.ashDelay+config.ashJitter+config.ashFade)));
  assert(!s.bodies.includes(chip)&&!s.engine.world.bodies.includes(chip));
  assert(s.bodies.length&&s.pbd.items.length&&s.pbd.items.every(p=>p.cinder))
 }
@@ -190,8 +192,10 @@ function checks(){
  carry();verifyAsh();
  // Force the entire pile to persist for the A/B control. Neither
  // release gets a lighter grip test by silently removing tiny pieces.
- const delay=config.ashDelay;
- config.ashDelay=60;
+ const {ashDelay,chipShock}=config;
+ // Keep the same obstacle population for paired grip measurements.
+ // The following default sweeps use live impact crumbling and timers.
+ config.ashDelay=60;config.chipShock=Infinity;
  const seeds=[349,501,2,33],speeds=[3,7,12,20];
  let peak=0,lost=0,worst=0;
  for(const speed of speeds)for(const seed of seeds){
@@ -201,7 +205,7 @@ function checks(){
   assert(!after.lost&&after.max<8&&!after.stuck&&after.lag<4&&after.peakStep<speed+8,JSON.stringify({seed,speed,after}));
   peak=Math.max(peak,after.max);worst=Math.max(worst,before.max)
  }
- config.ashDelay=delay;
+ Object.assign(config,{ashDelay,chipShock});
  console.log('16 matched sweeps',{lost,worst,peak});
  for(const fire of [0,.75])for(const speed of speeds){
   const r=sweep(current,349,speed,fire);

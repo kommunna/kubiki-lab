@@ -3,7 +3,9 @@
 // and exact retirement tick of each chip with the archived v139 solver.
 const assert=require('node:assert/strict');
 const reference=require('../tools/reference.cjs')(139);
-const current={Sandbox:require('../physics'),Shapes:require('../shapes')};
+// v142 is the last release to use the exact v139 retirement ticks.
+// The current impact and fade schedule has its own v143 assertions.
+const current=require('../tools/reference.cjs')(142);
 const random=Math.random;
 function replay({Sandbox,Shapes},kind){
  let z=175;

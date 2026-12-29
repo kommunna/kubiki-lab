@@ -70,7 +70,11 @@ function run(scene,n,paint=render){
  return f
 }
 try{
- const expected=replay(before),actual=replay(game,render);
+ // Chip retirement diverges from v137 in v143. Compare physics and
+ // RNG on every step with and without drawing the current solver, and
+ // keep the historical cross-check up to the old first ash deposit.
+ const legacy=replay(before),expected=replay(game),actual=replay(game,render);
+ for(let i=0;i<1503;i++)assert.equal(legacy[i],actual[i],'pre-ash divergence at '+(i+1));
  for(let i=0;i<actual.length;i++)assert.equal(actual[i],expected[i],'simulation divergence at '+(i+1));
  console.log('2030 identical physical steps and RNG states');
  reset();

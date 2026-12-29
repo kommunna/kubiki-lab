@@ -3,6 +3,9 @@
 const FlameScenes=(()=>{
  const modes={
   large:['Большой брусок','Проследите за светлой полосой от нижнего угла через верхнюю кромку. Брусок можно потянуть в любом окне.',420],
+  wide:['Широкая плита','У каждого языка своя точка старта, изгиб и высота слияния. Попробуйте скорость ×0,5.',400],
+  fall:['Падение крошки','Две крошки из одного прогоревшего кубика падают на пол. Сравните момент первого удара и остатки золы.',136],
+  fade:['Без удара','Та же крошка в невесомости. Следите за последней секундой перед осыпанием справа.',335],
   drag:['Рывок и остановка','Брусок дважды тянут за середину и резко останавливают. Следите за изгибом у основания.',258],
   corner:['Поворот за угол','Левый угол закреплён. Дальний край проходит длинную дугу и движется быстрее ближнего.',285],
   turn:['Поворот тяги','Брусок закреплён. Гравитация повернётся влево, затем вверх, затем исчезнет.',407],
@@ -24,14 +27,30 @@ const FlameScenes=(()=>{
   const {Sandbox,RigidBodies:{Body},Shapes}=engine;
   const many=key==='many',big=bench||key==='hit',breakup=key==='breakup';
   const w=breakup?960:big?1280:many?840:540,h=breakup?600:big?720:many?462:297;
-  const u=key==='turn'?41:key==='drag'||key==='corner'?54:key==='large'?48:breakup||key==='hit'?60:many?Math.floor(h/11):bench?68:key==='smoke'?100:key==='plank'||key==='water'?86:key==='gravity'?51:key==='spin'?62:82;
+  const chips=key==='fall'||key==='fade';
+  const u=chips?148:key==='wide'?(bench?80:47):key==='turn'?41:key==='drag'||key==='corner'?54:key==='large'?48:breakup||key==='hit'?60:many?Math.floor(h/11):bench?68:key==='smoke'?100:key==='plank'||key==='water'?86:key==='gravity'?51:key==='spin'?62:82;
   const s=new Sandbox(w,h,u),x=w*.5,objects=[];
   function add(b,fixed){
    objects.push(b);
    if(fixed)Body.setStatic(b,true);
    s.ignite(b)
   }
-  if(breakup){
+  if(chips){
+   // Cut a real spent stock cube first. Isolate two loose chips of
+   // identical size and shape in both engines, without editing their clocks.
+   s.gravity(0,0);
+   s.burnout(s.add('wood',270,142,0,0,{seed:349}));
+   for(let i=0;i<33;i++)s.tick();
+   for(const p of [...s.bodies]){
+    if(!p.art.brittle||p.art.carbon?.node||p.area>.105*u*u||objects.length===2){s.remove(p,true);continue}
+    Body.setPosition(p,{x:211+objects.length*118,y:key==='fall'?236:169});
+    Body.setVelocity(p,{x:0,y:0});Body.setAngularVelocity(p,0);objects.push(p)
+   }
+   if(key==='fall')s.gravity(9.81,0)
+  }else if(key==='wide'){
+   const width=bench?780:456,height=bench?301:174;
+   add(Shapes.create(s,'wood','rectangle',{x:x-width/2,y:h-height,w:width,h:height},{seed:93}))
+  }else if(breakup){
    for(const x of [40,520])add(Shapes.create(s,'wood','rectangle',{x,y:359,w:360,h:240},{seed:349}))
   }else if(key==='large'){
    add(Shapes.create(s,'wood','rectangle',{x:x-150,y:h-146,w:300,h:146},{seed:349}))
@@ -67,7 +86,7 @@ const FlameScenes=(()=>{
    add(s.add('wood',x,key==='gravity'?h*.5:h-u*.5,0,0,{seed:349}),fixed)
   }
   if(key==='split')for(let t=0;t<620;t++)s.tick();
-  return {s,key,w,h,u,objects,Body,t:0}
+  return {s,key,w,h,u,objects,Body,t:0,independent:chips||breakup}
  }
  function step(scene){
   const {s,key,w,h,u,objects,Body}=scene,t=scene.t++,b=objects[0];

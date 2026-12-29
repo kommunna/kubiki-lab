@@ -3047,7 +3047,11 @@ function advanceFire(sim,b,m,life,interval,ageFuel=true){
   const x=X(d),y=Y(d),diag=x&&y;
   return (diag?.54:1)*(1-.24*(gx*x+gy*y)*(diag?.707:1))
  });
- for(const [i,age] of embers){
+ // Extra ignition passes do not age fuel. Visit only the previous
+ // frontier, including newborn sites in the original Map insertion order.
+ const fringe=!ageFuel&&o.edgeSources;
+ for(const entry of fringe||embers){
+  const i=fringe?entry:entry[0],age=fringe?embers.get(i):entry[1];
   if(!m.cells.has(i)){embers.delete(i);continue}
   if(ageFuel&&(age+step)/(life+1)>=Ash.config.brittleAt){spent.push(i);continue}
   if(ageFuel)embers.set(i,age+step);
@@ -3087,7 +3091,7 @@ function advanceFire(sim,b,m,life,interval,ageFuel=true){
   const chance=heat*(.55+.45*heat);
   if(noise(j,(o.sheet?.source.seed??o.fireSource)+(o.burnRevision||0))<chance){
    const age=resumeBurn(o,j);
-   embers.set(j,age);if(age)edges.add(j);
+   embers.set(j,age);edges.add(j);
    front.delete(j)
   }
   else front.set(j,heat)
@@ -3116,7 +3120,7 @@ const Ash=(()=>{
   localSoftening:.88,sectionLoss:.94,crackAt:.14,openAt:.34,lastCut:.92,splitDelay:.088,
   // Projected area in standard cube units. Only detached chips burn
   // faster. Keep the material's common age scale across cuts and edits.
-  crackSeconds:.80,fastArea:.15,autoArea:.105,chipRate:12,ashDelay:.55,
+  crackSeconds:.80,fastArea:.15,autoArea:.105,chipRate:12,ashDelay:3.2,ashJitter:1.4,ashFade:.95,chipShock:1.32,
   largeArea:3,spentFraction:.98,cutCells:1550,
   maxBodies:274,fragmentBudget:122,maxCuts:4,maxDeposits:16,shock:4.7,shatter:8.6,crush:1.42,
   burnout:1, residualStrength:.045, density:.19, restitution:.08,
@@ -3410,10 +3414,20 @@ const Ash=(()=>{
  // Read pre-solve velocities, never the displacement from depenetration.
  // Every callback records at most one blow. Editing the world here would
  // invalidate support vertices currently in use by the solver.
+ function freeChip(sim,b){
+  const o=b.art;
+  return o.brittle&&!o.fire&&!o.carbon?.node&&chipArea(sim,b)<=config.autoArea&&
+   !b.isStatic&&!b.pocket&&!b.isSensor&&!sim.grab?.members.has(b)&&!sim.finalSweep?.members.has(b)&&
+   !o.jet&&!o.motor&&!o.bubble&&!sim.lab.joints.some(j=>j.bodyA===b||j.bodyB===b)&&
+   !sim.balloons.some(f=>f.owner===b)&&!linked(sim,b)
+ }
  function hit(sim,b,other,pair,speed,rate,otherRate){
   const o=b.art;
   if(o.readyImpact>sim.t||b.isStatic||b.pocket)return true;
   const c=pair.collision,n=c.normal,sign=b===c.parentA?1:-1;
+  // A weak hit can pulverise a free spent chip, but a resting stack,
+  // cursor motion and the brief separation of fresh cuts do not count.
+  const fragile=freeChip(sim,b);
   let peak=0;
   for(let k=0;k<c.supportCount;k++){
    const p=c.supports[k];
@@ -3427,12 +3441,13 @@ const Ash=(()=>{
    const guided=o.charPiece&&other.art?.charPiece&&!other.isStatic&&sim.grab?.members.has(b)&&!sim.grab.pins.has(other);
    const inbound=sign*((other.velocity.x*n.x+other.velocity.y*n.y)*otherRate+other.angularVelocity*q*otherRate);
    const v=Math.min(approach,speed+Math.abs(rotation),guided?Math.max(0,inbound):Infinity);
-   if(v<sim.size*.041)continue;
+   if(v<sim.size*(fragile?.014:.041))continue;
    const inv=b.inverseMass+other.inverseMass+r*r*b.inverseInertia+q*q*other.inverseInertia;
    const impulse=v*(1+pair.restitution)/Math.max(inv,1e-8);
    const strength=.82+.29*resistance(b,pair)+.18*noise(o.carbon?.seed||b.id,17);
    peak=Math.max(peak,Math.sqrt(v*impulse/b.mass)*60/sim.size/strength)
   }
+  if(fragile&&peak>=config.chipShock)peak=Math.max(peak,config.shatter);
   if(peak>=config.shock)o.coalBlow=Math.max(o.coalBlow||0,peak);
   return true
  }
@@ -3511,8 +3526,8 @@ const Ash=(()=>{
  }
  // Deposit into the existing solver. A single spatial index per burst
  // excludes overlaps with old powder, neighbouring deposits and the floor.
- const beds=new WeakMap();
- function deposit(sim,b,m){
+ const beds=new WeakMap(),seamCells=new WeakMap();
+ function deposit(sim,b,m,quiet=false){
   const o=b.art,s=sim.size,u=s/60,pitch=s*.112;
   let bed=beds.get(sim);
   if(!bed||bed.time!==sim.t){
@@ -3535,12 +3550,21 @@ const Ash=(()=>{
   const ids=Array.from(m.cells),start=Math.floor(noise(o.carbon.seed,62)*ids.length);
   const spread=u*config.scatter,limit=s*.042;
   const bins=bed.bins;
-  for(let j=0;j<ids.length;j++){
+  // Fading chips have already shed visible specks. Impact dust still
+  // gets a short burst even when the fractional PBD quota is zero.
+  if(!quiet&&chipArea(sim,b)<=config.autoArea){
+   const g=sim.engine.gravity,len=Math.hypot(g.x,g.y)||1;
+   for(let j=-2;j<=2;j++){
+    const d=(j+.21)*.33;
+    emit(sim,2,b.position.x,b.position.y,(d*g.y-.8*g.x)*u/len,(d*-g.x-.8*g.y)*u/len,1.8,o.carbon.seed+j*29)
+   }
+  }
+  for(let j=0;j<ids.length&&(!quiet||goal>0);j++){
    const k=(j+start)%ids.length,id=ids[k],p=world(b,X(id)+.5-m.cx,Y(id)+.5-m.cy);
    const heat=o.damp?.has(id)?0:sat(1-(sim.t-o.charred.get(id))/config.glow);
    const vx=Math.tanh((b.velocity.x-(p.y-b.position.y)*b.angularVelocity)*.13)*limit+rand(-.52,.52)*spread;
    const vy=Math.tanh((b.velocity.y+(p.x-b.position.x)*b.angularVelocity)*.13)*limit+rand(-.52,.52)*spread;
-   if(sim.ashFx.length<config.limit)for(let type=0;type<4;type++){
+   if(!quiet&&sim.ashFx.length<config.limit)for(let type=0;type<4;type++){
     if(Math.random()<config.rates[type]*(type===3?heat:1))emit(sim,type,p.x,p.y,vx,vy)
    }
    if(goal<=0||Math.random()>Math.min(1,3.8*goal/(ids.length-j)))continue;
@@ -3600,28 +3624,41 @@ const Ash=(()=>{
    for(const i of m.cells)if(!o.charred.has(i))rest.push(i);
    if(rest.length)spent(sim,b,m,rest)
   }
-  // Only free, fully spent chips shed ash without an impact.
+  // Use simulation time and store the deadline on the fragment. The
+  // deadline survives sleep, pause and undo. Grabbing restarts the wait.
   if(!a.node){
-   if(!o.brittle||chipArea(sim,b)>config.autoArea||sim.deposits>=config.maxDeposits||
-      sim.t<Math.max(a.after,o.lastGlow||0)+config.ashDelay)return;
-   if(b.isStatic||sim.grab?.members.has(b)||sim.finalSweep?.members.has(b)||
-      o.jet||o.motor||o.bubble||sim.lab.joints.some(j=>j.bodyA===b||j.bodyB===b)||
-      sim.balloons.some(f=>f.owner===b)||linked(sim,b))return;
-   sim.deposits++;deposit(sim,b,m);return
+   if(!freeChip(sim,b)){
+    if(a.vanish!=null){delete a.vanish;delete a.progress;delete o.fade}
+    return
+   }
+   a.vanish??=Math.max(sim.t,a.after,o.lastGlow||0)+config.ashDelay+config.ashJitter*noise(a.seed,92);
+   if(sim.t<=a.vanish)return;
+   const t=a.progress=sat((sim.t-a.vanish)/config.ashFade);
+   o.fade=1-t*t*(3-2*t);
+   if(t>=1&&sim.deposits<config.maxDeposits){sim.deposits++;deposit(sim,b,m,true)}
+   return
   }
   if(!o.fire&&!o.brittle&&!o.charred?.size)return;
   if(a.revision!==o.burnRevision){
    a.revision=o.burnRevision;
-   let total=0,n=0;
-   for(const [p,q] of a.node.seams){
-    const k=Math.max(2,Math.ceil(Math.hypot(q[0]-p[0],q[1]-p[1])));
-    for(let i=0;i<k;i++){
-     const x=p[0]+(q[0]-p[0])*(i+.5)/k,y=p[1]+(q[1]-p[1])*(i+.5)/k;
-     const id=nearCell(m,x,y);
-     if(id!=null){total+=damageAt(o,id);n++}
+   // The cut path is fixed in material coordinates. Resolve its sample
+   // IDs once per mesh, keeping repeats and the integration order.
+   let cells=seamCells.get(a.node);
+   if(!cells||cells.mesh!==m){
+    const ids=[];
+    for(const [p,q] of a.node.seams){
+     const k=Math.max(2,Math.ceil(Math.hypot(q[0]-p[0],q[1]-p[1])));
+     for(let i=0;i<k;i++){
+      const x=p[0]+(q[0]-p[0])*(i+.5)/k,y=p[1]+(q[1]-p[1])*(i+.5)/k;
+      const id=nearCell(m,x,y);
+      if(id!=null)ids.push(id)
+     }
     }
+    cells={mesh:m,ids};seamCells.set(a.node,cells)
    }
-   a.score=o.brittle?1:total/Math.max(1,n)
+   let total=0;
+   for(const id of cells.ids)total+=damageAt(o,id);
+   a.score=o.brittle?1:total/Math.max(1,cells.ids.length)
   }
   if(a.score<a.node.at||sim.t<a.after||sim.coalCuts>=config.maxCuts)return;
   // Always allow the first thermal cut, however large. Defer another
@@ -3819,9 +3856,23 @@ function thermalLayer(c,b,m,compact){
  // whole cells. The pattern is stable under camera or rigid-body motion.
  const stages=Ash.config.stages,angle=o.kind==='wood'?grainAngle(b):.57;
  const co=Math.cos(angle),si=Math.sin(angle),seed=o.sheet?.source.seed??o.fireSource??0;
+ // The wood grain and phase are immutable in material space. Reuse
+ // those samples even as the frontier spreads and the body rotates.
+ const reuse=compact&&w*h>1600&&w*h<=65536;
+ if(reuse&&(!buf.grain||buf.grainMesh!==m||buf.seed!==seed||buf.angle!==angle)){
+  buf.grainMesh=m;buf.seed=seed;buf.angle=angle;
+  buf.grain=new Float64Array(2*w*h)
+ }
  function pigment(i,t,lit){
-  const u=X(i)*co+Y(i)*si,v=Y(i)*co-X(i)*si;
-  const z=noise(i,seed),strand=Math.sin(v*2.7+.46*Math.sin(u*.75)+seed%11);
+  const k=reuse?2*((Y(i)-m.top)*w+X(i)-m.left):0;
+  let z,strand;
+  if(reuse&&buf.grain[k]){
+   z=buf.grain[k];strand=buf.grain[k+1]
+  }else{
+   const u=X(i)*co+Y(i)*si,v=Y(i)*co-X(i)*si;
+   z=noise(i,seed);strand=Math.sin(v*2.7+.46*Math.sin(u*.75)+seed%11);
+   if(reuse){buf.grain[k]=z;buf.grain[k+1]=strand}
+  }
   const x=Math.min(1,Math.max(0,t+.21*t*(1-t)*(strand+z-.5)));
   let n=0;
   while(n<4&&x>stages[n+1])n++;
