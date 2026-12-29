@@ -1477,6 +1477,7 @@ window.addEventListener('keydown',e=>{
  if(e.code==='KeyV')mode('pointer');
  if(e.code==='KeyF')mode('finger');
  if(e.code==='KeyM')ashAudio.toggle();
+ if(e.code==='KeyW'&&!e.target?.isContentEditable&&!['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))switchRenderer(!woodRenderer);
  if(e.code==='KeyD')mode('deform');
  if(e.code==='KeyG')mode('bend');
  if(e.code==='KeyE')mode('eraser');
@@ -1496,6 +1497,39 @@ const reducedMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)');
 resize();shelf();syncTools();updateAward();gravity();formatForce();
 BookInk.step(0,sim.engine.gravity,true);
 const meter=new FrameMeter();
+let woodRenderer=null,woodDevice=null,lastRenderInfo=-Infinity;
+function updateRenderer(){
+ const active=!!woodRenderer,btn=$('renderer');
+ btn.textContent=active?'WebGL 2':'Canvas';
+ btn.title=active?'WebGL 2 · Вернуться к Canvas v146 (W)':'Canvas v146 · Включить WebGL 2 (W)';
+ btn.setAttribute('aria-pressed',String(active));
+ $('renderInfo').dataset.gl=String(active);
+ $('renderMode').textContent=active?'WebGL 2':'Canvas · v146';
+ $('renderWork').textContent='';
+ lastRenderInfo=-Infinity;
+ meter.reset()
+}
+function rendererError(reason,device){
+ if(device&&woodDevice!==device)return;
+ const notify=!!woodRenderer||!woodDevice;
+ woodRenderer=woodDevice=null;
+ updateRenderer();
+ console.warn('WebGL 2',reason);
+ if(notify)toast('WebGL 2 недоступен. Включён Canvas v146',3400)
+}
+function switchRenderer(enable,initial=false){
+ if(enable){
+  try{
+   woodDevice??=new WoodGL(rendererError);
+   woodRenderer=woodDevice
+  }catch(e){rendererError(e.message);return}
+ }else woodRenderer=null;
+ updateRenderer();
+ if(!initial)remember('woodRenderer147',enable?'webgl2':'canvas')
+}
+$('renderer').onclick=()=>switchRenderer(!woodRenderer);
+const renderChoice=new URLSearchParams(location.search).get('renderer')||read('woodRenderer147');
+switchRenderer(renderChoice!=='canvas',true);
 const timing=new FrameBudget();
 let last=performance.now();
 // A background tab should not simulate minutes of missed input on return.
@@ -1533,7 +1567,11 @@ function frame(now){
  const paintStart=clock&&performance.now();
  let hover=gesture?.mode==='shelf'?(gesture.over&&!parcels.has(gesture.kind)?gesture.kind:null):gesture||editor!=='pointer'?null:tool;
  ctx.setTransform(dpr*zoom,0,0,dpr*zoom,0,0);
- Art.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null,clock&&meter.metal);
+ Art.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null,clock&&meter.metal,woodRenderer);
+ if(clock&&woodRenderer&&!meter.snapshot&&now-lastRenderInfo>=200){
+  lastRenderInfo=now;
+  $('renderWork').textContent='Грани '+woodRenderer.batched+' · Волокна '+woodRenderer.marks
+ }
  if(tool==='magnet'&&mouse&&(!gesture||gesture.mode==='shelf'))Art.range(ctx,mouse,sim.size*defaultOptions.radius,zoom);
  for(const b of selection)if(b.label==='magnet')Art.range(ctx,b.position,sim.size*b.art.radius,zoom);
  if(gesture?.mode==='rope'){

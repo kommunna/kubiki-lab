@@ -648,6 +648,9 @@ function pool(cols,rows,count){
 }
 const squares=pool(8,8,320),planks=pool(4,16,64),large=pool(4,4,32);
 let paintBudget=0,paintFrame=0;
+// Only defer a complete, opaque wood/coal stamp. Any intervening live
+// layer or vector fallback is a barrier, including an exhausted stamp pool.
+let faceQueue=null;
 function stamped(c,b,m,path,detail,w,h,cx,cy,bake=false){
  if(!b||typeof OffscreenCanvas==='undefined')return false;
  const o=b.art,r=o.flex,scale=o.s/18,span=Math.max(w,h);
@@ -716,7 +719,7 @@ function stamped(c,b,m,path,detail,w,h,cx,cy,bake=false){
   if(bake&&m.lines?.length)crackLayer(g,b,m,path,m.lines);
   if(stain)Shapes.scorch(g,b,0,true);
   g.restore();
-  owners[slot]=ticket;
+  owners[slot]=ticket;pages[page].version=ticket;
   item={atlas,ticket,slot,path,sheet:o.sheet,detail,r,revision:r?.revision,canvas,x,y,bake,f,
    stain,scorchRevision:o.burnRevision,wetFrame:o.wetFrame,
    skin:o.skin,kind:b.label,color:o.color,size:o.patternSize,lines:m?.lines,count:m?.lines?.length,
@@ -725,7 +728,10 @@ function stamped(c,b,m,path,detail,w,h,cx,cy,bake=false){
  }
  if(stain)item.dryPaint=paintFrame;
  atlas.touched[item.slot]=paintFrame;
- c.drawImage(item.canvas,item.x,item.y,item.sw,item.sh,item.u,item.v,item.dw,item.dh);
+ if(faceQueue){
+  const page=atlas.pages[Math.floor(item.slot/(atlas.cols*atlas.rows))];
+  faceQueue.enqueue(c,item,page)
+ }else c.drawImage(item.canvas,item.x,item.y,item.sw,item.sh,item.u,item.v,item.dw,item.dh);
  return true
 }
 function surfaceTile(c,k,b,m){
@@ -737,6 +743,7 @@ function surfaceTile(c,k,b,m){
  c.save();
  if(!m){c.translate(50,50);c.scale(100/18,100/18)}
  if(!stamped(c,b,m,path,detail,width,height,cx,cy)){
+  faceQueue?.flush(c);
   const sheet=o?.sheet||(k==='stone'?
    sampleStone??=Fracture.Surface.stone(12,{left:0,top:0,right:18,bottom:18}):
    sampleWood??=Fracture.Surface.wood(12,{left:0,top:0,right:18,bottom:18},0));
@@ -1725,6 +1732,8 @@ function shaped(c,b,t){
   const detail=k==='stone'?Math.min(1,Math.max(0,(px-19)/16)):
    k==='wood'?Math.min(1,Math.max(0,(px-15)/17)):1;
   if(stamped(c,b,m,path,detail,w,h,m.cx,m.cy,true)){c.restore();return}
+  // A second (unbaked) stamp in tile() must precede the live crack.
+  faceQueue?.flush(c);faceQueue=null
  }
  if(lowCost&&(k==='wood'||k==='coal')&&!o.flex&&o.charPiece&&
     b.area<o.s*o.s*.14&&detailLoss>0){
@@ -2643,7 +2652,13 @@ function firelight(c,particles,s,time,sim){
  c.save();c.imageSmoothingEnabled=true;c.globalAlpha=1;
  c.drawImage(f.canvas,0,0,f.w,f.h,(f.l-1.5)*step*.5,(f.u-1.5)*step*.5,f.w*step*.5,f.h*step*.5);c.restore()
 }
-function draw(c,sim,preview,metal){
+function batchable(b,o,filled,metal){
+ return (b.label==='wood'&&o.sheet||b.label==='coal'&&o.mesh)&&
+  !o.flex&&!o.relax?.elastic&&!filled.has(b)&&!metal&&o.fade==null&&o.active!==false&&
+  !o.jet&&!o.bubble&&!o.motor&&!o.charred?.size&&!o.temper&&!o.fire&&!o.focus&&
+  !o.damp?.size&&!o.quenched?.size&&!(o.heat>.02)
+}
+function draw(c,sim,preview,metal,renderer=null){
  const {w,h,bodies,particles,rings,size:s}=sim;
  detailLoss=0;
  pixelScale=Math.abs(c.getTransform?.()?.a)||1;paintBudget=24;paintFrame++;
@@ -2667,9 +2682,14 @@ function draw(c,sim,preview,metal){
  // Render jelly as a translucent skin above its contents.
  const filled=new Set(bodies.filter(b=>b.pocket).map(b=>b.pocket.host));
  const ordered=filled.size?[...bodies.filter(b=>!filled.has(b)),...filled]:bodies;
+ renderer?.prepare(c,ordered,filled,Shapes);
  for(let b of ordered){
   if(b.label==='hole')continue;
   const {x,y}=b.position,o=b.art;
+  if(renderer){
+   faceQueue=!renderer.failed&&batchable(b,o,filled,metal)?renderer:null;
+   if(!faceQueue)renderer.flush(c)
+  }
   c.save();c.translate(x,y);c.rotate(b.angle);
   if(filled.has(b))c.globalAlpha=.44;
   if(o.kind==='ice')c.globalAlpha=1-o.heat*.14;
@@ -2704,7 +2724,8 @@ function draw(c,sim,preview,metal){
    paint(c,o.kind,0,0,o.s,o.pair??o.color,sim.t);c.restore()
   }
   if(o.charred?.size||o.temper||o.fire||o.focus||o.damp?.size||
-     o.quenched?.size&&stamps.get(b)?.dryPaint!==paintFrame)Shapes.scorch(c,b,sim.t,false,sim.burning>8);
+     o.quenched?.size&&stamps.get(b)?.dryPaint!==paintFrame)Shapes.scorch(c,b,sim.t,false,sim.burning>8,
+       b.label==='wood'||b.label==='coal'?renderer:null);
   if(o.heat>.02&&!o.focus&&o.kind!=='iron'&&o.kind!=='ice'&&!o.fire){
    c.save();c.globalAlpha=.52*o.heat*(o.fade??1);c.fillStyle='#ff5a17';
    if(o.mesh){
@@ -2733,6 +2754,7 @@ function draw(c,sim,preview,metal){
    c.textAlign='center';c.textBaseline='middle';c.font='900 '+s*.33+'px Nunito, sans-serif';c.fillStyle='#fffcf3';c.fillText(Math.ceil(o.fuse),x,y+1);
   }
  }
+ faceQueue=null;renderer?.flush(c);renderer?.end();
  contactShade(c,sim);
  // The solver still sees one bed. A new material needs only a finish.
  const q=sim.pbd;

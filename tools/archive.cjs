@@ -3,7 +3,7 @@
 // Write immutable, self-contained game and test pages for GitHub Pages.
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const version=process.argv[2];
-if(!/^v\d+$/.test(version))throw Error('Supply a version such as v83');
+if(!/^v\d+(?:\.\d+)?$/.test(version))throw Error('Supply a version such as v83');
 const folder=path.join('versions',version);
 const read=file=>fs.readFileSync(file,'utf8');
 const css=read('style.css').replace(/url\((vendor\/[^)]+)\)/g,(_,file)=>{
@@ -33,7 +33,7 @@ function buildStudy(source){
   .replace(/<script src="([^"?]+)[^"]*"><\/script>/g,(_,src)=>inline(source,src))
 }
 const study=buildStudy(test);
-if(scripts.length!==24||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
+if(scripts.length!==25||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
 fs.mkdirSync(folder);
 fs.writeFileSync(path.join(folder,game),page);
 fs.writeFileSync(path.join(folder,'test.html'),study);

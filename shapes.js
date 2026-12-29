@@ -4164,7 +4164,7 @@ function drawFibres(c,buf,m,w,h,alpha){
 function recordFibre(buf,i,u,v,z,t,angle,co,si,seed,m,stages,index){
  let item=buf.glyphs.get(i);
  if(!item){
-  item={u,v,dot:null,line:null,kind:z>.92?2:1,dark:false,strength:0};
+  item={u,v,z,dot:null,line:null,kind:z>.92?2:1,dark:false,strength:0};
   buf.glyphs.set(i,item)
  }
  item.dark=t>=stages[3];item.strength=Math.max(0,1-sq((t-.685)/.25));
@@ -4177,12 +4177,16 @@ function recordFibre(buf,i,u,v,z,t,angle,co,si,seed,m,stages,index){
  if(item.strength&&!item.line){
   const x=u+.5-m.cx,y=v+.5-m.cy;
   const a=.43+noise(i,seed+7)*.85,bend=noise(i,seed+11)-.5;
+  item.span=a;item.bend=bend;
   item.line=new Path2D();
   item.line.moveTo(x-co*a,y-si*a);
   item.line.bezierCurveTo(x-.47*co+si*bend,y-.47*si-co*bend,
    x+.39*co-si*bend,y+.39*si+co*bend,x+co*a,y+si*a)
  }
  if(buf.live[index]!==item){buf.live[index]=item;buf.planned=false}
+}
+function prepareGlow(b){
+ return thermalLayer(null,b,fuelMask(b),false)
 }
 function thermalLayer(c,b,m,compact){
  const o=b.art,w=m.right-m.left,h=m.bottom-m.top;
@@ -4307,6 +4311,10 @@ function thermalLayer(c,b,m,compact){
   }
  }else{buf.upload=null;g.putImageData(image,0,0)}
  }
+ if(!c){
+  if(fibres)return {layer,m,co,si,marks:buf.live,replay:ctx=>drawFibres(ctx,buf,m,w,h,ctx.globalAlpha)};
+  return
+ }
  if(dry)dryBurnLayers.set(b,{mesh:m,map:o.quenched,count:o.quenched.size,wetFrame:o.wetFrame,angle,layer});
  c.imageSmoothingEnabled=true;
  c.drawImage(layer,m.left-m.cx,m.top-m.cy,w,h);
@@ -4410,14 +4418,16 @@ function charcoal(c,b,m,time){
  }
  c.globalAlpha=alpha
 }
-function scorch(c,b,time=0,materialSpace=false,crowded=false){
+function scorch(c,b,time=0,materialSpace=false,crowded=false,renderer=null){
  const o=b.art,d=materialSpace?1:o.s/N,m=fuelMask(b);
  c.save();c.scale(d,d);
  if(o.mesh)c.clip(outline(m),'evenodd');
  else{c.beginPath();c.roundRect(-m.cx,-m.cy,m.right,m.bottom,3);c.clip()}
  const compact=false; // Always retain pores, glowing strokes and charcoal.
  if(o.charred?.size&&!compact)charcoal(c,b,m,time);
- if(o.temper||o.damp?.size||o.quenched?.size||o.fire&&o.embers)thermalLayer(c,b,m,compact);
+ if(o.temper||o.damp?.size||o.quenched?.size||o.fire&&o.embers){
+  if(!renderer?.glow(c,b,m))thermalLayer(c,b,m,compact)
+ }
  if(o.carbon?.node)Ash.cracks(c,b,m);
  if(!o.fire&&o.focus&&o.heat>.01){
   const {x,y}=o.focus;
@@ -5172,6 +5182,6 @@ function ironField(b,kind,visit){
  }
  return peak
 }
-const Shapes={Ash,refineSupport,holdFields,materialPick,bindHandle,followHandle,splinters,initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={Ash,refineSupport,holdFields,materialPick,bindHandle,followHandle,splinters,initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,prepareGlow,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);

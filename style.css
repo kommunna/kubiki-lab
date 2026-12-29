@@ -1046,3 +1046,13 @@ button:active{transform:scale(.94)}
 #metalKey div{display:flex;gap:7px;align-items:center;margin-bottom:3px}
 #metalKey i{height:7px;border-radius:6px;flex:1;background:linear-gradient(to right,#1a4c99,#1fb6b5,#f2df56,#fb8334,#c32248)}
 #metalPeak{font-variant-numeric:tabular-nums}
+
+/* Same position and width when switching, even on the compact toolbar. */
+#scale #renderer{width:78px;margin-right:3px;border-radius:10px;font:900 12px Nunito,Arial,sans-serif;background:#efe5d8;color:#6b513c}
+#scale #renderer[aria-pressed=true]{background:#386e58;color:white}
+#scale #renderer:hover{box-shadow:inset 0 0 0 2px #cba86e}
+#scale #renderer:focus-visible{outline:2px solid #815e38;outline-offset:2px}
+#renderInfo{display:flex;align-items:center;justify-content:space-between;font-size:11px;margin:5px 1px 0;color:#786658}
+#renderMode{font-weight:950}
+#renderInfo[data-gl=true] #renderMode{color:#386e58}
+@media(max-width:540px){#scale #renderer{width:65px;font-size:11px}}
