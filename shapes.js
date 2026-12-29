@@ -4091,6 +4091,99 @@ function burn(sim,b){
 const scorchInks=[[89,45,20,0],[104,51,23,68],[79,36,22,180],[47,32,34,237],[45,42,49,248],[72,69,76,250]];
 const layers=new WeakMap(),dryBurnLayers=new WeakMap();
 const heatBuffers=new WeakMap(),grainBoards=new WeakMap();
+// A fibre extends at most 1.28 cells from its centre, plus .175 for
+// the round pen. At >= 3 device pixels/cell two marks separated by
+// four cells on either axis leave > 3 device pixels between them.
+// Keep every closer pair in insertion order, including across layers.
+// Each curve still uses its own stroke so Canvas applies the same AA.
+let fibreLevels=new Uint32Array(0);
+function fibrePasses(buf,m,w,h){
+ // Scratch space is only needed during planning. Share it across shards.
+ if(fibreLevels.length<w*h)fibreLevels=new Uint32Array(Math.max(w*h,2*fibreLevels.length));
+ const levels=fibreLevels;
+ levels.fill(0,0,w*h);
+ const passes=buf.passes??=[];
+ for(const p of passes)p.length=0;
+ for(const mark of buf.live){
+  const u=mark.u-m.left,v=mark.v-m.top;
+  let next=0;
+  const left=Math.max(0,u-3),right=Math.min(w-1,u+3);
+  const end=Math.min(h-1,v+3)*w;
+  for(let off=Math.max(0,v-3)*w;off<=end;off+=w){
+   for(let j=off+left;j<=off+right;j++)if(levels[j]>next)next=levels[j]
+  }
+  levels[v*w+u]=next+1;
+  (passes[next]??=[]).push(mark)
+ }
+ buf.planned=true
+}
+function drawFibres(c,buf,m,w,h,alpha){
+ const marks=buf.live;
+ if(!marks.length)return;
+ // Use the smallest singular value, including any zoom, nonuniform
+ // stretch or rotation. Unknown transforms retain the serial order.
+ let separate=false;
+ if(marks.length>=128&&w*h<=262144&&m.carbonCut&&c.getTransform&&
+    c.globalCompositeOperation==='source-over'&&(!c.filter||c.filter==='none')&&
+    !c.shadowBlur&&!c.shadowOffsetX&&!c.shadowOffsetY){
+  const {a,b,c:y,d}=c.getTransform();
+  separate=Math.abs(Math.hypot(a+d,b-y)-Math.hypot(a-d,b+y))>=6
+ }
+ c.lineCap='round';
+ if(separate&&!buf.planned)fibrePasses(buf,m,w,h);
+ // For short runs the original ordering is cheaper than three pen changes.
+ if(separate&&buf.passes.length*3<marks.length){
+  c.fillStyle='#100e19';
+  for(const pass of buf.passes){
+   if(!pass.length)continue;
+   c.globalAlpha=alpha*.66;
+   for(const p of pass)if(p.dark)c.fill(p.dot);
+   for(let kind=0;kind<3;kind++){
+    c.strokeStyle=kind===0?'#d54127':kind===1?'#ff8845':'#ffd286';
+    c.lineWidth=kind===0?.35:.13;
+    let last=-1;
+    for(const p of pass){
+     if(!p.strength||kind&&kind!==p.kind)continue;
+     if(p.strength!==last){last=p.strength;c.globalAlpha=alpha*last}
+     c.stroke(p.line)
+    }
+   }
+  }
+ }else{
+  c.fillStyle='#100e19';
+  for(const p of marks){
+   if(p.dark){c.globalAlpha=alpha*.66;c.fill(p.dot)}
+   if(!p.strength)continue;
+   c.globalAlpha=alpha*p.strength;
+   c.strokeStyle='#d54127';c.lineWidth=.35;c.stroke(p.line);
+   c.strokeStyle=p.kind===2?'#ffd286':'#ff8845';c.lineWidth=.13;c.stroke(p.line)
+  }
+ }
+ c.globalAlpha=alpha
+}
+function recordFibre(buf,i,u,v,z,t,angle,co,si,seed,m,stages,index){
+ let item=buf.glyphs.get(i);
+ if(!item){
+  item={u,v,dot:null,line:null,kind:z>.92?2:1,dark:false,strength:0};
+  buf.glyphs.set(i,item)
+ }
+ item.dark=t>=stages[3];item.strength=Math.max(0,1-sq((t-.685)/.25));
+ // A new fragment may never reach the pore stage, or may already
+ // have cooled beyond the glowing phase. Build only visible paths.
+ if(item.dark&&!item.dot){
+  item.dot=new Path2D();
+  item.dot.ellipse(u+.5-m.cx,v+.5-m.cy,.18+z*.13,.09+z*.08,angle,0,Math.PI*2)
+ }
+ if(item.strength&&!item.line){
+  const x=u+.5-m.cx,y=v+.5-m.cy;
+  const a=.43+noise(i,seed+7)*.85,bend=noise(i,seed+11)-.5;
+  item.line=new Path2D();
+  item.line.moveTo(x-co*a,y-si*a);
+  item.line.bezierCurveTo(x-.47*co+si*bend,y-.47*si-co*bend,
+   x+.39*co-si*bend,y+.39*si+co*bend,x+co*a,y+si*a)
+ }
+ if(buf.live[index]!==item){buf.live[index]=item;buf.planned=false}
+}
 function thermalLayer(c,b,m,compact){
  const o=b.art,w=m.right-m.left,h=m.bottom-m.top;
  if(!w||!h)return;
@@ -4122,7 +4215,13 @@ function thermalLayer(c,b,m,compact){
  const cache=!tuning.undo1&&o.fire&&o.embers&&!o.damp?.size&&!o.temper&&!o.quenched?.size;
  const same=cache&&buf.mesh===m&&buf.lit===o.embers&&buf.wet===o.wetFrame&&buf.rev===o.burnRevision&&
   buf.count===o.embers.size&&buf.angle===angle&&buf.seed===seed&&buf.life===life;
- if(!same){
+ const fibres=!tuning.undo1&&o.fire&&o.embers&&typeof Path2D!=='undefined';
+ if(!same||fibres&&!buf.live){
+ if(fibres&&(buf.pathMesh!==m||buf.inkSeed!==seed||buf.inkAngle!==angle)){
+  buf.pathMesh=m;buf.inkSeed=seed;buf.inkAngle=angle;
+  buf.glyphs=new Map();buf.live=[];buf.planned=false;buf.passes=null
+ }
+ let count=0;
  Object.assign(buf,{mesh:m,lit:cache?o.embers:null,wet:o.wetFrame,rev:o.burnRevision,count:o.embers?.size,life});
  pixels.fill(0);
  function set(i,r,g,b,a){
@@ -4149,8 +4248,8 @@ function thermalLayer(c,b,m,compact){
  const shared=box&&m.left>=box.left&&m.right<=box.right&&m.top>=box.top&&m.bottom<=box.bottom&&
   Number.isInteger(box.left)&&Number.isInteger(box.top)&&(box.right-box.left)*(box.bottom-box.top)<=262144;
  const rect=shared?box:m,gw=Math.ceil(rect.right-rect.left);
- if(reuse&&(!buf.grain||buf.grainMesh!==m||buf.seed!==seed||buf.angle!==angle)){
-  buf.grainMesh=m;buf.seed=seed;buf.angle=angle;
+ if(reuse&&(!buf.grain||buf.grainMesh!==m||buf.grainSeed!==seed||buf.grainAngle!==angle)){
+  buf.grainMesh=m;buf.grainSeed=seed;buf.grainAngle=angle;
   const key=shared?root:m;
   let board=grainBoards.get(key);
   if(!board||board.angle!==angle||board.seed!==seed){
@@ -4160,26 +4259,32 @@ function thermalLayer(c,b,m,compact){
   buf.grain=board.values
  }
  function pigment(i,t,lit){
-  const k=reuse?2*((Y(i)-rect.top)*gw+X(i)-rect.left):0;
+  const j=Y(i),col=i-j*stride;
+  const k=reuse?2*((j-rect.top)*gw+col-rect.left):0;
   let z,strand;
   if(reuse&&buf.grain[k]){
    z=buf.grain[k];strand=buf.grain[k+1]
   }else{
-   const u=X(i)*co+Y(i)*si,v=Y(i)*co-X(i)*si;
+   const u=col*co+j*si,v=j*co-col*si;
    z=noise(i,seed);strand=Math.sin(v*2.7+.46*Math.sin(u*.75)+seed%11);
    if(reuse){buf.grain[k]=z;buf.grain[k+1]=strand}
   }
+  if(lit&&fibres&&t>=stages[2]&&z>=.77)recordFibre(buf,i,col,j,z,t,angle,co,si,seed,m,stages,count++);
   const x=Math.min(1,Math.max(0,t+.21*t*(1-t)*(strand+z-.5)));
   let n=0;
   while(n<4&&x>stages[n+1])n++;
   const f=(x-stages[n])/(stages[n+1]-stages[n]),a=scorchInks[n],b=scorchInks[n+1];
   const wet=o.damp?.get(i)||0;
   const glow=lit?Math.max(0,1-sq((t-.62)/.33))*(.21+.53*z+.18*strand):0;
-  set(i,a[0]+(b[0]-a[0])*f+glow*134,a[1]+(b[1]-a[1])*f+glow*27+wet*8,
-   a[2]+(b[2]-a[2])*f+wet*20,a[3]+(b[3]-a[3])*f+wet*66)
+  const at=4*((j-m.top)*w+col-m.left);
+  pixels[at]=a[0]+(b[0]-a[0])*f+glow*134;
+  pixels[at+1]=a[1]+(b[1]-a[1])*f+glow*27+wet*8;
+  pixels[at+2]=a[2]+(b[2]-a[2])*f+wet*20;
+  pixels[at+3]=a[3]+(b[3]-a[3])*f+wet*66
  }
  if(o.quenched)for(const [i,t] of o.quenched)pigment(i,t,false);
  if(o.fire&&o.embers)for(const [i,age] of o.embers)pigment(i,age/life,true);
+ if(fibres&&buf.live.length!==count){buf.live.length=count;buf.planned=false}
  // Compare the actual RGBA tiles. Wetting, cooling or a receding
  // frontier can dirty a previously empty patch too.
  if(!tuning.undo1&&w*h>4096&&((o.embers?.size||0)+(o.quenched?.size||0))*2<w*h&&image.data.buffer){
@@ -4205,42 +4310,8 @@ function thermalLayer(c,b,m,compact){
  if(dry)dryBurnLayers.set(b,{mesh:m,map:o.quenched,count:o.quenched.size,wetFrame:o.wetFrame,angle,layer});
  c.imageSmoothingEnabled=true;
  c.drawImage(layer,m.left-m.cx,m.top-m.cy,w,h);
- if(!tuning.undo1&&o.fire&&o.embers&&typeof Path2D!=='undefined'){
-  const alpha=c.globalAlpha;
-  c.lineCap='round';
-  if(!same||!buf.live){
-   if(buf.pathMesh!==m||buf.inkSeed!==seed||buf.inkAngle!==angle){
-    buf.pathMesh=m;buf.inkSeed=seed;buf.inkAngle=angle;buf.glyphs=new Map()
-   }
-   const live=buf.live??=[];live.length=0;
-   for(const [i,age] of o.embers){
-    const t=age/life,z=noise(i,seed);
-    if(t<stages[2]||z<.77)continue;
-    let item=buf.glyphs.get(i);
-    if(!item){
-     const x=X(i)+.5-m.cx,y=Y(i)+.5-m.cy;
-     const a=.43+noise(i,seed+7)*.85,bend=noise(i,seed+11)-.5;
-     const dot=new Path2D(),line=new Path2D();
-     dot.ellipse(x,y,.18+z*.13,.09+z*.08,angle,0,Math.PI*2);
-     line.moveTo(x-co*a,y-si*a);
-     line.bezierCurveTo(x-.47*co+si*bend,y-.47*si-co*bend,
-      x+.39*co-si*bend,y+.39*si+co*bend,x+co*a,y+si*a);
-     item={dot,line,color:z>.92?'#ffd286':'#ff8845'};buf.glyphs.set(i,item)
-    }
-    item.dark=t>=stages[3];item.strength=Math.max(0,1-sq((t-.685)/.25));
-    if(item.dark||item.strength)live.push(item)
-   }
-  }
-  for(const item of buf.live){
-   if(item.dark){
-    c.fillStyle='#100e19';c.globalAlpha=alpha*.66;c.fill(item.dot)
-   }
-   if(!item.strength)continue;
-   c.globalAlpha=alpha*item.strength;
-   c.strokeStyle='#d54127';c.lineWidth=.35;c.stroke(item.line);
-   c.strokeStyle=item.color;c.lineWidth=.13;c.stroke(item.line)
-  }
-  c.globalAlpha=alpha
+ if(fibres){
+  drawFibres(c,buf,m,w,h,c.globalAlpha)
  }else if(!compact&&o.fire&&o.embers){
   const alpha=c.globalAlpha;
   c.lineCap='round';
