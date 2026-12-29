@@ -294,6 +294,30 @@ function wakeNearby(sim,parts){
   }
  }
 }
+// A cursor point uses the very same material interpolation as the skin.
+// Invert the deformed point only on pickup, keep the binding off the body.
+function bindHandle(part){
+ const b=part.b,r=b.art.flex;
+ if(!r?.cloud)return;
+ const q=local(b,{x:b.position.x-part.dx,y:b.position.y-part.dy}),m=b.art.mesh||r.base;
+ const x=q.x+m.cx,y=q.y+m.cy;
+ let u=x,v=y;
+ for(let i=0;i<5;i++){
+  const sheet={xy:[u,v]},pos=Surface.project(sheet,r,Iron,Flex,part);
+  part.rest=sheet;part.flex=r;
+  if(Math.abs(x-pos[0])+Math.abs(y-pos[1])<.001)break;
+  u+=x-pos[0];v+=y-pos[1]
+ }
+}
+function followHandle(part){
+ const b=part.b,r=b.art.flex;
+ if(!r?.cloud)return;
+ if(part.flex!==r){bindHandle(part);return}
+ const m=b.art.mesh||r.base,xy=Surface.project(part.rest,r,Iron,Flex,part);
+ const p=world(b,xy[0]-m.cx,xy[1]-m.cy);
+ part.joint.pointB.x=-(part.dx=b.position.x-p.x);
+ part.joint.pointB.y=-(part.dy=b.position.y-p.y)
+}
 function replace(sim,b,source,groups,mode,contours){
  const prior={bounds:{min:{...b.bounds.min},max:{...b.bounds.max}}};
  const o=b.art,a=b.angle,v={...b.velocity},spin=b.angularVelocity,ratio=source.cells.size;
@@ -306,6 +330,9 @@ function replace(sim,b,source,groups,mode,contours){
   const side=j.bodyA===b?'A':'B',v=j['point'+side];
   hinges.push({j,side,p:{x:b.position.x+v.x,y:b.position.y+v.y}})
  }
+ const grip=sim.grab||sim.finalSweep,part=grip?.members.get(b);
+ if(part)followHandle(part);
+ const mark=part&&{x:b.position.x-part.dx,y:b.position.y-part.dy};
  const anchors=sim.lab.nails(b).map(j=>{
   const q=local(b,j.pointA),at=key(Math.floor(q.x+source.cx),Math.floor(q.y+source.cy));
   let index=groups.findIndex(part=>part.has(at));
@@ -383,6 +410,10 @@ function replace(sim,b,source,groups,mode,contours){
   rebuild(sim,body,m,p,a,v,spin,false,pool);
   if(old.sheet&&!contours&&m.cells.size>ratio&&!art.torn)initSurface(body,old.sheet.source.seed);
   result.push(body)
+ }
+ if(mark){
+  const piece=result.find(body=>reaches(body,mark,0));
+  sim.rebindGrip(grip,part,piece,mark)
  }
  for(const {j,index} of anchors){
   if(result[index])sim.lab.bind(j,result[index]);else sim.lab.unhook(j)
@@ -704,17 +735,15 @@ class ParticleWalls{
  begin(sim){
   this.list.length=0;
   if(!sim.pbd.items.length&&!sim.water.drops.length)return;
-  const g=sim.grab||sim.finalSweep;
   for(const b of sim.bodies){
    const o=b.art,m=o.mesh;
    // Thin strokes and compound outlines can have a wall narrower than
    // a single position correction. Keep the existing plow for solid blocks.
    if(!m||b.isSensor||b.pocket||(m.rects.length===1||m.primitive==='ellipse')&&Math.min(o.width,o.height)>.45)continue;
-   const held=g?.members.has(b);
    let pose=this.old.get(b);
    if(!pose)this.old.set(b,pose={});
-   pose.x=b.position.x+(held?g.fromX-g.x:0);
-   pose.y=b.position.y+(held?g.fromY-g.y:0);
+   pose.x=b.position.x;
+   pose.y=b.position.y;
    pose.angle=b.angle;pose.mesh=m;
    this.list.push(b)
   }
@@ -723,7 +752,7 @@ class ParticleWalls{
  // a fixed shelf. Let it drain sideways, or reserve the particles' area
  // between two faces that span the whole field.
  limit(sim,g){
-  let dx=g.x-g.fromX,dy=g.y-g.fromY;
+  let dx=g.target.x-g.fromX,dy=g.target.y-g.fromY;
   if(!dx&&!dy)return;
   for(const {b,ex,ey} of g.parts){
    if(!this.list.includes(b))continue;
@@ -771,7 +800,7 @@ class ParticleWalls{
     if(alongX){dx=sign*allowed;g.vx=0}else{dy=sign*allowed;g.vy=0}
    }
   }
-  g.x=g.fromX+dx;g.y=g.fromY+dy
+  g.target.x=g.fromX+dx;g.target.y=g.fromY+dy
  }
  // Test motion relative to the wall, including the full displacement
  // of a dragged object (its reported velocity can be zero or capped).
@@ -3450,7 +3479,9 @@ function startResize(sim,b,sx,sy){
   Fracture.carry({fronts},frame.loops,[snapshot]);
   if(snapshot.scars)Object.assign(frame,{scars:snapshot.scars,lines:snapshot.lines})
  }
- return {b,sx,sy,box,anchor,fixed,pins,angle:b.angle,
+ const part=sim.grab?.members.get(b);
+ const handle=part&&local(b,{x:b.position.x-part.dx,y:b.position.y-part.dy});
+ return {b,sx,sy,box,anchor,fixed,pins,handle,angle:b.angle,
   art:{...o},mask,frame,patches:new Map(),
   surface:o.sheet&&Surface.commit(o.sheet,o.flex,Iron,Flex)}
 }
@@ -3509,6 +3540,11 @@ function resize(sim,session,p,locked){
   if(b.label==='spring')Body.setInertia(b,Infinity);
   if(pin)Body.setStatic(b,true);
   sim.contain(b)
+ }
+ const held=sim.grab?.members.get(b);
+ if(held&&session.handle){
+  const q=session.handle;
+  sim.rebindGrip(sim.grab,held,b,at((q.x*o.s/N-fixed.x)*kx,(q.y*o.s/N-fixed.y)*ky))
  }
  for(const {j,p:q} of pins){
   const goal=at((q.x*o.s/N-fixed.x)*kx,(q.y*o.s/N-fixed.y)*ky);
@@ -3709,6 +3745,6 @@ function ironField(b,kind,visit){
  }
  return peak
 }
-const Shapes={splinters,initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={bindHandle,followHandle,splinters,initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);

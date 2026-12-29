@@ -522,7 +522,7 @@ function sweepPart(a,b,x,y,dx,dy,hit){
  const left=a.bounds.min,right=a.bounds.max,lo=b.bounds.min,hi=b.bounds.max;
  if(right.x+x+Math.max(0,dx)<lo.x||left.x+x+Math.min(0,dx)>hi.x||
     right.y+y+Math.max(0,dy)<lo.y||left.y+y+Math.min(0,dy)>hi.y)return;
- let enter=-Infinity,exit=1,nx=0,ny=0,depth=Infinity,px=0,py=0;
+ let enter=-Infinity,exit=1,nx=0,ny=0,depth=Infinity,px=0,py=0,span=0,overlapSpan=0;
  for(let i=0;i<2;i++)for(const axis of (i?b:a).axes){
   const u=axis.x,v=axis.y,speed=dx*u+dy*v;
   let amin=Infinity,amax=-Infinity,bmin=Infinity,bmax=-Infinity;
@@ -538,21 +538,22 @@ function sweepPart(a,b,x,y,dx,dy,hit){
   }else{
    const t=(speed>0?l:r)/speed;
    exit=Math.min(exit,(speed>0?r:l)/speed);
-   if(t>enter){enter=t;nx=speed>0?-u:u;ny=speed>0?-v:v}
+   if(t>enter){span=Math.min(amax-amin,bmax-bmin);enter=t;nx=speed>0?-u:u;ny=speed>0?-v:v}
    if(enter>=exit||enter>=hit.t||exit<=0)return
   }
-  if(-l<depth){depth=-l;px=-u;py=-v}
-  if(r<depth){depth=r;px=u;py=v}
+  if(-l<depth){overlapSpan=Math.min(amax-amin,bmax-bmin);depth=-l;px=-u;py=-v}
+  if(r<depth){overlapSpan=Math.min(amax-amin,bmax-bmin);depth=r;px=u;py=v}
  }
  // Allow a tiny initial overlap. Always allow separating motion.
  if(enter<0){
   if(dx*px+dy*py>=-1e-7)return;
   nx=px;ny=py;enter=0
  }
+ hit.span=enter===0?overlapSpan:span;
  hit.overlap=enter===0?Math.max(0,depth):0;hit.t=enter;hit.x=nx;hit.y=ny;hit.body=b.parent
 }
 
-// Sweep the same spans for a pointer, a push chain and an actual throw.
+// Sweep the same spans for a point joint and an actual throw.
 // Only the flight test may stop at the first positive hit.
 function sweep(a,b,x,y,dx,dy,hit,work,any=false){
  const tree=b.parts.length>32&&stable(b),first=b.parts.length>1?1:0;

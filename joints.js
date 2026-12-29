@@ -123,7 +123,54 @@ function project(j,r,k){
 }
 class Solver{
  constructor(){this.rows=new Float64Array(0)}
- solve(bodies,links,dt,iterations,frame){
+ // A world point with a prescribed orientation has a closed form for N
+ // projections. Solve the translation of a selection in one shared frame.
+ // This transient row never enters World, the persistent joint list or undo.
+ pointer(g,dt,iterations,first){
+  const h=dt/Runtime.delta,parts=g.parts;
+  let x=0,y=0,mass=0;
+  for(const part of parts){
+   const b=part.b,j=part.joint,q=j.pointB;
+   if(b.isStatic)continue;
+   const weight=b.mass;
+   rotate(q,b.angle-j.angleB);j.angleB=b.angle;
+   x+=(b.position.x+q.x)*weight;y+=(b.position.y+q.y)*weight;mass+=weight
+  }
+  if(!mass)return;
+  const j=parts[0].joint,p=j.pointA;
+  x/=mass;y/=mass;
+  const dx=p.x-x,dy=p.y-y,d=Math.hypot(dx,dy);
+  // dt-normalised projection, including the two passes on a split step.
+  const k=1-Math.pow(1-j.stiffness,iterations*h);
+  const gain=!first&&!g.touch?1:d>j.length?Math.max(k*(1-j.length/d),1-g.span*.18/d):0;
+  x+=dx*gain;y+=dy*gain;
+  if(g.safe){
+   const sx=p.x-g.fromX,sy=p.y-g.fromY;
+   const t=Math.max(0,Math.min(1,((x-g.fromX)*sx+(y-g.fromY)*sy)/(sx*sx+sy*sy||1)));
+   x=g.fromX+sx*t;y=g.fromY+sy*t
+  }
+  for(const part of parts){
+   const b=part.b,j=part.joint,q=j.pointB;
+   if(b.isStatic)continue;
+   const turn=(part.angle-b.angle)*j.angularStiffness;
+   rotate(q,turn);j.angleB=b.angle+turn;
+   const u=x-q.x-b.position.x,v=y-q.y-b.position.y;
+   part.cx=u;part.cy=v;part.ca=turn;
+   const imp=b.constraintImpulse;
+   imp.x+=u;imp.y+=v;imp.angle+=turn;
+   b.position.x+=u;b.position.y+=v;b.angle+=turn;
+   // Position projection can be much larger than an impact. Only the
+   // resolved displacement, bounded by the contact speed, transfers energy.
+   const prev=b.positionPrev,scale=1-j.damping;
+   let vx=(b.position.x-prev.x)*scale,vy=(b.position.y-prev.y)*scale;
+   const limit=g.speed*h,f=Math.min(1,limit/(Math.hypot(vx,vy)||1));
+   vx*=f;vy*=f;
+   prev.x=b.position.x-vx;prev.y=b.position.y-vy;
+   b.velocity.x=vx;b.velocity.y=vy;
+   b.anglePrev+=turn*(1-j.angularStiffness);b.angularVelocity=b.angle-b.anglePrev
+  }
+ }
+ solve(bodies,links,dt,iterations,frame,grip){
   // The residual correction decays even after the last pin is removed.
   let warm=false;
   for(let i=0;i<bodies.length;i++){
@@ -141,13 +188,20 @@ class Solver{
     }
     for(let k=end;k>=this.mobile;k-=stride)project(links[r[k]],r,k)
    }
-  }else if(!warm)return;
+  }else if(!warm&&!grip)return;
+  if(grip)this.pointer(grip,dt,iterations,frame!==undefined);
   // Commit geometry once, not once per joint. Wake in scene order.
   for(let i=0;i<bodies.length;i++){
    const b=bodies[i],p=b.constraintImpulse;
    if(b.isStatic||(!p.x&&!p.y&&!p.angle))continue;
    Sleeping.set(b,false);
    transform(b,p.x,p.y,p.angle,frame);
+   // Never warm-start a cursor displacement. A throw or a reversal
+   // must not replay even a fraction of the last target error.
+   if(grip&&grip.members.has(b)){
+    const part=grip.members.get(b);
+    p.x-=part.cx;p.y-=part.cy;p.angle-=part.ca
+   }
    p.angle*=.4;p.x*=.4;p.y*=.4
   }
  }

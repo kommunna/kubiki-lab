@@ -45,7 +45,9 @@ function measure(dir,check){
  for(const args of grids){
   const values=trial(S,M,null,...args);
   console.log('grid',args.join('/'),values.map(x=>x.toFixed(2)).join(' '));
-  if(check)assert(values[0]<2&&values[2]>45)
+  // A pressed block may yield after the pointer stops. Test the final
+  // error and the entire stroke, as well as displacement of the pile.
+  if(check)assert(values[0]<6&&values[1]<12&&values[2]>45)
  }
  for(let i=0;i<12;i++){
   const [dx,dy]=[[340,0],[360,-360],[0,-520],[180,-600],[-250,-400]][i%5];

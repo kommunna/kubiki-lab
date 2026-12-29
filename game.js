@@ -1443,7 +1443,7 @@ function end(e){
 }
 window.addEventListener('pointerup',end);
 window.addEventListener('pointercancel',end);
-window.addEventListener('blur',()=>{end();mouse=null;touches.clear();pinch=null});
+window.addEventListener('blur',()=>{end();sim.finalSweep=null;mouse=null;touches.clear();pinch=null});
 window.addEventListener('keydown',e=>{
  if(book.open&&!offer.open&&['ArrowLeft','ArrowRight'].includes(e.key)){
   e.preventDefault();turnPage(e.key==='ArrowRight'?1:-1);return
@@ -1454,6 +1454,7 @@ window.addEventListener('keydown',e=>{
   if(e.target?.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return;
   const code=e.code||'Key'+e.key?.toUpperCase();
   if(code==='KeyZ'||!e.shiftKey&&['KeyC','KeyV'].includes(code)){
+   if(code==='KeyZ'&&gesture?.mode==='grab'&&!e.repeat)end();
    if(gesture||pinch||!$('progress').hidden)return;
    e.preventDefault();
    if(e.repeat)return;

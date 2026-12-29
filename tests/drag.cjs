@@ -21,23 +21,30 @@ function trial(S,Body,[cols,rows,dx,dy,frames,loose],seed){
  for(let i=0;i<(loose?280:210);i++)s.tick();
  const at={...b.position};
  s.hold(b,{...at},[b],0);
- let err=0,max=0;
+ let err=0,max=0,contact=false;
  for(let f=1;f<=frames+18;f++){
   const t=Math.min(1,f/frames),p={x:at.x+dx*t,y:Math.min(770,at.y+dy*t)};
   if(f<=frames)s.move(p,16*f);
   s.tick();
+  if(s.engine.pairs.list.some(p=>p.isActive&&[p.collision.parentA,p.collision.parentB].includes(b)&&!p.collision.parentA.isStatic&&!p.collision.parentB.isStatic))contact=true;
   err=Math.hypot(p.x-b.position.x,p.y-b.position.y);
   max=Math.max(max,err)
  }
- return [err,max]
+ return [err,max,contact]
 }
 function measure(dir,check){
  const S=require(path.join(dir,'physics')),M=require('../tools/checkout.cjs')(dir);
  console.log('drag: final and worst pointer error (px)');
  for(const [i,args] of cases.entries()){
-  const [err,max]=trial(S,M.Body,args,i<4?71:42+i-4);
+  const [err,max,contact]=trial(S,M.Body,args,i<4?71:42+i-4);
   console.log(args.join('/'),err.toFixed(2),max.toFixed(2));
-  if(check)assert(err<2&&max<12)
+  if(check){
+   assert(err<2);
+   // One 300 px event crosses five blocks. It must first form a real
+   // contact and continue under pressure, not jump to the last block.
+   if(args[4]===1)assert(contact&&max>200&&max<300);
+   else assert(max<12)
+  }
  }
 }
 if(process.argv[2])measure(path.resolve(process.argv[2]),false);

@@ -235,7 +235,12 @@ class FrameBudget{
   return Math.min(hasSand?3:6,due)
  }
  fits(steps,spent){
-  return !this.limited||spent+spent/steps+this.paint<=this.budget
+  // A single costly contact can exhaust the frame even with two bodies.
+  // Drop only whole overdue ticks when overloaded. Keep the fractional
+  // clock and normal catch-up for inexpensive simulations.
+  if(spent+spent/steps+this.paint<=this.budget)return true;
+  this.credit%=1;
+  return false
  }
  apply(sim){
   const q=sim.pbd;

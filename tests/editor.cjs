@@ -361,6 +361,20 @@ assert.equal(sim.bodies.length,4);assert.ok(sim.pick({x:420,y:420})&&sim.pick({x
 undoKey();assert.equal(sim.bodies.length,2);
 world.pointerdown(alt(400,700));assert.equal(gesture.mode,'pan');window.pointerup(alt(400,700));
 window.keydown({ctrlKey:true,code:'KeyV',target:{tagName:'INPUT'},preventDefault(){throw Error('intercepted text')}});
+sim.clear();sim.paused=false;mode('pointer');undoStack.length=redoStack.length=0;
+sim.gravity(0,0);sim.add('cube',200,300);
+for(const cancel of ['pointercancel','blur','undo']){
+ const a=sim.bodies[0],x=a.position.x,y=a.position.y;
+ world.pointerdown({...pointer(x,y),timeStamp:20});
+ window.pointermove({...pointer(x+72,y),timeStamp:36});
+ assert(sim.grab);
+ if(cancel==='undo'){undoKey();assert.equal(sim.bodies[0].position.x,x)}
+ else if(cancel==='blur')window.blur();
+ else window.pointercancel({...pointer(x+72,y),type:'pointercancel',timeStamp:37});
+ assert(!gesture&&!sim.grab&&!sim.finalSweep);
+ assert.equal(sim.engine.world.constraints.length,0)
+}
+console.log('OK: pointercancel, window blur and undo during drag');
 console.log('OK: independent clipboard, group offsets, attachments, Alt drag, undo/redo and branching');
 
 
@@ -374,6 +388,9 @@ assert.equal(sim.water.drops.at(-1).fluid,'ferro');
 assert.equal(sim.water.drops[3].x,wet.xyv[12]);
 shortcut('KeyZ',true);assert.equal(sim.water.drops.length,0);
 undoKey();sim.paused=false;
+// Isolate normal low-cost catch-up from host speed. FrameBudget's
+// heavy-step path is exercised separately, even in a two-body scene.
+const hostClock=performance;performance={now:()=>0};
 const t0=sim.t;
 assert.ok(sim.water.drops.length>=1500);
 frame(last+100);
@@ -382,6 +399,7 @@ frame(last+250);
 assert.ok(sim.t-t0<=.2+.00001);
 frame(last+16);frame(last+18);
 assert.ok(Math.abs(sim.t-t0-23/60)<1e-6,'carry all elapsed time over to the next frames');
+performance=hostClock;
 console.log('OK: paused mixed liquids, undo/redo and bounded catch-up');
 moveItem('cube','wood');const order=tray.slice();loadTray();
 assert.equal(tray.join(),order.join());assert(tray.indexOf('cube')>tray.indexOf('wood'));

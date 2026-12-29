@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Сравнение захвата</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4efe8;color:#524437;font:16px/1.45 system-ui,sans-serif}
+main{width:min(1080px,94%);margin:24px auto}
+a{color:#ac402e;font-weight:650;text-decoration:none}
+header,nav,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(23px,3vw,34px);line-height:1.2;letter-spacing:-.04em;margin:4px 0}
+small,footer,p{color:#756554;font-size:14px}
+p{margin:6px 0 15px}
+.brand{font-weight:750;color:#ac402e;letter-spacing:.11em;font-size:13px}
+button,select{font:inherit;font-weight:600;cursor:pointer;background:#fffcf8;color:inherit;padding:9px 13px;border:1px solid #e4d7c6;border-radius:12px}
+button:hover,select:hover{border-color:#b65a3e}
+button:focus-visible,select:focus-visible,canvas:focus-visible{outline:3px solid #4d86a9}
+#versions{display:flex;gap:3px;padding:4px;background:#e9dfd2;border-radius:14px}
+#versions button{background:transparent;border:none;padding:7px 15px}
+#versions [aria-pressed=true]{background:#fffcf8;box-shadow:0 2px 3px #60341020;color:#a33b2a}
+#auto{background:#a83c2e;color:white;border:1px solid #a83c2e}#auto:hover{background:#8c3026}
+select{flex:1}
+.scene{background:#fffaf4;border:1px solid #eadfce;overflow:hidden;border-radius:17px;margin:14px 0 10px;display:grid;place-items:center}
+canvas{display:block;width:100%;height:auto;max-height:58vh;object-fit:contain;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+dl{display:grid;grid-template-columns:repeat(5,1fr);margin:0 0 12px;gap:9px}
+dl div{padding:10px 14px;background:#fffaf5;border-radius:13px}
+dt{font-size:13px;color:#7e6a58}
+dd{font-size:clamp(18px,2.1vw,25px);font-weight:700;font-variant-numeric:tabular-nums;margin:0}
+table{width:100%;margin-bottom:14px;border-spacing:0;border-radius:12px;background:#fffaf4;font-size:clamp(12px,1.5vw,15px);font-variant-numeric:tabular-nums}
+td,th{padding:7px 4px;text-align:right}td:first-child,th:first-child{text-align:left;padding-left:12px}td:last-child,th:last-child{padding-right:12px}td{border-top:1px solid #ede2d6}
+#report{font-weight:550;color:#625341}
+#status{font-weight:600}progress{width:140px;accent-color:#b14a35}
+@media(max-width:850px){nav{gap:7px}#versions{width:100%}#versions button{flex:auto;font-size:14px;padding:8px 4px}dl{grid-template-columns:repeat(3,1fr)}dl div{padding:8px}main{margin:15px auto}nav>*{font-size:14px}select{flex-basis:100%}footer{gap:5px}}
+</style>
+<main>
+<header><div class="brand">КУБИКИ / ЛАБОРАТОРИЯ</div><a href="../">К игре ↗</a></header>
+<h1>Как тянется кубик</h1>
+<p>Потяните любую фигуру или запустите одинаковое движение красного кубика. Смена движка возвращает сцену в исходное состояние.</p>
+<nav>
+<div id="versions" aria-label="Движок">
+<button data-key="A">A · v124</button><button data-key="B">B · Matter.js</button><button data-key="C" aria-pressed="true">C · v125</button>
+</div>
+<select id="scene" aria-label="Сцена">
+<option value="stack">Stack · 50 кубиков</option><option value="228">Плотная куча · 228</option>
+<option value="lock">Ряд с упором</option><option value="2">Два кубика</option>
+<option value="start">Начальная сцена</option>
+<option value="50">Стопка · 50</option><option value="100">Стопка · 100</option>
+<option value="200">Стопка · 200</option><option value="300">Стопка · 300</option>
+</select>
+<button id="reset">Сбросить</button><button id="auto">▶ Сравнить все</button>
+</nav>
+<div class="scene"><canvas aria-label="Поле для перетаскивания" width="800" height="600"></canvas></div>
+<dl>
+<div><dt>Кадров/с</dt><dd id="fps">—</dd></div>
+<div><dt>Такт, мс</dt><dd id="cost">—</dd></div>
+<div><dt>P95, мс</dt><dd id="tail">—</dd></div>
+<div><dt>Отставание, px</dt><dd id="lag">—</dd></div>
+<div><dt>Пересечение, px</dt><dd id="depth">—</dd></div>
+</dl>
+<footer><span id="status" role="status">Ручное управление</span><progress value="0" max="1"></progress><span>Шаг 1/60 с · Matter.js 0.20.0</span></footer>
+<p id="report"></p>
+<table hidden><thead><tr><th>Движок</th><th>FPS</th><th>Такт, мс</th><th>P95</th><th>Макс.</th><th>Лаг, px</th></tr></thead><tbody></tbody></table>
+<small>В повторе такт включает ввод и физику. Во время повтора один такт приходится на кадр. Медианы и P95 рассчитаны по тактам захвата. Через секунду симуляции измеряется остаточное пересечение. Во всех режимах используется одна упрощённая отрисовка для сравнения движков.</small>
+</main>
+<!-- controls -->
+<script src="../world.js?v=122"></script>
+<script src="../contacts.js?v=124"></script>
+<script src="../geometry.js?v=123"></script>
+<script src="../bodies.js?v=122"></script>
+<script src="../flip.js?v=47"></script>
+<script src="../water.js?v=120"></script>
+<script src="../grains.js?v=120"></script>
+<script src="../pbd.js?v=120"></script>
+<script src="../joints.js?v=125"></script>
+<script src="../lab.js?v=122"></script>
+<script src="../flex.js?v=113"></script>
+<script src="../surface.js?v=114"></script>
+<script src="../fracture.js?v=115"></script>
+<script src="../iron.js?v=124"></script>
+<script src="../shapes.js?v=125"></script>
+<script src="../buoyancy.js?v=120"></script>
+<script src="../contours.js?v=125"></script>
+<script src="../rigid.js?v=125"></script>
+<script src="../physics.js?v=125"></script>
+<script src="grip-scene.js"></script>
+<script>
+'use strict';
+if(typeof OldGrip==='undefined')location.replace('../versions/v125/grip.html');
+const byId=id=>document.getElementById(id),canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
+const table=document.querySelector('table'),summary=document.querySelector('tbody');
+let comparison=false;
+const select=byId('scene'),progress=document.querySelector('progress'),buttons=[...document.querySelectorAll('[data-key]')];
+let version='C',trial,active=null,auto=0,last=0,credit=0,stats=[],running=true,started=0,finish=0;
+const decimal=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:2});
+function reset(play=false){
+ active=null;trial?.dispose();
+ const api=version==='C'?globalThis:version==='A'?OldGrip:ReferenceGrip;
+ trial=gripScene(api,select.value);
+ const {w,h}=trial;
+ canvas.width=w;canvas.height=h;
+ canvas.style.width='min(100%,'+(w/h*58)+'vh)';
+ last=0;credit=0;stats=[];auto=play?1:0;running=true;finish=0;progress.value=0;
+ byId('status').textContent=play?'Повтор траектории':'Ручное управление';
+ byId('report').textContent='';
+ for(const k of ['fps','cost','tail','lag','depth'])byId(k).textContent='—';
+ paint()
+}
+function paint(){
+ const {blocks,walls,w,h,block,target}=trial;
+ ctx.clearRect(0,0,w,h);
+ ctx.fillStyle='#efe2d1';for(const a of walls)ctx.fillRect(a.bounds.min.x,a.bounds.min.y,a.bounds.max.x-a.bounds.min.x,a.bounds.max.y-a.bounds.min.y);
+ const colors=['#eeb766','#edb46e','#e5a354','#f1c67c'];
+ for(let i=0;i<blocks.length;i++){
+  const a=blocks[i],v=a.vertices;
+  ctx.beginPath();ctx.moveTo(v[0].x,v[0].y);
+  for(let j=1;j<v.length;j++)ctx.lineTo(v[j].x,v[j].y);
+  ctx.closePath();
+  ctx.fillStyle=a===block?'#d85c45':a.isStatic?'#798998':colors[i%4];ctx.fill();
+  ctx.lineWidth=1.6;ctx.strokeStyle='#76472980';ctx.stroke();
+  ctx.beginPath();ctx.moveTo(a.position.x,a.position.y);
+  ctx.lineTo(a.position.x+Math.cos(a.angle)*12,a.position.y+Math.sin(a.angle)*12);
+  ctx.lineWidth=3;ctx.strokeStyle=a===block||a.isStatic?'#fff5dc':'#ad682e88';ctx.stroke()
+ }
+ if(target){
+  const q=trial.anchor();
+  ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(target.x,target.y);
+  ctx.lineWidth=3;ctx.strokeStyle='#553e37';ctx.stroke();
+  ctx.beginPath();ctx.arc(target.x,target.y,7,0,Math.PI*2);ctx.fillStyle='white';ctx.fill();ctx.stroke()
+ }
+}
+function point(e){
+ const r=canvas.getBoundingClientRect();
+ return {x:(e.clientX-r.left)*trial.w/r.width,y:(e.clientY-r.top)*trial.h/r.height}
+}
+function down(e){
+ if(active!==null||e.button!==0)return;
+ const p=point(e);
+ for(const a of trial.blocks){
+  if(a.isStatic||!Contours.insideConvex(a.vertices,p))continue;
+  if(trial.target)trial.release(Infinity);
+  auto=0;running=true;stats=[];last=0;active=e.pointerId;comparison=false;
+  canvas.setPointerCapture(active);trial.hold(a,p,e.timeStamp);
+  byId('status').textContent='Ручное управление';byId('report').textContent='';progress.value=0;
+  break
+ }
+}
+function end(e){
+ if(active===null||e&&e.pointerId!==active)return;
+ if(e?.type==='pointerup')trial.move(point(e),e.timeStamp);
+ trial.release(e?.type==='pointerup'?e.timeStamp:Infinity);active=null
+}
+canvas.onpointerdown=down;canvas.onpointermove=e=>{if(active===e.pointerId)trial.move(point(e),e.timeStamp)};
+canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=end;
+window.addEventListener('blur',()=>end());
+buttons.forEach(b=>b.onclick=()=>{
+ comparison=false;version=b.dataset.key;
+ for(const btn of buttons)btn.setAttribute('aria-pressed',String(btn===b));
+ reset()
+});
+select.onchange=byId('reset').onclick=()=>{comparison=false;table.hidden=true;reset()};
+function nextVersion(id){
+ version=id;
+ for(const btn of buttons)btn.setAttribute('aria-pressed',String(btn.dataset.key===id));
+ reset(true)
+}
+byId('auto').onclick=()=>{summary.replaceChildren();table.hidden=true;comparison=true;nextVersion('A')};
+function show(fps){
+ if(!stats.length)return;
+ const times=stats.map(a=>a.ms).sort((a,b)=>a-b),mid=times.length>>1;
+ const median=key=>stats.map(a=>a[key]).sort((a,b)=>a-b)[mid];
+ byId('fps').textContent=decimal(fps);
+ byId('cost').textContent=decimal(times[mid]);
+ byId('tail').textContent=decimal(times[Math.ceil(times.length*.95)-1]);
+ byId('lag').textContent=decimal(median('lag'));
+ byId('depth').textContent=decimal(median('depth'))
+}
+function record(){
+ const row=summary.insertRow(),peak=Math.max(...stats.map(r=>r.ms));
+ for(const value of [{A:'v124',B:'Matter.js',C:'v125'}[version],...['fps','cost','tail'].map(k=>byId(k).textContent),decimal(peak),byId('lag').textContent]){
+  row.insertCell().textContent=value
+ }
+ table.hidden=false
+}
+function frame(now){
+ const elapsed=last?Math.max(0,now-last):0;
+ last=now;
+ if(auto){
+  if(auto===1)started=performance.now();
+  if(auto===trial.end+1){
+   finish=performance.now();
+   byId('status').textContent='После отпускания'
+  }
+  const r=trial.run(auto);
+  if(auto<=trial.end)stats.push(r);
+  if(auto%6===0&&auto<=trial.end)show(stats.length*1000/(performance.now()-started||1));
+  progress.value=auto/(trial.end+60);
+  if(auto++===trial.end+60){
+   running=false;auto=0;
+   const fps=1000*stats.length/(finish-started);
+   show(fps);
+   byId('report').textContent='Максимум за такт '+decimal(Math.max(...stats.map(a=>a.ms)))+' мс. Пиковое пересечение '+decimal(Math.max(...stats.map(a=>a.depth)))+' px. Через секунду после отпускания '+decimal(r.depth)+' px.';
+   byId('status').textContent='Повтор завершён';
+   if(comparison){
+    record();
+    if(version==='C')comparison=false;
+    else nextVersion(version==='A'?'B':'C')
+   }
+  }
+  paint()
+ }else if(running){
+  credit=Math.min(2,credit+elapsed*.06);
+  const t=performance.now();
+  if(credit>=1){
+   trial.step();credit--;
+   const ms=performance.now()-t,q=trial.anchor(),p=trial.target;
+   stats.push({ms,now,lag:p?Math.hypot(q.x-p.x,q.y-p.y):0,depth:trial.depth(trial.held||trial.block)});
+   if(stats.length>60)stats.shift();
+   if(stats.length>1&&now-(show.at||0)>200){
+    show.at=now;show(1000*(stats.length-1)/(now-stats[0].now))
+   }
+   paint()
+  }
+ }
+ requestAnimationFrame(frame)
+}
+if(typeof OldGrip!=='undefined'){reset();requestAnimationFrame(frame)}
+</script>
+</html>

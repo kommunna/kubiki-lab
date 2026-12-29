@@ -128,8 +128,9 @@ for(const weight of [30,60]){
  // The falling end can develop a second hinge on impact.
  tick(wood,140);assert.equal(wood[1].lab.joints.includes(first),weight===30)
 }
-// A full room with horizontal and vertical ropes. A captured mass can
-// change inside a substep, then revert immediately when the user lets go.
+// A full room with horizontal and vertical ropes. Compare to the
+// frozen solver up to input, then validate each engine independently.
+// Their pointer constraints intentionally have different equations.
 {
  const rooms=versions.map(Engine=>{
   const room=new Engine(2400,1340,60);
@@ -149,10 +150,19 @@ for(const weight of [30,60]){
  }
  for(let i=1;i<=30;i++){
   for(const room of rooms)room.move(pt(1176+6*i,1024+i*3),16*i);
-  tick(rooms,1)
+  for(const room of rooms){
+   room.tick();
+   const b=room.bodies[287];
+   assert(Math.hypot(b.position.x-(1176+6*i),b.position.y-(1024+i*3))<30);
+   assert.equal(room.engine.world.constraints.length,588)
+  }
  }
- for(const room of rooms)room.release(486);
- tick(rooms,40);
+ for(const room of rooms){
+  room.release(486);
+  assert(!room.grab);
+  for(let i=0;i<40;i++)room.tick();
+  for(const b of room.bodies)assert(Number.isFinite(b.position.x+b.position.y+b.angle+b.speed))
+ }
  for(const room of rooms)assert.equal(room.engine.world.constraints.length,588)
 }
 // A fixed body created with isStatic set used to lose its finite inertia

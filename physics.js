@@ -60,8 +60,30 @@ function fingerContact(body,start,ux,uy,length,r,left,top,right,bottom){
  }
  return hit
 }
+// Tuning for the transient cursor constraint. Distances are multiples of
+// the local contact span or the scene unit, never absolute pixel cutoffs.
+const pointer={stiffness:.16,damping:.22,angularStiffness:1,length:.01,
+ correction:24,impact:.46,penetration:.84,slides:2};
+function gripPart(b,p,target,settings){
+ const dx=b.position.x-p.x,dy=b.position.y-p.y;
+ const joint=Joints.create({...settings,label:'Pointer',pointA:target,bodyB:b,pointB:{x:-dx,y:-dy}});
+ const part={b,dx,dy,angle:b.angle,joint,contacts:new Set(),cx:0,cy:0,ca:0};
+ gripSize(part);
+ Shapes.bindHandle(part);
+ return part
+}
+function gripSize(part){
+ const b=part.b;
+ let ex=0,ey=0;
+ for(const v of b.vertices){
+  ex=Math.max(ex,Math.abs(v.x-b.position.x));
+  ey=Math.max(ey,Math.abs(v.y-b.position.y))
+ }
+ part.ex=ex;part.ey=ey;part.mesh=b.art.mesh;part.scale=b.art.s
+}
 class Sandbox{
  constructor(w,h,size,notify=()=>{}){
+  this.pointer={...pointer};
   this.engine=Rigid.create({reuseContacts:true,enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
   this.engine.gravity.y=.9;
   this.rebounds=new Map();
@@ -215,6 +237,7 @@ class Sandbox{
   if(Math.abs(sum)>=2*Math.PI)this.earn('orbital')
  }
  onPause(){
+  this.finalSweep=null;
   if(this.bodies.some(b=>b.label==='bomb'&&b.art.fuse>0&&b.art.fuse<.1))this.earn('control')
  }
  countRubber(){
@@ -514,10 +537,6 @@ class Sandbox{
   if(o.resizing){
    const k=1+clamp(target-o.s,-s*.019,s*.019)/o.s;
    this.scaleSolid(b,k);
-   for(const g of [this.grab,this.finalSweep]){
-    const part=g?.parts.find(p=>p.b===b);
-    if(part){part.ex*=k;part.ey*=k}
-   }
    this.spongeMass(b);Sleeping.set(b,false)
   }
  }
@@ -594,7 +613,16 @@ class Sandbox{
    this.fusions.push({a,b,p:{x:(p.x+q.x)/2,y:(p.y+q.y)/2,nx:n.x,ny:n.y}});
    pair.isSensor=true;return
   }
-  const speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y)*(this.flightRate||1);
+  let speed=Math.abs((a.velocity.x-b.velocity.x)*n.x+(a.velocity.y-b.velocity.y)*n.y)*(this.flightRate||1);
+  // A projection that only pays off target error is not a new blow.
+  // Preserve the actual incoming speed of a free striking body.
+  const g=this.grab||this.finalSweep;
+  if(g&&(g.members.has(a)||g.members.has(b))){
+   const other=g.members.has(a)?b:a;
+   const incoming=Math.abs(other.velocity.x*n.x+other.velocity.y*n.y)*(this.flightRate||1);
+   const stroke=g.pending?Math.abs(g.vx*n.x+g.vy*n.y):0;
+   speed=Math.min(speed,incoming+Math.min(stroke,this.size*.25))
+  }
   for(let side=0;side<2;side++){
    const obj=side?b:a,other=side?a:b;
    if((obj.label==='sponge'||obj.label==='rubber')&&!obj.isStatic&&other.isStatic&&
@@ -690,6 +718,7 @@ class Sandbox{
   for(const f of [...this.balloons])if(f.owner===b)this.pop(f);
   for(const key of ['grab','finalSweep']){
    if(!this[key])continue;
+   this[key].members.delete(b);
    this[key].parts=this[key].parts.filter(part=>part.b!==b);
    if(!this[key].parts.length)this[key]=null
   }
@@ -994,7 +1023,10 @@ class Sandbox{
   this.release();
   this.finalSweep=null;
   if((b.isStatic&&!b.isSensor)||this.lab.nails(b).length)return;
-  const all=Array.from(group);
+  const all=Array.from(group),target={x:p.x,y:p.y};
+  // Keep the clicked member as the reference frame for a selection.
+  const index=all.indexOf(b);
+  if(index>0)[all[0],all[index]]=[b,all[0]];
   const parts=all.filter(a=>(!a.isStatic||a.isSensor)&&!this.lab.nails(a).length&&!all.includes(a.pocket?.host)).map(b=>{
    this.unpack(b);
    Sleeping.set(b,false);
@@ -1006,11 +1038,9 @@ class Sandbox{
    if(b.label==='stone'){o.grabY=b.position.y;o.dropped=false}
    o.grabs=(o.grabs||0)+1;if(o.grabs>=30)this.earn('hands');
    b.art.flight=null;b.art.wallsHit=0;
-   // Swept bounds may include the old velocity. Use the actual shape.
-   const ex=Math.max(...b.vertices.map(v=>Math.abs(v.x-b.position.x)));
-   const ey=Math.max(...b.vertices.map(v=>Math.abs(v.y-b.position.y)));
-   return {b,dx:b.position.x-p.x,dy:b.position.y-p.y,angle:b.angle,ex,ey}
+   return gripPart(b,p,target,this.pointer)
   });
+  if(!parts.length)return;
   // Wake only the stack that may have lost its support. A remote
   // sleeping pile should stay asleep when a new handle is picked up.
   const stack=new Set(parts.map(p=>p.b)),gap=this.size*.067;
@@ -1023,216 +1053,212 @@ class Sandbox{
     Sleeping.set(other,false);stack.add(other)
    }
   }
-  this.grab={parts,members:new Set(parts.map(p=>p.b)),x:p.x,y:p.y,fromX:p.x,fromY:p.y,vx:0,vy:0,last:time}
+  this.grab={parts,members:new Map(parts.map(p=>[p.b,p])),target,hit:{},pins:new Set(),
+   x:p.x,y:p.y,fromX:p.x,fromY:p.y,vx:0,vy:0,last:time,pending:false}
  }
- // Plan a local, simultaneous displacement. A row can move as a unit,
- // but no part of it is teleported if the far end is blocked.
- pushChain(g,first,sx,sy,mode='normal'){
-  const lift=mode==='lift',parallel=mode==='slide'||lift;
-  const moves=new Map(),queue=[],hit={t:1},slop=this.size*.002;
-  const limit=Math.hypot(sx,sy)*1.5+slop;
-  const schedule=(b,x,y)=>{
-   // Bound revisits even if the contact graph contains a closed loop.
-   if(b.isStatic||this.lab.nails(b).length||queue.length>=(lift?180:80))return false;
-   let m=moves.get(b);
-   if(!m){m={x:0,y:0,queued:false};moves.set(b,m)}
-   x+=m.x;y+=m.y;
-   if(Math.hypot(x,y)>limit)return false;
-   // Resting bodies may already overlap the floor by the solver tolerance.
-   // Preserve tangential motion without increasing that penetration.
-   let u=x,v=y;
-   for(const p of b.vertices){
-    u=clamp(u,Math.min(0,-p.x),Math.max(0,this.w-p.x));
-    v=clamp(v,Math.min(0,-p.y),Math.max(0,this.h-p.y))
+ rebindGrip(g,part,piece,mark){
+  const i=g.parts.indexOf(part);
+  g.members.delete(part.b);
+  if(!piece||piece.isStatic||this.lab.nails(piece).length){
+   g.parts.splice(i,1);
+   if(!g.parts.length){
+    if(this.grab===g)this.grab=null;
+    if(this.finalSweep===g)this.finalSweep=null
    }
-   // A diagonal contact can open by sliding along the floor. Resolve
-   // just the missing normal distance on the remaining free axis.
-   const nx=x-m.x,ny=y-m.y,missing=(x-u)*nx+(y-v)*ny;
-   if(missing>slop*Math.hypot(nx,ny)){
-    if(x===u&&Math.abs(nx)>.45*Math.abs(ny))u+=missing/nx;
-    else if(y===v&&Math.abs(ny)>.45*Math.abs(nx))v+=missing/ny;
-    else return false;
-    if(Math.hypot(u,v)>limit*1.3)return false;
-    for(const p of b.vertices)if(p.x+u<Math.min(0,p.x)||p.x+u>Math.max(this.w,p.x)||
-     p.y+v<Math.min(0,p.y)||p.y+v>Math.max(this.h,p.y))return false
-   }
-   m.x=u;m.y=v;
-   if(!m.queued){m.queued=true;queue.push(b)}
-   return true
-  };
-  if(!schedule(first,sx,sy))return false;
-  for(let k=0;k<queue.length;k++){
-   // Largest lift first. The remaining displacement can only decrease
-   // along an upward path, so a settled neighbour needs no second visit.
-   if(lift){
-    for(let i=k+1;i<queue.length;i++)if(moves.get(queue[i]).y<moves.get(queue[k]).y){
-     const x=queue[k];queue[k]=queue[i];queue[i]=x
-    }
-   }
-   const a=queue[k],m=moves.get(a);
-   m.queued=false;
-   for(const b of this.bodies){
-    if(b===a||b.isSensor||b.pocket||b.art.broken||(!lift&&g.members.has(b)))continue;
-    const dest=moves.get(b),dx=m.x-(dest?.x||0),dy=m.y-(dest?.y||0);
-    if(b.bounds.max.x<a.bounds.min.x+Math.min(0,dx)||b.bounds.min.x>a.bounds.max.x+Math.max(0,dx)||
-       b.bounds.max.y<a.bounds.min.y+Math.min(0,dy)||b.bounds.min.y>a.bounds.max.y+Math.max(0,dy))continue;
-    if(b.label==='jelly'&&a.label!=='jelly'||a.label==='plastic'&&b.label==='plastic')continue;
-    if(!Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
-    hit.t=1;
-    Contours.sweep(a,b,0,0,dx,dy,hit,this.engine.detector.contours);
-    if(hit.t>=1)continue;
-    const d=-(dx*hit.x+dy*hit.y)*(1-hit.t);
-    if(d<=(lift?this.size*.011:slop))continue;
-    if(lift&&g.members.has(b)){
-     if(d>this.size*.05)return false;
-     continue
-    }
-    // Where a wedge bears on the floor, sliding the contacting row
-    // together can free it without driving its bottom neighbour down.
-    if(parallel){
-     if(!schedule(b,dx*(1-hit.t),dy*(1-hit.t)))return false;
-     continue
-    }
-    const shift=d+Math.min(slop,hit.overlap)+.001;
-    if(!schedule(b,-hit.x*shift,-hit.y*shift))return false
+   return
+  }
+  g.parts[i]=gripPart(piece,mark,g.target,this.pointer);
+  g.members.set(piece,g.parts[i])
+ }
+ // Restrict only the requested translation, never move a neighbour.
+ // Static contours get a hard stop, moving ones a finite contact interval.
+ // A second sweep covers a change of direction along an oblique wall.
+ guide(g,edit=false){
+  const config=this.pointer,hit=g.hit,pins=g.pins;
+  pins.clear();
+  for(const j of this.lab.joints)if(!j.bodyA)pins.add(j.bodyB);
+  // A single splinter can have a hundred tiny internal triangle edges.
+  // Once the detector reports physical contact, use the parent pair for
+  // CCD on short strokes, not the thinnest individual triangle.
+  if(!edit&&g.parts.some(p=>p.b.parts.length>1)){
+   for(const pair of this.engine.pairs.list){
+    if(!pair.isActive||pair.isSensor)continue;
+    const {parentA:a,parentB:b}=pair.collision;
+    g.members.get(a)?.contacts.add(b);
+    g.members.get(b)?.contacts.add(a)
    }
   }
-  if(mode==='probe')return true;
-  for(const [b,move] of moves){
-   if(b.isSleeping)Sleeping.set(b,false);
-   Body.translate(b,move)
-  }
-  return true
- }
- // Resolve against actual convex parts, not a bounding rectangle spanning
- // empty cutouts. A shared translation keeps the selection rigid.
- dragPath(g,dx,dy,preview=false,approach=false){
-  let x=0,y=0;
-  if(preview)g.blocked=null;
-  const hit={t:1,x:0,y:0};
-  for(let pass=0;pass<(preview?3:10)&&(Math.abs(dx)+Math.abs(dy))>1e-7;pass++){
-   hit.t=1;
-   for(const {b:a} of g.parts){
-    if(a.isSensor)continue;
-    const min=a.bounds.min,max=a.bounds.max;
-    if(pass){
-     // Sliding along an oblique face can extend beyond the pointer bounds.
-     for(const v of a.vertices){
-      const tx=dx>0?(this.w-x-v.x)/dx:dx<0?(-x-v.x)/dx:Infinity;
-      const ty=dy>0?(this.h-y-v.y)/dy:dy<0?(-y-v.y)/dy:Infinity;
-      if(Math.min(tx,ty)<hit.t){
-       hit.t=Math.max(0,Math.min(tx,ty));hit.body=null;
-       hit.x=tx<ty?-Math.sign(dx):0;hit.y=tx<ty?0:-Math.sign(dy)
-      }
-     }
-    }
-    const l=min.x+x+Math.min(0,dx),r=max.x+x+Math.max(0,dx);
-    const top=min.y+y+Math.min(0,dy),bottom=max.y+y+Math.max(0,dy);
-    for(const b of this.bodies){
-     if(b.isSensor||b.pocket||b.art.broken||b.bounds.max.x<l||b.bounds.min.x>r||
-        b.bounds.max.y<top||b.bounds.min.y>bottom||g.members.has(b))continue;
-     if(preview&&!b.isStatic&&!this.lab.nails(b).length)continue;
-     if(b.label==='jelly'&&a.label!=='jelly'||a.label==='plastic'&&b.label==='plastic')continue;
-     if(!Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
-     const before=hit.t;
-     Contours.sweep(a,b,x,y,dx,dy,hit,this.engine.detector.contours);
-     if(hit.t<before)hit.source=a
-    }
-   }
-   if(approach)return hit;
-   // The solver splits the positional correction between both bodies.
-   // Return the handle's share to a free target only if its path is clear.
-   if(!preview&&hit.t<1&&hit.body&&pass<9){
-    const b=hit.body;
-    if(!b.isStatic&&!this.lab.nails(b).length){
-     const m=(dx*hit.x+dy*hit.y)*(1-hit.t)-hit.overlap-.001;
-     const sx=m*hit.x,sy=m*hit.y;
-     if(this.pushChain(g,b,sx,sy))continue;
-     const along=-(dx*hit.x+dy*hit.y);
-     if(along>.001&&!(g.spilling&&hit.y>.64)){
-      const f=1-hit.t+Math.min(.16,(hit.overlap+.002)/along);
-      if(this.pushChain(g,b,dx*f,dy*f,'slide'))continue
-     }
-     // If the row cannot slide, make room above the contact. Lift at
-     // most twice on a fast flick. Let gravity settle the stack behind it.
-     if(g.lifts>0&&hit.y>-.24&&Math.abs(dx)>Math.abs(dy)*1.5){
-      const amount=hit.y>.72?Math.min(this.size*.34,Math.abs(sy)+this.size*.08):
-       clamp(Math.abs(dx)*2.65,this.size*.15,this.size*.40);
-      if(this.pushChain(g,b,0,-amount,'lift')){
-       g.lifts--;g.spilling=5;
-       const item=hit.source;
-       // Once the leading block clears the shoulder, let it fall back
-       // into the opening rather than riding the handle across the row.
-       if(b.position.y<item.position.y-.75*item.art.height*this.size){
-        const dir=Math.sign(dx),slide=Math.min(this.size*.07,Math.abs(dx)*.58);
-        if(b.velocity.x*dir>-slide)Body.setVelocity(b,{x:-dir*slide,y:b.velocity.y})
-       }
-       continue
-      }
-     }
-     // A pinned-in target has nowhere to rebound along this normal.
-     const closing=b.velocity.x*hit.x+b.velocity.y*hit.y;
-     if(closing>0)Body.setVelocity(b,{x:b.velocity.x-closing*hit.x,y:b.velocity.y-closing*hit.y})
-    }
-   }
-   x+=dx*hit.t;y+=dy*hit.t;
-   if(hit.t>=1)break;
-   // Remove only the blocked component so the handle slides along walls.
-   const normal=hit.x*dx+hit.y*dy;
-   dx=(dx-hit.x*normal)*(1-hit.t);dy=(dy-hit.y*normal)*(1-hit.t);
-   if(preview)(g.blocked??=[]).push({x:hit.x,y:hit.y});
-   else{
-    const into=Math.min(0,g.vx*hit.x+g.vy*hit.y);
-    g.vx-=hit.x*into;g.vy-=hit.y*into
-   }
-  }
-  return {x,y}
- }
- anchor(g,x,y){
-  for(const {b,dx,dy,angle} of g.parts){
-   Body.setVelocity(b,{x:0,y:0});
-   Body.setAngularVelocity(b,0);
-   b.positionImpulse.x=b.positionImpulse.y=0;
-   Body.setAngle(b,angle);
-   Body.setPosition(b,{x:x+dx,y:y+dy});
-  }
- }
- move(p,time){
-  const g=this.grab;if(!g)return;
   let left=-Infinity,right=Infinity,top=-Infinity,bottom=Infinity;
-  for(const {dx,dy,ex,ey} of g.parts){
+  for(const part of g.parts){
+   const b=part.b;
+   if(part.scale!==b.art.s){
+    const k=b.art.s/part.scale;
+    part.joint.pointB.x=-(part.dx*=k);part.joint.pointB.y=-(part.dy*=k);
+    gripSize(part)
+   }else if(part.mesh!==b.art.mesh){
+    Shapes.followHandle(part);gripSize(part)
+   }
+   const {dx,dy,ex,ey}=part;
    left=Math.max(left,ex-dx);right=Math.min(right,this.w-ex-dx);
    top=Math.max(top,ey-dy);bottom=Math.min(bottom,this.h-ey-dy)
   }
-  const travel=this.dragPath(g,clamp(p.x,left,right)-g.x,clamp(p.y,top,bottom)-g.y,true);
-  const x=g.x+travel.x,y=g.y+travel.y;
-  if(g.x===x&&g.y===y){
-   g.aimX=x;g.aimY=y;g.retries=0;return
-  }
-  // Only free flight uses a filtered velocity. Pointer tracking is one-to-one.
-  const elapsed=Math.max(1,time-(g.last??time-16));
-  // Lag behind a blocked pointer is not a throw, including on reversal.
-  const ux=clamp(x-(g.aimX??g.x),Math.min(0,x-g.x),Math.max(0,x-g.x));
-  const uy=clamp(y-(g.aimY??g.y),Math.min(0,y-g.y),Math.max(0,y-g.y));
-  // Measure the first stroke directly and discard momentum from the
-  // backswing on reversal. Smooth short, irregular pointer samples.
-  const fresh=!g.sample||elapsed>=60||g.vx*ux+g.vy*uy<0;
-  const mix=fresh?1:1-Math.exp(-elapsed/10);
-  const rate=1000*dt/(fresh?Math.max(4,elapsed):elapsed);
-  g.vx+=(rate*ux-g.vx)*mix;
-  g.vy+=(rate*uy-g.vy)*mix;
-  g.sample=true;
-  if(g.blocked)for(const n of g.blocked){
-   const into=Math.min(0,g.vx*n.x+g.vy*n.y);
-   g.vx-=n.x*into;g.vy-=n.y*into
-  }
-  g.x=g.aimX=x;g.y=g.aimY=y;g.last=time;g.retries=this.paused?0:8;
-  this.anchor(g,g.x,g.y);this.carry();
-  if(this.paused){
-   for(const f of this.balloons)if(g.parts.some(p=>p.b===f.owner)){
-    Body.translate(f.orb,{x:x-g.fromX,y:y-g.fromY});this.contain(f.orb)
+  const lead=g.parts[0];
+  g.fromX=lead.b.position.x-lead.dx;g.fromY=lead.b.position.y-lead.dy;
+  let dx=clamp(g.x,left,right)-g.fromX,dy=clamp(g.y,top,bottom)-g.fromY;
+  if(g.x>right||g.x<left)g.vx=0;
+  if(g.y>bottom||g.y<top)g.vy=0;
+  const step=Math.min(1,this.size*config.correction/(Math.hypot(dx,dy)||1));
+  if(!edit){dx*=step;dy*=step}
+  let x=0,y=0;
+  g.gravity=this.engine.gravity;
+  // A sealed slot can't release pressure sideways. Check its two
+  // shoulders against real fixed contours only, not the pile behind it.
+  const length=Math.hypot(dx,dy),ux=length?dx/length:0,uy=length?dy/length:0;
+  let sealed=false,stop=false;
+  if(length&&!edit){
+   const a=lead.b,r=this.size*.1;
+   let low=Math.abs(uy)>.8?g.fromX-left<r:g.fromY-top<r;
+   let high=Math.abs(uy)>.8?right-g.fromX<r:bottom-g.fromY<r;
+   const box=a.bounds;
+   for(const b of this.bodies){
+    if(!(b.isStatic||pins.has(b))||b.isSensor||g.members.has(b)||
+       !Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
+    const min=b.bounds.min,max=b.bounds.max;
+    if(min.x>box.max.x+Math.max(r,dx)||max.x<box.min.x+Math.min(-r,dx)||
+       min.y>box.max.y+Math.max(r,dy)||max.y<box.min.y+Math.min(-r,dy))continue;
+    hit.t=1;Contours.sweep(a,b,0,0,dx,dy,hit,this.engine.detector.contours);
+    if(hit.t<1&&ux*hit.x+uy*hit.y<-.95)stop=true;
+    if(!low||!high){
+     const x=Math.abs(uy)>.8?r:0,y=x?0:r;
+     if(!low){
+      hit.t=1;Contours.sweep(a,b,0,0,-x,-y,hit,this.engine.detector.contours);
+      low=hit.t<1
+     }
+     if(!high){
+      hit.t=1;Contours.sweep(a,b,0,0,x,y,hit,this.engine.detector.contours);
+      high=hit.t<1
+     }
+    }
+    sealed=low&&high;
+    hit.body=null
    }
-   g.fromX=x;g.fromY=y
+  }
+  g.sealed=sealed;
+  g.safe=false;
+  let slide=false;
+  g.span=this.size;
+  g.limited=false;g.touch=false;g.speed=this.size*config.impact;
+  for(let pass=0;pass<=config.slides&&(Math.abs(dx)+Math.abs(dy))>1e-7;pass++){
+   let limit=1,nx=0,ny=0,hard=false;
+   for(const {b:a,contacts} of g.parts){
+    if(a.isSensor)continue;
+    const min=a.bounds.min,max=a.bounds.max;
+    const l=min.x+x+Math.min(0,dx),r=max.x+x+Math.max(0,dx);
+    const top=min.y+y+Math.min(0,dy),bottom=max.y+y+Math.max(0,dy);
+    for(const b of this.bodies){
+     if(b.bounds.max.x<l||b.bounds.min.x>r||b.bounds.max.y<top||b.bounds.min.y>bottom||
+        b.isSensor||b.pocket||b.art.broken||g.members.has(b))continue;
+     const fixed=b.isStatic||pins.has(b);
+     if(edit&&!fixed||b.label==='jelly'&&a.label!=='jelly'||a.label==='plastic'&&b.label==='plastic')continue;
+     if(!Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
+     if(!fixed&&contacts.has(b)&&!stop&&!sealed){
+      g.touch=true;
+      const span=Math.min(a.art.s*Math.min(a.art.width,a.art.height),
+       b.art.s*Math.min(b.art.width,b.art.height));
+      const cap=span*.28/Math.hypot(dx,dy);
+      if(cap<limit){limit=cap;hard=false}
+      continue
+     }
+     hit.t=limit;
+     Contours.sweep(a,b,x,y,dx,dy,hit,this.engine.detector.contours);
+     hit.body=null;
+     if(hit.t>=limit)continue;
+     let t=hit.t;
+     if(!fixed){
+      // Stay on the entering side of a moving feature. Even a very
+      // thin span gets a contact, without pinning on first touch.
+      const speed=-(hit.x*dx+hit.y*dy);
+      if(speed<=1e-7)continue;
+      g.touch=true;
+      const aligned=-(ux*hit.x+uy*hit.y)>.96;
+      const clearance=hit.x<-.96?this.w-b.bounds.max.x:hit.x>.96?b.bounds.min.x:
+       hit.y<-.96?this.h-b.bounds.max.y:hit.y>.96?b.bounds.min.y:Infinity;
+      const trapped=aligned&&(stop||sealed||clearance<hit.span*.15);
+      const room=trapped?Math.max(0,hit.span*.05-hit.overlap):
+       Math.min(config.penetration*hit.span,Math.max(0,clearance-hit.overlap+hit.span*.035));
+      if(trapped||clearance<hit.span)g.safe=true;
+      t+=room/speed;
+      if(t>=limit)continue
+     }
+     limit=t;nx=hit.x;ny=hit.y;hard=fixed
+    }
+   }
+   x+=dx*limit;y+=dy*limit;
+   if(limit>=1)break;
+   g.limited=true;
+   // Never turn a head-on stroke into a sideways detour around a
+   // chamfer. Dynamic tangential motion belongs to the contact solver.
+   if(!hard)break;
+   const normal=nx*dx+ny*dy;
+   dx=(dx-nx*normal)*(1-limit);dy=(dy-ny*normal)*(1-limit);
+   dx=clamp(dx,left-g.fromX-x,right-g.fromX-x);
+   dy=clamp(dy,top-g.fromY-y,bottom-g.fromY-y);
+   g.safe=true;slide=true;
+   const inward=Math.min(0,g.vx*nx+g.vy*ny);
+   g.vx-=nx*inward;g.vy-=ny*inward
+  }
+  // Sliding can produce two clear legs with an obstructed diagonal.
+  // The actual joint travels the chord, so validate that chord once.
+  if(slide&&!edit&&x&&y){
+   hit.t=1;
+   for(const {b:a} of g.parts){
+    if(a.isSensor)continue;
+    for(const b of this.bodies){
+     if(!(b.isStatic||pins.has(b))||b.isSensor||g.members.has(b)||
+        !Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
+     Contours.sweep(a,b,0,0,x,y,hit,this.engine.detector.contours)
+    }
+   }
+   hit.body=null;x*=hit.t;y*=hit.t
+  }
+  pins.clear();
+  for(const part of g.parts)if(part.contacts.size)part.contacts.clear();
+  g.target.x=g.fromX+x;g.target.y=g.fromY+y;
+  if(this.barriers.list.length&&!edit)this.barriers.limit(this,g);
+  for(const part of g.parts)if(edit||part.b.isSensor)
+   Body.setPosition(part.b,{x:g.target.x+part.dx,y:g.target.y+part.dy})
+ }
+ move(p,time){
+  const g=this.grab;if(!g)return;
+  let ux=p.x-g.x,uy=p.y-g.y;
+  if(!ux&&!uy)return;
+  if(g.limited&&!g.pending){
+   ux=clamp(ux,Math.min(0,p.x-g.fromX),Math.max(0,p.x-g.fromX));
+   uy=clamp(uy,Math.min(0,p.y-g.fromY),Math.max(0,p.y-g.fromY))
+  }
+  // Accumulate short samples in one velocity estimate. Mouse reports
+  // under 1 ms must neither lose distance nor multiply the launch speed.
+  time??=(g.last??0)+16;
+  const elapsed=Math.max(0,time-(g.last??time-16));
+  const fresh=!g.sample||elapsed>=60||g.vx*ux+g.vy*uy<0;
+  if(fresh||!g.window){
+   g.sampleX=0;g.sampleY=0;g.window=0;
+   g.baseX=g.vx;g.baseY=g.vy;g.fresh=fresh
+  }
+  g.sampleX+=ux;g.sampleY+=uy;g.window+=elapsed;
+  const mix=g.fresh?1:1-Math.exp(-g.window/10);
+  const rate=1000*dt/Math.max(4,g.window);
+  g.vx=g.baseX+(rate*g.sampleX-g.baseX)*mix;
+  g.vy=g.baseY+(rate*g.sampleY-g.baseY)*mix;
+  if(g.window>=4)g.window=0;
+  g.sample=g.pending=true;
+  g.x=p.x;g.y=p.y;g.last=time;
+  if(this.paused){
+   this.guide(g,true);this.carry();
+   for(const f of this.balloons)if(g.members.has(f.owner)){
+    Body.translate(f.orb,{x:g.target.x-g.fromX,y:g.target.y-g.fromY});this.contain(f.orb)
+   }
+   g.pending=false
   }
  }
  // A thin thrown piece can cross a thin wall in one tick. Only subdivide
@@ -1241,7 +1267,7 @@ class Sandbox{
  flightSteps(){
   let steps=1;
   for(const a of this.bodies){
-   if(a.isSensor||a.isStatic||a.pocket||a.isSleeping)continue;
+   if(a.isSensor||a.isStatic||a.pocket||a.isSleeping||(this.grab||this.finalSweep)?.members.has(a))continue;
    const span=a.art.s*Math.min(a.art.width,a.art.height);
    const v=a.velocity;
    const speed=Math.max(Math.abs(v.x),Math.abs(v.y));
@@ -1281,96 +1307,50 @@ class Sandbox{
    this.flightRate=1;
    return
   }
-  if(g.spilling)g.spilling--;
-  // Replay the pointer displacement in one tick. Short steps preserve contacts
-  // even when a whole row was crossed between two animation frames.
-  // A contact can clear just after the final pointer event. Catch up
-  // on subsequent ticks, with no added throwing speed or permanent force.
-  if(g===this.grab&&g.retries>0&&g.x===g.fromX&&g.y===g.fromY){
-   g.x=g.aimX;g.y=g.aimY;g.retries--
-  }
-  if(this.barriers.list.length)this.barriers.limit(this,g);
-  if(g.retries){g.aimX=g.x;g.aimY=g.y}
-  const dx=g.x-g.fromX,dy=g.y-g.fromY;
-  const gravity=this.engine.gravity;
-  g.lifts=gravity.y>Math.abs(gravity.x)?(Math.abs(dx)>this.size*.52?2:1):0;
+  this.guide(g);
+  const dx=g.target.x-g.fromX,dy=g.target.y-g.fromY;
   if(this.water.drops.length){
    const k=Math.min(1,this.size*.32/(Math.hypot(dx,dy)||1));
    for(const {b} of g.parts)this.water.motion.set(b,{x:dx*k,y:dy*k})
   }
   this.buoyancy.prepare(this);
-  const thin=g.parts.some(({b})=>b.art.mesh||Math.min(b.art.height,b.art.width)<.35);
-  // The pointer is kinematic. Never use its speed to subdivide the
-  // entire world: cached resting impulses would be replayed at a new dt.
-  const steps=this.flightSteps(),stride=this.size*(thin?.115:.25);
+  // Only free projectiles can request smaller world steps.
+  const steps=this.flightSteps();
   this.flightRate=steps;
-  // Let a dragged object enter jelly without pushing the host away.
   for(const part of g.parts){
    const b=part.b;
    part.mask=b.collisionFilter.mask;
-   // A stationary handle must transmit the reaction to an incoming body.
-   // Keep inverse mass finite for pairs against fixed walls and pins.
-   part.im=b.inverseMass;part.ii=b.inverseInertia;
-   if(!dx&&!dy){b.inverseMass*=.005;b.inverseInertia*=.005}
    if(b.label!=='jelly')b.collisionFilter.mask&=~2
   }
-  let x=g.fromX,y=g.fromY;
-  this.anchor(g,x,y);
-  for(let i=1;i<=steps;i++){
-   const tx=g.fromX+dx*i/steps,ty=g.fromY+dy*i/steps;
-   let mx=tx-x,my=ty-y;
-   const length=Math.hypot(mx,my);
-   const hit=length?this.dragPath(g,mx,my,false,true):null;
-   if(length>stride){
-    // Sweep to first impact, leaving a short physical step for the solver.
-    // The remainder is constrained below, including narrow cut-outs.
-    const t=Math.min(1-stride/length,hit.t);
-    x+=mx*t;y+=my*t;
-    this.anchor(g,x,y);
-    const k=Math.min(stride/length,1-t);
-    mx*=k;my*=k
-   }
-   // Do not feed the solver a full stride into an already trapped row.
-   // Otherwise each pointer event can compress it by another half step
-   // before the sweep even runs. Unobstructed collisions keep their kick.
-   if(hit?.t<1&&hit.body){
-    const into=Math.min(0,mx*hit.x+my*hit.y);
-    const push=into*Math.min(1,length*(1-hit.t)/stride);
-    if(push<0&&!this.pushChain(g,hit.body,hit.x*push,hit.y*push,'probe')){
-     mx-=into*hit.x;my-=into*hit.y
-    }
-   }
-   for(const {b} of g.parts){
-    Sleeping.set(b,false);
-    Body.setVelocity(b,{x:mx*steps,y:my*steps})
-   }
-   Rigid.step(this.engine,1000*dt/steps);
-   this.anchor(g,x,y);
-   if(dx||dy){
-    // Only the handle and the objects in its way need further work.
-    // Short increments let a free target reach a nearby wall.
-    const x0=x,y0=y,n=Math.max(1,Math.ceil(Math.hypot(tx-x,ty-y)/stride));
-    for(let j=1;j<=n;j++){
-     const u=x0+(tx-x0)*j/n-x,v=y0+(ty-y0)*j/n-y;
-     const scale=Math.min(1,stride/(Math.hypot(u,v)||1));
-     const move=this.dragPath(g,u*scale,v*scale);
-     if(!move.x&&!move.y)break;
-     x+=move.x;y+=move.y;this.anchor(g,x,y);
-     if(Math.abs(move.x)+Math.abs(move.y)<.05)break
-    }
-   }
+  try{
+   for(let i=0;i<steps;i++)Rigid.step(this.engine,1000*dt/steps,g)
+  }finally{
+   this.flightRate=1;
+   for(const part of g.parts)part.b.collisionFilter.mask=part.mask
   }
-  this.flightRate=1;
-  for(const part of g.parts){
-   part.b.collisionFilter.mask=part.mask;
-   part.b.inverseMass=part.im;part.b.inverseInertia=part.ii
+  g.pending=false;
+  if(!g.parts.length)return;
+  const lead=g.parts[0],x=lead.b.position.x-lead.dx,y=lead.b.position.y-lead.dy;
+  // Do not store a throw into a hard stop, including a compressed row.
+  if(g.limited&&g.safe){
+   g.window=0;
+   g.vx=clamp(g.vx,Math.min(0,x-g.fromX),Math.max(0,x-g.fromX));
+   g.vy=clamp(g.vy,Math.min(0,y-g.fromY),Math.max(0,y-g.fromY))
   }
-  if(Math.abs(x-g.x)+Math.abs(y-g.y)<.05)g.retries=0;
-  g.x=x;g.y=y;
   const system=this.pbd;
   if(system.items.length){
    const start=this.profile&&performance.now();
-   for(const {b} of g.parts)if(!this.barriers.list.includes(b))system.plow(this,b,x-g.fromX,y-g.fromY);
+   for(const {b} of g.parts){
+    // Grains already receive the actual stroke. A velocity-padded
+    // broad-phase box would sweep the same grains twice.
+    const {min,max}=b.bounds;
+    min.x=min.y=Infinity;max.x=max.y=-Infinity;
+    for(const v of b.vertices){
+     min.x=Math.min(min.x,v.x);min.y=Math.min(min.y,v.y);
+     max.x=Math.max(max.x,v.x);max.y=Math.max(max.y,v.y)
+    }
+    if(!this.barriers.list.includes(b))system.plow(this,b,x-g.fromX,y-g.fromY)
+   }
    if(this.profile)this.profile.pbd+=performance.now()-start
   }
   g.fromX=x;g.fromY=y;
@@ -1406,7 +1386,8 @@ class Sandbox{
   this.pack();
   g.parts=g.parts.filter(part=>!part.b.pocket);
   if(!g.parts.length)return;
-  if(!this.paused&&Number.isFinite(time)&&(g.x!==g.fromX||g.y!==g.fromY)){
+  g.members=new Map(g.parts.map(p=>[p.b,p]));
+  if(!this.paused&&Number.isFinite(time)&&g.pending){
    // A flick can end before the next simulation frame.
    g.throwScale=k;this.finalSweep=g
   }else this.throwGroup(g,k)

@@ -83,14 +83,21 @@ const hit=drag.add('ice',590,350);
 drag.hold(held,{x:135,y:340},[held,mate],0);
 for(const [x,y,t] of [[145,342,8],[220,347,16],[1320,340,24],[1322,341,32],[1300,270,40]]){
  drag.move({x,y},t);
- for(const render of [false,true]){
-  if(render)drag.tick();
+ const before=held.position.x;
+ assert.equal(drag.grab.x,x);
+ drag.tick();
+ if(x<500){
   assert.ok(Math.abs(held.position.x-(x-15))<.001);
-  assert.ok(Math.abs(held.position.y-(y+10))<.001);
-  assert.ok(Math.abs(mate.position.y-held.position.y-105)<.001);
-  assert.ok(Math.abs(mate.position.x-held.position.x)<.001);
+  assert.ok(Math.abs(held.position.y-(y+10))<.001)
+ }else{
+  assert(held.position.x>before);
+  if(x===1320)assert(held.position.x<hit.position.x&&hit.velocity.x>0)
  }
+ assert.ok(Math.abs(mate.position.y-held.position.y-105)<.001);
+ assert.ok(Math.abs(mate.position.x-held.position.x)<.001)
 }
+run(drag,45);
+assert.ok(Math.abs(held.position.x-1285)<.001&&Math.abs(held.position.y-280)<.001);
 assert.ok(hit.position.x>650);
 drag.release(150);assert.equal(held.speed,0);
 drag.clear();drag.gravity(0,0);

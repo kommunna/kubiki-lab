@@ -58,7 +58,7 @@ const stride=23;
 // its two products separate to preserve the addition order at each depth.
 // Per-point weights still apply in creation order, including multiple
 // contacts on separated feet. Merging their arms would change torque.
-function preparePositions(state,list,dt,damping){
+function preparePositions(state,list,dt,grip,damping){
  const scale=Math.min(1,Math.max(0,dt/Runtime.delta)),factor=positionDamping*(damping||1);
  if(state.data.length<list.length*stride){
   const n=Math.max(16,2**Math.ceil(Math.log2(list.length)));
@@ -79,6 +79,22 @@ function preparePositions(state,list,dt,damping){
    j=index[c.face]=g;
    state.a[g/8]=a.positionImpulse;state.b[g/8]=b.positionImpulse;
    f[g]=c.normal.x;f[g+1]=c.normal.y;
+   // Deep lateral pressure on rounded faces can lock a whole row on
+   // parallel SAT axes. Bias the shared reaction toward the supporting
+   // side of the handle, leaving the real depth, arms and friction intact.
+   // Fixed stops, narrow channels and compound geometry retain exact normals.
+   if(grip&&!grip.sealed&&!a.isStatic&&!b.isStatic&&a.parts.length===1&&b.parts.length===1){
+    const side=grip.members.has(a)?1:grip.members.has(b)?-1:0;
+    if(side){
+     const u=grip.gravity.x,v=grip.gravity.y,L=Math.hypot(u,v);
+     const depth=c.depth/grip.span,along=f[g]*u+f[g+1]*v;
+     if(L&&a.vertices.length>4&&b.vertices.length>4&&depth>.23&&Math.abs(along)<.5*L){
+      const blend=Math.min(.86,(depth-.23)*3)*side/L;
+      const x=f[g]+u*blend,y=f[g+1]+v*blend,d=Math.hypot(x,y);
+      f[g]=x/d;f[g+1]=y/d
+     }
+    }
+   }
    f[g+2]=a.isStatic||a.isSleeping?0:factor/a.totalContacts;
    f[g+3]=b.isStatic||b.isSleeping?0:factor/b.totalContacts;
    f[g+4]=p.slop*scale;
@@ -219,7 +235,7 @@ function storeImpulses(state,list){
 function notify(engine,name,pairs,event){
  if(pairs.length)Events.emit(engine,name,{pairs,timestamp:event.timestamp,delta:event.delta})
 }
-function step(engine,millis){
+function step(engine,millis,grip){
  const start=now(),{timing,detector,world}=engine;
  const stamp=timing.timestamp,dt=millis*timing.timeScale;
  timing.timestamp+=dt;timing.lastDelta=dt;
@@ -227,21 +243,22 @@ function step(engine,millis){
  Events.emit(engine,'beforeUpdate',event);
  world.begin(detector);
  try{
-  advance(engine,world.readBodies,world.readLinks,event,stamp)
+  advance(engine,world.readBodies,world.readLinks,event,stamp,grip)
  }finally{
   world.end()
  }
  timing.lastElapsed=now()-start
 }
-function advance(engine,bodies,links,event,stamp){
+function advance(engine,bodies,links,event,stamp,grip){
  const {detector,pairs}=engine,dt=event.delta;
  if(engine.enableSleeping)Sleeping.update(bodies,dt);
+ if(grip)for(const part of grip.parts)Sleeping.set(part.b,false);
  let frame=Geometry.begin();
  integrate(bodies,dt,engine.gravity,frame);
  // A callback can change a pose or replace geometry between passes.
  if(engine.events?.beforeSolve?.length)frame=Geometry.begin();
  Events.emit(engine,'beforeSolve',event);
- engine.joints.solve(bodies,links,dt,engine.constraintIterations,frame);
+ engine.joints.solve(bodies,links,dt,engine.constraintIterations,frame,grip);
  // If all bodies rest, there can be no new collisions. Still retire
  // old pairs and run callbacks, including sleepers supported by sand.
  let moving=false;
@@ -264,10 +281,10 @@ function advance(engine,bodies,links,event,stamp){
   p.collision.parentA.totalContacts+=p.contactCount;
   p.collision.parentB.totalContacts+=p.contactCount
  }
- preparePositions(state,list,dt,Math.min(1,20/engine.positionIterations));
+ preparePositions(state,list,dt,grip,Math.min(1,20/engine.positionIterations));
  if(state.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(state);
  applyPositions(bodies,frame);
- engine.joints.solve(bodies,links,dt,engine.constraintIterations);
+ engine.joints.solve(bodies,links,dt,engine.constraintIterations,undefined,grip);
  if(state.end){
   prepareVelocities(state,list,dt);
   for(let i=0;i<engine.velocityIterations;i++)solveVelocity(state);

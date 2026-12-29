@@ -87,11 +87,12 @@ function grain(s,x,y,r=3){
   const depth=()=>along(b.position);
   const count=q.items.length;
   s.hold(b,b.position,[b],0);
-  s.move(point(240,225),5);close(depth(),225);
+  const initial=depth();
+  s.move(point(240,225),5);close(depth(),initial);
   s.move(point(240,465),10);
-  close(depth(),465);
+  close(depth(),initial);
   assert.ok(direction*(vertical?s.grab.vy:s.grab.vx)>0,'sand cancelled the release velocity');
-  s.move(point(240,465),15);close(depth(),465);
+  s.move(point(240,465),15);close(depth(),initial);
   assert.equal(q.density,undefined);
   s.tick();
   close(depth(),465);
@@ -99,8 +100,8 @@ function grain(s,x,y,r=3){
   assert.ok(q.items.every(p=>Number.isFinite(p.x+p.y+p.vx+p.vy)));
   assert.equal(q.items.length,count);
   assert.ok(q.items.every(p=>Math.abs((vertical?p.x:p.y)-240)>180||along(p)>=depth()+5));
-  s.move(point(266,depth()),30);close(vertical?b.position.x:b.position.y,266);
-  s.tick();s.move(point(266,160),45);close(depth(),160)
+  s.move(point(266,depth()),30);s.tick();close(vertical?b.position.x:b.position.y,266);
+  s.tick();s.move(point(266,160),45);s.tick();close(depth(),160)
  }
 }
 {
@@ -124,7 +125,7 @@ function grain(s,x,y,r=3){
  const b=plate(60),shelf=plate(280);
  Body.setStatic(shelf,true);
  for(let x=45;x<435;x+=6.5)for(let y=296;y<477;y+=6.5)grain(s,x,y);
- s.hold(b,b.position,[b],0);s.move({x:240,y:274},16);close(b.position.y,274);
+ s.hold(b,b.position,[b],0);s.move({x:240,y:274},16);s.tick();close(b.position.y,274);
 }
 // With a plate, pressure must not disturb the far side. With two free
 // exits, mirror the bar and check that the wider channel wins both ways.

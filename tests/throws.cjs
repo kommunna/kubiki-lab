@@ -31,7 +31,7 @@ function measure(Engine,check){
 if(process.argv[2])measure(require(path.resolve(process.argv[2],'physics.js')),false);
 measure(S,true);
 const reference=flick(S,200,40)[0];
-for(const samples of [1,2,4,8,16])assert(Math.abs(flick(S,200,40,1,samples,true)[0]-reference)<1);
+for(const samples of [1,2,4,8,16,40,80,160,320])assert(Math.abs(flick(S,200,40,1,samples,true)[0]-reference)<1);
 assert.equal(flick(S,200,40,90)[0],0);
 assert(flick(S,200,40,55)[0]<reference);
 {

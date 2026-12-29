@@ -80,6 +80,12 @@ console.log('OK: nearby support wakes, remote cube and sand stay at rest');
  assert.equal(b.begin(1000/60,true),1);
  for(let i=0;i<90;i++)b.sample(sim,1,2,1);
  b.apply(sim);assert.ok(!q.coarse&&!q.relaxed);
+ for(const bodies of [2,50,63,64,228]){
+  b.reset();assert(b.begin(300,false,bodies)>1);
+  assert(!b.fits(1,21));
+  assert.equal(b.begin(1000/60,false,bodies),1);
+  assert.equal(b.begin(1000/30,false,bodies),2);assert(b.fits(1,3))
+ }
  b.reset();
  assert.equal(b.begin(250,false),6);assert.equal(b.begin(0,false),6);assert.equal(b.begin(0,false),3)
 }
