@@ -1110,6 +1110,57 @@ class SandCore {
 // over a whole block instead of computing a discarded drop impulse.
 // Exact direct-mapped lookup, scoped to one synchronous solve. Collisions
 // only evict answers. A changed input always repeats the full query.
+// Persistent membership in the existing PBD tiles. The bit set stores
+// grain indices, never references or compressed substitutes for grains.
+// We walk the set in ascending order to retain the original pair order.
+class GrainTiles {
+ constructor(q){
+  const n=q.x.length,m=q.tiles.length;
+  this.cells=q.tileOf;this.count=0;this.moved=new Uint8Array(n);
+  this.head=new Int32Array(m).fill(-1);
+  this.next=new Int32Array(n);this.prev=new Int32Array(n);
+  this.visible=new Uint8Array(m);
+  this.bits=new Uint32Array(Math.ceil(n/32));
+  this.invalid=false
+ }
+ move(i,k){
+  if(k<0||k>=this.head.length||!Number.isInteger(k)){this.invalid=true;return}
+  const {head,next,prev,cells,bits}=this;
+  if(i<this.count){
+   const old=cells[i];
+   if(k===old)return;
+   if(prev[i]===-1)head[old]=next[i];else next[prev[i]]=next[i];
+   if(next[i]!==-1)prev[next[i]]=prev[i]
+  }
+  cells[i]=k;prev[i]=-1;next[i]=head[k];
+  if(head[k]!==-1)prev[head[k]]=i;
+  head[k]=i;
+  if(this.visible[k])bits[i>>>5]|=1<<(i&31);
+  else bits[i>>>5]&=~(1<<(i&31))
+ }
+ gather(q,n,moving){
+  this.count=n;
+  const {head,next,visible,bits}=this,{tiles,work}=q;
+  let touched=!!moving;
+  // A change from border to active affects support decisions, but does
+  // not change membership. Visit lists only on enter or exit.
+  for(let k=0,end=(q.high+2)*q.stride;k<end;k++){
+   const on=tiles[k]?1:0;
+   if(tiles[k]===ACTIVE&&head[k]!==-1)touched=true;
+   if(on===visible[k])continue;
+   visible[k]=on;
+   if(on)for(let i=head[k];i!==-1;i=next[i])bits[i>>>5]|=1<<(i&31);
+   else for(let i=head[k];i!==-1;i=next[i])bits[i>>>5]&=~(1<<(i&31))
+  }
+  if(!touched)return 0;
+  let localSize=0;
+  for(let k=0;k*32<n;k++){
+   for(let word=bits[k];word;word&=word-1)
+    work[localSize++]=32*k+31-Math.clz32(word&-word)
+  }
+  return localSize;
+ }
+}
 class DiscQueries {
  constructor(size){
   const n=2**Math.ceil(Math.log2(Math.max(64,size*2)));
@@ -1209,7 +1260,7 @@ class PBDSand extends Grains {
   this.first=new Int32Array(0);this.next=new Int32Array(0);this.pairs=new Uint32Array(0);
   this.kernel=this.contact.memo=this.queries=this.probe=this.ashNearby=this.tipping=null;
   this.changedSupports.clear();this.sleepBounds=this.chain=null;this.lastPress=new WeakMap();
-  this.solids=this.hotIron=this.magnets=null;this.cacheSupports=false;this.count=0;this.fast=0
+  this.localTiles=this.solids=this.hotIron=this.magnets=null;this.cacheSupports=false;this.count=0;this.fast=0
  }
  // Capture the load tracks in the same graph as the bodies. A bed at
  // rest needs no per-grain snapshot beyond the positions already saved.
@@ -1969,14 +2020,25 @@ class PBDSand extends Grains {
  }
  // Trigger both ends of a move, including a removed body's old footprint.
  // A moving body only releases grains that actually rested on that body.
- trackSolids(solids){
+ trackSolids(solids,areas){
   const {poses,changedSupports}=this;
   changedSupports.clear();
   for(const b of solids){
-   const old=poses.get(b);
+   // Support projection precedes this pass and can change a pose.
+   // Refresh the thermal bins here instead of walking the world again.
+   if(areas?.indexed&&!areas.full&&!areas.dirty)areas.refit(b);
+   const old=poses.get(b),path=areas?.sweeps&&areas.rows.get(b);
+   // A turn or an out-and-back stroke can finish at its initial pose.
+   // Preserve the swept region even in that case, before the early exit.
+   if(path?.travel)this.wakeBox(path.l,path.t,path.r,path.d);
    if(old&&old.mesh===b.art.mesh&&old.width===b.art.width&&old.height===b.art.height&&
       Math.abs(b.angle-old.a)<=.001&&Math.abs(b.position.x-old.x)+Math.abs(b.position.y-old.y)<=.12)continue;
-   if(old)this.wakeBox(old.left,old.top,old.right,old.bottom);
+   if(old){
+    const R=Math.hypot(Math.max(old.x-old.left,old.right-old.x),Math.max(old.y-old.top,old.bottom-old.y));
+    const arc=Math.min(2,Math.abs(b.angle-old.a))*R;
+    this.wakeBox(Math.min(old.left,b.bounds.min.x)-arc,Math.min(old.top,b.bounds.min.y)-arc,
+     Math.max(old.right,b.bounds.max.x)+arc,Math.max(old.bottom,b.bounds.max.y)+arc)
+   }
    const {min,max}=b.bounds;
    this.wakeBox(min.x,min.y,max.x,max.y);
    changedSupports.add(b.id+1);
@@ -2033,6 +2095,7 @@ class PBDSand extends Grains {
   let end=previous.length;
   if(reset){this.cache=null;end=0}
   else if(end&&previous[end-1]!==items[end-1]){
+   this.localTiles=null;
    this.core?.clear();this.cache=null;let to=0;
    for(let from=0;from<end;from++){
     const p=previous[from];
@@ -2052,7 +2115,7 @@ class PBDSand extends Grains {
   this.packTicks=0;
   if(!this.adaptive||this.items.length<1024)return;
   this.core??=new SandCore(this.x.length,this.tiles.length);
-  this.core.pack(this,solids)
+  this.localTiles=null;this.core.pack(this,solids)
  }
  // Union all moving footprints first. Each padded interval spans at
  // most three tiles (pad = 2/3 of one tile). Expand the rim once per
@@ -2082,13 +2145,19 @@ class PBDSand extends Grains {
  selectTiles(n,moving){
   const {items,work,locked,tiles,tileOf,tileSize,stride}=this;
   // Free fall and global changes already require every grain.
-  if(moving===n){this.core?.clear();return n}
+  if(moving===n){
+   if(this.localTiles)this.localTiles.count=n;
+   this.core?.clear();return n
+  }
   // Reuse the movement list from the external impulse check.
   if((this.burst||this.batchWake!==false)&&moving>=256&&moving*8>=stride*this.high)this.wakeBatch(moving);
   else for(let a=0;a<moving;a++){
    const p=items[work[a]];
    this.wakeBox(p.x,p.y)
   }
+  if(this.localTiles&&!this.localTiles.invalid&&!this.core?.count)
+   return this.localTiles.gather(this,n,moving);
+  this.localTiles=null;
   if(this.core?.count)this.core.expose(this);
   const core=this.core?.count?this.core:null,limit=core?core.length:n;
   let count=0,touched=moving>0;
@@ -2438,6 +2507,7 @@ class PBDSand extends Grains {
     p.vx*=damping;p.vy*=damping
    }
    p.x=x[i];p.y=y[i];
+   if(this.localTiles)this.localTiles.moved[i]=1;
    const v2=p.vx*p.vx+p.vy*p.vy;
    peak=Math.max(peak,v2);energy+=v2;
    const resisted=projected<speed2*.95;
@@ -2458,17 +2528,18 @@ class PBDSand extends Grains {
   const {items}=this,n=items.length;
   this.workCount=0;this.packets=null;this.grouped=0;
   if(!n){
-   this.burst=false;
+   this.localTiles=null;this.burst=false;
    this.core=null;this.packTicks=0;this.slopes=null;this.flow=null;this.overload=false;this.queueing=false;
    this.wakeAll();this.poses.clear();this.previous.length=0;this.list=null;this.idle=false;return
   }
   const {size:s,w,h,engine}=sim,{x:gx,y:gy}=engine.gravity;
   const gravity=Math.hypot(gx,gy)||1,ux=gx/gravity,uy=gy/gravity;
   this.ashOnly=ashGrid&&items.every(p=>p.cinder);
-  const solids=this.solids??=[];
-  for(const b of sim.bodies)if(!b.isSensor&&!b.pocket)solids.push(b);
+  const areas=sim.areas,reuse=areas?.running&&!areas.full&&!areas.changed;
+  const solids=reuse?areas.solid:(this.solids??=[]);
+  if(!reuse)for(const b of sim.bodies)if(!b.isSensor&&!b.pocket)solids.push(b);
   try{this.solveGrains(sim,solids,stats,clock,n,items,s,w,h,gx,gy,gravity,ux,uy)}
-  finally{solids.length=0;if(this.ashNearby)this.ashNearby.length=0}
+  finally{if(!reuse)solids.length=0;if(this.ashNearby)this.ashNearby.length=0}
  }
  solveGrains(sim,solids,stats,clock,n,items,s,w,h,gx,gy,gravity,ux,uy){
   const reset=this.list!==items||this.gx!==gx||this.gy!==gy||
@@ -2511,7 +2582,7 @@ class PBDSand extends Grains {
   if(solids.some(b=>!b.isStatic&&!b.isSleeping&&!sim.grab?.members.has(b)))this.support(sim,true);
   sim.barriers?.sweep(sim,items);
   sim.barriers?.lanes149?.(sim);
-  this.trackSolids(solids);
+  this.trackSolids(solids,sim.areas);
   // Swept poses are known here, including several moves per physics tick.
   // A handle in empty air must not pressurise an unrelated bed. The
   // sweep already moved struck grains. Also include newly vacated supports
@@ -2539,10 +2610,24 @@ class PBDSand extends Grains {
   const {x,y,radii,locked,quiet,work}=this;
   if(reset)this.fast=0;
   let peak=0,moving=0;
+  // External writes still need a linear audit. Fold tile changes into
+  // that same read. Rebuild only after compaction, rescale or repacking.
+  let index=this.localTiles;
+  if(reset||index?.invalid||index?.cells!==this.tileOf||index?.count>n||index?.head.length!==this.tiles.length||
+     this.core?.count||this.queueing||sim.areas?.full||n<64)index=null;
+  if(!index&&n>=64&&!this.core?.count&&!this.queueing&&!sim.areas?.full)index=new GrainTiles(this);
+  this.localTiles=index;
   // Wind, portals and pressure can write directly to any member of a
   // group. Check those writes before excluding buried grains from work.
   for(let i=0;i<n;i++){
    const p=items[i];radii[i]=p.r;
+   if(index){
+    if(p.x<0||p.y<0||!(p.x<w&&p.y<h))index.invalid=true;
+    else if(i>=index.count||!locked[i]||p.x!==x[i]||p.y!==y[i]||index.moved[i]){
+     index.move(i,(1+Math.floor(p.y/this.tileSize))*this.stride+1+Math.floor(p.x/this.tileSize));
+     index.moved[i]=0
+    }
+   }
    if(locked[i]){
     // A portal or the drag sweep can move a support across many tiles
     // before this step. The grains it used to carry must also be visited.

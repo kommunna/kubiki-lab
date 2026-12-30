@@ -481,7 +481,7 @@ function partition(engine,seeds,grip,dx,dy,steps,driveSteps=1){
   const b=bodies[i];
   if(coarse.has(b))slow.push(b);else fast.push(b)
  }
- z.remaining=steps;z.elapsed=0;z.join=false;z.first=true;
+ z.remaining=steps;z.elapsed=0;z.join=false;z.wake=false;z.first=true;
  engine.local=z
 }
 // A ricochet or a solver push may change the direction after partitioning.
@@ -608,7 +608,7 @@ function step(engine,millis,grip){
   advance(engine,z&&!z.join?z.fast:world.readBodies,world.readLinks,event,stamp,grip,z);
   if(z){
    if(z.join)finishLocal(engine);
-   else if(z.remaining>1)z.join=world.isModified||approaching(z,engine)
+   else if(z.remaining>1)z.join=z.wake||world.isModified||approaching(z,engine)
   }
  }finally{
   world.end()
@@ -625,12 +625,18 @@ function advance(engine,bodies,links,event,stamp,grip,z){
  }
  if(grip)for(const part of grip.parts)Sleeping.set(part.b,false);
  let frame=Geometry.begin();
- integrate(fast,dt,engine.gravity,frame);
+ const areas=engine.areas;
+ // Subdivided islands keep their own clocks. Only use the live list
+ // for a simple whole-world pass without non-local dependencies.
+ const live=!z&&areas?.running&&!areas.full&&!areas.changed&&!links.length&&
+  bodies.length===areas.sim.bodies.length+areas.sim.walls.length?areas.movers():fast;
+ integrate(live,dt,engine.gravity,frame);
  if(join)integrate(z.slow,full,engine.gravity,frame);
  // A callback can change a pose or replace geometry between passes.
  if(engine.events?.beforeSolve?.length)frame=Geometry.begin();
  Events.emit(engine,'beforeSolve',event);
  engine.joints.solve(bodies,links,dt,engine.constraintIterations,frame,grip);
+ if(areas?.running)areas.sweep(bodies);
  // If all bodies rest, there can be no new collisions. Still retire
  // old pairs and run callbacks, including sleepers supported by sand.
  let moving=false;
@@ -649,7 +655,10 @@ function advance(engine,bodies,links,event,stamp,grip,z){
  detector.contours.reduce=null;
  pairs.update(hits,stamp);
  const list=pairs.list;
- if(engine.enableSleeping)Sleeping.afterCollisions(list);
+ if(engine.enableSleeping){
+  Sleeping.afterCollisions(list,areas);
+  if(areas?.running)areas.cascade()
+ }
  notify(engine,'collisionStart',pairs.collisionStart,event);
  const state=detector.contours.solver??={a:[],b:[],data:new Float64Array(0)};
  // Include sensors in the legacy support count, but never push against them.
@@ -712,6 +721,7 @@ function advance(engine,bodies,links,event,stamp,grip,z){
   state.rows+=other.rows;state.manifolds+=other.manifolds;state.batches+=other.batches
   state.pressures+=other.pressures;state.duplicates+=other.duplicates
  }
+ if(areas?.running)areas.sweep(bodies);
  for(let i=0;i<bodies.length;i++)Body.updateVelocities(bodies[i]);
  notify(engine,'collisionActive',pairs.collisionActive,event);
  notify(engine,'collisionEnd',pairs.collisionEnd,event);

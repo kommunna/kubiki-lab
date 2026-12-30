@@ -8,6 +8,7 @@ const threshold=.08,bias=.9;
 function set(body,asleep){
  const was=body.isSleeping;
  body.isSleeping=asleep;
+ if(asleep!==was)Sleeping.revision++;
  if(asleep){
   body.sleepCounter=body.sleepThreshold;
   body.positionImpulse.x=body.positionImpulse.y=0;
@@ -40,16 +41,19 @@ function update(bodies,dt){
   }else if(b.sleepCounter>0)b.sleepCounter--
  }
 }
-function afterCollisions(list){
+function afterCollisions(list,areas){
  for(let i=0;i<list.length;i++){
   const p=list[i];
   if(!p.isActive)continue;
   const a=p.bodyA.parent,b=p.bodyB.parent;
   if(a.isSleeping===b.isSleeping||a.isStatic||b.isStatic)continue;
-  if((a.isSleeping?b:a).motion>threshold)set(a.isSleeping?a:b,false)
+  if((a.isSleeping?b:a).motion>threshold){
+   const sleeper=a.isSleeping?a:b;
+   set(sleeper,false);areas?.impact(sleeper)
+  }
  }
 }
-const Sleeping={set,update,afterCollisions};
+const Sleeping={set,update,afterCollisions,revision:0};
 
 function hash(a,b){
  const h=Math.imul(a,73856093)^Math.imul(b,19349663);

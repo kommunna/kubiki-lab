@@ -309,9 +309,14 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
  Sleeping.set(b,false);
  Body.setVelocity(b,velocity);Body.setAngularVelocity(b,spin);
  if(pin)Body.setStatic(b,true);
- sim.contain(b)
+ sim.contain(b);sim.areas?.refit(b)
 }
 function wakeNearby(sim,parts){
+ // Include awake bridges at a fracture, and the deleted parent's outline.
+ if(sim.areas?.running&&sim.areas.sleepers&&!sim.areas.listeners){
+  for(const b of parts)sim.areas.wave.push({b});
+  sim.areas.cascade();return
+ }
  const gap=sim.size*.067;
  // Most simultaneous tears involve a moving pile with few sleepers.
  // Scan sleepers once per wave, retaining their original scene order.
@@ -364,7 +369,13 @@ function followHandle(part){
  part.joint.pointB.y=-(part.dy=b.position.y-p.y)
 }
 function replace(sim,b,source,groups,mode,contours,splitEmbers){
- const prior={bounds:{min:{...b.bounds.min},max:{...b.bounds.max}}};
+ // Retain only the actual old footprint, without velocity padding.
+ const prior={bounds:{min:{x:Infinity,y:Infinity},max:{x:-Infinity,y:-Infinity}}};
+ for(const p of b.vertices){
+  const {min,max}=prior.bounds;
+  min.x=Math.min(min.x,p.x);min.y=Math.min(min.y,p.y);
+  max.x=Math.max(max.x,p.x);max.y=Math.max(max.y,p.y)
+ }
  const o=b.art,a=b.angle,v={...b.velocity},spin=b.angularVelocity,ratio=source.cells.size;
  if(mode==='edit'&&o.chipAge!=null){delete o.chipAge;delete o.fade}
  if(!groups.length){sim.remove(b);return []}
@@ -4158,7 +4169,8 @@ function burn(sim,b){
  // currently glowing band, never from the unburnt tip of a long plank.
  if(sample.count){
   const reach=o.s*.21,c=Math.cos(b.angle)*o.s/N,s=Math.sin(b.angle)*o.s/N;
-  for(const other of sim.bodies){
+  const targets=sim.areas?.radiation(b,reach)??sim.bodies;
+  for(const other of targets){
    const f=other.art;
    if(other===b||f.fire||f.brittle||f.wetUntil>sim.t||!['wood','coal'].includes(f.kind))continue;
    const box=other.bounds;

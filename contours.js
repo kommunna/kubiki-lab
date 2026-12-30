@@ -853,6 +853,19 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
  work.indexed=work.cached=work.pruned=0;
  work.frame=frame;work.possible=work.tested=work.exact=work.reused=work.rebuilt=0;
  bodies.sort(byLeftEdge);
+ // Preserve the stable sweep order (including ties). A stationary row
+ // can jump directly to the next awake body. Keep every moving/fixed
+ // and moving/moving combination, including contacts across cell edges.
+ let next;
+ if(bodies.length>=48){
+  if(!(work.nextMoving?.length>=bodies.length+1))work.nextMoving=new Uint32Array(2*bodies.length+1);
+  next=work.nextMoving;
+  let j=bodies.length;next[j]=j;
+  for(let i=j-1;i>=0;i--){
+   const b=bodies[i];if(!b.isSleeping&&!b.isStatic)j=i;
+   next[i]=j
+  }
+ }
  let batch=null;
  if(opt149_3&&bodies.length>=96){
   if(work.batch149===undefined)work.batch149=make149();
@@ -860,7 +873,8 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
  }
  for(let i=0;i<bodies.length;i++){
   const a=bodies[i],box=a.bounds,fixed=a.isStatic||a.isSleeping;
-  for(let j=i+1;j<bodies.length;j++){
+  const jump=fixed&&next;
+  for(let j=jump?jump[i+1]:i+1;j<bodies.length;j=jump?jump[j+1]:j+1){
    const b=bodies[j],other=b.bounds;
    if(other.min.x>box.max.x)break;
    if(box.max.y<other.min.y||box.min.y>other.max.y||fixed&&(b.isStatic||b.isSleeping)||

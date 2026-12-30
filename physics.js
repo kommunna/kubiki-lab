@@ -122,14 +122,16 @@ function gripSize(part){
 // Start wake grid
 // Same breadth-first traversal as the original live scan. The grid only
 // rejects disjoint bounds. Sorted source indices preserve sleepEnd order.
-function wake150(sim,parts,defer=false){
+function wake150(sim,parts,defer=false,bridge=false){
  const list=sim.bodies,stack=new Set(parts.map(p=>p.b)),gap=sim.size*.067;
  const todo=defer?[]:null;
  function consider(a,other){
-  if(other.isStatic||other.isSensor||!other.isSleeping||stack.has(other))return;
+  if(other.isStatic||other.isSensor||!bridge&&!other.isSleeping||stack.has(other))return;
   const {min,max}=a.bounds,r=other.bounds;
   if(r.max.x<min.x-gap||r.min.x>max.x+gap||r.max.y<min.y-gap||r.min.y>max.y+gap)return;
-  if(todo)todo.push(other);else Sleeping.set(other,false);
+  // Velocity padding and empty spaces in cut shapes are not supports.
+  if(bridge&&a.parts&&!Contours.near(a,other,gap))return;
+  if(other.isSleeping){if(todo)todo.push(other);else Sleeping.set(other,false)}
   stack.add(other)
  }
  // A listener can move another sleeper during the traversal.
@@ -145,7 +147,7 @@ function wake150(sim,parts,defer=false){
  const ix=x=>Math.max(0,Math.min(cols-1,Math.floor(x/pitch)));
  const iy=y=>Math.max(0,Math.min(rows-1,Math.floor(y/pitch)));
  for(let i=0;i<list.length;i++){
-  const b=list[i];if(!b.isSleeping||b.isStatic||b.isSensor||stack.has(b))continue;
+  const b=list[i];if(!bridge&&!b.isSleeping||b.isStatic||b.isSensor||stack.has(b))continue;
   const {min,max}=b.bounds,l=ix(min.x),r=ix(max.x),d=iy(max.y);
   for(let y=iy(min.y);y<=d;y++)for(let x=l;x<=r;x++){
    const k=y*cols+x;let bin=buckets.get(k);
@@ -162,7 +164,7 @@ function wake150(sim,parts,defer=false){
    const bin=buckets.get(y*cols+x);if(!bin)continue;
    for(const i of bin)if(marks[i]!==stamp){
     marks[i]=stamp;
-    if(list[i].isSleeping&&!stack.has(list[i]))candidates.push(i)
+    if((bridge||list[i].isSleeping)&&!stack.has(list[i]))candidates.push(i)
    }
   }
   candidates.sort((i,j)=>i-j);
@@ -299,11 +301,283 @@ class Origin150{
   return this.selection
  }
 }
+// Side tables only. A scene snapshot and the Alt gesture must never retain
+// the spatial index or put it in the serialized physics graph.
+class ActiveAreas {
+ constructor(sim){
+  this.sim=sim;this.rows=new Map();this.moving=[];this.solid=[];
+  this.grid=[];this.empty=[];this.near=[];this.wave=[];this.serial=0;
+  this.running=false;this.indexed=false
+ }
+ // The source is always the world list, never the destination. Sleep
+ // transitions only rewrite changed slots, even during a mass wake.
+ insert(list,i,b){if(list[i]!==b)list[i]=b}
+ begin(){
+  const s=this.sim,list=s.bodies,pitch=s.size*.67;
+  if(this.pitch!==pitch||this.w!==s.w||this.h!==s.h){
+   this.pitch=pitch;this.w=s.w;this.h=s.h;
+   this.cols=Math.ceil(s.w/pitch)+1;this.lines=Math.ceil(s.h/pitch)+1;
+   this.grid=[];this.rows.clear()
+  }
+  this.running=true;this.indexed=true;this.pad=s.size*.24;this.changed=false;
+  this.jelly=this.magnet=this.slime=this.listeners=this.special=false;
+  this.sweeps=false;this.sleepers=0;this.revision=Sleeping.revision;
+  this.l=this.t=Infinity;this.r=this.d=-Infinity;
+  let a=0,c=0;
+  // One boundary check catches editor writes, static transforms and
+  // externally applied forces even when a sleeper sent no transition.
+  for(let i=0;i<list.length;i++){
+   const b=list[i],o=b.art,p=b.position;
+   let r=this.rows.get(b);
+   if(!r){r={b,tag:0};this.rows.set(b,r)}
+   r.order=i;
+   const box=b.bounds;
+   r.l=box.min.x;r.t=box.min.y;r.r=box.max.x;r.d=box.max.y;
+   r.x=p.x;r.y=p.y;r.angle=b.angle;r.travel=false;
+   if(b.pocket||b.label==='jelly')this.jelly=true;
+   if(o.targets?.size)this.magnet=true;
+   if(b.label==='slime')this.slime=true;
+   if(b.events?.sleepEnd?.length||b.events?.sleepStart?.length)this.listeners=true;
+   if(b.isSensor||o.jet||o.motor||o.bubble)this.special=true;
+   if(b.isSleeping&&!b.isStatic&&!b.isSensor){
+    this.refit(b);
+    this.l=Math.min(this.l,r.l);this.r=Math.max(this.r,r.r);
+    this.t=Math.min(this.t,r.t);this.d=Math.max(this.d,r.d)
+   }
+   if(!b.isSensor&&!b.pocket)this.insert(this.solid,c++,b);
+   if(!b.isStatic&&!b.isSleeping)this.insert(this.moving,a++,b);
+   else if(!b.isStatic&&!b.isSensor)this.sleepers++
+  }
+  this.moving.length=a;this.solid.length=c;
+  const g=s.engine.gravity;
+  this.full=this.gx!==g.x||this.gy!==g.y||this.scale!==g.scale||this.listeners||this.special||
+   this.jelly||this.magnet||this.slime||s.water.drops.length||s.gusts.length||s.links.size||
+   s.balloons.length||s.engine.world.constraints.length||s.engine.events.beforeSolve?.length;
+  this.gx=g.x;this.gy=g.y;this.scale=g.scale;
+  this.indexed=false;this.wave.length=0;
+  if(this.full){this.moving.length=0;this.solid.length=0}
+ }
+ // Membership may have changed due to input, buoyancy or a callback.
+ movers(){
+  if(!this.running||this.full||this.changed)return this.sim.bodies;
+  if(this.revision===Sleeping.revision)return this.moving;
+  this.revision=Sleeping.revision;
+  let n=0;
+  for(const b of this.sim.bodies)if(!b.isStatic&&!b.isSleeping)this.insert(this.moving,n++,b);
+  this.moving.length=n;return this.moving
+ }
+ edit(b,remove){
+  this.changed=true;
+  if(remove){
+   const r=this.rows.get(b);
+   if(r){this.unlink(r);this.rows.delete(b)}
+   for(const a of [this.solid,this.moving]){
+    const i=a.indexOf(b);if(i!==-1)a.splice(i,1)
+   }
+  }else if(this.running){
+   if(b.label==='jelly')this.jelly=true;
+   if(b.label==='magnet')this.magnet=true;
+   if(b.label==='slime')this.slime=true
+  }
+  // Child geometry is initialized after add(). Until the next refit,
+  // use the complete world for any remaining heat queries.
+  if(this.indexed&&!remove)this.dirty=true
+ }
+ // Accumulate the swept hull over *each* solver slice, including motion
+ // before and after projection. Every vertex moves at most R*|angle|
+ // relative to the centre segment, never further than two radii.
+ trace(b){
+  const r=this.rows.get(b);
+  if(!r)return;
+  const {x,y}=b.position,angle=b.angle;
+  if(x===r.x&&y===r.y&&angle===r.angle)return;
+  const {min,max}=b.bounds;
+  let arc=0;
+  if(angle!==r.angle){
+   const radius=Math.hypot(Math.max(x-min.x,max.x-x),Math.max(y-min.y,max.y-y));
+   arc=radius*Math.min(2,Math.abs(angle-r.angle))
+  }
+  r.l=Math.min(r.l,min.x+Math.min(0,r.x-x)-arc);
+  r.r=Math.max(r.r,max.x+Math.max(0,r.x-x)+arc);
+  r.t=Math.min(r.t,min.y+Math.min(0,r.y-y)-arc);
+  r.d=Math.max(r.d,max.y+Math.max(0,r.y-y)+arc);
+  if(arc+Math.abs(r.x-x)+Math.abs(r.y-y)>.12)r.travel=this.sweeps=true;
+  if(this.sleepers&&!this.listeners&&arc+Math.abs(r.x-x)+Math.abs(r.y-y)>this.sim.size*.012)this.touch(r);
+  r.x=x;r.y=y;r.angle=angle
+ }
+ x(v){return Math.max(0,Math.min(this.cols-1,Math.floor(v/this.pitch)))}
+ y(v){return Math.max(0,Math.min(this.lines-1,Math.floor(v/this.pitch)))}
+ unlink(r){
+  if(r.left==null)return;
+  for(let j=r.top;j<=r.bottom;j++)for(let k=j*this.cols+r.left;k<=j*this.cols+r.right;k++){
+   const bin=this.grid[k];
+   if(!bin)continue;
+   const i=bin.indexOf(r.b);if(i>=0)bin.splice(i,1)
+  }
+  r.left=null
+ }
+ refit(b){
+  if(!this.indexed)return;
+  const r=this.rows.get(b);
+  if(!r){this.dirty=true;return}
+  const {min,max}=b.bounds,p=b.position;
+  // The uncut thermal test uses a circle, which can extend beyond
+  // collision bounds. Pad the index for the widest ordinary flame.
+  const pad=this.pad,z=b.art.mesh?0:b.art.s*.55;
+  const l=this.x(Math.min(min.x,p.x-z)-pad),t=this.y(Math.min(min.y,p.y-z)-pad);
+  const h=this.x(Math.max(max.x,p.x+z)+pad),d=this.y(Math.max(max.y,p.y+z)+pad);
+  if(l===r.left&&t===r.top&&h===r.right&&d===r.bottom)return;
+  this.unlink(r);r.left=l;r.right=h;r.top=t;r.bottom=d;
+  for(let j=t;j<=d;j++)for(let k=j*this.cols+l;k<=j*this.cols+h;k++){
+   const bin=this.grid[k]??=[];
+   let at=bin.length;
+   while(at&&this.rows.get(bin[at-1]).order>r.order)at--;
+   if(at===bin.length)bin.push(b);else bin.splice(at,0,b)
+  }
+ }
+ heat(){
+  const s=this.sim;
+  this.indexed=!!(this.running&&!this.listeners&&s.bodies.length>=12&&this.pitch>0&&
+   (s.particles.length||s.burning));
+  if(!this.indexed)return;
+  this.pad=s.size*.24;this.dirty=false;
+  let order=0;
+  for(const b of s.bodies){
+   let r=this.rows.get(b);
+   if(!r){r={b,tag:0};this.rows.set(b,r)}
+   r.order=order++;this.refit(b)
+  }
+ }
+ at(x,y,r,all){
+  if(!this.indexed||this.dirty||!(r<=this.pad)||!Number.isFinite(x+y))return all;
+  return this.grid[this.y(y)*this.cols+this.x(x)]||this.empty
+ }
+ radiation(b,reach){
+  const s=this.sim;
+  if(!this.indexed||this.full||this.dirty||s.water.drops.length)return s.bodies;
+  const {min,max}=b.bounds;
+  const x0=this.x(min.x-reach),x1=this.x(max.x+reach),y0=this.y(min.y-reach),y1=this.y(max.y+reach);
+  if((x1-x0+1)*(y1-y0+1)>s.bodies.length)return s.bodies;
+  const tag=++this.serial,out=this.near;out.length=0;
+  for(let j=y0;j<=y1;j++)for(let k=j*this.cols+x0;k<=j*this.cols+x1;k++){
+   const bin=this.grid[k];if(!bin)continue;
+   for(const other of bin){
+    const row=this.rows.get(other);
+    if(row.tag!==tag){row.tag=tag;out.push(other)}
+   }
+  }
+  out.sort((a,b)=>this.rows.get(a).order-this.rows.get(b).order);
+  return out
+ }
+ // A sleeping contact can bridge several tiles. Propagate without a
+ // radius limit; a static wall does not connect unrelated piles.
+ cascade(){
+  if(!this.wave.length)return;
+  if(this.sim.engine.local)this.sim.engine.local.wake=true;
+  wake150(this.sim,this.wave,false,true);
+  this.wave.length=0
+ }
+ impact(b){
+  if(this.running&&this.sim.hasBody(b))this.wave.push({b})
+ }
+ sweep(bodies){
+  if(!this.running||(!this.sim.pbd.items.length&&!this.sleepers))return;
+  for(let i=0;i<bodies.length;i++){
+   const b=bodies[i];
+   if(!b.isStatic&&!b.isSleeping&&b.art)this.trace(b)
+  }
+  this.cascade()
+ }
+ // The swept AABB only selects candidates, never a reason to wake a pile.
+ // Project both ends of each rotating vertex onto actual collision axes.
+ // Between the ends, the error from a linear chord is bounded by
+ // R * da^2 / 8 (maximum second derivative on the unit time interval).
+ // Intersect the possible contact times on every axis. With zero spin
+ // this is the ordinary continuous SAT for two translating convex parts.
+ crosses(row,b){
+  const a=row.b,da=row.angle-a.angle,c=Math.cos(da),s=Math.sin(da);
+  const x=a.position.x,y=a.position.y,dx=row.x-x,dy=row.y-y;
+  for(let i=a.parts.length>1?1:0;i<a.parts.length;i++){
+   const p=a.parts[i];
+   let radius2=0;
+   if(da)for(const v of p.vertices)radius2=Math.max(radius2,(v.x-x)**2+(v.y-y)**2);
+   const R=Math.sqrt(radius2),error=R*Math.min(2,da*da/8);
+   pair:for(let j=b.parts.length>1?1:0;j<b.parts.length;j++){
+    const q=b.parts[j];
+    let start=0,end=1;
+    for(let side=0;side<2;side++)for(const axis of side?p.axes:q.axes){
+     const u=axis.x,v=axis.y,pivot=u*x+v*y,travel=u*dx+v*dy;
+     let lo0=Infinity,hi0=-Infinity,lo1=Infinity,hi1=-Infinity,left=Infinity,right=-Infinity;
+     for(const z of p.vertices){
+      const vx=z.x-x,vy=z.y-y;
+      const prev=pivot+travel+vx*(c*u+s*v)+vy*(c*v-s*u);
+      const now=z.x*u+z.y*v;
+      lo0=Math.min(lo0,prev);hi0=Math.max(hi0,prev);
+      lo1=Math.min(lo1,now);hi1=Math.max(hi1,now)
+     }
+     for(const z of q.vertices){
+      const f=z.x*u+z.y*v;left=Math.min(left,f);right=Math.max(right,f)
+     }
+     // Intersect the chord envelope with the disk around the moving
+     // centre. This stays conservative even for a turn over half a turn.
+     if(da){
+      lo0=Math.max(pivot+travel-R,lo0-error);lo1=Math.max(pivot-R,lo1-error);
+      hi0=Math.min(pivot+travel+R,hi0+error);hi1=Math.min(pivot+R,hi1+error)
+     }
+     for(let k=0;k<2;k++){
+      const d0=(k?lo0-right:left-hi0)-1e-8,d1=(k?lo1-right:left-hi1)-1e-8;
+      if(d0>0&&d1>0)continue pair;
+      if(d0>0)start=Math.max(start,d0/(d0-d1));
+      if(d1>0)end=Math.min(end,d0/(d0-d1));
+      if(start>end)continue pair
+     }
+    }
+    return true
+   }
+  }
+  return false
+ }
+ touch(a){
+  const gap=this.pitch*.1;
+  if(a.l>this.r+gap||a.r<this.l-gap||a.t>this.d+gap||a.d<this.t-gap)return;
+  const x0=this.x(a.l-gap),x1=this.x(a.r+gap),y0=this.y(a.t-gap),y1=this.y(a.d+gap);
+  for(let j=y0;j<=y1;j++)for(let k=j*this.cols+x0;k<=j*this.cols+x1;k++){
+   const bin=this.grid[k];if(!bin)continue;
+   for(const b of bin){
+    if(!b.isSleeping||b.isStatic||b.isSensor||b===a.b)continue;
+    const {min,max}=b.bounds;
+    if(min.x>a.r+gap||max.x<a.l-gap||min.y>a.d+gap||max.y<a.t-gap)continue;
+    if(!Runtime.canCollide(a.b.collisionFilter,b.collisionFilter)||!this.crosses(a,b))continue;
+    Sleeping.set(b,false);this.impact(b)
+   }
+  }
+ }
+ // This guard is evaluated at the body's original turn, after sources
+ // earlier in the same step. A material transition must never wait a tick.
+ inert(b,o){
+  if(!b.isSleeping||this.full||b.isSensor||b.pocket||b.speed||b.angularSpeed||
+     b.velocity.x||b.velocity.y||b.angularVelocity)return false;
+  const k=b.label;
+  if(k!=='iron'&&k!=='stone'&&k!=='wood'&&k!=='brick')return false;
+  if(o.fire||o.charring||o.carbon||o.brittle||o.focus||o.damp?.size||o.spots?.length||o.heat||
+     o.input||o.coolant||o.sinks?.size||o.sources?.size||o.flux||o.temper||o.thrown||
+     o.wallsHit||o.acidHits||o.rocketUntil||o.liftTest||o.flight||o.chipAge!=null||o.broken||
+     o.impact||o.fracturing||o.flex||o.relax||o.inspectNeck||o.strikes||o.sticky||o.motor||
+     o.jet||o.bubble||o.units||o.fade!=null)return false;
+  const {min,max}=b.bounds;
+  return min.x>=0&&min.y>=0&&max.x<=this.w&&max.y<=this.h
+ }
+ end(){
+  this.near.length=this.wave.length=0;
+  this.running=this.indexed=false
+ }
+}
 class Sandbox{
  constructor(w,h,size,notify=()=>{}){
   this.pointer={...pointer};
   this.engine=Rigid.create({reuseContacts:true,enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
   this.engine.gravity.y=.9;
+  this.areas=this.engine.areas=new ActiveAreas(this);
   this.rebounds=new Map();
   this.fastBodies=new Set();
   this.rubberTotal=0;this.restless=this.oppenheimer=this.fifty=false;
@@ -379,7 +653,7 @@ class Sandbox{
   if(kind==='magnet')this.configure(b,{targets:options.targets??['iron'],radius:options.radius??6.5});
   if(kind==='spring'){b.art.ready=0;Body.setInertia(b,Infinity)}
   if(!shell){Body.setAngle(b,rotation);this.contain(b)}
-  this.engine.world.add(b);this.bodies.push(b);this.liveBodies?.add(b);
+  this.engine.world.add(b);this.bodies.push(b);this.liveBodies?.add(b);this.areas.edit(b,false);
   this.lab.init(b,options);
   if((kind==='wood'||kind==='stone')&&!options.fragment&&!options.drawing)Shapes.initSurface(b,options.seed);
   if(kind==='rubber'&&!options.fragment)this.countRubber();
@@ -962,7 +1236,18 @@ class Sandbox{
    this[key].parts=this[key].parts.filter(part=>part.b!==b);
    if(!this[key].parts.length)this[key]=null
   }
-  Shapes.releaseHeat(b);this.engine.world.remove(b);let i=this.bodies.indexOf(b);if(i>=0){this.bodies.splice(i,1);this.liveBodies?.delete(b);if(!localWake)this.wakeStack()}
+  Shapes.releaseHeat(b);this.engine.world.remove(b);
+  const i=this.bodies.indexOf(b);
+  if(i>=0){
+   this.areas.edit(b,true);this.bodies.splice(i,1);this.liveBodies?.delete(b);
+   if(!localWake){
+    // A removed support has no future collisionEnd. Include old bounds
+    // and transmit the wake through already moving intermediate bodies.
+    if(this.links.size||this.lab.joints.length||this.water.drops.length||this.pbd.sleepers.size||
+       this.balloons.length||b.isSensor||this.areas.full)this.wakeStack();
+    else wake150(this,[{b}],false,true)
+   }
+  }
  }
  // Copy only the selected construction. A rope needs both endpoints, while
  // a nail, balloon or a piece inside jelly belongs to its owner.
@@ -1041,6 +1326,7 @@ class Sandbox{
   for(const j of joints)j.id=Runtime.nextId();
   batch.offset={x:0,y:0};
   this.moveCopy(batch,this.copyOffset(data,x,y));
+  for(const b of bodies)this.areas.edit(b,false);
   this.bodies.push(...bodies);if(this.liveBodies)for(const b of bodies)this.liveBodies.add(b);if(this.bodies.length===300)this.earn('overload');this.lab.joints.push(...joints);this.balloons.push(...balloons);
   for(const link of links){
    if(link.b.label==='slime'&&link.a.id>link.b.id)[link.a,link.b]=[link.b,link.a];
@@ -1092,6 +1378,7 @@ class Sandbox{
   return b.vertices.every(v=>inside({x:v.x*.97+b.position.x*.03,y:v.y*.97+b.position.y*.03}))
  }
  carry(){
+  if(this.areas.running&&!this.areas.jelly&&!this.areas.changed)return;
   for(const b of this.bodies){
    const f=b.pocket;if(!f)continue;
    const j=f.host;
@@ -1102,6 +1389,7 @@ class Sandbox{
   }
  }
  pack(){
+  if(this.areas.running&&!this.areas.jelly&&!this.areas.changed)return;
   const hosts=this.bodies.filter(b=>b.label==='jelly');
   if(!hosts.length)return;
   for(const j of hosts){
@@ -1138,7 +1426,7 @@ class Sandbox{
   for(const f of [...this.balloons])this.pop(f);
   this.blastTimes=[];this.fusions.length=0;this.lab.clear();this.links.clear();this.pbd.clear();this.water.clear();this.grab=this.finalSweep=null;
   for(const b of this.bodies){Shapes.releaseHeat(b);this.engine.world.remove(b)}
-  Rigid.clear(this.engine);
+  Rigid.clear(this.engine);this.areas=this.engine.areas=new ActiveAreas(this);
   this.crop=new WeakMap();this.wakeGrid=null;this.barriers=new Shapes.ParticleWalls();this.buoyancy=new Buoyancy();
   this.rebounds.clear();this.fastBodies.clear();this.thermalOrder=this.burnSites=this.burnScratch=this.fireSources=null;
   this.ashFx.length=this.ashPool.length=this.ashCarry=this.ashVolume=0;
@@ -1302,7 +1590,7 @@ class Sandbox{
    return gripPart(b,p,target,this.pointer)
   });
   if(!parts.length)return;
-  const waiting=wake150(this,parts,interactive);
+  const waiting=wake150(this,parts,interactive,true);
   this.grab={parts,members:new Map(parts.map(p=>[p.b,p])),target,hit:{},pins:new Set(),
    x:p.x,y:p.y,fromX:p.x,fromY:p.y,vx:0,vy:0,last:time,pending:false,
    lastX:p.x,lastY:p.y,steps:1,goal:{},lastTravel:0,waiting}
@@ -1627,7 +1915,7 @@ class Sandbox{
    !this.water.drops.length&&(!this.pbd.items.length||ashOnly)&&this.engine.timing.timeScale===1&&
    !this.engine.events.beforeSolve?.length;
   this.localSteps=local;
-  for(const a of this.bodies){
+  for(const a of this.areas.movers()){
    if(a.isSensor||a.isStatic||a.pocket||a.isSleeping||(this.grab||this.finalSweep)?.members.has(a))continue;
    const span=a.art.s*Math.min(a.art.width,a.art.height);
    const v=a.velocity;
@@ -2088,7 +2376,12 @@ class Sandbox{
   this.origin150?.beforeStep();
   this.t+=dt;
   const s=this.size;
-  this.pack();this.lab.before();this.inflate();this.pull();this.blow();this.stick();
+  const areas=this.areas;
+  areas.begin();
+  this.pack();this.lab.before();this.inflate();
+  if(areas.magnet||areas.changed)this.pull();
+  this.blow();
+  if(areas.slime||areas.changed)this.stick();
   if(this.pbd.sleepers.size)this.pbd.beforeStep();
   this.barriers.begin(this);
   const press=this.grab?.pending?this.grab:null;
@@ -2122,6 +2415,7 @@ class Sandbox{
   // Transfer energy before a water contact turns a flame into steam.
   // Spent and already burning bodies are inert to weak airborne heat.
   // A fully engulfed pile has no receiver for these thousands of samples.
+  areas.heat();
   if(this.particles.length){
    // Secondary flames cannot heat an already burning chip. Filter once,
    // keep the original order, and recheck ignition inside heatAt.
@@ -2129,7 +2423,10 @@ class Sandbox{
    for(const b of this.bodies)if(!b.art.brittle&&!b.art.charring&&!b.art.fire&&!b.isSensor)receivers.push(b);
    for(const p of this.particles)if(p.type==='flame'){
     const weak=p.life<p.weakAt;
-    if(!weak||receivers.length)this.heatAt(p.x,p.y,p.r*.86,p.flux??.011,weak,weak?receivers:this.bodies)
+    if(!weak||receivers.length){
+     const reach=p.r*.86,targets=areas.at(p.x,p.y,reach,weak?receivers:this.bodies);
+     if(targets.length)this.heatAt(p.x,p.y,reach,p.flux??.011,weak,targets)
+    }
    }
    receivers.length=0;
   }
@@ -2145,7 +2442,7 @@ class Sandbox{
    timing.pbd+=elapsed;
    if(timing.sand)timing.sand.solve+=elapsed
   }
-  if(this.pbd.transform||this.bodies.some(b=>b.art.units))this.lab.settle();
+  if(this.pbd.transform||this.bodies.some(b=>b.art.units)){areas.dirty=true;this.lab.settle()}
   this.transferHeat();
   // Compact in insertion order without replacing particle objects.
   let alive=0;
@@ -2189,6 +2486,7 @@ class Sandbox{
   if(opt149_6)for(const b of this.bodies)scan.push(b);
   for(let b of scan){
    const o=b.art,{x,y}=b.position;
+   if(areas.inert(b,o))continue;
    if(o.rocketUntil||o.liftTest)this.checkMotion(b);
    if(o.wallsHit){
     o.slowFrames=b.isSleeping||b.speed<s*.011?(o.slowFrames||0)+1:0;
@@ -2227,9 +2525,12 @@ class Sandbox{
    if(o.thrown&&b.speed<=s*.38)o.thrown=false;
    const limit=o.thrown?s*3.25:s*.38;
    if(b.speed>limit)Body.setSpeed(b,limit);
-   this.contain(b)
+   this.contain(b);
+   if(areas.indexed&&!areas.dirty&&(x!==b.position.x||y!==b.position.y||
+      o.kind==='ice'||o.kind==='sponge'||o.flex||o.relax))areas.refit(b)
   }
   if(opt149_6)scan.length=0;
+  areas.end();
   Shapes.Ash.animate(this);
   this.carry();this.wakeMeltingStacks();
   if(this.materialsNeeded&&!this.orderly&&Math.round(this.t*60)%10===0)this.checkField();
