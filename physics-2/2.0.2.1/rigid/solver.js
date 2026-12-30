@@ -1,0 +1,260 @@
+import {Support} from './support.js';
+import {Columns} from '../core/store.js';
+const F=Float64Array,U=Uint32Array,I=Int32Array;
+const hash=(a,b)=>Math.imul(a,73856093)^Math.imul(b,19349663);
+const fields={tested:U,duration:F,i:U,j:I,x:F,y:F,ax:F,ay:F,bx:F,by:F,n:F,t:F,sep:F,armA:F,armB:F,
+  pair:Uint8Array,cross:F,det:F,ta:F,tb:F,m:F,mt:F,target:F,idA:F,idB:F,used:U,next:U,head:U};
+
+// Double-buffered manifolds. Generation keys change on slot reuse or reshape.
+// A matching point contributes its previous normal and friction impulses once.
+export class Contacts extends Columns {
+  constructor(){super(fields);this.size=0;this.dt=0}
+  begin(s,old,dt){
+    this.s=s;this.b=s.rigid;this.old=old;this.dt=dt;this.blocks=0;this.size=this.real=this.hits=this.depth=0;
+    this.plan=dt;
+    old.head.fill(0);old.used.fill(0,0,old.size);
+    for(let i=0;i<old.size;i++){
+      const h=hash(old.idA[i],old.idB[i])&(old.capacity-1);
+      old.next[i]=old.head[h];old.head[h]=i+1;
+    }
+  }
+  add(i,j,x,y,px,py,gap){
+    const b=this.b,old=this.old,k=this.size++;
+    if(k>=this.capacity)this.reserve(k+1);
+    const ax=px-b.x[i],ay=py-b.y[i],bx=j<0?0:px-b.x[j],by=j<0?0:py-b.y[j];
+    this.i[k]=i;this.j[k]=j;this.x[k]=x;this.y[k]=y;
+    this.ax[k]=ax;this.ay[k]=ay;this.bx[k]=bx;this.by[k]=by;this.sep[k]=gap;
+    if(gap<=.055)this.real++;
+    this.depth=Math.max(this.depth,-gap);
+    const a=this.idA[k]=b.revision[i],d=this.idB[k]=j<0?0:b.revision[j];
+    let best=2.25,match=-1;
+    for(let u=old.head[hash(a,d)&(old.capacity-1)];u;u=old.next[u-1]){
+      const z=u-1;
+      if(old.used[z]||old.idA[z]!==a||old.idB[z]!==d||x*old.x[z]+y*old.y[z]<.97)continue;
+      const dist=(ax-old.ax[z])**2+(ay-old.ay[z])**2+(bx-old.bx[z])**2+(by-old.by[z])**2;
+      if(dist<best){best=dist;match=z}
+    }
+    const dt=this.duration[k]=this.plan.h[i];
+    if(match>=0&&!this.plan.cold[i]){
+      if(gap<=.055&&old.sep[match]<=.055)this.hits++;old.used[match]=1;
+      const scale=Math.min(1,dt/old.duration[match]);
+      this.n[k]=old.n[match]*scale;this.t[k]=old.t[match]*scale;
+    }else this.n[k]=this.t[k]=0;
+    const ra=this.armA[k]=b.shape[i]===2?0:ax*y-ay*x,rb=this.armB[k]=j<0||b.shape[j]===2?0:bx*y-by*x;
+    const ta=this.ta[k]=ax*x+ay*y,tb=this.tb[k]=bx*x+by*y;
+    const m=b.im[i]+(j<0?0:b.im[j]),ii=b.ii[i],ij=j<0?0:b.ii[j];
+    this.m[k]=1/(m+ra*ra*ii+rb*rb*ij);
+    this.mt[k]=1/(m+ta*ta*ii+tb*tb*ij);
+    this.pair[k]=0;
+    // Couple the two normal rows of a face. Invert only well-conditioned
+    // blocks; at a rocking edge the unilateral solution uses one point.
+    if(k&&this.pair[k-1]===0&&this.i[k-1]===i&&this.j[k-1]===j&&
+       this.x[k-1]===x&&this.y[k-1]===y){
+      const cross=m+ra*this.armA[k-1]*ii+rb*this.armB[k-1]*ij;
+      const det=1-cross*cross*this.m[k-1]*this.m[k];
+      if(det>1e-5){
+        this.blocks++;this.pair[k-1]=1;this.pair[k]=2;this.cross[k-1]=cross;this.det[k-1]=1/det;
+      }
+    }
+    const vn=(j<0?0:b.vx[j]*x+b.vy[j]*y+b.spin[j]*rb)-b.vx[i]*x-b.vy[i]*y-b.spin[i]*ra;
+    this.target[k]=gap>.055?-gap/dt:vn< -70?-.12*vn:0;
+  }
+  // Carry only the cache fields of completed islands. They never enter
+  // the next velocity or position solve. A replay discards stale impulses.
+  retain(){
+    const a=this.old,left=this.plan.left;
+    for(let z=0;z<a.size;z++){
+      const i=a.i[z];if(left[i])continue;
+      const k=this.size++;if(k>=this.capacity)this.reserve(k+1);
+      this.i[k]=i;this.j[k]=a.j[z];this.sep[k]=a.sep[z];this.duration[k]=a.duration[z];
+      this.idA[k]=a.idA[z];this.idB[k]=a.idB[z];this.n[k]=a.n[z];this.t[k]=a.t[z];
+      this.x[k]=a.x[z];this.y[k]=a.y[z];this.ax[k]=a.ax[z];this.ay[k]=a.ay[z];
+      this.bx[k]=a.bx[z];this.by[k]=a.by[z];
+    }
+  }
+}
+function impulse(b,i,j,x,y,ra,rb,u){
+  b.vx[i]-=x*u*b.im[i];b.vy[i]-=y*u*b.im[i];b.spin[i]-=ra*u*b.ii[i];
+  if(j>=0){b.vx[j]+=x*u*b.im[j];b.vy[j]+=y*u*b.im[j];b.spin[j]+=rb*u*b.ii[j]}
+}
+function root(p,i){
+  while(p[i]!==i){p[i]=p[p[i]];i=p[i]}
+  return i;
+}
+export class Solver extends Columns {
+  constructor(){
+    super({changed:U,parent:U,rank:U,still:U,head:U,dx:F,dy:F,da:F});
+    this.support=new Support();this.current=new Contacts();this.previous=new Contacts();
+  }
+  begin(s,dt){
+    const z=this.previous;this.previous=this.current;this.current=z;
+    this.current.begin(s,this.previous,dt);
+    this.reserve(s.rigid.size);
+    return this.current;
+  }
+  groups(b,c){
+    const p=this.parent,r=this.rank;
+    for(let i=0;i<b.size;i++){p[i]=i;r[i]=0}
+    for(let k=0;k<c.size;k++){
+      if(c.j[k]<0||c.sep[k]>.055)continue;
+      let a=root(p,c.i[k]),d=root(p,c.j[k]);
+      if(a===d)continue;
+      if(r[a]<r[d]){const u=a;a=d;d=u}
+      p[d]=a;if(r[a]===r[d])r[a]++;
+    }
+    this.islands=0;
+    for(let i=0;i<b.size;i++){
+      p[i]=root(p,i);
+      if(i===p[i]&&!b.sleep[i])this.islands++;
+    }
+  }
+  solve(b,grip){
+    const c=this.current;
+    const left=c.plan.left;
+    for(let i=0;i<b.size;i++)if(left[i])this.dx[i]=this.dy[i]=this.da[i]=0;
+    if(c.blocks)this.support.prepare(b,c,this.dy);
+    const c_armA=c.armA,c_armB=c.armB,c_i=c.i,c_j=c.j,c_m=c.m,c_mt=c.mt,c_n=c.n,c_sep=c.sep,c_t=c.t,c_ta=c.ta,c_target=c.target,c_tb=c.tb,c_x=c.x,c_y=c.y;
+    const b_angle=b.angle,b_ii=b.ii,b_im=b.im,b_sleep=b.sleep,b_spin=b.spin,b_vx=b.vx,b_vy=b.vy,b_x=b.x,b_y=b.y;
+    for(let k=0;k<c.size;k++){
+      const i=c_i[k],j=c_j[k],x=c_x[k],y=c_y[k];
+      if(c_n[k])impulse(b,i,j,x,y,c_armA[k],c_armB[k],c_n[k]);
+      if(c_t[k])impulse(b,i,j,-y,x,c_ta[k],c_tb[k],c_t[k]);
+    }
+    // Alternate sweep direction to reduce bias across stacks.
+    for(let pass=0;pass<16&&c.size;pass++){
+      let residual=0;
+      for(let z=0;z<c.size;z++){
+        let k=pass&1?c.size-z-1:z;
+        if(c.pair[k]===2)k--;
+        const block=c.pair[k]===1;
+        const i=c_i[k],j=c_j[k],x=c_x[k],y=c_y[k],ra=c_armA[k],rb=c_armB[k];
+        if(j>=0&&!block&&ra===0&&rb===0){
+          const u=b_vx[j]-b_vx[i],v=b_vy[j]-b_vy[i];
+          const dv=c_target[k]-u*x-v*y;
+          if(dv<=0&&c_n[k]===0&&c_t[k]===0)continue;
+          const n=Math.max(-c_n[k],dv*c_m[k]);c_n[k]+=n;
+          const ta=c_ta[k],tb=c_tb[k],max=.54*c_n[k];
+          const vt=v*x-u*y+b_spin[j]*tb-b_spin[i]*ta;
+          const t=Math.max(-max,Math.min(max,c_t[k]-vt*c_mt[k]))-c_t[k];c_t[k]+=t;
+          const fx=x*n-y*t,fy=y*n+x*t;
+          b_vx[i]-=fx*b_im[i];b_vy[i]-=fy*b_im[i];b_spin[i]-=ta*t*b_ii[i];
+          b_vx[j]+=fx*b_im[j];b_vy[j]+=fy*b_im[j];b_spin[j]+=tb*t*b_ii[j];
+          residual=Math.max(residual,Math.abs(n)/c_m[k],Math.abs(t)/c_mt[k]);
+          continue;
+        }
+        const speed=(j<0?0:b_vx[j]*x+b_vy[j]*y)-b_vx[i]*x-b_vy[i]*y;
+        const diff=c_target[k]-speed+b_spin[i]*ra-(j<0?0:b_spin[j]*rb);
+        if(!block&&diff<=0&&c_n[k]===0&&c_t[k]===0)continue;
+        let n=Math.max(-c_n[k],diff*c_m[k]);
+        if(block){
+          const h=k+1,rc=c_armA[h],rd=c_armB[h],cross=c.cross[k];
+          const d2=c_target[h]-speed+b_spin[i]*rc-(j<0?0:b_spin[j]*rd);
+          let u=(diff-cross*d2*c_m[h])*c_m[k]*c.det[k];
+          let v=(d2-cross*diff*c_m[k])*c_m[h]*c.det[k];
+          if(u< -c_n[k]||v< -c_n[h]){
+            u=-c_n[k];v=Math.max(-c_n[h],(d2-cross*u)*c_m[h]);
+            if(diff-cross*v>u/c_m[k]){
+              v=-c_n[h];u=Math.max(-c_n[k],(diff-cross*v)*c_m[k]);
+            }
+          }
+          n=u;c_n[h]+=v;
+          if(v)impulse(b,i,j,x,y,rc,rd,v);
+          residual=Math.max(residual,Math.abs(v)/c_m[h]);z++;
+        }
+        c_n[k]+=n;
+        if(n)impulse(b,i,j,x,y,ra,rb,n);
+        residual=Math.max(residual,Math.abs(n)/c_m[k]);
+        const end=block?k+1:k;
+        for(;k<=end;k++){
+        const ta=c_ta[k],tb=c_tb[k],max=.54*c_n[k];
+        const vt=(j<0?0:-b_vx[j]*y+b_vy[j]*x+b_spin[j]*tb)+b_vx[i]*y-b_vy[i]*x-b_spin[i]*ta;
+        const t=Math.max(-max,Math.min(max,c_t[k]-vt*c_mt[k]))-c_t[k];
+        c_t[k]+=t;
+        if(t)impulse(b,i,j,-y,x,ta,tb,t);
+        residual=Math.max(residual,Math.abs(t)/c_mt[k]);
+        }
+      }
+      if(residual<.002)break;
+    }
+    // Split position impulses never enter kinetic energy. Update each
+    // separation with the corrections already made by neighbouring rows.
+    const dx=this.dx,dy=this.dy,da=this.da;
+    // A row needs rechecking only if one endpoint received a correction
+    // since this row last separated. Newly transferred pressure reopens it.
+    const changed=this.changed,tested=c.tested;
+    changed.fill(1,0,b.size);tested.fill(0,0,c.size);
+    let stamp=1;
+    const finalSlice=c.plan.finishing;
+    for(let pass=0;pass<(finalSlice&&c.depth>.05?128:c.depth>.25?32:9)&&c.depth>.006;pass++){
+      let deepest=0;
+      for(let z=0;z<c.size;z++){
+        let k=pass&1?c.size-z-1:z;
+        if(c.pair[k]===2)k--;
+        const i=c_i[k],j=c_j[k],x=c_x[k],y=c_y[k],ra=c_armA[k],rb=c_armB[k];
+        if(tested[k]>=changed[i]&&(j<0||tested[k]>=changed[j])){
+          if(c.pair[k]===1)z++;
+          continue;
+        }
+        tested[k]=stamp;
+        const shift=.006-dx[i]*x-dy[i]*y+(j<0?0:dx[j]*x+dy[j]*y);
+        const gap=c_sep[k]+shift-da[i]*ra+(j<0?0:da[j]*rb);
+        let n=-gap*c_m[k];
+        if(c.pair[k]===1){
+          z++;
+          const h=k+1,rc=c_armA[h],rd=c_armB[h],cross=c.cross[k];
+          const other=c_sep[h]+shift-da[i]*rc+(j<0?0:da[j]*rd);
+          if(gap>=0&&other>=0)continue;
+          deepest=Math.max(deepest,-other);
+          let v=(-other+cross*gap*c_m[k])*c_m[h]*c.det[k];
+          n=(-gap+cross*other*c_m[h])*c_m[k]*c.det[k];
+          if(n<0){n=0;v=Math.max(0,-other*c_m[h])}
+          else if(v<0){v=0;n=Math.max(0,-gap*c_m[k])}
+          v*=.94;changed[i]=++stamp;if(j>=0)changed[j]=stamp;
+          dx[i]-=x*v*b_im[i];dy[i]-=y*v*b_im[i];da[i]-=rc*v*b_ii[i];
+          if(j>=0){dx[j]+=x*v*b_im[j];dy[j]+=y*v*b_im[j];da[j]+=rd*v*b_ii[j]}
+        }
+        if(n<=0)continue;
+        changed[i]=++stamp;if(j>=0)changed[j]=stamp;
+        deepest=Math.max(deepest,-gap);n*=j<0&&ra===0?1:!c.pair[k]&&ra===0&&rb===0?1.02:.94;
+        dx[i]-=x*n*b_im[i];dy[i]-=y*n*b_im[i];da[i]-=ra*n*b_ii[i];
+        if(j>=0){dx[j]+=x*n*b_im[j];dy[j]+=y*n*b_im[j];da[j]+=rb*n*b_ii[j]}
+      }
+      if(deepest<.002||pass>=63&&deepest<.12)break;
+    }
+
+    for(let i=0;i<b.size;i++)if(!b_sleep[i]&&left[i]){
+      b_x[i]+=dx[i];b_y[i]+=dy[i];b_angle[i]+=da[i];
+      if(da[i]){b.cos[i]=Math.cos(b_angle[i]);b.sin[i]=Math.sin(b_angle[i])}
+    }
+  }
+  sleep(s,held){
+    const b=s.rigid,p=this.parent;
+    this.groups(b,this.current);
+    this.still.fill(1,0,b.size);this.head.fill(0,0,b.size);
+    for(let i=0;i<b.size;i++)if(!b.sleep[i]){
+      const speed=b.vx[i]**2+b.vy[i]**2+(b.radius[i]*b.spin[i])**2;
+      if(speed>2.25||held===i||this.dx[i]**2+this.dy[i]**2>.0064)b.quiet[i]=0;
+      else b.quiet[i]++;
+      if(b.quiet[i]<32)this.still[p[i]]=0;
+    }
+    let count=0;
+    for(let i=0;i<b.size;i++)if(!b.sleep[i]){
+      const g=p[i];
+      if(!this.still[g]){count++;continue}
+      b.spin[i]=b.vx[i]=b.vy[i]=0;b.sleep[i]=1;
+      b.nextSleep[i]=this.head[g];this.head[g]=b.slot[i];
+    }
+    for(let i=0;i<b.size;i++)if(b.sleep[i]&&!b.group[i])b.group[i]=this.head[p[i]];
+    return count;
+  }
+}
+// Sleeping groups are linked by stable proxy slots, independent of row swaps.
+export function wake(s,k){
+  const b=s.rigid,p=s.slots;
+  if(p.layer[k]!==1)return;
+  let v=b.group[p.row[k]]||k;
+  while(v){
+    const i=p.row[v];v=b.nextSleep[i];
+    b.quiet[i]=b.sleep[i]=b.nextSleep[i]=b.group[i]=0;
+  }
+}
