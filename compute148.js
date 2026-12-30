@@ -67,9 +67,15 @@ class FirePacket148 {
    if(!key||key.mesh!==m||key.map!==map){
     key={id:++this.next,version:0,mesh:m,map,ids:null};this.keys.set(b,key)
    }
-   let changed=!key.ids||key.ids.length!==map.size||key.last!==this.serial;
+   let changed=key.count!==map.size||key.last!==this.serial;
    key.last=this.serial+1;
-   if(!key.ids||key.ids.length!==map.size)key.ids=new Float64Array(map.size);
+   // Exact integer keys when possible. A growing or shrinking frontier
+   // changes the logical count, not the allocated length every tick.
+   key.count=map.size;
+   if(!key.ids||key.ids.length<map.size||key.ids.length>4*Math.max(map.size,32)){
+    const Type=key.wide?Float64Array:Int32Array;
+    key.ids=new Type(Math.ceil(map.size*1.25));changed=true
+   }
    a[i++]=key.id;
    const rev=i++;
    a[i++]=b.position.x;a[i++]=b.position.y;a[i++]=b.angle;
@@ -82,11 +88,12 @@ class FirePacket148 {
    a[i++]=o.charred?.size||0;a[i++]=o.burnRevision??0;a[i++]=o.wetFrame??0;
    a[i++]=map.size;a[i++]=o.damp?.size||0;
    let j=0;
-   for(const [id,age] of map){
+   map.forEach((age,id)=>{
+    if(!key.wide&&(id|0)!==id){key.ids=new Float64Array(key.ids);key.wide=true}
     if(key.ids[j]!==id){key.ids[j]=id;changed=true}
     a[i++]=age;j++
-   }
-   if(changed){a.set(key.ids,i);i+=map.size;key.version++}
+   });
+   if(changed){a.set(key.ids.subarray(0,j),i);i+=j;key.version++}
    a[rev]=key.version;
    if(o.damp)for(const id of o.damp.keys())a[i++]=id
   }
@@ -224,6 +231,13 @@ class Compute148 {
   if(release&&this.thread){
    try{this.thread.postMessage({clear:true})}catch{this.fail('Ошибка обмена')}
   }
+ }
+ clearScene(sim,device){
+  this.invalidate(true);
+  this.packet=new FirePacket148();
+  if(this.stage){this.stage.canvas.width=this.stage.canvas.height=1;this.stage=null}
+  this.hosts?.clear();if(this.layerOrder)this.layerOrder.length=0;
+  Art.releaseScene(sim,device)
  }
  set(simd,worker){
   this.invalidate();this.reason='';

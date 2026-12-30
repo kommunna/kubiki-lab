@@ -154,6 +154,7 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
   r[k]=i;r[k+1]=j;r[k+2]=depth;
   k+=4
  }
+ state.a.length=state.b.length=g/8;
  state.rows=k/4;state.manifolds=g/8;state.batches=0;
  state.pressures=groups;state.duplicates=duplicates;
  state.end=state.rows*stride
@@ -733,7 +734,9 @@ function create(options={}){
 }
 function clear(engine){
  finishLocal(engine);
- engine.pairs.clear();
+ engine.pairs.clear();engine.region=null;
+ Contours.attach(engine.detector,engine.detector.contours.limit);
+ engine.world.isModified=true;
  engine.detector.bodies.length=engine.detector.collisions.length=0;
 }
 const api={create,clear,step,partition,finishLocal};

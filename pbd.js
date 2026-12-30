@@ -1111,20 +1111,29 @@ class SandCore {
 // Exact direct-mapped lookup, scoped to one synchronous solve. Collisions
 // only evict answers. A changed input always repeats the full query.
 class DiscQueries {
- constructor(){
-  this.id=new Float64Array(4096);
-  this.u=new Float64Array(4096);this.v=new Float64Array(4096);
-  this.r=new Float64Array(4096);this.hit=[]
+ constructor(size){
+  const n=2**Math.ceil(Math.log2(Math.max(64,size*2)));
+  this.id=new Float64Array(n);
+  this.u=new Float64Array(n);this.v=new Float64Array(n);this.r=new Float64Array(n);
+  this.nx=new Float64Array(n);this.ny=new Float64Array(n);this.depth=new Float64Array(n);
+  this.valid=new Uint8Array(n);this.hit={}
  }
  read(sim,b,i,u,v,r,stats){
-  const k=(i+131*b.id)&4095;
+  const k=(i+131*b.id)&(this.id.length-1),out=this.hit;
   if(this.id[k]===b.id+1&&this.u[k]===u&&this.v[k]===v&&this.r[k]===r){
    if(stats)stats.reused++;
-   return this.hit[k]
+   if(!this.valid[k])return;
+   out.nx=this.nx[k];out.ny=this.ny[k];out.depth=this.depth[k];
+   return out
   }
   this.id[k]=b.id+1;this.u[k]=u;this.v[k]=v;this.r[k]=r;
   if(stats)stats.probes++;
-  return this.hit[k]=sim.shapes.probe(b,u,v,r,true)
+  // The caller consumes all three scalars immediately. A rectangle may
+  // supply its own result, so always store the actual returned values.
+  const h=sim.shapes.probe(b,u,v,r,true,out);
+  this.valid[k]=h?1:0;
+  if(h){this.nx[k]=h.nx;this.ny[k]=h.ny;this.depth[k]=h.depth}
+  return h
  }
 }
 class SandContact {
@@ -1193,7 +1202,14 @@ class PBDSand extends Grains {
   this.core=null;this.packTicks=0;this.slopes=null;
   this.wakeAll();this.flow=null;this.overload=false;this.queueing=false;
   this.wet=this.mixed=this.cooling=false;this.nextWick=0;
-  super.clear();this.poses.clear();this.cache=null;this.previous.length=this.workCount=0;this.revision++
+  super.clear();this.poses.clear();this.cache=null;this.previous.length=this.workCount=0;this.revision++;
+  // Drop every view into the old WASM heap, including slices used by
+  // mixed materials. Keep user settings and the public sand system.
+  for(const name of Object.keys(this))if(ArrayBuffer.isView(this[name]))this[name]=null;
+  this.first=new Int32Array(0);this.next=new Int32Array(0);this.pairs=new Uint32Array(0);
+  this.kernel=this.contact.memo=this.queries=this.probe=this.ashNearby=this.tipping=null;
+  this.changedSupports.clear();this.sleepBounds=this.chain=null;this.lastPress=new WeakMap();
+  this.solids=this.hotIron=this.magnets=null;this.cacheSupports=false;this.count=0;this.fast=0
  }
  // Capture the load tracks in the same graph as the bodies. A bed at
  // rest needs no per-grain snapshot beyond the positions already saved.
@@ -1724,13 +1740,16 @@ class PBDSand extends Grains {
   const drops=water.drops;
   if(!this.mixed&&!drops.length&&!this.cooling&&!sim.particles.length&&
      !bodies.some(b=>b.label==='iron'&&b.art.heat>.75))return;
-  const magnets=this.mixed?bodies.filter(b=>b.art.active!==false&&b.art.targets?.has('powder')):[];
+  const magnets=this.magnets??=[],irons=this.hotIron??=[];
+  for(const b of bodies){
+   if(this.mixed&&b.art.active!==false&&b.art.targets?.has('powder'))magnets.push(b);
+   if(b.label==='iron'&&b.art.heat>.75)irons.push(b)
+  }
   let collect;
   for(const f of sim.particles)if(f.type==='flame'||f.lastHeat===t){
    collect??=this.neighbourhood(sim);
    collect(f.x,f.y,f.r+s*.06,(p,dx,dy,d2)=>{if(d2<(f.r+p.r)**2)p.hot=true})
   }
-  const irons=bodies.filter(b=>b.label==='iron'&&b.art.heat>.75);
   let spent=false,absorbed=false,changed=false;
   let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
   for(const d of drops)if(!d.fluid||d.fluid==='acid'){
@@ -1813,7 +1832,7 @@ class PBDSand extends Grains {
    if(fromBomb)sim.awardHouston();
    sim.blast(p.x,p.y,true,false)
   }
-  this.chain=null;
+  magnets.length=irons.length=0;this.chain=null;
   if(changed||spent)this.revision++;
   if(spent)this.items=items.filter(p=>!p.spent);
   if(absorbed){water.drops=drops.filter(d=>!d.absorbed);water.revision++}
@@ -2243,8 +2262,11 @@ class PBDSand extends Grains {
  // order. Candidate positions are still tested after each projection.
  ashCandidates(solids,n){
   const {pitch,cols,rows,first}=this,pad=pitch*1.6;
-  const pool=this.ashPool??=[],near=use151_3?(this.ashNearby??=[]):[];
+  const near=use151_3?(this.ashNearby??=[]):[];
   near.length=0;
+  // Consecutive ranges preserve body, row and column traversal order.
+  if(!(this.ashEnds?.length>=solids.length))this.ashEnds=new Uint32Array(2*solids.length);
+  let cells=this.ashCells??=new Uint32Array(64),cursor=0;
   // Bound the occupied region once. Include an extra cell for floor()
   // rounding and bypass this shortcut if PressFlow has a backlog.
   let left=-Infinity,right=Infinity,top=-Infinity,bottom=Infinity;
@@ -2263,9 +2285,14 @@ class PBDSand extends Grains {
    if(min.x>right||max.x<left||min.y>bottom||max.y<top)continue;
    const l=clamp(Math.floor((min.x-pad)/pitch)+2,0,cols-1),r=clamp(Math.floor((max.x+pad)/pitch)+2,0,cols-1);
    const t=Math.max(0,Math.floor((min.y-pad)/pitch)+2),d=Math.min(rows-1,Math.floor((max.y+pad)/pitch)+2);
-   const cells=pool[near.length]??=[];cells.length=0;
-   for(let j=t;j<=d;j++)for(let k=j*cols+l;k<=j*cols+r;k++)if(first[k]>=0)cells.push(k);
-   if(cells.length)near.push(b)
+   const start=cursor;
+   for(let j=t;j<=d;j++)for(let k=j*cols+l;k<=j*cols+r;k++)if(first[k]>=0){
+    if(cursor===cells.length){
+     this.ashCells=new Uint32Array(cursor*2);this.ashCells.set(cells);cells=this.ashCells
+    }
+    cells[cursor++]=k
+   }
+   if(cursor!==start){this.ashEnds[near.length]=cursor;near.push(b)}
   }
   return near
  }
@@ -2308,7 +2335,7 @@ class PBDSand extends Grains {
   const cached=solids===this.ashNearby,still=this.still151,stats=sim.profile?.sand;
   let index=0;
   for(const b of solids){
-   const cells=cached?this.ashPool[index++]:null;
+   const start=cached&&index?this.ashEnds[index-1]:0,end=cached?this.ashEnds[index++]:0;
    const {min,max}=b.bounds,pad=pitch*1.6;
    // The editable mask has staircase edges even on a perfect circle.
    // Use its smooth outer surface until the player cuts or deforms it.
@@ -2316,8 +2343,8 @@ class PBDSand extends Grains {
    let prepared=false;
    const left=clamp(Math.floor((min.x-pad)/pitch)+2,0,cols-1),right=clamp(Math.floor((max.x+pad)/pitch)+2,0,cols-1);
    const top=Math.max(0,Math.floor((min.y-pad)/pitch)+2),bottom=Math.min(this.rows-1,Math.floor((max.y+pad)/pitch)+2);
-   for(let j=cached?0:top;j<=(cached?0:bottom);j++)for(let k=cached?0:j*cols+left;k<=(cached?cells.length-1:j*cols+right);k++){
-    for(let i=first[cached?cells[k]:k];i>=0;i=next[i]){
+   for(let j=cached?0:top;j<=(cached?0:bottom);j++)for(let k=cached?start:j*cols+left;k<=(cached?end-1:j*cols+right);k++){
+    for(let i=first[cached?this.ashCells[k]:k];i>=0;i=next[i]){
      if(still&&still[i]===1&&locked[i]&&x[i]===x0[i]&&y[i]===y0[i])continue;
      if(stats)stats.candidates++;
      const r=radii[i];
@@ -2438,7 +2465,12 @@ class PBDSand extends Grains {
   const {size:s,w,h,engine}=sim,{x:gx,y:gy}=engine.gravity;
   const gravity=Math.hypot(gx,gy)||1,ux=gx/gravity,uy=gy/gravity;
   this.ashOnly=ashGrid&&items.every(p=>p.cinder);
-  const solids=sim.bodies.filter(b=>!b.isSensor&&!b.pocket);
+  const solids=this.solids??=[];
+  for(const b of sim.bodies)if(!b.isSensor&&!b.pocket)solids.push(b);
+  try{this.solveGrains(sim,solids,stats,clock,n,items,s,w,h,gx,gy,gravity,ux,uy)}
+  finally{solids.length=0;if(this.ashNearby)this.ashNearby.length=0}
+ }
+ solveGrains(sim,solids,stats,clock,n,items,s,w,h,gx,gy,gravity,ux,uy){
   const reset=this.list!==items||this.gx!==gx||this.gy!==gy||
    this.w!==w||this.h!==h||this.scale!==s;
   if(reset){
@@ -2546,7 +2578,7 @@ class PBDSand extends Grains {
   // Only immutable masks are memoized. Keep every integration, sweep,
   // pressure link, support update and impulse in the original order.
   this.contact.memo=use151_6&&steps>1&&solids.length>=8&&size>=24?
-   (this.queries??=new DiscQueries()):null;
+   (this.queries?.id.length>=size*2?this.queries:(this.queries=new DiscQueries(size))):null;
   if(this.contact.memo)this.contact.memo.id.fill(0);
   const localRest=use151_4&&this.cacheSupports&&solids.length>=4;
   if(localRest&&!(this.quietMask?.length>=n))this.quietMask=new Uint8Array(x.length);

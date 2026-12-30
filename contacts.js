@@ -140,7 +140,7 @@ class PairStore{
   this.freePairs.length=this.freeHits.length=0;
   this.held=null;
   this.list.length=this.collisionStart.length=this.collisionActive.length=this.collisionEnd.length=0;
-  this.slots.fill(null);this.size=0
+  this.slots=new Array(32).fill(null);this.size=0
  }
  find(a,b){
   const slots=this.slots,mask=slots.length-1;

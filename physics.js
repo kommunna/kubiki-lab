@@ -962,7 +962,7 @@ class Sandbox{
    this[key].parts=this[key].parts.filter(part=>part.b!==b);
    if(!this[key].parts.length)this[key]=null
   }
-  this.engine.world.remove(b);let i=this.bodies.indexOf(b);if(i>=0){this.bodies.splice(i,1);this.liveBodies?.delete(b);if(!localWake)this.wakeStack()}
+  Shapes.releaseHeat(b);this.engine.world.remove(b);let i=this.bodies.indexOf(b);if(i>=0){this.bodies.splice(i,1);this.liveBodies?.delete(b);if(!localWake)this.wakeStack()}
  }
  // Copy only the selected construction. A rope needs both endpoints, while
  // a nail, balloon or a piece inside jelly belongs to its owner.
@@ -1060,7 +1060,7 @@ class Sandbox{
   snapshot.drops=this.water.snapshot();return snapshot
  }
  restore(state){
-  this.clear();Rigid.clear(this.engine);
+  this.clear();
   const {t,w,h,bodies,balloons,particles,rings,gusts,links,count}=state;
   if(this.w!==w||this.h!==h)this.setWalls(w,h);
   Object.assign(this,{t,w,h,bodies,balloons,particles,rings,gusts,links,count});
@@ -1136,7 +1136,11 @@ class Sandbox{
  clear(){
   this.forget150();
   for(const f of [...this.balloons])this.pop(f);
-  this.blastTimes=[];this.fusions.length=0;this.lab.clear();this.links.clear();this.pbd.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)this.engine.world.remove(b);
+  this.blastTimes=[];this.fusions.length=0;this.lab.clear();this.links.clear();this.pbd.clear();this.water.clear();this.grab=this.finalSweep=null;
+  for(const b of this.bodies){Shapes.releaseHeat(b);this.engine.world.remove(b)}
+  Rigid.clear(this.engine);
+  this.crop=new WeakMap();this.wakeGrid=null;this.barriers=new Shapes.ParticleWalls();this.buoyancy=new Buoyancy();
+  this.rebounds.clear();this.fastBodies.clear();this.thermalOrder=this.burnSites=this.burnScratch=this.fireSources=null;
   this.ashFx.length=this.ashPool.length=this.ashCarry=this.ashVolume=0;
   this.liveBodies?.clear();this.bodies.length=this.particles.length=this.rings.length=this.gusts.length=0;this.launches.clear();this.count=0;
  }
@@ -2143,11 +2147,15 @@ class Sandbox{
   }
   if(this.pbd.transform||this.bodies.some(b=>b.art.units))this.lab.settle();
   this.transferHeat();
-  this.rings=this.rings.filter(p=>(p.t+=dt)<.39);
+  // Compact in insertion order without replacing particle objects.
+  let alive=0;
+  for(const ring of this.rings)if((ring.t+=dt)<.39)this.rings[alive++]=ring;
+  this.rings.length=alive;alive=0;
+  const gravity=this.engine.gravity,buoyancy=dt*s*5.45/Math.max(.92,Math.hypot(gravity.x,gravity.y));
   for(let p of this.particles){
    p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;
    if(p.type==='flame'){
-    const g=this.engine.gravity,m=Math.hypot(g.x,g.y),a=dt*s*5.45/Math.max(.92,m);
+    const g=gravity,a=buoyancy;
     const age=p.total-p.life,wobble=s*dt*1.94*Math.sin(16*age+p.phase);
     // Keep old air moving while the new buoyancy vector turns the plume.
     const rx=p.vx,ry=p.vy,k=clamp(p.curl*dt*.48,-.26,.26);
@@ -2172,8 +2180,9 @@ class Sandbox{
     }
    }else if(p.type==='steam'){p.vy-=s*dt*.5}
    else p.vy+=s*dt*7;
+   if(p.life>0)this.particles[alive++]=p
   }
-  this.particles=this.particles.filter(p=>p.life>0);
+  this.particles.length=alive;
   // Snapshot just the iteration order. A synchronous fracture can
   // replace a body or append children while this pass is running.
   const scan=opt149_6?(this.thermalOrder??=[]):[...this.bodies];
@@ -2224,7 +2233,9 @@ class Sandbox{
   Shapes.Ash.animate(this);
   this.carry();this.wakeMeltingStacks();
   if(this.materialsNeeded&&!this.orderly&&Math.round(this.t*60)%10===0)this.checkField();
-  this.count=new Set(this.bodies.filter(b=>b.label==='wood'&&b.art.fire).map(b=>b.art.fireSource??b.id)).size;
+  const sources=this.fireSources??=new Set();
+  for(const b of this.bodies)if(b.label==='wood'&&b.art.fire)sources.add(b.art.fireSource??b.id);
+  this.count=sources.size;sources.clear();
   if(this.count>=3&&!this.won){this.won=true;this.notify('fire')}
  }
 }

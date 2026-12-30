@@ -934,7 +934,7 @@ $('emptyTray').onclick=()=>{
 $('emptyField').onclick=()=>{
  clearMenu(false);$('clear').focus();
  if(!sim.bodies.length&&!sim.pbd.items.length&&!sim.water.drops.length&&!sim.particles.length&&!sim.rings.length&&!sim.gusts.length)return;
- end();selection.clear();compute148.invalidate(true);clockRevision++;sim.clear();dialog();choose(null);refreshOptions(true)
+ end();selection.clear();compute148.clearScene(sim,woodDevice);clockRevision++;sim.clear();dialog();choose(null);refreshOptions(true)
 };
 
 const selection=new Set(),touches=new Map();

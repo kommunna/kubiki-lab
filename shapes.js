@@ -706,7 +706,7 @@ function touchesCell(m,x,y,r){
  }
  return false
 }
-function probe(b,u,v,r,sand=false){
+function probe(b,u,v,r,sand=false,out){
  const m=b.art.mesh,d=b.art.s/N,x=u/d+m.cx,y=v/d+m.cy;
  if(x<m.left-r/d||y<m.top-r/d||x>m.right+r/d||y>m.bottom+r/d)return;
  if(m.rects.length===1&&!m.rim)return rectangleHit(u,v,(m.right-m.left)*d/2,(m.bottom-m.top)*d/2,r);
@@ -739,7 +739,10 @@ function probe(b,u,v,r,sand=false){
  }
  if(!hit)return;
  const n=Math.sqrt(best);
- return {nx:inside||!n?hit[3]-hit[1]:hx/n,ny:inside||!n?hit[0]-hit[2]:hy/n,depth:r+(inside?n:-n)*d}
+ const result=out||{};
+ result.nx=inside||!n?hit[3]-hit[1]:hx/n;result.ny=inside||!n?hit[0]-hit[2]:hy/n;
+ result.depth=r+(inside?n:-n)*d;
+ return result
 }
 // Look for the first solid cell entered, not the closest face at the end
 // of the step. The two can be on opposite sides of a thin or hollow shape.
@@ -3297,48 +3300,57 @@ const spreadDirs=[...neighbours,stride+1,stride-1,1-stride,-1-stride];
 // Once every site is burning the frontier is empty. Age the same Map
 // in insertion order, collecting mass, emitters and surface samples in
 // one pass. Water, edits and the last cooling cells use the general path.
-const fireLists=new WeakMap();
+// Burn, radiation and smoulder consume one body synchronously. A second
+// spread pass must not overwrite the primary pass's list of live sites.
+// Packed cell keys may be negative or wider than a signed 32-bit integer.
+function burnScratch(sim,n){
+ const a=sim.burnScratch??={spent:[],weights:new Float64Array(8),point:{x:0,y:0}};
+ if(!sim.burnSites||sim.burnSites.length<n)sim.burnSites=new Float64Array(2**Math.ceil(Math.log2(Math.max(32,n))));
+ a.active=sim.burnSites;a.count=a.spent.length=0;
+ a.full=false;a.used=a.smoke=a.flake=undefined;
+ return a
+}
 function fullFire(sim,b,m,life){
  const o=b.art,embers=o.embers,c=Ash.config,step=Ash.fuelStep(sim,b);
- let active=fireLists.get(b);
- if(!active)fireLists.set(b,active=[]);
- active.length=0;
- const spent=[];
+ const sample=burnScratch(sim,embers.size),{active,spent}=sample;
  let used=0,smoke,flake;
- for(const [i,age] of embers){
+ embers.forEach((age,i)=>{
   const next=age+step;
-  if(next/(life+1)>=c.brittleAt){spent.push(i);continue}
+  if(next/(life+1)>=c.brittleAt){spent.push(i);return}
   embers.set(i,next);
-  if(age>1&&age<life-2)active.push(i);
+  if(age>1&&age<life-2)active[sample.count++]=i;
   const t=next/life;
   used+=c.partialLoss*Math.min(1,t);
   if(smoke==null&&t>=c.stages[1]&&t<c.stages[2])smoke=i;
   if(flake==null&&t>=c.stages[3]&&neighbours.some(d=>!m.cells.has(i+d)))flake=i
- }
+ });
  for(const i of spent)embers.delete(i);
  o.fire=embers.size>0;
  // Preserve floating-point accumulation order when a site burns out.
- return {active,spent,used:spent.length?undefined:used,smoke,flake,full:true}
+ if(!spent.length)sample.used=used;
+ sample.smoke=smoke;sample.flake=flake;sample.full=true;
+ return sample
 }
 function advanceFire(sim,b,m,life,interval,ageFuel=true){
- const o=b.art,embers=o.embers,spent=[],active=[],front=new Map(),edges=new Set();
+ const o=b.art,embers=o.embers,sample=ageFuel?burnScratch(sim,embers.size):sim.burnScratch;
+ const {active,spent,weights}=sample,front=new Map(),edges=new Set();
  const step=ageFuel?Ash.fuelStep(sim,b):0;
  const g=sim.engine.gravity,len=Math.hypot(g.x,g.y)||1;
  const gx=(g.x*Math.cos(b.angle)+g.y*Math.sin(b.angle))/len;
  const gy=(g.y*Math.cos(b.angle)-g.x*Math.sin(b.angle))/len;
- const weights=spreadDirs.map(d=>{
-  const x=X(d),y=Y(d),diag=x&&y;
-  return (diag?.54:1)*(1-.24*(gx*x+gy*y)*(diag?.707:1))
- });
+ for(let n=0;n<8;n++){
+  const d=spreadDirs[n],x=X(d),y=Y(d),diag=x&&y;
+  weights[n]=(diag?.54:1)*(1-.24*(gx*x+gy*y)*(diag?.707:1))
+ }
  // Extra ignition passes do not age fuel. Visit only the previous
  // frontier, including newborn sites in the original Map insertion order.
  const fringe=!ageFuel&&o.edgeSources;
- for(const entry of fringe||embers){
-  const i=fringe?entry:entry[0],age=fringe?embers.get(i):entry[1];
+ for(const i of fringe||embers.keys()){
+  const age=embers.get(i);
   if(!m.cells.has(i)){embers.delete(i);continue}
   if(ageFuel&&(age+step)/(life+1)>=Ash.config.brittleAt){spent.push(i);continue}
   if(ageFuel)embers.set(i,age+step);
-  if(ageFuel&&age>1&&age<life-2)active.push(i);
+  if(ageFuel&&age>1&&age<life-2)active[sample.count++]=i;
   // Enclosed embers keep ageing, but cannot spread. Reopen the edge
   // when a splash extinguishes a neighbour or the player adds material.
   if(age&&o.edgeSources&&!o.edgeSources.has(i))continue;
@@ -3355,7 +3367,7 @@ function advanceFire(sim,b,m,life,interval,ageFuel=true){
  }
  // Only mutate the membership once every hot neighbour has contributed.
  // A newly lit cell must wait one full tick before it can spread again.
- for(const i of spent)embers.delete(i);
+ if(ageFuel)for(const i of spent)embers.delete(i);
  // Include preheating from a flame or a hot plate at the advancing edge.
  if(o.spots)for(const p of o.spots){
   if(p.heat>0&&front.has(p.i))front.set(p.i,front.get(p.i)+p.heat)
@@ -3389,7 +3401,7 @@ function advanceFire(sim,b,m,life,interval,ageFuel=true){
   }
  }
  o.edgeSources=edges;o.front=front;o.fire=embers.size>0;
- return {spent,active}
+ return sample
 }
 // Combustion, deformation and the crack graph share material coordinates.
 // Only numbers and Maps on art are persistent. Transient draw caches are weak.
@@ -4144,16 +4156,17 @@ function burn(sim,b){
  }
  // Sleeping pairs may disappear from the solver. Radiate only from the
  // currently glowing band, never from the unburnt tip of a long plank.
- if(active.length){
-  const reach=o.s*.21;
+ if(sample.count){
+  const reach=o.s*.21,c=Math.cos(b.angle)*o.s/N,s=Math.sin(b.angle)*o.s/N;
   for(const other of sim.bodies){
    const f=other.art;
    if(other===b||f.fire||f.brittle||f.wetUntil>sim.t||!['wood','coal'].includes(f.kind))continue;
    const box=other.bounds;
    if(box.min.x>b.bounds.max.x+reach||box.max.x<b.bounds.min.x-reach||
       box.min.y>b.bounds.max.y+reach||box.max.y<b.bounds.min.y-reach)continue;
-   for(const i of active){
-    const p=world(b,X(i)+.5-m.cx,Y(i)+.5-m.cy);
+   for(let n=0;n<sample.count;n++){
+    const i=active[n],x=X(i)+.5-m.cx,y=Y(i)+.5-m.cy,p=sample.point;
+    p.x=b.position.x+c*x-s*y;p.y=b.position.y+s*x+c*y;
     if(p.x<box.min.x-reach||p.x>box.max.x+reach||p.y<box.min.y-reach||p.y>box.max.y+reach)continue;
     const q=local(other,p);
     if(f.mesh?!reaches(other,p,reach):Math.max(Math.abs(q.x),Math.abs(q.y))>N*(.5+reach/f.s))continue;
@@ -4163,14 +4176,14 @@ function burn(sim,b){
  }
  // Fracturing one burning surface into ten must not multiply its
  // flame count by ten. Stagger the fractional emissions across chips.
- let jets=Math.min(coal?2:3,Math.ceil(active.length/85));
- if(o.charPiece&&active.length<85){
-  const budget=(o.flameCarry??noise(o.carbon?.seed??b.id,53))+Math.max(.1,active.length/85);
-  jets=active.length?Math.floor(budget):0;
-  o.flameCarry=active.length?budget-jets:0
+ let jets=Math.min(coal?2:3,Math.ceil(sample.count/85));
+ if(o.charPiece&&sample.count<85){
+  const budget=(o.flameCarry??noise(o.carbon?.seed??b.id,53))+Math.max(.1,sample.count/85);
+  jets=sample.count?Math.floor(budget):0;
+  o.flameCarry=sample.count?budget-jets:0
  }
  for(let j=0;j<jets;j++){
-  const i=active[Math.floor(Math.random()*active.length)];
+  const i=active[Math.floor(Math.random()*sample.count)];
   const p=world(b,X(i)+.5-m.cx,Y(i)+.5-m.cy);
   sim.flame(p.x,p.y,1,.05,true,b,o.embers.get(i)/Ash.lifetime(o))
  }
@@ -4352,7 +4365,7 @@ function thermalLayer(c,b,m,compact,renderer){
  // those samples even as the frontier spreads and the body rotates.
  const reuse=!tuning.undo1&&w*h>=48&&w*h<=262144;
  // All descendants of a rigid cut share the same strand samples.
- const root=o.sheet||m;
+ const root=o.sheet?.source||m;
  const box=o.sheet?.source.box;
  const shared=box&&m.left>=box.left&&m.right<=box.right&&m.top>=box.top&&m.bottom<=box.bottom&&
   Number.isInteger(box.left)&&Number.isInteger(box.top)&&(box.right-box.left)*(box.bottom-box.top)<=262144;
@@ -4361,8 +4374,9 @@ function thermalLayer(c,b,m,compact,renderer){
   buf.grainMesh=m;buf.grainSeed=seed;buf.grainAngle=angle;
   const key=shared?root:m;
   let board=grainBoards.get(key);
-  if(!board||board.angle!==angle||board.seed!==seed){
-   board={angle,seed,values:new Float64Array(2*gw*Math.ceil(rect.bottom-rect.top))};
+  if(!board||board.angle!==angle||board.seed!==seed||board.left!==rect.left||
+     board.top!==rect.top||board.width!==gw||board.bottom!==rect.bottom){
+   board={angle,seed,left:rect.left,top:rect.top,width:gw,bottom:rect.bottom,values:new Float64Array(2*gw*Math.ceil(rect.bottom-rect.top))};
    grainBoards.set(key,board)
   }
   buf.grain=board.values
@@ -4370,7 +4384,7 @@ function thermalLayer(c,b,m,compact,renderer){
  // Layers are cleared above even on a partial hit. A removed cell, a
  // hole or a quenched edge cannot leave its old pigment in the image.
  const board=renderer&&reuse&&pixels.buffer?materialBoard(buf.grain,stages):null;
- const words=board?new Uint32Array(pixels.buffer,pixels.byteOffset,w*h):null;
+ const words=board?(buf.words??=new Uint32Array(pixels.buffer,pixels.byteOffset,w*h)):null;
  function pigment(i,t,lit){
   const j=Y(i),col=i-j*stride;
   const k=reuse?2*((j-rect.top)*gw+col-rect.left):0;
@@ -4402,14 +4416,14 @@ function thermalLayer(c,b,m,compact,renderer){
    board.age[cell]=t;board.wet[cell]=wet;board.kind[cell]=kind;board.ink[cell]=words[at>>2]
   }
  }
- if(o.quenched)for(const [i,t] of o.quenched)pigment(i,t,false);
- if(o.fire&&o.embers)for(const [i,age] of o.embers)pigment(i,age/life,true);
+ if(o.quenched)o.quenched.forEach((t,i)=>pigment(i,t,false));
+ if(o.fire&&o.embers)o.embers.forEach((age,i)=>pigment(i,age/life,true));
  if(fibres&&buf.live.length!==count){buf.live.length=count;buf.planned=false}
  // Compare the actual RGBA tiles. Wetting, cooling or a receding
  // frontier can dirty a previously empty patch too.
  if(!tuning.undo1&&image.data.buffer&&w*h>4096&&
     (renderer||((o.embers?.size||0)+(o.quenched?.size||0))*2<w*h)){
-  const values=new Uint32Array(pixels.buffer,pixels.byteOffset,w*h);
+  const values=(buf.words??=new Uint32Array(pixels.buffer,pixels.byteOffset,w*h));
   let prev=buf.upload;
   if(!prev){buf.upload=values.slice();g.putImageData(image,0,0)}
   else{
@@ -5299,6 +5313,12 @@ function ironField(b,kind,visit){
  }
  return peak
 }
-const Shapes={Ash,refineSupport,holdFields,materialPick,bindHandle,followHandle,splinters,initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,prepareGlow,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+function releaseHeat(b){
+ const layer=layers.get(b),coal=charcoalLayers.get(b);
+ if(layer){heatBuffers.delete(layer);layers.delete(b);layer.width=layer.height=1}
+ if(coal){coal.canvas.width=coal.canvas.height=1;charcoalLayers.delete(b)}
+ dryBurnLayers.delete(b)
+}
+const Shapes={Ash,releaseHeat,refineSupport,holdFields,materialPick,bindHandle,followHandle,splinters,initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,prepareGlow,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);

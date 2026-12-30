@@ -15,7 +15,7 @@ class WoodGL {
   this.max=Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
   this.configure(new URLSearchParams(location.search).get('gpu'));
   this.pages=new WeakMap();
-  this.faces=[];this.tiles=new Map();
+  this.faces=[];this.tiles=new Map();this.jobs=[];this.jobPool=[];this.projected=[];
   this.data=new Float32Array(12*256);
   // Use one conventional per-vertex stream as well as the instances.
   // Some browser backends reject a VAO with only divisors of one.
@@ -223,7 +223,7 @@ class WoodGL {
   if(this.failed||c.globalAlpha!==1||c.globalCompositeOperation!=='source-over')return;
   const view=c.getTransform();
   if(view.a!==view.d||view.b||view.c||view.a<=0)return;
-  const jobs=[];
+  const jobs=this.jobs;
   let capacity=0;
   for(const body of bodies){
    const o=body.art;
@@ -234,11 +234,13 @@ class WoodGL {
    const heat=shapes.prepareGlow(body,this);
    if(!heat?.marks?.length)continue;
    capacity+=heat.marks.length;
-   jobs.push({body,heat,scale})
+   const job=this.jobPool[jobs.length]??={};
+   job.body=body;job.heat=heat;job.scale=scale;
+   jobs.push(job)
   }
   if(!capacity)return;
   this.reserve(capacity);
-  const tiles=[];
+  const tiles=this.projected;
   let n=0,area=0,widest=0;
   for(const job of jobs){
    job.id=tiles.length;
@@ -372,7 +374,37 @@ class WoodGL {
   }
   return true
  }
+ releaseScene(atlases){
+  this.end();this.faces.length=this.jobPool.length=0;
+  const g=this.gl;
+  for(const atlas of atlases)for(const page of atlas.pages){
+   const slot=this.pages.get(page);
+   if(slot)g.deleteTexture(slot.texture)
+  }
+  this.pages=new WeakMap();
+  if(this.poseTex){g.deleteTexture(this.poseTex);this.poseTex=null}
+  this.transforms=null;
+  const fields=this.fieldsGL;
+  if(fields){
+   // Detach attachments before deleting the field textures. The same
+   // shader programs can be reused by the next scene.
+   g.bindFramebuffer(g.FRAMEBUFFER,fields.fb);
+   g.framebufferTexture2D(g.FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,null,0);
+   g.bindFramebuffer(g.FRAMEBUFFER,null);
+   for(const a of fields.textures.values())g.deleteTexture(a.tex);
+   fields.textures.clear();
+   if(fields.grain){fields.grain.reset();fields.grain.lastRamp=fields.grain.tmp=null}
+  }
+  if(this.sheet){this.sheet.width=this.sheet.height=1;this.sheet=null}
+  if(this.surfaces)this.surfaces.reset();
+  if(this.effects)this.effects.a=null;
+  this.data=new Float32Array(12*256);this.allocated=256;
+  g.bindBuffer(g.ARRAY_BUFFER,this.buffer);g.bufferData(g.ARRAY_BUFFER,this.data.byteLength,g.DYNAMIC_DRAW);
+  this.canvas.width=this.canvas.height=1
+ }
  end(){
+  for(const job of this.jobs)job.heat=job.body=null;
+  this.jobs.length=this.projected.length=0;
   this.tiles.clear();
   this.snapshot?.close?.();this.snapshot=null
  }

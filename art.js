@@ -1105,12 +1105,12 @@ function acceleratedSurface(w,h,ramp){
    const code='AGFzbQEAAAABEwJgBX9/f39/AGAHf39/f39/fwACEAEEc2FuZAZtZW1vcnkCAAEDAwIAAQcRAgVzdGFtcAAABXNoYWRlAAEKtAMCSgEBfwNAIAIgBGohBQNAIAAgAP0AAgAgAv0AAgD9rgH9CwIAIABBEGohACACQRBqIgIgBUkNAAsgACABaiAEayEAIAIgA0kNAAsL5gIBBX8DQAJAIABBEGogAU8NACACKQEAQn9SDQAgAP0AAgBB//8D/RH9TkHDAP0R/Tz9owFFDQAgAiADakJ/NwEAIAAgAC4BAkECdEGAgAxqKAIANgIAIAAgAC4BBkECdEGAgAxqKAIANgIEIAAgAC4BCkECdEGAgAxqKAIANgIIIAAgAC4BDkECdEGAgAxqKAIANgIMIAJBCGohAiAAQRBqIQAMAQsgACgCACIHQf//A3EhCCACIANqIAIvAQAiCUEBdCAIQSpPcjsBAAJAIAcgCXJFDQAgCS0AACIKIAdBEHVqQQJ0QYCADGooAgAhCwJAIAhBxABPDQAgCSAEcQRAIApBGE0EQCAAIAZJBEAgACAFaigCAEH//wNxQTZPDQMFIAgNAwsLCyAIQSRNBEBBACELBSALQf///wdxIAhBJGtBG3RyIQsLCyAAIAs2AgALIAJBAmohAiAAQQRqIgAgAUkNAAsL';
    sandModule=new WebAssembly.Module(Uint8Array.from(atob(code),c=>c.charCodeAt(0)))
   }
-  // Fixed buffers shared by the two passes and ImageData. Never grow the
-  // memory: existing canvas views would be detached. The last eight 64 KiB
-  // pages hold padded footprints; excess variants use the scalar stamper.
+  // Reserve one footprint page initially. Only the stamp builder can
+  // grow this memory, before the raster pass takes any views.
   const start=65536+4*(65536+48),history=start+w*h*4;
   const table=(history+w*(h+1)*2+3)&~3;
-  const memory=new WebAssembly.Memory({initial:Math.ceil(table/65536)+8});
+  const pages=Math.ceil(table/65536);
+  const memory=new WebAssembly.Memory({initial:pages+1,maximum:pages+8});
   const kernel=new WebAssembly.Instance(sandModule,{sand:{memory}}).exports;
   const buf=memory.buffer;
   // Pre-clamp the ramp for every signed 16-bit pigment plus 0..48 light.
@@ -1127,17 +1127,36 @@ function acceleratedSurface(w,h,ramp){
     image=new ImageData(new Uint8ClampedArray(buf,start,w*h*4),w,h)
    }catch{/* This canvas needs its own ImageData buffer. */}
   }
-  return {pixels,depth,kernel,table,image}
+  return {pixels,depth,kernel,table,image,memory,pages}
  }catch{
   sandModule=null;
   return null
  }
 }
 function packStamp(layer,disk){
- const {pixels,w}=layer,{span,offsets,values}=disk;
+ const {w}=layer,{span,offsets,values}=disk;
+ let pixels=layer.pixels;
  const r=span-1,cols=(2*r+4)&~3,rows=2*r+1;
  const start=layer.table,end=start+rows*cols*4;
- if(cols>w||end>pixels.buffer.byteLength)return;
+ if(cols>w)return;
+ if(end>pixels.buffer.byteLength){
+  const pages=layer.pages,used=pixels.buffer.byteLength/65536-pages;
+  // Same packed stamp budget and exact scalar fallback as v152.
+  if(end>(pages+8)*65536)return;
+  const pixelStart=pixels.byteOffset,depthStart=layer.depth.byteOffset,h=layer.h;
+  try{layer.memory.grow(Math.max(Math.min(8,used*2),Math.ceil(end/65536)-pages)-used)}
+  catch{return}
+  const buf=layer.memory.buffer;
+  pixels=layer.pixels=new Int32Array(buf,pixelStart,w*h);
+  layer.depth=new Uint16Array(buf,depthStart,w*(h+1));
+  if(!layer.output){
+   try{layer.image=new ImageData(new Uint8ClampedArray(buf,pixelStart,w*h*4),w,h)}
+   catch{
+    layer.image=layer.ctx.createImageData(w,h);
+    layer.output=new Int32Array(layer.image.data.buffer)
+   }
+  }
+ }
  const data=new Int32Array(pixels.buffer,start,cols*rows);
  for(let i=0;i<offsets.length;i++){
   const y=Math.round(offsets[i]/w),x=offsets[i]-y*w;
@@ -1297,13 +1316,18 @@ function sandRegions(layer,items,sim,scale,device){
  if(layer.heat?.active||sim.pbd.cooling||layer.heated)heatField(layer,items,sim,scale,rows);
  repaintSand(layer,rows,grains,left,top,right,bottom,device);
  const width=right-left,height=bottom-top;
- return [left,top,width,height,(left+layer.ox)/scale,(top+layer.oy)/scale,width/scale,height/scale]
+ const region=layer.last?.region||[];
+ region[0]=left;region[1]=top;region[2]=width;region[3]=height;
+ region[4]=(left+layer.ox)/scale;region[5]=(top+layer.oy)/scale;
+ region[6]=width/scale;region[7]=height/scale;
+ return region
 }
 function repaintSand(layer,rows,grains,left,top,right,bottom,device){
  const {w}=layer,prev=layer.last?.region;
  const x0=prev?Math.min(left,prev[0]):left,y0=prev?Math.min(top,prev[1]):top;
  const x1=prev?Math.max(right,prev[0]+prev[2]):right,y1=prev?Math.max(bottom,prev[1]+prev[3]):bottom;
- const regions=[];
+ const regions=layer.regions??=[],pool=layer.rectangles??=[];
+ regions.length=0;
  // Join matching horizontal runs into rectangles. Clip edge tiles to the
  // union of old and new bounds, including any pixels that must disappear.
  let area=0;
@@ -1318,8 +1342,13 @@ function repaintSand(layer,rows,grains,left,top,right,bottom,device){
    const r=Math.min(b*tileSize,x1),d=Math.min((j+1)<<rows.shiftY,y1);
    if(l>=r||t>=d)continue;
    area+=(r-l)*(d-t);
-   const last=regions.find(q=>q.l===l&&q.r===r&&q.d===t);
-   if(last)last.d=d;else regions.push({l,t,r,d})
+   let last;
+   for(const q of regions)if(q.l===l&&q.r===r&&q.d===t){last=q;break}
+   if(last)last.d=d;
+   else{
+    const rect=pool[regions.length]??={};
+    rect.l=l;rect.t=t;rect.r=r;rect.d=d;regions.push(rect)
+   }
   }
  }
  if(area){
@@ -1334,7 +1363,10 @@ function repaintSand(layer,rows,grains,left,top,right,bottom,device){
   }
   // When the whole heap moves, a single upload is cheaper than many strips.
   const full=area>=(x1-x0)*(y1-y0)*.62;
-  if(full)regions.splice(0,regions.length,{l:x0,t:y0,r:x1,d:y1});
+  if(full){
+   regions.length=1;
+   const box=regions[0];box.l=x0;box.t=y0;box.r=x1;box.d=y1
+  }
   // Rebuild the coverage below each patch too, for the pore check.
   // Patches are shaded top to bottom so the lookahead sees unshaded data.
   for(const {l,t,r,d} of regions){
@@ -1449,7 +1481,7 @@ function grainCloud(c,sim,items,system,device){
   const pixels=fast?.pixels||(surface?new Int32Array(image.data.buffer):new Uint32Array(image.data.buffer));
   const depth=fast?.depth||(surface?new Uint16Array(w*(h+1)):null);
   const output=fast&&pixels.buffer!==image.data.buffer?new Int32Array(image.data.buffer):null;
-  grainLayer={canvas,w,h,ox,oy,scale,fields,shiftY,ramp,noise,darken,ctx,image,pixels,cache:new Map(),depth,seal,kernel:fast?.kernel,table:fast?.table,output};
+  grainLayer={canvas,w,h,ox,oy,scale,fields,shiftY,ramp,noise,darken,ctx,image,pixels,cache:new Map(),depth,seal,kernel:fast?.kernel,table:fast?.table,memory:fast?.memory,pages:fast?.pages,output};
   grainLayers.set(system,grainLayer)
  }
  const layer=grainLayer,{pixels}=layer;
@@ -1463,7 +1495,9 @@ function grainCloud(c,sim,items,system,device){
  if(local){
   layer.heated=system.finish?!!system.heated:undefined;
   const region=sandRegions(layer,items,sim,scale,device);
-  layer.last={items,count:items.length,tail:items[items.length-1],scale,revision:system.revision,region};
+  const entry=layer.last??={};
+  entry.items=items;entry.count=items.length;entry.tail=items[items.length-1];
+  entry.scale=scale;entry.revision=system.revision;entry.region=region;
   c.drawImage(layer.canvas,...region);return true
  }
  layer.last=null;
@@ -1523,7 +1557,7 @@ function drawMixture(c,sim,q,device){
    }
   }
   for(const [kind,layer] of group.layers){
-   if(!layer.items.length)group.layers.delete(kind);
+   if(!layer.items.length){releaseGrains(layer);group.layers.delete(kind)}
    else layer.revision++
   }
  }
@@ -1531,7 +1565,7 @@ function drawMixture(c,sim,q,device){
  for(const layer of group.layers.values())grains(c,sim,layer,layer.items,device);
 }
 function grains(c,sim,system,list=system.items,device){
- if(!list.length)return;
+ if(!list.length){releaseGrains(system);return}
  const surface=!!system.finish||system===sim.pbd&&!system.showParticles;
  if(list.length>(surface?0:420)&&c.getTransform&&grainCloud(c,sim,list,system,device))return;
  if(system===sim.pbd)grainLayers.delete(system);
@@ -3140,5 +3174,27 @@ function makeAshAudio(read,remember,toast){
  }
  return {unlock,play,toggle,get muted(){return muted}}
 }
-return {badge,draw,range,drawBase,drawFire,ink,sandAccelerated,makeAshAudio,firePlan148,workerSource148};
+function releaseGrains(system){
+ const layer=grainLayers.get(system);
+ if(!layer)return;
+ grainLayers.delete(system);
+ layer.canvas.width=layer.canvas.height=1
+}
+function releaseScene(sim,device){
+ const f=flames.get(sim);
+ if(f){detachFire(f,false);flames.delete(sim)}
+ const q=sim.pbd,group=mixedLayers.get(q);
+ if(group)for(const layer of group.layers.values())releaseGrains(layer);
+ mixedLayers.delete(q);releaseGrains(q);
+ if(sim.grains!==q)releaseGrains(sim.grains);
+ contours.delete(sim.water);acidBuffers.delete(sim.water);
+ const atlases=[squares,planks,large];
+ device?.releaseScene(atlases);
+ for(const a of atlases){
+  for(const p of a.pages)p.canvas.width=p.canvas.height=1;
+  a.pages.length=a.full=a.cursor=0;
+  a.owners.fill(0);a.touched.fill(0)
+ }
+}
+return {badge,draw,range,releaseScene,drawBase,drawFire,ink,sandAccelerated,makeAshAudio,firePlan148,workerSource148};
 })();

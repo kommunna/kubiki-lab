@@ -49,7 +49,10 @@ class Water {
   this.contacts=new Set();this.acidFrame=-1;
   this.exposure=new WeakMap();this.fumes=[]
  }
- clear(){this.resetReaction();this.motion.clear();this.impacts.clear();this.drops.length=0;this.bins.length=0;this.revision++}
+ clear(){this.resetReaction();this.motion.clear();this.impacts.clear();this.drops.length=0;this.bins.length=0;this.revision++;
+  this.first=new Int32Array(0);this.next=new Int32Array(256);this.flip=new Flip();
+  this.contacts.clear();this.exposure=new WeakMap()
+ }
  resize(dx,dy){this.revision++;this.fumes.length=this.bubbles.length=0;this.tints.clear();for(const p of this.drops){p.x*=dx;p.y*=dy}}
  pour(x,y,s,count=6,fluid=null,fromIce=false){
   this.revision++;
