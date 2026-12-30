@@ -64,8 +64,9 @@ function glassBreaks(pane,other,speed,size){
 function fingerContact(body,start,ux,uy,length,r,left,top,right,bottom){
  let hit=null,best=length;
  const {parts}=body;
- for(let i=parts.length>1?1:0;i<parts.length;i++){
-  const part=parts[i],{min,max}=part.bounds;
+ const ids=parts.length>20?Contours.range(body,left,top,right,bottom):null;
+ for(let k=ids?0:parts.length>1?1:0;k<(ids?ids.length:parts.length);k++){
+  const part=parts[ids?ids[k]:k],{min,max}=part.bounds;
   if(max.x<left||min.x>right||max.y<top||min.y>bottom)continue;
   const vertices=part.vertices;
   if(Contours.insideConvex(vertices,start))return start;
@@ -497,13 +498,22 @@ class ActiveAreas {
  crosses(row,b){
   const a=row.b,da=row.angle-a.angle,c=Math.cos(da),s=Math.sin(da);
   const x=a.position.x,y=a.position.y,dx=row.x-x,dy=row.y-y;
-  for(let i=a.parts.length>1?1:0;i<a.parts.length;i++){
-   const p=a.parts[i];
-   let radius2=0;
-   if(da)for(const v of p.vertices)radius2=Math.max(radius2,(v.x-x)**2+(v.y-y)**2);
-   const R=Math.sqrt(radius2),error=R*Math.min(2,da*da/8);
-   pair:for(let j=b.parts.length>1?1:0;j<b.parts.length;j++){
-    const q=b.parts[j];
+  // The maximum displacement from rotation is bounded by the chord
+  // (or the diameter). Add the same chord error as the exact wake SAT.
+  const box=a.bounds,stride=b.parts.length;
+  const radius=da?Math.hypot(Math.max(box.max.x-x,x-box.min.x),Math.max(box.max.y-y,y-box.min.y)):0;
+  const pad=radius*(Math.min(2,Math.abs(da))+Math.min(2,da*da/8))+1e-7;
+  const ids=Contours.candidates(a,b,0,0,dx,dy,pad,this.wakePairs??=[]);
+  let prev=-1,R=0,error=0;
+  pair:for(let k=0;k<ids.length;k++){
+    const id=ids[k],i=Math.floor(id/stride);
+    const p=a.parts[i],q=b.parts[id%stride];
+    if(da&&prev!==i){
+     let radius2=0;
+     for(const v of p.vertices)radius2=Math.max(radius2,(v.x-x)**2+(v.y-y)**2);
+     R=Math.sqrt(radius2);error=R*Math.min(2,da*da/8);prev=i
+    }
+    Contours.stats.checks++;
     let start=0,end=1;
     for(let side=0;side<2;side++)for(const axis of side?p.axes:q.axes){
      const u=axis.x,v=axis.y,pivot=u*x+v*y,travel=u*dx+v*dy;
@@ -533,12 +543,11 @@ class ActiveAreas {
      }
     }
     return true
-   }
   }
   return false
  }
  touch(a){
-  const gap=this.pitch*.1;
+  const gap=this.pitch*.1,stamp=++this.serial;
   if(a.l>this.r+gap||a.r<this.l-gap||a.t>this.d+gap||a.d<this.t-gap)return;
   const x0=this.x(a.l-gap),x1=this.x(a.r+gap),y0=this.y(a.t-gap),y1=this.y(a.d+gap);
   for(let j=y0;j<=y1;j++)for(let k=j*this.cols+x0;k<=j*this.cols+x1;k++){
@@ -547,6 +556,11 @@ class ActiveAreas {
     if(!b.isSleeping||b.isStatic||b.isSensor||b===a.b)continue;
     const {min,max}=b.bounds;
     if(min.x>a.r+gap||max.x<a.l-gap||min.y>a.d+gap||max.y<a.t-gap)continue;
+    const row=this.rows.get(b);
+    if(row&&!this.listeners){
+     if(row.wakeStamp===stamp)continue;
+     row.wakeStamp=stamp
+    }
     if(!Runtime.canCollide(a.b.collisionFilter,b.collisionFilter)||!this.crosses(a,b))continue;
     Sleeping.set(b,false);this.impact(b)
    }
@@ -621,7 +635,7 @@ class Sandbox{
  add(kind,x,y,color=0,rotation=0,options={}){
   if(Lab.loose.includes(kind))return this.lab.pour(kind,x,y,15,options.moisture??0);
   if(Lab.liquids.includes(kind))return this.lab.pour(kind,x,y);
-  if(!options.fragment&&(this.bodies.length>=300||kind==='coal'&&!this.space))return null;
+  if(!options.fragment&&kind==='coal'&&!this.space)return null;
   let s=this.size;
   const stage=options.stage||0;
   const half=stage&&(kind==='wood'||kind==='coal');
@@ -1224,6 +1238,16 @@ class Sandbox{
   this.remove(b)
  }
  hasBody(b){return this.liveBodies?this.liveBodies.has(b):this.bodies.includes(b)}
+ wakeUnion(body,removed){
+  if(!this.bodies.some(b=>b.isSleeping&&!b.isStatic))return;
+  if(this.links.size||this.lab.joints.length||this.water.drops.length||this.pbd.sleepers.size||
+     this.balloons.length||this.areas.full||removed.some(b=>b.isSensor))this.wakeStack();
+  else{
+   const seeds=removed.map(b=>({b}));
+   seeds.push({b:body});
+   wake150(this,seeds,false,true)
+  }
+ }
  remove(b,localWake=false){
   if(b.label==='jelly')for(const c of this.bodies)if(c.pocket?.host===b)this.unpack(c);
   this.lab.remove(b);
@@ -1288,7 +1312,7 @@ class Sandbox{
   batch.offset=offset
  }
  pasteSelection(data,x,y){
-  if(!data||this.bodies.length+data.bodies.length>300)return null;
+  if(!data)return null;
   const batch=structuredClone(data);
   const {bodies,balloons,joints,links}=batch;
   const elapsed=this.t-data.t;
@@ -1411,7 +1435,7 @@ class Sandbox{
  remember150(selection){
   // The existing editor's paste rule already rejects this gesture.
   // Never apply it to simulation or to newly created fragments.
-  if(this.grab&&this.bodies.length+selection.size<=300)this.origin150=new Origin150(this,selection)
+  if(this.grab)this.origin150=new Origin150(this,selection)
  }
  forget150(){
   if(this.origin150){this.origin150.detach();this.origin150=null}
@@ -1695,6 +1719,11 @@ class Sandbox{
   // A sealed slot can't release pressure sideways. Check its two
   // shoulders against real fixed contours only, not the pile behind it.
   const length=Math.hypot(dx,dy),ux=length?dx/length:0,uy=length?dy/length:0;
+  // The shoulder scan and first guide pass can ask for precisely the
+  // same fixed-wall sweep. Reuse only within this call and vector.
+  const stops=g.stops159??=new Map();
+  stops.clear();
+  const testX=dx,testY=dy;
   let sealed=false,stop=false;
   if(length&&!edit){
    const a=lead.b,r=this.size*.1;
@@ -1708,6 +1737,10 @@ class Sandbox{
     if(min.x>box.max.x+Math.max(r,dx)||max.x<box.min.x+Math.min(-r,dx)||
        min.y>box.max.y+Math.max(r,dy)||max.y<box.min.y+Math.min(-r,dy))continue;
     hit.t=1;Contours.sweep(a,b,0,0,dx,dy,hit,this.engine.detector.contours);
+    const cache=g.stopPool159??=[];
+    const row=cache[stops.size]??={};
+    row.t=hit.t;row.x=hit.x;row.y=hit.y;
+    stops.set(b,row);
     if(hit.t<1&&ux*hit.x+uy*hit.y<-.95)stop=true;
     if(!low||!high){
      const x=Math.abs(uy)>.8?r:0,y=x?0:r;
@@ -1782,8 +1815,13 @@ class Sandbox{
        a.art.s*Math.min(a.art.width,a.art.height),b.art.s*Math.min(b.art.width,b.art.height))){
       g.touch=true;continue
      }
-     hit.t=limit;
-     Contours.sweep(a,b,x,y,dx,dy,hit,this.engine.detector.contours);
+     const prior=fixed&&!pass&&a===lead.b&&dx===testX&&dy===testY&&stops.get(b);
+     if(prior){
+      hit.t=prior.t;hit.x=prior.x;hit.y=prior.y
+     }else{
+      hit.t=limit;
+      Contours.sweep(a,b,x,y,dx,dy,hit,this.engine.detector.contours)
+     }
      hit.body=null;
      if(hit.t>=limit)continue;
      let t=hit.t,slideFace=fixed;
@@ -1957,7 +1995,10 @@ class Sandbox{
     if(a.bounds.max.x+Math.max(0,dx)<b.bounds.min.x||a.bounds.min.x+Math.min(0,dx)>b.bounds.max.x||
        a.bounds.max.y+Math.max(0,dy)<b.bounds.min.y||a.bounds.min.y+Math.min(0,dy)>b.bounds.max.y)continue;
     const n=Math.min(a.art.thrown?16:10,Math.ceil(Math.hypot(dx,dy)/((a.art.thrown?.44:.55)*span)));
-    if(n<=1||!Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
+    // A hit can only raise the step count or add island seeds.
+    // Once both are covered another flight SAT has no possible effect.
+    if(n<=1||n<=steps&&(!local||seeds.has(a)&&(b.isStatic||seeds.has(b)))||
+       !Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
     if(a.art.thrown){
      // A fast throw can cross even a full block. Verify the actual
      // swept parts before splitting time for the rest of the world.
@@ -2407,6 +2448,7 @@ class Sandbox{
  }
  tick(){
   if(this.paused)return;
+  Contours.reset();
   if(this.grab?.waiting)this.startHold150();
   if(this.profile?.sand)this.profile.sand.steps++;
   this.origin150?.beforeStep();
@@ -2573,6 +2615,14 @@ class Sandbox{
   const sources=this.fireSources??=new Set();
   for(const b of this.bodies)if(b.label==='wood'&&b.art.fire)sources.add(b.art.fireSource??b.id);
   this.count=sources.size;sources.clear();
+  if(timing){
+   let parts=0;
+   for(const b of this.bodies)parts+=Math.max(1,b.parts.length-1);
+   const diag=timing.collision??={parts:0,steps:0,checks:0,possible:0,culled:0};
+   diag.parts=parts;diag.steps+=this.lastSubsteps;
+   diag.checks+=Contours.stats.checks;
+   diag.possible+=Contours.stats.possible;diag.culled+=Contours.stats.culled
+  }
   if(this.count>=3&&!this.won){this.won=true;this.notify('fire')}
  }
 }

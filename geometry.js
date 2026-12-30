@@ -4,6 +4,14 @@
 // No typed arrays become part of a clipboard or history snapshot.
 (function(root){
 const stores=new WeakMap();
+// Local vertex edits invalidate topology. Rigid transforms need only refit
+// the existing BVH, once on the next query, even after many solver writes.
+const trees=new WeakMap();
+function moved(body){
+ if(body.parts.length<=2)return;
+ const t=trees.get(body);
+ if(t)t.dirty=true
+}
 const writing150=new WeakMap();
 let watching150=0;
 function watch150(body,origin){
@@ -42,7 +50,8 @@ function required(parts){
  }
  return count
 }
-function invalidate(body){
+function invalidate(body,poseOnly=false){
+ if(!poseOnly)trees.delete(body.parent||body);
  if(watching150)writing150.get(body)?.moving(body);
  const g=stores.get(body.parent||body);
  if(g)g.frame=0
@@ -92,6 +101,7 @@ function read(body,frame=begin()){
 // this pass. Do not fetch axes, compute angles, or repack for a search.
 // Keep velocity padding separate from the exact endpoints of each span.
 function translate(body,dx,dy,frame){
+ moved(body);
  if(watching150)writing150.get(body)?.moving(body);
  const g=frame&&stores.get(body);
  if(g&&g.frame===frame){
@@ -138,6 +148,7 @@ function translate(body,dx,dy,frame){
 // Integration translates before rotating about the new centre. A freshly
 // assembled local shape rotates first and is then placed in the world.
 function transform(body,dx,dy,angle,frame,editing=false){
+ moved(body);
  if(watching150)writing150.get(body)?.moving(body);
  const c=Math.cos(angle),s=Math.sin(angle),v=body.velocity;
  const cx=body.position.x,cy=body.position.y,parts=body.parts;
@@ -188,6 +199,6 @@ function transform(body,dx,dy,angle,frame,editing=false){
   box.min.x=left;box.min.y=top;box.max.x=right;box.max.y=bottom
  }
 }
-const api={watch150,begin,read,transform,translate,invalidate};
+const api={trees,watch150,begin,read,transform,translate,invalidate};
 if(typeof module!=='undefined')module.exports=api;else root.Geometry=api
 })(globalThis);

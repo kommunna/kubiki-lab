@@ -7,7 +7,7 @@ const Geometry=typeof require==='function'?require('./geometry.js'):root.Geometr
 const skins=new WeakMap();
 // Small convex decompositions cost less to test directly. A forced pass
 // is useful on the comparison bench for inspecting small cut pieces.
-const threshold=20;
+const threshold=20,eps=1e-7;
 
 // The render path can move before the collider is refitted. Reconstruct the
 // physical boundary from its material spans instead. Interior seams in the
@@ -61,137 +61,101 @@ function boundary(b){
  return edges
 }
 
-// Include near-touching edges conservatively. Only the contact adapter
-// decides whether a tangency has positive penetration.
-const eps=1e-7;
-// A flat bounding volume hierarchy (BVH) over consecutive material
-// spans or contour segments. Spans are already ordered by the material
-// sweep. Visiting the left child first keeps identical solver tie breaks.
-// Boxes are stored in the pose at construction. Transform the query once
-// instead of refitting the entire tree for every rotation/substep.
-const trees=new WeakMap();
-const leafSize=6;
-function hierarchy(body,edges){
- const parts=body.parts,key=edges||body;
- const n=edges?edges.length/2:parts.length-1;
- const rects=body.art.mesh?.rects,scale=body.art.s;
- let t=trees.get(key);
- if(t&&t.rects===rects&&t.first===parts[1].vertices&&t.n===n&&t.scale===scale)return t;
- let base=1;
- while(base*leafSize<n)base*=2;
- const box=new Float64Array(8*base);
- for(let j=base;j<2*base;j++){
-  const start=(j-base)*leafSize,end=Math.min(n,start+leafSize);
-  let l=Infinity,r=-Infinity,u=Infinity,d=-Infinity;
-  for(let i=start;i<end;i++){
-   const vs=edges||parts[i+1].vertices,lo=edges?2*i:0,hi=edges?lo+2:vs.length;
-   for(let k=lo;k<hi;k++){
-    const v=vs[k];l=Math.min(l,v.x);r=Math.max(r,v.x);
-    u=Math.min(u,v.y);d=Math.max(d,v.y)
+// World-space, median split over the real convex parts, including live
+// deformations. A single part points directly at its current bounds.
+const trees=Geometry.trees;
+const first=b=>b.parts.length>1?1:0;
+const size=b=>b.parts.length-first(b);
+const order=(i,j)=>i-j;
+const stats={checks:0,possible:0,culled:0};
+function reset(){stats.checks=stats.possible=stats.culled=0}
+function fit(node){
+ const a=node.left.box,b=node.right.box,z=node.box;
+ z.min.x=Math.min(a.min.x,b.min.x);z.min.y=Math.min(a.min.y,b.min.y);
+ z.max.x=Math.max(a.max.x,b.max.x);z.max.y=Math.max(a.max.y,b.max.y)
+}
+function build(parts,ids,inner){
+ if(ids.length===1)return {index:ids[0],box:parts[ids[0]].bounds,count:1};
+ let l=Infinity,r=-Infinity,t=Infinity,d=-Infinity;
+ for(const i of ids){
+  const b=parts[i].bounds;
+  l=Math.min(l,b.min.x);r=Math.max(r,b.max.x);
+  t=Math.min(t,b.min.y);d=Math.max(d,b.max.y)
+ }
+ const axis=r-l>=d-t?'x':'y';
+ ids.sort((i,j)=>{
+  const a=parts[i].bounds,b=parts[j].bounds;
+  return (a.min[axis]+a.max[axis])-(b.min[axis]+b.max[axis])||i-j
+ });
+ const mid=Math.floor(ids.length/2);
+ const node={left:build(parts,ids.slice(0,mid),inner),right:build(parts,ids.slice(mid),inner),
+  box:{min:{x:0,y:0},max:{x:0,y:0}},count:ids.length};
+ inner.push(node);fit(node);return node
+}
+function tree(b){
+ let t=trees.get(b);
+ if(!t||t.n!==b.parts.length||t.mesh!==b.art?.mesh){
+  const inner=[],ids=[];
+  for(let i=first(b);i<b.parts.length;i++)ids.push(i);
+  t={n:b.parts.length,mesh:b.art?.mesh,root:build(b.parts,ids,inner),inner,dirty:false};
+  trees.set(b,t)
+ }else if(t.dirty){
+  for(let i=0;i<t.inner.length;i++)fit(t.inner[i]);
+  t.dirty=false
+ }
+ return t.root
+}
+// Intersect A's swept nodes with B. Descending A is equivalent to
+// querying it with B's reverse motion. Neither party needs to be rigid
+// across frames. Sort only the survivors for exact solver/TOI tie order.
+function visit(a,b,l,u,r,d,stride,out){
+ const x=a.box,y=b.box;
+ if(x.max.x+r<y.min.x||x.min.x+l>y.max.x||x.max.y+d<y.min.y||x.min.y+u>y.max.y)return;
+ if(a.count>=b.count&&a.count>1){
+  visit(a.left,b,l,u,r,d,stride,out);visit(a.right,b,l,u,r,d,stride,out)
+ }else if(b.count>1){
+  visit(a,b.left,l,u,r,d,stride,out);visit(a,b.right,l,u,r,d,stride,out)
+ }else out.push(a.index*stride+b.index)
+}
+function candidates(a,b,x,y,dx,dy,pad,out){
+ const stride=b.parts.length,possible=size(a)*size(b);
+ const l=x+Math.min(0,dx)-pad,u=y+Math.min(0,dy)-pad;
+ const r=x+Math.max(0,dx)+pad,d=y+Math.max(0,dy)+pad;
+ out.length=0;
+ if(possible<24){
+  for(let i=first(a);i<a.parts.length;i++){
+   const p=a.parts[i].bounds;
+   for(let j=first(b);j<stride;j++){
+    const q=b.parts[j].bounds;
+    if(p.max.x+r<q.min.x||p.min.x+l>q.max.x||p.max.y+d<q.min.y||p.min.y+u>q.max.y)continue;
+    out.push(i*stride+j)
    }
   }
-  box[4*j]=l;box[4*j+1]=u;box[4*j+2]=r;box[4*j+3]=d
+ }else{
+  visit(tree(a),tree(b),l,u,r,d,stride,out);
+  if(out.length>1)out.sort(order)
  }
- for(let i=base-1;i>0;i--){
-  const j=8*i;
-  box[4*i]=Math.min(box[j],box[j+4]);box[4*i+1]=Math.min(box[j+1],box[j+5]);
-  box[4*i+2]=Math.max(box[j+2],box[j+6]);box[4*i+3]=Math.max(box[j+3],box[j+7])
- }
- t={n,base,box,rects,scale,first:parts[1].vertices,x:body.position.x,y:body.position.y,angle:body.angle};
- trees.set(key,t);
- return t
+ stats.possible+=possible;stats.culled+=possible-out.length;
+ return out
 }
-function visit(t,node,l,u,r,d,out,count){
- const b=t.box,j=4*node;
- if(l>b[j+2]||r<b[j]||u>b[j+3]||d<b[j+1])return count;
- if(node<t.base){
-  count=visit(t,node*2,l,u,r,d,out,count);
-  return visit(t,node*2+1,l,u,r,d,out,count)
- }
- const start=(node-t.base)*leafSize,end=Math.min(start+leafSize,t.n);
- for(let i=start;i<end;i++)out[count++]=i;
- return count
+function windowParts(node,l,u,r,d,out){
+ const b=node.box;
+ if(b.max.x<l||b.min.x>r||b.max.y<u||b.min.y>d)return;
+ if(node.count===1){out.push(node.index);return}
+ windowParts(node.left,l,u,r,d,out);windowParts(node.right,l,u,r,d,out)
 }
-function range(body,edges,l,u,r,d,out){
- const t=hierarchy(body,edges);
- const angle=t.angle-body.angle,c=Math.cos(angle),s=Math.sin(angle);
- const x=(l+r)*.5-body.position.x,y=(u+d)*.5-body.position.y;
- const cx=t.x+x*c-y*s,cy=t.y+x*s+y*c;
- const rx=(Math.abs(c)*(r-l)+Math.abs(s)*(d-u))*.5+1e-5;
- const ry=(Math.abs(c)*(d-u)+Math.abs(s)*(r-l))*.5+1e-5;
- return visit(t,1,cx-rx,cy-ry,cx+rx,cy+ry,out,0)
+const selected=[];
+function range(body,l,u,r,d){
+ selected.length=0;
+ windowParts(tree(body),l,u,r,d,selected);
+ if(selected.length>1)selected.sort(order);
+ return selected
 }
-function windowEdges(body,edges,box,out){
- const l=box.min.x-eps,t=box.min.y-eps,r=box.max.x+eps,b=box.max.y+eps;
- const indexed=edges.length>=128&&body.parts.length>2;
- const count=indexed?range(body,edges,l,t,r,b,out):edges.length/2;
- let n=0;
- for(let k=0;k<count;k++){
-  const i=2*(indexed?out[k]:k);
-  const u=edges[i],v=edges[i+1];
-  if(u.x<l&&v.x<l||u.x>r&&v.x>r||u.y<t&&v.y<t||u.y>b&&v.y>b)continue;
-  out[n++]=i
- }
- return n
-}
-function inside(x,y,edges){
- let odd=false;
- for(let i=0;i<edges.length;i+=2){
-  const a=edges[i],b=edges[i+1];
-  if((a.y>y)!==(b.y>y)&&x<a.x+(y-a.y)*(b.x-a.x)/(b.y-a.y))odd=!odd
- }
- return odd
-}
-function contained(edges,indices,count,box,other){
- // Disconnected components can be fully immersed without any crossing.
- for(let i=0;i<count;i++){
-  const j=indices[i];
-  for(let k=j;k<=j+1;k++){
-   const p=edges[k];
-   if(p.x>=box.min.x&&p.x<=box.max.x&&p.y>=box.min.y&&p.y<=box.max.y&&inside(p.x,p.y,other))return true
-  }
- }
- return false
-}
-function crosses(p,q,u,v){
- if(Math.max(p.x,q.x)+eps<Math.min(u.x,v.x)||Math.max(u.x,v.x)+eps<Math.min(p.x,q.x)||
-    Math.max(p.y,q.y)+eps<Math.min(u.y,v.y)||Math.max(u.y,v.y)+eps<Math.min(p.y,q.y))return false;
- const dx=q.x-p.x,dy=q.y-p.y;
- const h=dx*(u.y-p.y)-dy*(u.x-p.x),k=dx*(v.y-p.y)-dy*(v.x-p.x);
- if(h>eps&&k>eps||h< -eps&&k< -eps)return false;
- const ex=v.x-u.x,ey=v.y-u.y;
- const m=ex*(p.y-u.y)-ey*(p.x-u.x),n=ex*(q.y-u.y)-ey*(q.x-u.x);
- return !(m>eps&&n>eps||m< -eps&&n< -eps)
-}
-function overlaps(a,b,work){
- const x=boundary(a),y=boundary(b);
- if(!x||!y)return true; // unfamiliar foreign compound, retain its contacts
- // A previous crossing is just a hint. Recheck the live edges, and never
- // cache a negative result or an impulse. The keys die with either skin.
- const prior=work.hints.get(x);
- const pair=prior?.get(y);
- if(pair&&crosses(x[pair.i],x[pair.i+1],y[pair.j],y[pair.j+1]))return true;
- const left=work.left,right=work.right;
- const nx=windowEdges(a,x,b.bounds,left),ny=windowEdges(b,y,a.bounds,right);
- // If no boundary enters a whole box, material occupancy is constant
- // throughout that box. One ray covers a fully nested body or a hole.
- if(!nx)return !!ny&&inside(y[0].x,y[0].y,x);
- if(!ny)return inside(x[0].x,x[0].y,y);
- for(let l=0;l<nx;l++){
-  const i=left[l];
-  for(let r=0;r<ny;r++){
-   const j=right[r];
-   if(!crosses(x[i],x[i+1],y[j],y[j+1]))continue;
-   if(pair){pair.i=i;pair.j=j}
-   else{
-    const hints=prior||new WeakMap();
-    if(!prior)work.hints.set(x,hints);
-    hints.set(y,{i,j})
-   }
-   return true
-  }
- }
- return contained(x,left,nx,b.bounds,y)||contained(y,right,ny,a.bounds,x)
+// A negative BVH result is conclusive. During search the caller performs
+// exact SAT on the survivors once. A standalone query also tests SAT here.
+function overlaps(a,b,work,out){
+ if(!out)return near(a,b,0);
+ return candidates(a,b,0,0,0,0,0,out).length!==0
 }
 function separated(a,b){
  return a.min.x>b.max.x||a.max.x<b.min.x||a.min.y>b.max.y||a.max.y<b.min.y
@@ -312,7 +276,7 @@ function flush149(batch,det,n){
  for(let k=0;k<batch.n;k++){
   const p=batch.a[k],q=batch.b[k],depth=batch.f[k*3+1];
   batch.a[k]=batch.b[k]=null;
-  if(!depth&&!batch.failed)continue;
+  if(!depth&&!batch.failed){stats.checks++;continue}
   const axis=batch.i[k*6+4];
   w.axis=(axis<8?p:q).axes[axis&7];
   const c=batch.failed?collide(p,q,det):collide(p,q,det,depth);
@@ -415,6 +379,7 @@ function pick(a,i,b,j,c,vertices,nx,ny,out,count){
 }
 function collide(p,q,det,depth=opt149_2&&p.vertices.length>=8&&q.vertices.length>=8?hinted149(p,q,det.contours):measure(p,q,det.contours),u,i,v,j){
  const work=det.contours;
+ if(!u)stats.checks++;
  if(!depth)return null;
  const a=p.id<q.id?p:q,b=p.id<q.id?q:p;
  const pair=det.pairs?.find(a.id,b.id);
@@ -449,8 +414,9 @@ function collide(p,q,det,depth=opt149_2&&p.vertices.length>=8&&q.vertices.length
 function contains(b,p){
  const {x,y}=p,box=b.bounds;
  if(x<box.min.x||x>box.max.x||y<box.min.y||y>box.max.y)return false;
- for(let i=b.parts.length>1?1:0;i<b.parts.length;i++){
-  const part=b.parts[i],r=part.bounds;
+ const ids=b.parts.length>20?range(b,x,y,x,y):null;
+ for(let k=ids?0:first(b);k<(ids?ids.length:b.parts.length);k++){
+  const part=b.parts[ids?ids[k]:k],r=part.bounds;
   if(x>=r.min.x&&x<=r.max.x&&y>=r.min.y&&y<=r.max.y&&insideConvex(part.vertices,p))return true
  }
  return false
@@ -459,18 +425,48 @@ function contains(b,p){
 // return the first intersecting span per obstacle, in its original order.
 function firstDepth(part,b){
  if(separated(part.bounds,b.bounds))return 0;
- for(let i=b.parts.length>1?1:0;i<b.parts.length;i++){
-  const q=b.parts[i];
+ const {min,max}=part.bounds;
+ const ids=b.parts.length>20?range(b,min.x,min.y,max.x,max.y):null;
+ for(let k=ids?0:first(b);k<(ids?ids.length:b.parts.length);k++){
+  const q=b.parts[ids?ids[k]:k];
   if(separated(part.bounds,q.bounds))continue;
   const depth=measure(q,part,null);
   if(depth)return depth
  }
  return 0
 }
-function near(a,b,gap){
- for(let i=a.parts.length>1?1:0;i<a.parts.length;i++)
-  for(let j=b.parts.length>1?1:0;j<b.parts.length;j++)
-   if(measure(a.parts[i],b.parts[j],null,gap))return true;
+// A gap is specified along SAT normals. At a sharp corner its Cartesian
+// reach may exceed the gap. Bound the miter by two independent normals.
+// Rectangle masks need sqrt(2), very thin wedges may need much more.
+function reach(body){
+ const t=trees.get(body);
+ if(t?.reach)return t.reach;
+ let factor=1;
+ for(let i=first(body);i<body.parts.length;i++){
+  const axes=body.parts[i].axes,h=axes[0];
+  let sine=0;
+  for(let j=1;j<axes.length;j++)sine=Math.max(sine,Math.abs(h.x*axes[j].y-h.y*axes[j].x));
+  factor=Math.max(factor,2/sine)
+ }
+ if(t)t.reach=factor;
+ return factor
+}
+const neighbours159=[];
+function near(a,b,gap=0){
+ if(a.parts.length<=2&&b.parts.length<=2){
+  stats.checks++;return !!measure(a.parts[first(a)],b.parts[first(b)],null,gap)
+ }
+ const stride=b.parts.length;
+ if(gap){
+  tree(a);tree(b)
+ }
+ const pad=gap?gap*Math.min(reach(a),reach(b))+1e-7:0;
+ const ids=candidates(a,b,0,0,0,0,pad,neighbours159);
+ for(let k=0;k<ids.length;k++){
+  const id=ids[k];
+  stats.checks++;
+  if(measure(a.parts[Math.floor(id/stride)],b.parts[id%stride],null,gap))return true
+ }
  return false
 }
 // Project directly from compact records. Preserve both the within-face
@@ -653,10 +649,23 @@ function neighbours(a,b,work){
  work.rebuilt++;
  return pair
 }
-function compound(a,b,det,work,n){
+function compound(a,b,det,work,n,ids159){
  const left=a.parts,right=b.parts,out=det.collisions,candidates=work.spans;
  const ga=Geometry.read(a,work.frame),gb=Geometry.read(b,work.frame);
  const x=ga.data,y=gb.data,aa=ga.offsets,bb=gb.offsets;
+ if(ids159){
+  const stride=right.length;
+  work.tested+=ids159.length;work.possible+=size(a)*size(b);
+  for(let h=0;h<ids159.length;h++){
+   const id=ids159[h],i=Math.floor(id/stride),j=id%stride,k=aa[i],m=bb[j];
+   if(x[k]>y[m+1]||x[k+1]<y[m]||x[k+2]>y[m+3]||x[k+3]<y[m+2])continue;
+   work.exact++;
+   const depth=x[k+4]<=4&&y[m+4]<=4?packedDepth(x,k,aa[i+1],y,m,bb[j+1],work)
+    :measure(left[i],right[j],work);
+   if(depth)out[n++]=collide(left[i],right[j],det,depth,x,k,y,m)
+  }
+  return n
+ }
  const min=a.bounds.min,max=a.bounds.max;
  if(left.length*right.length>=196&&a.speed<1.5&&b.speed<1.5&&
     Math.abs(a.angularVelocity)<.035&&Math.abs(b.angularVelocity)<.035){
@@ -725,31 +734,19 @@ function compound(a,b,det,work,n){
 }
 // Preserve support order for warm-starting the contact solver.
 // Only visit spans in the common window of the two bodies.
-function contacts(a,b,det,work,n,trim){
- const left=a.parts,right=b.parts,out=det.collisions;
- const candidates=work.spans;
- let start=right.length>1?1:0,count=right.length;
- if(trim){
-  const tree=right.length>32&&stable(b);
-  const win=a.bounds;
-  const total=tree?range(b,null,win.min.x,win.min.y,win.max.x,win.max.y,candidates):right.length-start;
-  count=0;
-  for(let i=0;i<total;i++){
-   const j=tree?candidates[i]+1:start+i;
-   const p=right[j];
-   if(!separated(a.bounds,p.bounds))candidates[count++]=j
+function contacts(a,b,det,work,n,ids){
+ const left=a.parts,right=b.parts,out=det.collisions,stride=right.length;
+ if(ids){
+  for(let k=0;k<ids.length;k++){
+   const id=ids[k],p=left[Math.floor(id/stride)],q=right[id%stride];
+   const contact=collide(p,q,det);
+   if(contact)out[n++]=contact
   }
-  if(!count)return n;
-  start=0
- }
- for(let i=left.length>1?1:0;i<left.length;i++){
-  const p=left[i],box=p.bounds;
-  if(trim&&separated(box,b.bounds))continue;
-  const narrow=trim&&count>18&&right.length>32&&stable(b);
-  const end=narrow?range(b,null,box.min.x,box.min.y,box.max.x,box.max.y,work.local):count;
-  for(let j=start;j<end;j++){
-   const q=right[narrow?1+work.local[j]:trim?candidates[j]:j];
-   if(separated(box,q.bounds))continue;
+ }else for(let i=first(a);i<left.length;i++){
+  const p=left[i];
+  for(let j=first(b);j<stride;j++){
+   const q=right[j];
+   if(separated(p.bounds,q.bounds))continue;
    const contact=collide(p,q,det);
    if(contact)out[n++]=contact
   }
@@ -896,17 +893,16 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
     if(c){c.face=n;out[n++]=c}
     continue
    }
-   // Refitting a live flex on every stroke would rebuild the topology
-   // every time. Keep that short-lived shape on the direct contact path.
-   const complex=(x>work.limit||y>work.limit)&&stable(a)&&stable(b);
-   // Large rigid pieces already have the full seam-free contour test.
-   // Use the cheaper silhouette only for the medium packed path.
+   // Keep the temporal neighbour cache on small resting pairs. Large
+   // pairs share one candidate list from broad phase through exact SAT.
+   const complex=x>work.limit||y>work.limit||x*y>=256&&(a.speed>=1.5||b.speed>=1.5);
    if(x*y>=196&&x<=threshold&&y<=threshold&&a.art?.mesh?.rects&&b.art?.mesh?.rects&&outside(a,b,frame)){
     work.pruned++;continue
    }
-   if(complex&&!overlaps(a,b,work))continue;
+   const ids=complex?work.candidates:null;
+   if(ids&&!overlaps(a,b,work,ids))continue;
    const begin=n;
-   n=x>2&&y>2&&x*y>=36&&x*y<40000?compound(a,b,det,work,n):contacts(a,b,det,work,n,x*y>=48);
+   n=x>2&&y>2&&x*y>=36&&x*y<40000?compound(a,b,det,work,n,ids):contacts(a,b,det,work,n,ids);
    if(n===begin+1)out[begin].face=begin;
    else if(n>begin){
     group(out,begin,n,work);
@@ -916,6 +912,7 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
   }
  }
  if(batch?.n)n=flush149(batch,det,n);
+ stats.checks+=work.exact;
  out.length=n;
  return out
 }
@@ -923,6 +920,7 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
 // time interval of overlap. Intersect them to catch even a thin moving edge.
 // The offset is virtual so that testing a group never mutates its members.
 function sweepPart(a,b,x,y,dx,dy,hit){
+ stats.checks++;
  const left=a.bounds.min,right=a.bounds.max,lo=b.bounds.min,hi=b.bounds.max;
  if(right.x+x+Math.max(0,dx)<lo.x||left.x+x+Math.min(0,dx)>hi.x||
     right.y+y+Math.max(0,dy)<lo.y||left.y+y+Math.min(0,dy)>hi.y)return;
@@ -966,15 +964,16 @@ function sweepPart(a,b,x,y,dx,dy,hit){
 // Sweep the same spans for a point joint and an actual throw.
 // Only the flight test may stop at the first positive hit.
 function sweep(a,b,x,y,dx,dy,hit,work,any=false){
- const tree=b.parts.length>32&&stable(b),first=b.parts.length>1?1:0;
- for(let i=a.parts.length>1?1:0;i<a.parts.length;i++){
-  const p=a.parts[i],box=p.bounds;
-  const n=tree?range(b,null,box.min.x+x+Math.min(0,dx),box.min.y+y+Math.min(0,dy),
-    box.max.x+x+Math.max(0,dx),box.max.y+y+Math.max(0,dy),work.local):b.parts.length-first;
-  for(let j=0;j<n;j++){
-   sweepPart(p,b.parts[first+(tree?work.local[j]:j)],x,y,dx,dy,hit);
-   if(any&&hit.t<1)return
-  }
+ if(a.parts.length<=2&&b.parts.length<=2){
+  sweepPart(a.parts[first(a)],b.parts[first(b)],x,y,dx,dy,hit);return
+ }
+ const ids=candidates(a,b,x,y,dx,dy,1e-7,work.swept),stride=b.parts.length;
+ for(let k=0;k<ids.length;k++){
+  const id=ids[k];
+  sweepPart(a.parts[Math.floor(id/stride)],b.parts[id%stride],x,y,dx,dy,hit);
+  // More than one initially overlapping span can yield t=0. The last
+  // inward-facing one supplies the normal, width and compression.
+  if(any&&hit.t<1)return
  }
 }
 // A velocity-padded bounding box is only a candidate. Project both shapes
@@ -998,6 +997,7 @@ function flightMargin(b,g,chord=false){
 // upper/lower supports, clipping a common time window across both bodies.
 // Never discard initial overlap, tangency or a possible rotating-tip hit.
 function possibleFlight(a,b,dx,dy,pad,ca,sa,cb,sb){
+ stats.checks++;
  let enter=0,exit=1;
  const pa=a.parent.position,pb=b.parent.position;
  for(let side=0;side<2;side++)for(const axis of (side?b:a).axes){
@@ -1035,22 +1035,17 @@ function missesFlight(a,b,dx,dy,g){
  if(!possibleFlight(a,b,dx,dy,pad,ca,sa,cb,sb))return true;
  const x=a.parts,y=b.parts;
  if(x.length===1&&y.length===1)return false;
- // Bound the extra test for very complex shapes. Uncertain pairs retain
- // the original steps, even if a more expensive test could rule them out.
- if(x.length*y.length>512)return false;
+ // The old product cutoff forced high-rate slices even for flights
+ // through holes. Keep the same angular/force envelope for every size.
  const margin=flightMargin(a,g)+flightMargin(b,g);
- const l=Math.min(0,dx)-margin,r=Math.max(0,dx)+margin;
- const u=Math.min(0,dy)-margin,d=Math.max(0,dy)+margin;
- for(let i=x.length>1?1:0;i<x.length;i++){
-  const p=x[i].bounds;
-  for(let j=y.length>1?1:0;j<y.length;j++){
-   const q=y[j].bounds;
-   if(p.max.x+r<q.min.x||p.min.x+l>q.max.x||p.max.y+d<q.min.y||p.min.y+u>q.max.y)continue;
-   if(possibleFlight(x[i],y[j],dx,dy,pad,ca,sa,cb,sb))return false
-  }
+ const ids=candidates(a,b,0,0,dx,dy,margin,flightIds);
+ for(let k=0;k<ids.length;k++){
+  const id=ids[k];
+  if(possibleFlight(x[Math.floor(id/y.length)],y[id%y.length],dx,dy,pad,ca,sa,cb,sb))return false
  }
  return true
 }
+const flightIds=[];
 // A free splinter may be well inside a hole in a stationary compound.
 // Only reject if the entire padded corridor misses every solid span.
 // Leave linked, driven and fluid-loaded scenes on the conservative path.
@@ -1063,16 +1058,10 @@ function clearFlight(a,b,dx,dy,engine){
   +Math.hypot(a.positionImpulse.x,a.positionImpulse.y);
  const l=box.min.x+Math.min(0,dx)-margin,u=box.min.y+Math.min(0,dy)-margin;
  const r=box.max.x+Math.max(0,dx)+margin,d=box.max.y+Math.max(0,dy)+margin;
- const tree=b.parts.length>32,out=engine.detector.contours.local;
- const count=tree?range(b,null,l,u,r,d,out):b.parts.length-1;
- for(let i=0;i<count;i++){
-  const bounds=b.parts[1+(tree?out[i]:i)].bounds;
-  if(bounds.max.x>=l&&bounds.min.x<=r&&bounds.max.y>=u&&bounds.min.y<=d)return false
- }
- return true
+ return !range(b,l,u,r,d).length
 }
 function attach(det,limit=threshold){
- det.contours={limit,axis:null,vector:{x:0,y:0},blocks:[],possible:0,tested:0,exact:0,frame:0,faces:[],left:[],right:[],spans:[],local:[],flight:{t:1,body:null},hints:new WeakMap()}
+ det.contours={limit,axis:null,vector:{x:0,y:0},blocks:[],possible:0,tested:0,exact:0,frame:0,faces:[],candidates:[],swept:[],spans:[],local:[],flight:{t:1,body:null}}
  det.contours.nearby=new Uint16Array(512)
  det.contours.indexed=det.contours.pruned=det.contours.cached=0
  det.contours.window=[];
@@ -1088,6 +1077,6 @@ function compact(b){
  // Require at least 83% material coverage of the enclosing hull.
  return b.area>=Math.abs(area)*.5*.83
 }
-const api={measure,compact,sweepPart,attach,search,boundary,overlaps,contains,insideConvex,near,firstDepth,sweep,clearFlight,flightMargin,missesFlight};
+const api={candidates,range,stats,reset,measure,compact,sweepPart,attach,search,boundary,overlaps,contains,insideConvex,near,firstDepth,sweep,clearFlight,flightMargin,missesFlight};
 if(typeof module!=='undefined')module.exports=api;else root.Contours=api
 })(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);

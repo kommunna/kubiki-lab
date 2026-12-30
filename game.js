@@ -104,7 +104,7 @@ const awards={
  control:['Всё под контролем',['bomb'],'Вы поставили игру на паузу менее чем за десятую долю секунды до взрыва.'],
  hands:['Хватит меня трогать',['any'],'Вы взяли один и тот же предмет тридцать раз.'],
  deadline:['Дедлайн',['bomb'],'Бомба с максимальным таймером дождалась конца полной минуты.'],
- overload:['Мой компьютер!',[],'Вы разместили на поле все 300 предметов.'],
+ overload:['Мой компьютер!',[],'Вы разместили на поле 300 предметов.'],
  orderly:['Порядок',[],'На поле одновременно оказались все материалы обоих каталогов.'],
  underwater:['Ничего не произошло',['wood','water','fire'],'Вы попытались поджечь полностью погружённое в воду дерево.']
 };
@@ -947,7 +947,6 @@ function copySelected(){
 }
 function canPaste(data){
  if(!data)return false;
- if(sim.bodies.length+data.bodies.length>300){toast('Копия не поместится. Максимум 300 предметов');return false}
  const {left,top,right,bottom}=data.box;
  if(right-left>sim.w+.01||bottom-top>sim.h+.01){toast('Отдалите поле, чтобы вставить всю группу');return false}
  return true
@@ -992,7 +991,7 @@ function dragCopy(g,p){
 function changeToCopy(g,p){
  gripInput.flush();
  if(!sim.origin150){
-  if(!g.blocked)toast('Копия не поместится. Максимум 300 предметов');
+  if(!g.blocked)toast('Не удалось создать копию');
   g.blocked=true;return
  }
  compute148.invalidate(true);
@@ -1201,7 +1200,7 @@ function place(kind,p){
  if(kind==='wind'){puff(p);return}
  if(kind==='fire'){sim.flame(p.x,p.y,12,.24);return}
  const placed=sim.add(kind,p.x,p.y,0,0,{...defaultOptions,settings:prefs[kind]});
- if(!placed)toast('На поле уже 300 предметов');
+ if(!placed)toast('Не удалось добавить предмет');
  else sim.pack()
 }
 function stroke(g,p,time){
@@ -1417,7 +1416,7 @@ function end(e){
    const opts={...defaultOptions,settings:prefs[g.kind]};
    const placed=g.mode==='line'?Shapes.draw(sim,g.kind,[g.points[0],lineAt(g,p,e.shiftKey)],g.width,false,opts)
      :Shapes.create(sim,g.kind,g.mode,boxAt(g,p,e.shiftKey),opts);
-   if(!placed)toast('На поле уже 300 предметов');
+   if(!placed)toast('Не удалось добавить предмет');
    else sim.experiment?.('draw',g.mode)
   }else if(g.mode==='rotate'){
    turnSelection(g,p,e.shiftKey)
@@ -1427,7 +1426,7 @@ function end(e){
    if(!sim.paused)RigidBodies.Body.setAngularVelocity(g.pin.bodyB,g.spin)
   }else if(g.mode==='pencil'||g.mode==='eraser'){
    mark(g,p);
-   if(g.mode==='pencil'&&!Shapes.draw(sim,g.kind,g.points,g.width,fillShape,{...defaultOptions,settings:prefs[g.kind]}))toast('На поле уже 300 предметов');
+   if(g.mode==='pencil'&&!Shapes.draw(sim,g.kind,g.points,g.width,fillShape,{...defaultOptions,settings:prefs[g.kind]}))toast('Не удалось добавить предмет');
    else if(g.mode==='pencil')sim.experiment?.('draw',g.mode)
   }else if(g.mode==='rope'){
    if(!sim.lab.connect(g.from,sim.pick(p),prefs.rope))toast('Потяните к другому предмету',1300)

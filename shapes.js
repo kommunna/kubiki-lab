@@ -76,6 +76,8 @@ function geometry(cells){
    else{const r={x,y,w,h:1};rects.push(r);spans.set(id,r)}
   }
  }
+ // These runs are already pairwise maximal: touching with equal width
+ // would have extended the same run, a partial seam is non-convex.
  return {cells,rects,left,top,right,bottom,cx:sx/cells.size,cy:sy/cells.size}
 }
 function split(cells,consume=false){
@@ -368,7 +370,7 @@ function followHandle(part){
  part.joint.pointB.x=-(part.dx=b.position.x-p.x);
  part.joint.pointB.y=-(part.dy=b.position.y-p.y)
 }
-function replace(sim,b,source,groups,mode,contours,splitEmbers){
+function replace(sim,b,source,groups,mode,contours,splitEmbers,unionTarget){
  // Retain only the actual old footprint, without velocity padding.
  const prior={bounds:{min:{x:Infinity,y:Infinity},max:{x:-Infinity,y:-Infinity}}};
  for(const p of b.vertices){
@@ -401,7 +403,7 @@ function replace(sim,b,source,groups,mode,contours,splitEmbers){
  });
  const meshes=contours||groups.map(geometry);
  const pool=contours&&deformable(b)?fractureParts(sim,b,meshes[0]):null;
- const places=meshes.map(m=>world(b,m.cx-source.cx,m.cy-source.cy));
+ const places=unionTarget?[unionTarget]:meshes.map(m=>world(b,m.cx-source.cx,m.cy-source.cy));
  if(o.sheet){
   if(b.label==='wood')grainAngle(b);
   // Erasing or burning a still bent part also retires its solver.
@@ -507,6 +509,113 @@ function replace(sim,b,source,groups,mode,contours,splitEmbers){
  }
  wakeNearby(sim,[prior,...result]);return result
 }
+// A union is associative for cells but not for floating-point mass,
+// pose and velocity. Update only the touched scanlines. Replay the small
+// scalar sums in setParts order without making intermediate bodies,
+// vertices, hulls, contacts or spatial trees. Preserve the rounded pose
+// used by the next donor even after hundreds of successive additions.
+function strokeMass(b,base,initial){
+ const lines=new Map(),dirty=new Set(),cols=new Map(),ordered=[];
+ const state={art:b.art,angle:b.angle,position:{...b.position},cx:base.cx,cy:base.cy,
+  density:b.density,mass:0,target:null};
+ let leftY=Infinity,rightY=-Infinity,sx=0,sy=0,count=0;
+ function add(id){
+  const x=X(id),y=Y(id);
+  let row=lines.get(y);
+  if(!row)lines.set(y,row={cells:[],runs:[]});
+  row.cells.push(x);dirty.add(row);
+  leftY=Math.min(leftY,y);rightY=Math.max(rightY,y);
+  count++;sx+=x+.5;sy+=y+.5
+ }
+ for(const id of initial)add(id);
+ function update(){
+  for(const row of dirty){
+   const xs=row.cells;
+   xs.sort((a,b)=>a-b);
+   let k=0;
+   for(let j=0;j<xs.length;j++){
+    const x=xs[j];
+    while(xs[j+1]===xs[j]+1)j++;
+    const run=row.runs[k++]??={};
+    run.x=x;run.w=xs[j]+1-x;run.id=key(x,run.w)
+   }
+   row.runs.length=k
+  }
+  dirty.clear();ordered.length=0;cols.clear();
+  for(let y=leftY;y<=rightY;y++){
+   const line=lines.get(y);if(!line)continue;
+   for(const run of line.runs){
+    const old=cols.get(run.id);
+    if(old&&old.y+old.h===y)old.h++;
+    else{run.y=y;run.h=1;cols.set(run.id,run);ordered.push(run)}
+   }
+  }
+  const d=b.art.s/N,cx=sx/count,cy=sy/count;
+  let mass=0,area=0,x=0,y=0;
+  for(const r of ordered){
+   const a=(r.w*d)*(r.h*d),m=a*state.density;
+   x+=(r.x+r.w/2-cx)*d*m;y+=(r.y+r.h/2-cy)*d*m;
+   mass+=m;area+=a
+  }
+  const target=world(state,cx-state.cx,cy-state.cy);
+  x/=mass;y/=mass;
+  state.position.x=x+(target.x-x);state.position.y=y+(target.y-y);
+  state.inputDensity=state.density;state.target=target;
+  state.mass=mass;state.density=mass/area;state.cx=cx;state.cy=cy
+ }
+ state.add=add;state.update=update;
+ return state
+}
+// Gather ordinary pencil unions before constructing any collider. Sample
+// into the original receiver grid exactly once per donor, in scene order.
+// Wall relocation, live thermal maps and pinned/linked material use join()
+// so that their intermediate effects are processed in the original order.
+function collectStrokes(sim,b,m,initial,extend){
+ const cold=o=>!o.fire&&!o.heat&&!o.charring&&!o.embers?.size&&!o.damp?.size&&
+  !o.temper?.size&&!o.front?.size&&!o.charred?.size&&!o.quenched?.size&&!o.flex&&!o.fuelBase;
+ if(b.isStatic||sim.bodies.some(a=>a.events?.sleepEnd?.length)||!cold(b.art)||b.label==='sponge'||sim.lab.joints.length||sim.balloons.length)return;
+ const scale=b.art.s/N,c=Math.cos(b.angle)*scale,s=Math.sin(b.angle)*scale;
+ const edge=(Math.abs(c)+Math.abs(s))*.5;
+ let l=Infinity,r=-Infinity,t=Infinity,d=-Infinity;
+ function include(set){
+  for(const i of set){
+   const u=X(i)+.5-m.cx,v=Y(i)+.5-m.cy;
+   const x=b.position.x+c*u-s*v,y=b.position.y+s*u+c*v;
+   l=Math.min(l,x-edge);r=Math.max(r,x+edge);t=Math.min(t,y-edge);d=Math.max(d,y+edge)
+  }
+  return l>1e-6&&r<sim.w-1e-6&&t>1e-6&&d<sim.h-1e-6
+ }
+ if(!include(initial))return;
+ let cells=initial,vx=extend?b.velocity.x:0,vy=extend?b.velocity.y:0;
+ const donors=[],fields=[];
+ const k=b.deltaTime/Runtime.delta;
+ let state=null;
+ for(const a of sim.bodies){
+  if(a===b||a.label!==b.label)continue;
+  const {min,max}=a.bounds;
+  if(min.x>r+1e-7||max.x<l-1e-7||min.y>d+1e-7||max.y<t-1e-7)continue;
+  if(!state){
+   state=strokeMass(b,m,initial);state.update()
+  }
+  if(state.pending){state.update();state.pending=false}
+  const part=project(a.art.mesh||stock(a),a,state,state,null,sim,fields);
+  let shared=false;
+  for(const id of part)if(cells.has(id)){shared=true;break}
+  if(!shared)continue;
+  if(a.isStatic||!cold(a.art)||!include(part))return;
+  const mass=state.mass;
+  vx=(state.position.x-(state.position.x-vx*k))/k;
+  vy=(state.position.y-(state.position.y-vy*k))/k;
+  vx=(vx*mass+a.velocity.x*a.mass)/(mass+a.mass);
+  vy=(vy*mass+a.velocity.y*a.mass)/(mass+a.mass);
+  if(!donors.length)cells=new Set(initial);
+  for(const id of part)if(!cells.has(id)){state.add(id);cells.add(id)}
+  state.pending=true;donors.push(a)
+ }
+ if(!donors.length)return {cells,donors};
+ if(state.pending)state.update();
+ return {cells,donors,vx,vy,density:state.inputDensity,target:state.target}
+}
 function draw(sim,kind,points,width,solid=true,settings={}){
  if(!pens.has(kind)||!points.length)return;
  let b=sim.pick(points[0]);
@@ -518,19 +627,28 @@ function draw(sim,kind,points,width,solid=true,settings={}){
  const pts=points.map(p=>{const q=local(b,p);return {x:q.x+m.cx,y:q.y+m.cy}});
  for(let i=0;i<pts.length;i++)stamp(cells,pts[i-1]||pts[i],pts[i],r,false);
  if(solid&&pts.length>2&&Math.hypot(pts[0].x-pts.at(-1).x,pts[0].y-pts.at(-1).y)<r*2.35)fill(cells,pts);
- const mesh=geometry(cells);
+ const batch=collectStrokes(sim,b,m,cells,extend);
+ const union=batch?.cells||cells;
+ if(batch?.donors.length)b.density=batch.density;
+ // replace() constructs the sole final mesh on the extension path.
+ const mesh=extend?null:geometry(union);
  // Keep the pen segment for a later resize. Any edit or fracture
  // replaces this mask, at which point its true outline takes priority.
- if(!extend&&pts.length<=2)mesh.segment={a:pts[0],b:pts.at(-1),r};
+ if(!extend&&pts.length<=2&&!batch?.donors.length)mesh.segment={a:pts[0],b:pts.at(-1),r};
  if(!extend){
   if(kind==='sponge')b.art.capacity=Math.max(1,Math.round(216*cells.size/(N*N)));
-  b.art.fuelArea=cells.size/(N*N);
+  b.art.fuelArea=union.size/(N*N);
   b.art.custom=true;
-  rebuild(sim,b,mesh,world(b,mesh.cx,mesh.cy),0,{x:0,y:0},0);
+  rebuild(sim,b,mesh,batch?.target||world(b,mesh.cx,mesh.cy),0,{x:0,y:0},0);
   if(kind==='wood'||kind==='stone')initSurface(b,settings.seed)
- }else replace(sim,b,m,[cells],'edit');
+ }else replace(sim,b,m,[union],'edit',null,null,batch?.target);
+ if(batch?.donors.length){
+  for(const a of batch.donors){sim.lab.transfer(a,b);sim.remove(a,true)}
+  Body.setVelocity(b,{x:batch.vx,y:batch.vy});
+  sim.wakeUnion(b,batch.donors)
+ }
  if((cells.size-(extend?m.cells.size:0))*(b.art.s/N)**2>sim.w*sim.h*.5)sim.earn('artist');
- return overlap(sim,b)
+ return batch?b:overlap(sim,b)
 }
 function erase(sim,a,z,r){
  const ax=Math.min(a.x,z.x)-r,bx=Math.max(a.x,z.x)+r,ay=Math.min(a.y,z.y)-r,by=Math.max(a.y,z.y)+r;
@@ -1452,6 +1570,45 @@ function contactLoop(points){
  }
  return out.length<3?points:out
 }
+// Merge only complete reversed seams between successive scan slabs.
+// A partial seam would create a reflex corner. At both ends require
+// exact nonnegative turns. Never approximate nearly matching coordinates.
+function coalesce(rects,vertical){
+ if(rects.length<2)return rects;
+ const axis=vertical?1:0,cross=1-axis,ends=new Map(),out=[];
+ for(const rect of rects){
+  let row=rect,poly=row.points;
+  const start=vertical?row.y:row.x;
+  let slot=out.length;
+  for(let j=0;j<poly.length;j++){
+   const a=poly[j],b=poly[(j+1)%poly.length];
+   if(a[axis]!==start||b[axis]!==start)continue;
+   const key=start+'/'+b[cross]+'/'+a[cross],match=ends.get(key);
+   if(!match)break;
+   const before=out[match.slot],prior=before.points,i=match.edge;
+   const m=prior.length,n=poly.length;
+   const prev=prior[(i+m-1)%m],next=prior[(i+2)%m];
+   const ta=orient(prev,b,poly[(j+2)%n]),tb=orient(poly[(j+n-1)%n],a,next);
+   if(ta<0||tb<0)break;
+   const joined=[];
+   for(let k=1+(tb===0);k<m;k++)joined.push(prior[(i+k)%m]);
+   if(ta!==0)joined.push(b);
+   for(let k=2;k<n;k++)joined.push(poly[(j+k)%n]);
+   if(joined.length<3)break;
+   const x=Math.min(before.x,row.x),y=Math.min(before.y,row.y);
+   row={x,y,w:Math.max(before.x+before.w,row.x+row.w)-x,
+    h:Math.max(before.y+before.h,row.y+row.h)-y,points:joined};
+   poly=joined;slot=match.slot;ends.delete(key);break
+  }
+  out[slot]=row;
+  for(let j=0;j<poly.length;j++){
+   const a=poly[j],b=poly[(j+1)%poly.length];
+   if(a[axis]>start&&a[axis]===b[axis])
+    ends.set(a[axis]+'/'+a[cross]+'/'+b[cross],{slot,edge:j})
+  }
+ }
+ return out
+}
 function contactSkin(loops,vertical,wood=false,exact=false){
  if(exact&&loops.length===1){
   const ring=loops[0];
@@ -1527,7 +1684,7 @@ function contactSkin(loops,vertical,wood=false,exact=false){
  }
  if(!size)return;
  const [cx,cy]=point(sx/size,sy/size);
- return {cx,cy,rects,loops,rim:loops[0]}
+ return {cx,cy,rects:coalesce(rects,vertical),loops,rim:loops[0]}
 }
 // Compute the intersections once per scanline, including hole boundaries.
 // Used for both coverage and assigning iron to either side of a new seam.
@@ -2215,7 +2372,7 @@ function stripMesh(r,cells,opened=false){
   }
  }
  const low=Math.floor(lo+.5),high=Math.ceil(hi-.5),center=u+w/2;
- return {cells,rects,left:v?low:u,top:v?u:low,right:v?high:u+w,bottom:v?u+w:high,cx:v?mid:center,cy:v?center:mid,rim}
+ return {cells,rects:coalesce(rects,v),left:v?low:u,top:v?u:low,right:v?high:u+w,bottom:v?u+w:high,cx:v?mid:center,cy:v?center:mid,rim}
 }
 // A first-stroke break in flat iron has ordered, solid columns.
 // They remain readable through the split (notably for pin ownership),
@@ -5259,7 +5416,6 @@ function blastDamage(sim,b,center,small){
 // Rasterise connected drops in world space, including the thin bridges
 // between adjacent drops. Build a single editable body at the melt's pose.
 function castGlass(sim,batch){
- if(sim.bodies.length>=300)return false;
  const d=sim.size/N,cells=new Set();
  let vx=0,vy=0;
  for(const {p,parent} of batch){

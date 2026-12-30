@@ -109,7 +109,7 @@ class Lab{
    if(p.kind==='sand'&&p.heat>=1){
     sim.water.molten(sim,p);p.spent=changed=true;continue
    }
-   if(p.kind!=='snow'||!p.compact||sim.bodies.length>=300)continue;
+   if(p.kind!=='snow'||!p.compact)continue;
    const batch=[];
    collect??=sim.grains.neighbourhood(sim);
    collect(p.x,p.y,s*.72,q=>{

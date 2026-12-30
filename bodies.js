@@ -140,7 +140,7 @@ function applyForce(b,at,f){
  b.torque+=(at.x-b.position.x)*f.y-(at.y-b.position.y)*f.x
 }
 function setPosition(b,p,velocity=false){
- Geometry.invalidate(b);
+ Geometry.invalidate(b,true);
  const x=p.x-b.position.x,y=p.y-b.position.y;
  if(velocity){
   b.positionPrev.x=b.position.x;b.positionPrev.y=b.position.y;
@@ -158,7 +158,7 @@ function place(b,angle,target=null,velocity=false){
  if(velocity){
   b.anglePrev=b.angle;b.angularVelocity=change;b.angularSpeed=Math.abs(change)
  }else b.anglePrev+=change;
- Geometry.invalidate(b);
+ Geometry.invalidate(b,true);
  Geometry.transform(b,dx,dy,change,0,true);
  if(target){
   b.positionPrev.x+=dx;b.positionPrev.y+=dy;
