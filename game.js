@@ -1542,7 +1542,8 @@ switchRenderer(renderChoice!=='canvas',true);
 const params148=new URLSearchParams(location.search);
 function option148(k){
  const value=params148.get(k);
- return value==='1'||value!=='0'&&read(k+'148')==='1'
+ // Preserve explicit choices, including the saved off state.
+ return value==='1'||value!=='0'&&read(k+'148')!=='0'
 }
 const simdButton148=$('simd148'),threadButton148=$('worker148');
 const hints148=[simdButton148.title,threadButton148.title];
@@ -1573,7 +1574,7 @@ function updateCompute148(){
  const d=compute148,{calls,sent,done,applied,dropped,fallback}=d.stats,m=d.sample;
  $('computeWork148').textContent=' · SIMD '+calls+' · Worker '+applied+'/'+done+'/'+sent+
   ' (применено/готово/отправлено) · Отброшено '+dropped+' · Резерв '+fallback+
-  (m.used?' · Расчёт '+m.workerMs.toFixed(1)+' мс · Ожидание '+m.wait.toFixed(1)+' мс · '+Math.round(m.bytes/1024)+' КиБ':
+  (m.used?' · Расчёт '+m.workerMs.toFixed(1)+' мс · Упаковка '+m.pack.toFixed(1)+' мс · Ожидание '+m.wait.toFixed(1)+' мс · '+Math.round(m.bytes/1024)+' КиБ':
    d.threaded?' · Нет задания':'')
 }
 // Moving a grip only updates its next target. Edits can change geometry
@@ -1696,7 +1697,11 @@ async function presentFrame(now,clock){
  if(!completed){meter.suspend();return}
  if(clock?.epoch!==meter.epoch||!meter.enabled)clock=null;
  const infoStart=clock&&performance.now();
- if(clock)clock.wait=compute148.sample.wait||0;
+ if(clock){
+  const job=compute148.sample;
+  clock.wait=job.wait||0;
+  if(job.used){clock.workerMs=job.workerMs;clock.pack=job.pack}
+ }
  if(clock&&!meter.snapshot&&now-lastComputeInfo148>=200){lastComputeInfo148=now;updateCompute148()}
  if(clock&&woodRenderer&&!meter.snapshot&&now-lastRenderInfo>=200){
   lastRenderInfo=now;

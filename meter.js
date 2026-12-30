@@ -257,7 +257,7 @@ class GPUMonitor155{
   const d=this.device,c=this.compute;
   const timed=rows.filter(p=>Number.isFinite(p.gpuMs));
   const result=[
-   'Кубики v155 · '+(d?'WebGL 2':'Canvas')+' · '+(c?.label||'База'),
+   'Кубики v156 · '+(d?'WebGL 2':'Canvas')+' · '+(c?.label||'База'),
    'SIMD '+(c?.vector?'вкл':'выкл')+' · Worker '+(c?.threaded?'вкл':'выкл')+
     ' · '+innerWidth+'×'+innerHeight+' · DPR '+devicePixelRatio,
    'Кадры '+rows[0].number+'–'+rows[s.n-1].number+' · выборка '+s.n+' / 300',
@@ -271,6 +271,15 @@ class GPUMonitor155{
    'Текстуры '+Math.round(avg('bytes'))+' Б · вызовы WebGL '+avg('calls').toFixed(1)+' · обломки GL '+avg('pieces').toFixed(1),
    'Режимы и число кадров, в которых они сработали'
   ];
+  const jobs=rows.filter(p=>p.workerMs!=null);
+  if(jobs.length){
+   const peak=k=>ms155(jobs.reduce((m,p)=>Math.max(m,p[k]),0));
+   result.splice(-1,0,
+    'Worker · применено кадров '+jobs.length+' / '+rows.length+' · среднее и максимум по заданиям',
+    'Расчёт '+ms155(avg('workerMs',jobs))+' / '+peak('workerMs')+
+    ' · ожидание '+ms155(avg('wait',jobs))+' / '+peak('wait')+
+    ' · упаковка '+ms155(avg('pack',jobs))+' / '+peak('pack'))
+  }
   modes155.forEach(([key,attr,name],i)=>{
    const n=rows.reduce((v,r)=>v+!!(r.usedMask&(1<<i)),0);
    result.push(name+' ('+key+') — '+(d?.[attr]?'вкл':'выкл')+

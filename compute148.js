@@ -4,32 +4,45 @@
 function makeSkin148(encoded){
  const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
  if(typeof WebAssembly==='undefined'||!WebAssembly.validate(bytes))throw Error('SIMD не поддерживается');
- const {memory,skin}=new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+ const {memory,skin,project}=new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
  // Exercise the vector body and the odd tail on the actual execution lane.
  const probe=new Float64Array(memory.buffer,16,8);
- probe.set([1,0,.25,1,0,2,0,0]);skin(16,1,3);
+ probe.set([1,0,.25,1,0,2,0,0]);skin(16,1,3,0);
  const test=new Float32Array(memory.buffer,0,3);
  if(test[0]!==.5625||test[1]!==1||test[2]!==.5625)throw Error('Самопроверка SIMD');
  return {
   calls:0,cells:0,used:0,
   reserve(field,n){
-   const offset=(field.byteLength+7)&~7;
-   const need=offset+n*64;
+   // Two independent destinations (world and one reusable tile scratch),
+   // fixed transform scratch and a growable ordered stream of splats.
+   const length=field.length,offset=Math.ceil(field.byteLength/16)*16,base=2*offset,records=base+128+15*2048;
+   const need=records+n*64;
    if(need>memory.buffer.byteLength){
-    memory.grow(Math.ceil((need-memory.buffer.byteLength)/65536))
+    memory.grow(Math.ceil((need*1.125-memory.buffer.byteLength)/65536))
    }
-   if(this.buffer!==memory.buffer||this.pixels.length!==field.length){
+   if(this.buffer!==memory.buffer||this.pixels.length!==length){
     this.buffer=memory.buffer;
-    this.pixels=new Float32Array(this.buffer,0,field.length);
-    this.data=new Float64Array(this.buffer,offset)
+    this.pixels=new Float32Array(this.buffer,0,length);
+    this.tile=new Float32Array(this.buffer,offset,length);
+    this.params=new Float64Array(this.buffer,base,16);
+    this.block=new Float64Array(this.buffer,base+128,15*256);
+    this.data=new Float64Array(this.buffer,records)
    }
    this.used=0
   },
+  transform(o,start,n){
+   const a=this.block,x=o.localX,y=o.localY,age=o.ages;
+   for(let j=0;j<n;j++){a[j]=x[start+j];a[256+j]=y[start+j];a[512+j]=age[start+j]}
+   project(this.params.byteOffset,a.byteOffset,(n+1)>>1);
+   this.calls++
+  },
   flush(field,w){
    if(!this.used)return;
-   this.pixels.set(field);
-   skin(this.data.byteOffset,this.used/8,w);
-   field.set(this.pixels);this.calls++;this.cells+=this.used/8;this.used=0
+   const direct=field.buffer===this.buffer;
+   if(!direct)this.pixels.set(field);
+   skin(this.data.byteOffset,this.used/8,w,direct?field.byteOffset:0);
+   if(!direct)field.set(this.pixels);
+   this.calls++;this.cells+=this.used/8;this.used=0
   }
  }
 }
@@ -40,7 +53,7 @@ function makeSkin148(encoded){
 class FirePacket148 {
  constructor(){this.keys=new WeakMap();this.next=0;this.serial=0;this.list=[]}
  reset(){
-  // Force a full cell order on the next epoch. Retain attached buffers.
+  // A new receiver needs the full cell order. Retain attached buffers.
   this.serial+=2;this.list.length=0;
   if(this.output&&!this.output.byteLength)this.output=null
  }
@@ -56,28 +69,40 @@ class FirePacket148 {
    }
   }
   let length=0;
-  for(const b of list)length+=21+2*b.art.embers.size+(b.art.damp?.size||0);
+  for(const b of list)length+=25+2*b.art.embers.size+(b.art.damp?.size||0);
   if(!list.length)return null;
-  if(!this.input||this.input.byteLength<length*8)this.input=new ArrayBuffer(Math.ceil(length/4096)*32768);
+  if(!this.input||this.input.byteLength<length*8)
+   this.input=new ArrayBuffer(Math.ceil(length*1.12/4096)*32768);
   const a=new Float64Array(this.input);
   let i=0;
   for(const b of list){
-   const o=b.art,map=o.embers,m=o.mesh;
+   const o=b.art,map=o.embers,m=o.mesh,n=map.size,wet=o.damp?.size||0;
    let key=this.keys.get(b);
-   if(!key||key.mesh!==m||key.map!==map){
-    key={id:++this.next,version:0,mesh:m,map,ids:null};this.keys.set(b,key)
+   if(!key){key={id:++this.next,count:0,version:0,capacity:0};this.keys.set(b,key)}
+   const reset=key.last!==this.serial||key.mesh!==m||key.map!==map;
+   const prev=reset?0:key.count;
+   key.last=this.serial+1;key.map=map;key.mesh=m;
+   if(key.capacity<n||key.capacity>Math.max(128,n*4)){
+    const size=key.capacity=Math.ceil(n*1.25/8)*8;
+    const ids=new Float64Array(size),ages=new Float64Array(size);
+    for(let j=0;j<Math.min(n,prev);j++){ids[j]=key.ids[j];ages[j]=key.ages[j]}
+    key.ids=ids;key.ages=ages
    }
-   let changed=key.count!==map.size||key.last!==this.serial;
-   key.last=this.serial+1;
-   // Exact integer keys when possible. A growing or shrinking frontier
-   // changes the logical count, not the allocated length every tick.
-   key.count=map.size;
-   if(!key.ids||key.ids.length<map.size||key.ids.length>4*Math.max(map.size,32)){
-    const Type=key.wide?Float64Array:Int32Array;
-    key.ids=new Type(Math.ceil(map.size*1.25));changed=true
-   }
-   a[i++]=key.id;
-   const rev=i++;
+   const ids=key.ids,ages=key.ages;
+   let prefix=Math.min(n,prev),j=0,lo=n,hi=0,delta=0;
+   // Compare the actual ordered values. A revision or size alone misses
+   // edits and wet/reignite cycles. Encode uniform ageing only if adding
+   // the delta reconstructs exactly the same double at every kept index.
+   map.forEach((age,id)=>{
+    if(!j&&prev)delta=age-ages[0];
+    if(j<prefix&&ids[j]!==id)prefix=j;
+    if(j>=prev||ages[j]+delta!==age){if(j<lo)lo=j;hi=j+1}
+    ids[j]=id;ages[j]=age;j++
+   });
+   if(!hi)lo=0;
+   if(reset||prefix<n||prev!==n)key.version++;
+   key.count=n;
+   a[i++]=key.id;a[i++]=key.version;
    a[i++]=b.position.x;a[i++]=b.position.y;a[i++]=b.angle;
    a[i++]=b.velocity.x;a[i++]=b.velocity.y;a[i++]=b.angularVelocity;
    a[i++]=b.timeScale??1;a[i++]=o.s;
@@ -86,16 +111,10 @@ class FirePacket148 {
    a[i++]=Shapes.Ash.lifetime(o);a[i++]=Shapes.Ash.fuelStep(sim,b);
    a[i++]=o.kind==='coal'?1:0;a[i++]=+!!o.charPiece;
    a[i++]=o.charred?.size||0;a[i++]=o.burnRevision??0;a[i++]=o.wetFrame??0;
-   a[i++]=map.size;a[i++]=o.damp?.size||0;
-   let j=0;
-   map.forEach((age,id)=>{
-    if(!key.wide&&(id|0)!==id){key.ids=new Float64Array(key.ids);key.wide=true}
-    if(key.ids[j]!==id){key.ids[j]=id;changed=true}
-    a[i++]=age;j++
-   });
-   if(changed){a.set(key.ids.subarray(0,j),i);i+=j;key.version++}
-   a[rev]=key.version;
-   if(o.damp)for(const id of o.damp.keys())a[i++]=id
+   a[i++]=n;a[i++]=wet;a[i++]=prefix;a[i++]=delta;a[i++]=lo;a[i++]=hi;
+   for(j=prefix;j<n;j++)a[i++]=ids[j];
+   for(j=lo;j<hi;j++)a[i++]=ages[j];
+   if(wet)for(const id of o.damp.keys())a[i++]=id
   }
   this.serial++;
   const count=list.length;list.length=0;
@@ -119,12 +138,17 @@ function fields148(plan,buffer,groups){
 }
 
 function sourceWorker148(){
- let kernel,reason='',field,epoch=-1;
+ let kernel,binary,reason='',field,epoch=-1;
  const cache=new Map(),sim={bodies:[],engine:{timing:{}}};
  const Shapes={N:18,Ash:{config:{},lifetime:o=>o.life,fuelStep:(s,b)=>b.advance}};
  const tune={},lowCost=true;
  function unpack(job){
-  if(epoch!==job.epoch){cache.clear();field=null;epoch=job.epoch}
+  // Exactly one in-flight job. Even a discarded presentation consumed
+  // its deltas. Only an explicit clear or a new worker loses geometry.
+  if(epoch!==job.epoch){
+   if(field)field.until=0;
+   epoch=job.epoch
+  }
   const a=new Float64Array(job.input);
   sim.t=job.time;sim.size=job.size;sim.burning=job.burning;sim.engine.timing.timeScale=job.scale;
   sim.bodies.length=0;
@@ -132,47 +156,120 @@ function sourceWorker148(){
   for(let n=0;n<job.count;n++){
    const id=a[i++],rev=a[i++];
    let b=cache.get(id);
-   const fresh=!b||b.rev!==rev;
-   if(fresh){
-    const embers=new Set();
-    b={rev,position:{},velocity:{},art:{fire:true,mesh:{},charred:{},embers,damp:new Set()}};
+   if(!b){
+    b={position:{},velocity:{},art:{fire:true,mesh:{},charred:{},embers:new Set(),cap:0}};
     cache.set(id,b)
    }
-   const o=b.art;
+   const o=b.art,old=o.embers.size,oldX=o.mesh.cx,oldY=o.mesh.cy;
    b.last=job.id;b.position.x=a[i++];b.position.y=a[i++];b.angle=a[i++];
    b.velocity.x=a[i++];b.velocity.y=a[i++];b.angularVelocity=a[i++];
    b.timeScale=a[i++];o.s=a[i++];o.mesh.cx=a[i++];o.mesh.cy=a[i++];
    o.life=a[i++];b.advance=a[i++];o.kind=a[i++]?'coal':'wood';o.charPiece=a[i++];
    o.charred.size=a[i++];o.burnRevision=a[i++];o.wetFrame=a[i++];
-   const count=a[i++],wet=a[i++];
-   o.ages=a.subarray(i,i+count);i+=count;
-   if(fresh){
-    o.order148=a.slice(i,i+count);i+=count;
-    for(const k of o.order148)o.embers.add(k)
+   const count=a[i++],wet=a[i++],prefix=a[i++],delta=a[i++],lo=a[i++],hi=a[i++];
+   if(prefix>old||prefix>count||lo>hi||hi>count||count>old&&hi<count)throw Error('Порядок ячеек');
+   let ids=o.order148;
+   if(b.rev!==rev){
+    if(!prefix)o.embers.clear();
+    else for(let j=prefix;j<old;j++)o.embers.delete(ids[j])
    }
-   o.damp.clear();for(let j=0;j<wet;j++)o.damp.add(a[i++]);
+   if(count>o.cap||o.cap>Math.max(count*4,128)){
+    const cap=o.cap=Math.ceil(count*1.25/8)*8;
+    const buf=new Float64Array(4*cap);
+    const order=new Float64Array(buf.buffer,0,cap),ages=new Float64Array(buf.buffer,8*cap,cap);
+    for(let j=0;j<prefix;j++)order[j]=ids[j];
+    for(let j=0;j<Math.min(old,count);j++)ages[j]=o.ages[j];
+    ids=o.order148=order;o.ages=ages;
+    o.localX=new Float64Array(buf.buffer,16*cap,cap);o.localY=new Float64Array(buf.buffer,24*cap,cap);
+    o.rim=new Uint8Array(cap);o.direction=null;o.recenter=true;o.memo=null
+   }
+   if(b.rev!==rev){
+    for(let j=prefix;j<count;j++){ids[j]=a[i++];o.embers.add(ids[j])}
+    b.rev=rev;o.direction=null;
+    if(o.embers.size!==count)throw Error('Повтор ячейки')
+   }
+   const shifted=o.recenter||oldX!==o.mesh.cx||oldY!==o.mesh.cy;
+   if(shifted||prefix<count){
+    for(let j=shifted?0:prefix;j<count;j++){
+     const y=Math.round(ids[j]/65536);
+     o.localX[j]=ids[j]-65536*y+.5-o.mesh.cx;o.localY[j]=y+.5-o.mesh.cy
+    }
+    o.recenter=false
+   }
+   const ages=o.ages;
+   if(delta){
+    for(let j=0;j<lo;j++)ages[j]+=delta;
+    for(let j=hi;j<count;j++)ages[j]+=delta
+   }
+   for(let j=lo;j<hi;j++)ages[j]=a[i++];
+   if(hi||delta||shifted||o.geometry!==rev){o.changed=(o.changed||0)+1;o.geometry=rev}
+   if(o.damp?.size)o.damp.clear();
+   if(wet){
+    const damp=o.damp??=new Set();
+    for(let j=0;j<wet;j++)damp.add(a[i++])
+   }
    sim.bodies.push(b)
   }
   if(i*8!==job.bytes)throw Error('Версия геометрии');
-  for(const [id,b] of cache)if(b.last!==job.id)cache.delete(id);
+  if(cache.size!==job.count)cache.forEach((b,id)=>{if(b.last!==job.id)cache.delete(id)});
   const p=job.plan;
   if(!field||field.W!==p.W||field.H!==p.H||field.step!==p.step||field.unit!==p.unit||p.reset){
-   field=sourceField148(p)
+   field=sourceField148(p,true)
   }
+  if(field.gx!==p.gx||field.gy!==p.gy)field.until=0;
   Object.assign(field,p);Shapes.Ash.config=p.config;
   return field
  }
+ // Compile the actual projection and skin loops on a tiny private field.
+ // No real scene, RNG, transferable storage or timer is touched here.
+ function warm(){
+  const p={W:56,H:48,tw:14,th:12,nx:17,ny:15,grid:4,unit:10,step:4,bx:0,by:-1};
+  const f=sourceField148(p),n=256,ids=new Float64Array(n),o={
+   embers:new Set(),order148:ids,ages:new Float64Array(n),localX:new Float64Array(n),
+   localY:new Float64Array(n),rim:new Uint8Array(n),charred:{size:0},
+   life:100,s:40,kind:'wood',fire:true,mesh:{cx:8,cy:8}
+  };
+  for(let j=0;j<n;j++){
+   ids[j]=(j>>4)*65536+(j&15);o.embers.add(ids[j]);
+   o.localX[j]=(j&15)-7.5;o.localY[j]=(j>>4)-7.5;o.ages[j]=5
+  }
+  const b={art:o,velocity:{x:1,y:0},advance:1,angle:.1,position:{x:80,y:96},angularVelocity:.1};
+  const scene={bodies:[b],engine:{timing:{}},t:0,size:40,burning:1};
+  Shapes.Ash.config={brittleAt:1,woodInterval:.1};
+  for(let j=0;j<3;j++){
+   if(kernel){kernel.reserve(f.skin,n);f.skin=kernel.pixels}
+   f.next.fill(0);scene.t=j/60;b.position.x++;
+   fireSources(f,scene,null,0,-1,scene.t,kernel,1)
+  }
+ }
  self.onmessage=({data:j})=>{
-  if(j.clear){cache.clear();sim.bodies.length=0;field=null;return}
+  if(j.clear){
+   cache.clear();sim.bodies.length=0;field=null;
+   // A large WebAssembly.Memory cannot shrink in place. Drop the
+   // instance on scene clear, not on normal edits or pointer motion.
+   if(kernel?.buffer?.byteLength>4194304){
+    try{kernel=makeSkin148(binary)}catch{kernel=null}
+   }
+   return
+  }
   if(j.init){
-   try{kernel=makeSkin148(j.binary)}catch(e){reason=e.message}
+   binary=j.binary;try{kernel=makeSkin148(binary)}catch(e){reason=e.message}
+   try{if(j.warm&&kernel)warm()}catch(e){kernel=null;reason=e.message}
    self.postMessage({ready:true,simd:!!kernel,reason});return
   }
   const start=performance.timeOrigin+performance.now();
   try{
    let f=unpack(j),k=j.simd?kernel:null;
+   // next, fed and velocity fields are completely overwritten each pass.
+   // Write them straight into the transferable block. Keep coverage and
+   // zones separate: steady() must still own them after transfer.
+   const out=fields148(f,j.output,f.nx*f.ny);
    try{
-    if(k){k.reserve(f.skin,j.cells);k.calls=k.cells=0}
+    f.next=out.next;f.fed=out.fed;f.fx=out.fx;f.fy=out.fy;f.weight=out.weight;
+    if(k){
+     k.reserve(f.skin,j.cells);k.calls=k.cells=0;
+     if(f.skin!==k.pixels){f.skin=k.pixels;f.until=0}
+    }
     f.next.fill(0);
     fireSources(f,sim,null,f.gx,f.gy,j.time,k,1)
    }catch(e){
@@ -183,8 +280,11 @@ function sourceWorker148(){
     f=field=sourceField148(j.plan);
     fireSources(f,sim,null,f.gx,f.gy,j.time,null,1)
    }
-   const out=fields148(f,j.output,f.groups);
-   for(const name of ['next','skin','mask','fed','fx','fy','weight','zones'])out[name].set(f[name]);
+   if(f.next!==out.next){
+    out.next.set(f.next);out.fed.set(f.fed);out.fx.set(f.fx);out.fy.set(f.fy);out.weight.set(f.weight)
+   }
+   out.skin.set(f.skin);out.mask.set(f.mask);out.zones.set(f.zones);
+   out.size=out.cores.byteOffset+16*(f.groups+1);
    for(let i=1;i<=f.groups;i++){
     out.cores[2*i]=f.cores[i].focus;out.cores[2*i+1]=f.cores[i].w
    }
@@ -195,11 +295,11 @@ function sourceWorker148(){
  }
 }
 
-function sourceField148(p){
+function sourceField148(p,direct=false){
  const n=p.W*p.H,m=p.nx*p.ny;
- return {...p,next:new Float32Array(n),skin:new Float32Array(n),mask:new Uint8Array(n),
-  fed:new Uint8Array(p.tw*p.th),fx:new Float32Array(m),fy:new Float32Array(m),
-  weight:new Float32Array(m),area:new Float32Array(m),zones:new Int32Array(m),
+ return {...p,next:direct?null:new Float32Array(n),skin:new Float32Array(n),mask:new Uint8Array(n),
+  fed:direct?null:new Uint8Array(p.tw*p.th),fx:direct?null:new Float32Array(m),fy:direct?null:new Float32Array(m),
+  weight:direct?null:new Float32Array(m),area:new Float32Array(m),zones:new Int32Array(m),
   queue:new Int32Array(m),cores:[],stamps:new WeakMap(),epoch:0,roots:new Float32Array(512)}
 }
 
@@ -221,7 +321,8 @@ class Compute148 {
   return [this.reason,this.simd&&!this.vector?(this.threaded?this.remoteReason:this.localReason):''].filter(Boolean).join(' · ')
  }
  invalidate(release=false){
-  this.epoch++;this.packet.reset();
+  this.epoch++;
+  if(release||!this.thread)this.packet.reset();
   if(this.pending){
    this.pending.invalid=true;
    // An edit may cancel the presentation immediately. Keep ownership of
@@ -259,7 +360,7 @@ class Compute148 {
   this.update(this)
  }
  stop(){
-  clearTimeout(this.timer);
+  this.packet.reset();clearTimeout(this.timer);
   this.stage=null;this.running=false;
   if(this.thread){this.thread.terminate();this.thread=null}
   if(this.pending){this.stats.dropped++;this.pending.resolve(null);this.pending=null}
@@ -276,7 +377,7 @@ class Compute148 {
   try{
    // A local Blob keeps both archived pages usable offline and on Pages.
    // Shared routines are copied from their declarations, never via eval.
-   const script="'use strict';\n"+[makeSkin148,sourceField148,fields148].map(f=>f.toString()).join('\n')+
+   const script=this.workerScript??="'use strict';\n"+[makeSkin148,sourceField148,fields148].map(f=>f.toString()).join('\n')+
     '\n('+sourceWorker148.toString().replace('function sourceWorker148(){',
       'function sourceWorker148(){\n'+Art.workerSource148()+'\n')+')();';
    url=URL.createObjectURL(new Blob([script],{type:'text/javascript'}));
@@ -299,13 +400,14 @@ class Compute148 {
      this.remoteSIMD=false;this.remoteReason='Ошибка SIMD в Worker';this.stats.fallback++;this.update(this)
     }
     this.stats.done++;this.stats.calls+=data.calls;this.stats.cells+=data.cells;
+    // A cancelled job may return storage, never the stale projection.
+    if(job.packet===this.packet){this.packet.input=data.input;this.packet.output=data.output}
     if(job.invalid||data.epoch!==this.epoch||data.step!==job.step){
      this.stats.dropped++;job.resolve(null);return
     }
-    this.packet.input=data.input;this.packet.output=data.output;
     job.resolve(data)
    };
-   w.postMessage({init:true,binary:skin148Binary});
+   w.postMessage({init:true,binary:skin148Binary,warm:this.simd});
    this.timer=setTimeout(()=>this.fail('Worker не запустился'),5000)
   }catch{this.fail('Worker недоступен')}
   finally{if(url)URL.revokeObjectURL(url)}
@@ -315,12 +417,14 @@ class Compute148 {
  send(job,step){
   job.step=step;job.epoch=this.epoch;job.id=++this.sequence;job.cells=job.plan.cells;
   job.simd=this.vector;
-  const transfers=job.output?[job.input,job.output]:[job.input];
+  const transfers=this.transfers??=[];
+  transfers[0]=job.input;
+  if(job.output)transfers[1]=job.output;else transfers.length=1;
   this.sample.transfer=job.input.byteLength+(job.output?.byteLength||0);
   return new Promise(resolve=>{
-   this.pending={id:job.id,step,resolve};
+   this.pending={id:job.id,step,resolve,packet:this.packet};
    try{
-    this.thread.postMessage(job,transfers);
+    this.thread.postMessage(job,transfers);transfers.length=0;
     this.stats.sent++;
     this.timer=setTimeout(()=>this.fail('Worker не ответил'),4000)
    }catch{this.fail('Ошибка передачи в Worker')}

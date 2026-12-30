@@ -2096,7 +2096,7 @@ function steady(f,sim,gx,gy){
   const o=b.art;
   if(!o.fire||b.pocket)continue;
   const a=f.stamps.get(b);
-  if(!a||a.epoch!==f.epoch||a.embers!==o.embers||a.size!==o.embers?.size||a.mesh!==o.mesh||
+  if(!a||a.epoch!==f.epoch||a.embers!==o.embers||a.geometry!==o.geometry||a.size!==o.embers?.size||a.mesh!==o.mesh||
      a.charred!==(o.charred?.size||0)||o.damp?.size||a.x!==b.position.x||a.y!==b.position.y||
      (f.ageSensitive&&a.rev!==o.burnRevision)||a.angle!==b.angle||a.s!==o.s||b.velocity.x||b.velocity.y||b.angularVelocity)return false;
   n++
@@ -2196,13 +2196,66 @@ function sourcesWorthCaching(f,sim){
  if(tune.undo4)return sim.burning>1&&f.W*f.H<=48000;
  return sim.burning>1
 }
-function addProjection(f,a){
- const {area,mask,skin,W}=f;
- for(let i=0;i<area.length;i++)area[i]+=a.area[i];
- f.sl=Math.min(f.sl,a.l);f.sr=Math.max(f.sr,a.r);f.st=Math.min(f.st,a.t);f.sb=Math.max(f.sb,a.b);
- for(let j=a.t;j<=a.b;j++)for(let k=j*W+a.l;k<=j*W+a.r;k++){
-  skin[k]+=a.skin[k];if(!mask[k])mask[k]=a.mask[k]
+// One transient projection shared by all sources. Persist just the touched
+// rectangles of the two grids, never an image of the world per fragment.
+function scratch156(f,kernel){
+ const a=f.scratch156??={area:new Float32Array(f.area.length),mask:new Uint8Array(f.mask.length)};
+ const s=kernel?.tile;
+ if(s&&a.skin!==s){a.skin=s;s.fill(0)}
+ if(!s&&(!a.skin||!a.skin.length))a.skin=new Float32Array(f.skin.length);
+ return a
+}
+function save156(f,tile,roots,start,count){
+ const a=f.scratch156,w=Math.max(0,tile.r-tile.l+1),h=Math.max(0,tile.b-tile.t+1);
+ const gw=Math.max(0,tile.ar-tile.al+1),gh=Math.max(0,tile.ab-tile.at+1);
+ const size=w*h,gsize=gw*gh,jets=count-start;
+ function capacity(n){return Math.ceil(n*1.125/16)*16}
+ if(!tile.skin||tile.skin.length<size||tile.skin.length>4*Math.max(size,64)){
+  tile.skin=new Float32Array(capacity(size));tile.mask=new Uint8Array(tile.skin.length)
  }
+ if(!tile.area||tile.area.length<gsize||tile.area.length>4*Math.max(gsize,32))
+  tile.area=new Float32Array(capacity(gsize));
+ if(!tile.jets||tile.jets.length<jets||tile.jets.length>4*Math.max(jets,32))
+  tile.jets=new Float32Array(capacity(jets));
+ for(let j=0;j<jets;j++)tile.jets[j]=roots[start+j];
+ tile.used=jets;
+ for(let j=0,n=0;j<gh;j++){
+  const k=(j+tile.at)*f.nx+tile.al;
+  for(let i=k;i<k+gw;i++){tile.area[n++]=a.area[i];a.area[i]=0}
+ }
+ for(let j=0,n=0;j<h;j++){
+  const k=(j+tile.t)*f.W+tile.l;
+  for(let i=k;i<k+w;i++){
+   tile.mask[n]=a.mask[i];tile.skin[n++]=a.skin[i];a.mask[i]=a.skin[i]=0
+  }
+ }
+}
+function addProjection(f,a){
+ const {area,mask,skin,W,nx}=f;
+ let n=0;
+ for(let j=a.at;j<=a.ab;j++){
+  const last=j*nx+a.ar;
+  for(let k=j*nx+a.al;k<=last;k++)area[k]+=a.area[n++]
+ }
+ f.sl=Math.min(f.sl,a.l);f.sr=Math.max(f.sr,a.r);f.st=Math.min(f.st,a.t);f.sb=Math.max(f.sb,a.b);
+ n=0;
+ for(let j=a.t;j<=a.b;j++){
+  const last=j*W+a.r;
+  for(let k=j*W+a.l;k<=last;k++){
+   skin[k]+=a.skin[n];if(!mask[k])mask[k]=a.mask[n];n++
+  }
+ }
+}
+// Rotating the body changes the local up direction only at an octant
+// boundary. Translation alone never changes exposed-neighbour membership.
+function rim156(o,up){
+ if(o.direction===up)return;
+ const ids=o.order148,e=o.embers,rim=o.rim;
+ for(let j=0;j<e.size;j++){
+  const id=ids[j];
+  rim[j]=up?!e.has(id+up):!(e.has(id-1)&&e.has(id+1)&&e.has(id-65536)&&e.has(id+65536))
+ }
+ o.direction=up
 }
 function fireSources(f,sim,particles,gx,gy,time,kernel=null,phase=0){
  const {W,H,grid,nx,ny,unit,step,weight,fx,fy,next:out,fed,tw}=f;
@@ -2264,7 +2317,7 @@ function fireSources(f,sim,particles,gx,gy,time,kernel=null,phase=0){
       b.velocity.x||b.velocity.y||b.angularVelocity)f.until=0;
    if(f.until){
     let a=f.stamps.get(b);if(!a)f.stamps.set(b,a={});
-    a.epoch=f.epoch;a.rev=o.burnRevision;a.embers=embers;a.size=embers.size;a.mesh=o.mesh;a.charred=o.charred?.size||0;
+    a.epoch=f.epoch;a.geometry=o.geometry;a.rev=o.burnRevision;a.embers=embers;a.size=embers.size;a.mesh=o.mesh;a.charred=o.charred?.size||0;
     a.x=b.position.x;a.y=b.position.y;a.angle=b.angle;a.s=o.s
    }
    // The zero-gravity recipe has a timer instead of an ember map.
@@ -2295,6 +2348,8 @@ function fireSources(f,sim,particles,gx,gy,time,kernel=null,phase=0){
    const rate=60*(b.timeScale??1)*(sim.engine.timing.timeScale??1);
    const vx=b.velocity.x*rate/s,vy=b.velocity.y*rate/s,omega=b.angularVelocity*rate/unit;
    const mass=sc*sc/(grid*grid);
+   // Preserve the v155 grouping decision even though retained tiles
+   // are now compact. Regrouping changes the order of Float32 additions.
    const still=lowCost&&embers.size>=270&&!vx&&!vy&&!omega&&!o.damp?.size&&sourcesWorthCaching(f,sim)&&
     (tune.undo4||(f.cacheBytes+=mask.length*5+area.byteLength+embers.size*24)<=12*1024*1024);
    let tile,offset=count,changed=false;
@@ -2302,22 +2357,23 @@ function fireSources(f,sim,particles,gx,gy,time,kernel=null,phase=0){
     kernel?.flush(skin,W);
     const map=f.staticSources??=new WeakMap();
     tile=map.get(b);
-    if(tile&&tile.embers===embers&&tile.mesh===o.mesh&&tile.count===embers.size&&tile.x===dx&&tile.y===dy&&
+    if(tile&&tile.geometry===o.geometry&&tile.embers===embers&&tile.mesh===o.mesh&&tile.count===embers.size&&tile.x===dx&&tile.y===dy&&
        tile.sc===sc&&tile.angle===b.angle&&tile.up===up&&tile.until>time&&tile.wet===o.wetFrame&&tile.spent===(o.charred?.size||0)&&
        (!tile.dynamic||tile.revision===o.burnRevision)){
      if(tile.dynamic)f.ageSensitive=true;
-     if(count+tile.jets.length>roots.length){
-      const more=new Float32Array(2*(count+tile.jets.length));more.set(roots);f.roots=roots=more
+     if(count+tile.used>roots.length){
+      const more=new Float32Array(2*(count+tile.used));more.set(roots);f.roots=roots=more
      }
-     roots.set(tile.jets,count);count+=tile.jets.length;addProjection(f,tile);continue
+     for(let q=0;q<tile.used;q++)roots[count++]=tile.jets[q];
+     addProjection(f,tile);continue
     }
-    if(!tile){
-     tile={area:new Float32Array(area.length),mask:new Uint8Array(mask.length),skin:new Float32Array(skin.length)};
-     map.set(b,tile)
-    }else{tile.area.fill(0);tile.mask.fill(0);tile.skin.fill(0)}
-    Object.assign(tile,{x:dx,y:dy,mesh:o.mesh,sc,angle:b.angle,up,count:embers.size,embers,until:time+.4,
-     wet:o.wetFrame,spent:o.charred?.size||0,revision:o.burnRevision,l:W,r:0,t:H,b:0});
-    area=tile.area;mask=tile.mask;skin=tile.skin
+    if(!tile){tile={};map.set(b,tile)}
+    tile.x=dx;tile.y=dy;tile.mesh=o.mesh;tile.sc=sc;tile.angle=b.angle;tile.up=up;
+    tile.count=embers.size;tile.embers=embers;tile.until=time+.4;tile.geometry=o.geometry;
+    tile.wet=o.wetFrame;tile.spent=o.charred?.size||0;tile.revision=o.burnRevision;
+    tile.l=W;tile.r=0;tile.t=H;tile.b=0;tile.al=nx;tile.ar=0;tile.at=ny;tile.ab=0;
+    const tmp=scratch156(f,kernel);
+    area=tmp.area;mask=tmp.mask;skin=tmp.skin
    }
    // Project the entire active area onto the face. The squared kernel is
    // area-normalised so overlapping grains and new seams do not add fuel.
@@ -2328,32 +2384,74 @@ function fireSources(f,sim,particles,gx,gy,time,kernel=null,phase=0){
     for(let j=Math.max(1,Math.ceil(py-.7*sc));j<=Math.min(H-2,py+.7*sc);j++)
      for(let i=Math.max(1,Math.ceil(px-.7*sc));i<=Math.min(W-2,px+.7*sc);i++)mask[j*W+i]=1
    }
-   let index=0;
-   for(const cell of o.order148||embers){
-    const id=o.order148?cell:cell[0],age=o.order148?o.ages[index++]:cell[1];
-    const t=age/life;
+   const order=o.order148,size=embers.size,wet=!!o.damp?.size;
+   if(order)rim156(o,up);
+   const vec=order&&kernel&&size>=8?kernel.block:null;
+   const moving=vx||vy||omega;
+   let memo;
+   if(vec){
+    const p=kernel.params;
+    p[0]=dx;p[1]=dy;p[2]=sc;p[3]=ca;p[4]=sa;p[5]=life;p[6]=end;
+    p[7]=plume.fade;p[8]=interval;p[9]=plume.rise;p[10]=mass;
+    p[11]=vx;p[12]=vy;p[13]=omega;p[14]=grid;
+    // Small stationary pieces retain their exact per-cell contributions,
+    // not a pre-summed tile. This preserves float rounding on overlaps.
+    if(!moving&&!tile&&size<=256){
+     memo=o.memo;
+     const hit=memo&&memo.x===dx&&memo.y===dy&&memo.angle===b.angle&&memo.sc===sc&&
+      memo.end===end&&memo.life===life&&memo.interval===interval&&memo.grid===grid&&memo.changed===o.changed;
+     if(!hit){
+      kernel.transform(o,0,size);
+      if(!memo||memo.stride<size)memo=o.memo={stride:size,values:new Float64Array(12*size)};
+      const stride=memo.stride;
+      for(let c=0;c<12;c++)for(let j=0;j<size;j++)memo.values[c*stride+j]=vec[(3+c)*256+j];
+      memo.x=dx;memo.y=dy;memo.angle=b.angle;memo.sc=sc;memo.life=life;
+      memo.end=end;memo.interval=interval;memo.grid=grid;memo.changed=o.changed
+     }
+    }
+   }
+   const iterator=order?null:embers.entries(),v=memo?memo.values:vec,stride=memo?memo.stride:256;
+   for(let index=0;index<size;index++){
+    let id,age;
+    if(order){id=order[index];age=o.ages[index]}
+    else{const cell=iterator.next().value;id=cell[0];age=cell[1]}
+    if(vec&&!memo&&!(index&255))kernel.transform(o,index,Math.min(256,size-index));
+    const at=memo?index:(index&255)+768;
+    const t=v?v[at+2*stride]:age/life;
     if((tile&&!changed||f.until&&!f.ageSensitive)&&(.37+age*interval/plume.rise<1||t+advance>=end-plume.fade)){
      changed=true;f.ageSensitive=true
     }
-    if(t>=end||o.damp?.has(id))continue;
-    const row=Math.round(id/65536),x=id-65536*row+.5-cx,y=row+.5-cy;
-    const px=dx+sc*(ca*x-sa*y),py=dy+sc*(sa*x+ca*y);
-    if(px<.5||px>=W-1||py<.5||py>=H-1)continue;
-    const u=px/grid,v=py/grid,ix=u|0,iy=v|0,k=ix+iy*nx;
-    const ax=u-ix,ay=v-iy;
-    const fuel=Math.min(1,(end-t)/plume.fade);
-    const vol=mass*fuel;
-    area[k]+=vol*(1-ax)*(1-ay);area[k+1]+=vol*ax*(1-ay);
-    area[k+nx]+=vol*(1-ax)*ay;area[k+nx+1]+=vol*ax*ay;
-    // Project velocity onto the same lattice as the fuel. This must also
-    // cover the middle of thick pieces, several cells from an exposed rim.
-    if(vx||vy||omega){
-     const x=vx-omega*(py-dy),y=vy+omega*(px-dx);
-     const a=vol*(1-ax),b=vol*ax,m=k+nx;
-     fx[k]+=a*(1-ay)*x;fx[k+1]+=b*(1-ay)*x;fx[m]+=a*ay*x;fx[m+1]+=b*ay*x;
-     fy[k]+=a*(1-ay)*y;fy[k+1]+=b*(1-ay)*y;fy[m]+=a*ay*y;fy[m+1]+=b*ay*y
+    if(t>=end||wet&&o.damp.has(id))continue;
+    let px,py;
+    if(v){px=v[at];py=v[at+stride]}
+    else{
+     const row=order?0:Math.round(id/65536);
+     const x=order?o.localX[index]:id-65536*row+.5-cx,y=order?o.localY[index]:row+.5-cy;
+     px=dx+sc*(ca*x-sa*y);py=dy+sc*(sa*x+ca*y)
     }
-    const strength=Math.min(1,.37+age*interval/plume.rise)*fuel;
+    if(px<.5||px>=W-1||py<.5||py>=H-1)continue;
+    const u=v?v[at+6*stride]:px/grid,z=v?v[at+7*stride]:py/grid;
+    const ix=u|0,iy=z|0,k=ix+iy*nx,m=k+nx;
+    let aa,ab,ba,bb,strength;
+    if(v){
+     aa=v[at+8*stride];ab=v[at+9*stride];ba=v[at+10*stride];bb=v[at+11*stride];
+     strength=v[at+3*stride]
+    }else{
+     const ax=u-ix,ay=z-iy,fuel=Math.min(1,(end-t)/plume.fade),vol=mass*fuel;
+     const a=vol*(1-ax),b=vol*ax;
+     aa=a*(1-ay);ab=b*(1-ay);ba=a*ay;bb=b*ay;
+     strength=Math.min(1,.37+age*interval/plume.rise)*fuel
+    }
+    area[k]+=aa;area[k+1]+=ab;area[m]+=ba;area[m+1]+=bb;
+    if(tile){
+     if(ix<tile.al)tile.al=ix;if(ix+1>tile.ar)tile.ar=ix+1;
+     if(iy<tile.at)tile.at=iy;if(iy+1>tile.ab)tile.ab=iy+1
+    }
+    const velX=v?v[at+4*stride]:vx-omega*(py-dy),velY=v?v[at+5*stride]:vy+omega*(px-dx);
+    if(moving){
+     fx[k]+=aa*velX;fx[k+1]+=ab*velX;fx[m]+=ba*velX;fx[m+1]+=bb*velX;
+     fy[k]+=aa*velY;fy[k+1]+=ab*velY;fy[m]+=ba*velY;fy[m+1]+=bb*velY
+    }
     const xi=Math.max(1,Math.ceil(px-spread)),xe=Math.min(W-2,Math.floor(px+spread));
     const yi=Math.max(1,Math.ceil(py-spread)),ye=Math.min(H-2,Math.floor(py+spread));
     if(xi<f.sl)f.sl=xi;if(xe>f.sr)f.sr=xe;if(yi<f.st)f.st=yi;if(ye>f.sb)f.sb=ye;
@@ -2379,17 +2477,17 @@ function fireSources(f,sim,particles,gx,gy,time,kernel=null,phase=0){
      for(let j=Math.max(1,Math.ceil(py-.55*sc));j<=Math.min(H-2,py+.55*sc);j++)
       for(let i=l;i<=r;i++)if(!mask[j*W+i])mask[j*W+i]=2
     }
-    if(up?embers.has(id+up):embers.has(id-1)&&embers.has(id+1)&&embers.has(id-65536)&&embers.has(id+65536))continue;
+    if(order?!o.rim[index]:up?embers.has(id+up):embers.has(id-1)&&embers.has(id+1)&&embers.has(id-65536)&&embers.has(id+65536))continue;
     if(count+6>roots.length){
      const more=new Float32Array(roots.length*2);more.set(roots);f.roots=roots=more
     }
     roots[count++]=px;roots[count++]=py;roots[count++]=sc;
     roots[count++]=strength;
-    roots[count++]=vx-omega*(py-dy);roots[count++]=vy+omega*(px-dx)
+    roots[count++]=velX;roots[count++]=velY
    }
    if(tile){
     kernel?.flush(skin,W);
-    tile.jets=roots.slice(offset,count);tile.dynamic=changed;
+    save156(f,tile,roots,offset,count);tile.dynamic=changed;
     area=f.area;mask=f.mask;skin=f.skin;addProjection(f,tile)
    }
   }
@@ -2837,7 +2935,7 @@ function firePlan148(sim,emitters){
   ...wind148(f,sim,Math.min(.05,time-f.t))}
 }
 function workerSource148(){
- return [steady,swirl,makeEddies148,gather,burners,sourcesWorthCaching,addProjection,fireSources]
+ return [steady,swirl,makeEddies148,gather,burners,sourcesWorthCaching,scratch156,save156,addProjection,rim156,fireSources]
   .map(fn=>fn.toString()).join('\n')+
   '\nconst plume='+JSON.stringify(plume)+',eddies=makeEddies148(),fireSine=new Float32Array(1024);'
 }
