@@ -11,7 +11,7 @@ class EffectBatch {
   const m=c.getTransform();
   if(m.a!==m.d||m.b||m.c||m.a<=0||c.globalAlpha!==1||c.globalCompositeOperation!=='source-over')return false;
   this.m=m;this.a=this.d.reserve(n);this.count=0;
-  this.l=c.canvas.width;this.t=c.canvas.height;this.r=this.b=0;
+  this.l=this.width=c.canvas.width;this.t=this.height=c.canvas.height;this.r=this.b=0;
   return true
  }
  add(kind,x,y,rx,ry,angle,color,alpha,param=0){
@@ -22,6 +22,7 @@ class EffectBatch {
   if(kind===5||kind===6)param*=z;
   const pad=kind===5?param*2+1:kind===6?param+1:1;
   const ex=Math.abs(cs)*rx+Math.abs(sn)*ry+pad,ey=Math.abs(sn)*rx+Math.abs(cs)*ry+pad;
+  if(x+ex<0||x-ex>this.width||y+ey<0||y-ey>this.height)return;
   this.l=Math.min(this.l,x-ex);this.r=Math.max(this.r,x+ex);
   this.t=Math.min(this.t,y-ey);this.b=Math.max(this.b,y+ey);
   const a=this.a;
@@ -41,7 +42,7 @@ class EffectBatch {
   const g=d.gl;
   if(!this.atlas){
    const image=new OffscreenCanvas(64,32),ctx=image.getContext('2d');
-   ctx.drawImage(stamp(0),0,0);ctx.drawImage(stamp(1),32,0);
+   {const cpu157=globalThis.paint157;cpu157?.push('copy');ctx.drawImage(stamp(0),0,0);cpu157?.pop()};{const cpu157=globalThis.paint157;cpu157?.push('copy');ctx.drawImage(stamp(1),32,0);cpu157?.pop()};
    this.atlas=g.createTexture();g.bindTexture(g.TEXTURE_2D,this.atlas);
    g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.LINEAR);
    g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MAG_FILTER,g.LINEAR);
@@ -472,7 +473,7 @@ class GrainPass {
   ctx.save();
   try{
    ctx.globalCompositeOperation='copy';
-   ctx.drawImage(d.canvas,0,0,w,h,l,t,w,h)
+   {const cpu157=globalThis.paint157;cpu157?.push('copy');ctx.drawImage(d.canvas,0,0,w,h,l,t,w,h);cpu157?.pop()}
   }finally{ctx.restore()}
   d.stats.fields=(d.stats.fields||0)+grains.length;
   return true

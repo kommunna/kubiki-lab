@@ -1,5 +1,9 @@
 # Кубики · Лаборатория
 
+[Играть в v157](https://kommunna.github.io/kubiki-lab/versions/v157/?renderer=webgl2&worker=1&simd=1) · [Результаты и ограничения](reports/v157.md)
+
+Откройте график и разверните «Рисование CPU по этапам». В сводке доступны затраты по операциям и время до и после ответа Worker.
+
 [Играть в v156](https://kommunna.github.io/kubiki-lab/versions/v156/?renderer=webgl2&worker=1&simd=1) · [Сравнение с v155](reports/v156.md)
 
 В v156 включены WebGL 2, один Worker и SIMD, если браузер их поддерживает. Клавиши W, T и I меняют режимы. Обычный запуск учитывает сохранённый выбор.

@@ -309,6 +309,7 @@ class Compute148 {
   this.epoch=0;this.sequence=0;this.simd=this.worker=false;
   this.stats={calls:0,cells:0,sent:0,done:0,applied:0,dropped:0,fallback:0};
   this.packet=new FirePacket148();this.sample={};this.stage=null;
+  this.saved={};this.fieldKeys=['next','skin','mask','fed','fx','fy','weight','zones'];
   this.hidden=!!document.hidden;
   this.reason='';this.ready=Promise.resolve()
  }
@@ -471,9 +472,11 @@ class Compute148 {
   stage.setTransform(m.a,m.b,m.c,m.d,m.e,m.f);
   Art.drawBase(stage,sim,metal,renderer,this);
   const end=performance.now();
+  const cpu=globalThis.paint157;
+  cpu?.pause();
   return reply.then(data=>{
    const done=performance.now(),origin=performance.timeOrigin;
-   sample.wait=done-end;
+   sample.wait=done-end;cpu?.resume();
    const view=c.getTransform();
    if(!data||this.hidden||epoch!==this.epoch||sim!==this.owner||sim.t!==time||
       sim.bodies!==bodies||bodies.length!==count||sim.paused||(current&&renderer!==current())||
@@ -488,29 +491,47 @@ class Compute148 {
    sample.transfer+=data.input.byteLength+data.output.byteLength;
    this.result={data,plan};
    try{
-    // Composite at integer device coordinates, with no scaling. Finish
-    // lighting and effects in this same synchronous presentation task.
-    c.save();
+    // Publish atomically after validation. The old complete frame stays
+    // on screen during the wait. Keep exact integer premultiplied pixels.
+    c.save();cpu?.push('copy');
     try{
      c.setTransform(1,0,0,1,0,0);
      c.globalCompositeOperation='copy';c.drawImage(stage.canvas,0,0)
-    }finally{c.restore()}
+    }finally{cpu?.pop();c.restore()}
     Art.drawFire(c,sim,preview,renderer,this)
-   }finally{this.result=null}
+   }finally{this.releaseFields157();this.result=null}
   })
+ }
+ // Only the synchronous fire pass borrows these views. The Worker cannot
+ // own the block again until all field references have been restored.
+ releaseFields157(){
+  const f=this.borrowed;
+  if(!f)return;
+  const s=this.saved;
+  if(f.prev===this.borrowNext){
+   // CPU transport swapped next and prev. Its history has to survive
+   // even when a WebGL context is lost in the middle of this draw.
+   s.next.set(f.prev);f.prev=s.next
+  }else f.next=s.next;
+  f.skin=s.skin;f.mask=s.mask;f.fed=s.fed;f.fx=s.fx;f.fy=s.fy;
+  f.weight=s.weight;f.zones=s.zones;
+  this.borrowed=this.borrowNext=null;
+  for(const key of this.fieldKeys)s[key]=null
  }
  sources(f,sim,particles,gx,gy,time,run){
   const r=this.result,p=r?.plan;
   if(p&&f.W===p.W&&f.H===p.H&&f.step===p.step&&f.bx===p.bx&&f.by===p.by&&gx===p.gx&&gy===p.gy){
+   const cpu=globalThis.paint157;cpu?.push('reply');
    const {data}=r,v=fields148(p,data.output,data.groups);
-   for(const name of ['next','skin','mask','fed','fx','fy','weight','zones'])f[name].set(v[name]);
+   this.borrowed=f;this.borrowNext=v.next;
+   for(const key of this.fieldKeys){this.saved[key]=f[key];f[key]=v[key]}
    f.gx=gx;f.gy=gy;f.groups=data.groups;
    // A local steady cache predating this job no longer owns these arrays.
    f.until=0;
    for(let i=1;i<=data.groups;i++){
     const a=f.cores[i]??={};a.focus=v.cores[2*i];a.w=v.cores[2*i+1]
    }
-   run(f,sim,particles,gx,gy,time,null,2);this.stats.applied++;this.sample.used=1;
+   cpu?.pop();run(f,sim,particles,gx,gy,time,null,2);this.stats.applied++;this.sample.used=1;
    return true
   }
   if(r){this.stats.dropped++;this.stats.fallback++}

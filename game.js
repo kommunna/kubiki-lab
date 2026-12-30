@@ -1681,7 +1681,10 @@ async function presentFrame(now,clock){
  let hover=gesture?.mode==='shelf'?(gesture.over&&!parcels.has(gesture.kind)?gesture.kind:null):gesture||editor!=='pointer'?null:tool;
  ctx.setTransform(dpr*zoom,0,0,dpr*zoom,0,0);
  let work,completed=false;
- if(clock)meter.gpu.begin(clock,woodRenderer);
+ if(clock){
+  meter.gpu.begin(clock,woodRenderer);
+  globalThis.paint157=clock.cpu=new Paint157()
+ }
  try{
   work=compute148.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null,clock&&meter.metal,woodRenderer,activeRenderer);
   if(work){
@@ -1692,9 +1695,13 @@ async function presentFrame(now,clock){
   }
   completed=!suspended()&&!(work&&compute148.sample.cancelled)
  }finally{
-  if(clock)meter.gpu.finish(clock,completed)
+  if(clock){
+   clock.cpu.finish();globalThis.paint157=null;
+   meter.gpu.finish(clock,completed)
+  }
  }
  if(!completed){meter.suspend();return}
+
  if(clock?.epoch!==meter.epoch||!meter.enabled)clock=null;
  const infoStart=clock&&performance.now();
  if(clock){
@@ -1721,7 +1728,10 @@ async function presentFrame(now,clock){
   ctx.strokeStyle='#ad7742';ctx.lineWidth=4/zoom;ctx.stroke()
  }
  drawSelection();drawTip();
- if(clock)meter.end(sim,paintStart,ctx,zoom);
+ if(clock){
+  clock.cpu.ui=performance.now()-infoStart-clock.infoMs;
+  meter.end(sim,paintStart,ctx,zoom)
+ }
 
 }
 requestAnimationFrame(frame)

@@ -1131,3 +1131,13 @@ button:active{transform:scale(.94)}
 @media(max-height:560px){#performancePanel{top:6px;width:min(330px,calc(100vw - 12px))}#meterGrip{top:-6px}}
 /* Keep the close button and mode indicator clear of the book ribbon. */
 @media(min-width:1200px){#performancePanel{right:90px}}
+
+
+
+#cpuOpen157{margin:6px 1px;font-size:11px}
+#cpuOpen157 summary{cursor:pointer;color:#386e58;font-weight:900}
+#cpuOpen157 p{margin:5px 0;color:#786658}
+#cpu157{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 9px;font-size:10px}
+#cpu157 span{display:flex;align-items:center;justify-content:space-between;gap:3px;padding:3px 1px;border-bottom:1px solid #ece4d9}
+#cpu157 span:nth-child(-n+2){color:#386e58}
+#cpu157 b{white-space:nowrap}

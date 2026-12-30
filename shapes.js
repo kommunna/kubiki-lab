@@ -4299,6 +4299,8 @@ function recordFibre(buf,i,u,v,z,t,angle,co,si,seed,m,stages,index){
   item.line.bezierCurveTo(x-.47*co+si*bend,y-.47*si-co*bend,
    x+.39*co-si*bend,y+.39*si+co*bend,x+co*a,y+si*a)
  }
+ item.localX157=u+.5-m.cx;item.localY157=v+.5-m.cy;
+ item.radius157=item.strength?Math.max(item.span,.72)+.18:.32;
  if(buf.live[index]!==item){buf.live[index]=item;buf.planned=false}
 }
 function prepareGlow(b,renderer){
@@ -4321,11 +4323,12 @@ function materialBoard(grain,stages){
 function thermalLayer(c,b,m,compact,renderer){
  const o=b.art,w=m.right-m.left,h=m.bottom-m.top;
  if(!w||!h)return;
+ const keySeed=o.sheet?.source.seed??o.fireSource??0,stages=Ash.config.stages;
  const dry=o.quenched?.size&&!o.temper&&!o.damp?.size&&!o.fire;
  const saved=dry&&dryBurnLayers.get(b);
- if(saved&&saved.mesh===m&&saved.map===o.quenched&&saved.count===o.quenched.size&&saved.wetFrame===o.wetFrame&&saved.angle===(o.kind==='wood'?grainAngle(b):.57)){
+ if(saved&&saved.seed===keySeed&&saved.stages.every((v,i)=>stages[i]===v)&&saved.mesh===m&&saved.map===o.quenched&&saved.count===o.quenched.size&&saved.wetFrame===o.wetFrame&&saved.angle===(o.kind==='wood'?grainAngle(b):.57)){
   c.imageSmoothingEnabled=true;
-  c.drawImage(saved.layer,m.left-m.cx,m.top-m.cy,w,h);
+  {const cpu157=globalThis.paint157;cpu157?.push('copy');c.drawImage(saved.layer,m.left-m.cx,m.top-m.cy,w,h);cpu157?.pop()};
   return
  }
  dryBurnLayers.delete(b);
@@ -4342,13 +4345,14 @@ function thermalLayer(c,b,m,compact,renderer){
   buf={image:g.createImageData(w,h)};heatBuffers.set(layer,buf)
  }
  const image=buf.image,pixels=image.data,life=fuelLife(o);
- const stages=Ash.config.stages,angle=o.kind==='wood'?grainAngle(b):.57;
- const co=Math.cos(angle),si=Math.sin(angle),seed=o.sheet?.source.seed??o.fireSource??0;
+ const angle=o.kind==='wood'?grainAngle(b):.57;
+ const seed=keySeed;
+ const co=buf.angle===angle?buf.co:Math.cos(angle),si=buf.angle===angle?buf.si:Math.sin(angle);
  // Only a dry, unchanged burn revision may replay its exact pixels.
  // A fresh map (including undo), wetness or a cut invalidates it.
  const cache=!tuning.undo1&&o.fire&&o.embers&&!o.damp?.size&&!o.temper&&!o.quenched?.size;
  const same=cache&&buf.mesh===m&&buf.lit===o.embers&&buf.wet===o.wetFrame&&buf.rev===o.burnRevision&&
-  buf.count===o.embers.size&&buf.angle===angle&&buf.seed===seed&&buf.life===life;
+  buf.count===o.embers.size&&buf.angle===angle&&buf.seed===seed&&buf.life===life&&buf.stages.every((v,i)=>v===stages[i]);
  const fibres=!tuning.undo1&&o.fire&&o.embers&&typeof Path2D!=='undefined';
  if(!same||fibres&&!buf.live){
  if(fibres&&(buf.pathMesh!==m||buf.inkSeed!==seed||buf.inkAngle!==angle)){
@@ -4356,10 +4360,14 @@ function thermalLayer(c,b,m,compact,renderer){
   buf.glyphs=new Map();buf.live=[];buf.planned=false;buf.passes=null
  }
  let count=0;
- Object.assign(buf,{mesh:m,lit:cache?o.embers:null,wet:o.wetFrame,rev:o.burnRevision,count:o.embers?.size,life});
- pixels.fill(0);
+ Object.assign(buf,{mesh:m,lit:cache?o.embers:null,wet:o.wetFrame,rev:o.burnRevision,count:o.embers?.size,life,angle,seed,co,si});
+ if(!buf.stages||buf.stages.some((v,i)=>v!==stages[i]))buf.stages=stages.slice();
+ if(buf.last>=buf.first)pixels.fill(0,buf.first*w*4,(buf.last+1)*w*4);
+ let first=h,last=-1;
  function set(i,r,g,b,a){
-  const k=4*((Y(i)-m.top)*w+X(i)-m.left);
+  const row=Y(i)-m.top;
+  if(row<first)first=row;if(row>last)last=row;
+  const k=4*(row*w+X(i)-m.left);
   pixels[k]=r;pixels[k+1]=g;pixels[k+2]=b;pixels[k+3]=a
  }
  if(compact&&o.charred)for(const i of o.charred.keys()){
@@ -4410,7 +4418,9 @@ function thermalLayer(c,b,m,compact,renderer){
   }
   if(lit&&fibres&&t>=stages[2]&&z>=.77)recordFibre(buf,i,col,j,z,t,angle,co,si,seed,m,stages,count++);
   const wet=o.damp?.get(i)||0;
-  const at=4*((j-m.top)*w+col-m.left);
+  const row=j-m.top;
+  if(row<first)first=row;if(row>last)last=row;
+  const at=4*(row*w+col-m.left);
   const cell=k>>1,kind=lit?2:1;
   if(board&&board.kind[cell]===kind&&board.age[cell]===t&&board.wet[cell]===wet){
    words[at>>2]=board.ink[cell];renderer.materialHits++;return
@@ -4431,36 +4441,35 @@ function thermalLayer(c,b,m,compact,renderer){
  if(o.quenched)o.quenched.forEach((t,i)=>pigment(i,t,false));
  if(o.fire&&o.embers)o.embers.forEach((age,i)=>pigment(i,age/life,true));
  if(fibres&&buf.live.length!==count){buf.live.length=count;buf.planned=false}
- // Compare the actual RGBA tiles. Wetting, cooling or a receding
- // frontier can dirty a previously empty patch too.
- if(!tuning.undo1&&image.data.buffer&&w*h>4096&&
-    (renderer||((o.embers?.size||0)+(o.quenched?.size||0))*2<w*h)){
-  const values=(buf.words??=new Uint32Array(pixels.buffer,pixels.byteOffset,w*h));
-  let prev=buf.upload;
-  if(!prev){buf.upload=values.slice();g.putImageData(image,0,0)}
-  else{
-   let changed=0;const patches=buf.patches??=[];patches.length=0;
-   for(let y=0;y<h;y+=32)for(let x=0;x<w;x+=32){
-    let dirty=false;
-    for(let j=y;j<Math.min(h,y+32);j++)for(let k=j*w+x;k<j*w+Math.min(x+32,w);k++){
-     if(values[k]!==prev[k]){dirty=true;prev[k]=values[k]}
-    }
-    if(dirty){patches.push(x,y);changed++}
-   }
-   if(changed*2048>w*h)g.putImageData(image,0,0);
-   else for(let j=0;j<patches.length;j+=2){
-    const x=patches[j],y=patches[j+1];g.putImageData(image,0,0,x,y,Math.min(w-x,32),Math.min(h-y,32))
+ // Compare only the union of the previous and current occupied rows.
+ // One dirty upload covers both disappearing and newly lit pixels.
+ if(w*h>=128&&pixels.buffer){
+  const a=buf.words??=new Uint32Array(pixels.buffer,pixels.byteOffset,w*h);
+  const old=buf.upload??=new Uint32Array(w*h);
+  let l=w,r=-1,t=h,bottom=-1;
+  for(let y=Math.min(first,buf.first??h),stop=Math.max(last,buf.last??-1);y<=stop;y++){
+   const off=y*w;
+   for(let x=0;x<w;x++){
+    const k=off+x;
+    if(a[k]===old[k])continue;
+    old[k]=a[k];if(x<l)l=x;if(x>r)r=x;if(y<t)t=y;bottom=y
    }
   }
- }else{buf.upload=null;g.putImageData(image,0,0)}
+  if(r>=0){const cpu157=globalThis.paint157;cpu157?.push('copy');g.putImageData(image,0,0,l,t,r-l+1,bottom-t+1);cpu157?.pop()}
+ }else {const cpu157=globalThis.paint157;cpu157?.push('copy');g.putImageData(image,0,0);cpu157?.pop()};
+ buf.first=first;buf.last=last;
  }
  if(!c){
-  if(fibres)return {layer,m,co,si,marks:buf.live,replay:ctx=>drawFibres(ctx,buf,m,w,h,ctx.globalAlpha)};
+  if(fibres){
+   if(!buf.prepared||buf.prepared.m!==m||buf.prepared.marks!==buf.live)
+    buf.prepared={layer,m,co,si,marks:buf.live,replay:ctx=>drawFibres(ctx,buf,m,w,h,ctx.globalAlpha)};
+   return buf.prepared
+  }
   return
  }
- if(dry)dryBurnLayers.set(b,{mesh:m,map:o.quenched,count:o.quenched.size,wetFrame:o.wetFrame,angle,layer});
+ if(dry)dryBurnLayers.set(b,{seed,stages:buf.stages,mesh:m,map:o.quenched,count:o.quenched.size,wetFrame:o.wetFrame,angle,layer});
  c.imageSmoothingEnabled=true;
- c.drawImage(layer,m.left-m.cx,m.top-m.cy,w,h);
+ {const cpu157=globalThis.paint157;cpu157?.push('copy');c.drawImage(layer,m.left-m.cx,m.top-m.cy,w,h);cpu157?.pop()};
  if(fibres){
   drawFibres(c,buf,m,w,h,c.globalAlpha)
  }else if(!compact&&o.fire&&o.embers){
@@ -4493,64 +4502,101 @@ function thermalLayer(c,b,m,compact,renderer){
 // has faded. The pores and fissures are anchored to material coordinates.
 const charcoalLayers=new WeakMap();
 function charcoal(c,b,m,time){
- const o=b.art,chars=o.charred;
+ const o=b.art,chars=o.charred,seed=o.sheet?.source.seed??o.fireSource??0;
  let tile=charcoalLayers.get(b);
- if(!tile||tile.mesh!==m||tile.map!==chars||tile.count!==chars.size){
+ if(!tile||tile.mesh!==m||tile.map!==chars||tile.count!==chars.size||
+    tile.seed!==seed||tile.brittle!==o.brittle||tile.rev!==o.burnRevision){
   const w=m.right-m.left,h=m.bottom-m.top,scale=Math.min(6,1100/Math.max(w,h));
-  const canvas=tile?.canvas||(typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(1,1):document.createElement('canvas'));
-  canvas.width=Math.ceil(w*scale);canvas.height=Math.ceil(h*scale);
-  const a=canvas.getContext('2d'),glints=[];
-  tile={canvas,glints,map:chars,mesh:m,count:chars.size};charcoalLayers.set(b,tile);
-  a.scale(canvas.width/w,canvas.height/h);a.translate(-m.left,-m.top);
   const step=Math.max(1,Math.floor(chars.size/4500));
-  const seed=o.sheet?.source.seed??o.fireSource??0;
+  let retain=tile&&tile.mesh===m&&tile.seed===seed&&tile.brittle===o.brittle&&
+   tile.step===step&&tile.count<=chars.size;
+  if(retain){
+   let i=0;
+   for(const key of chars.keys()){
+    if(i===tile.count)break;
+    if(tile.ids[i++]!==key){retain=false;break}
+   }
+  }
+  if(!retain){
+   const canvas=tile?.canvas||(typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(1,1):document.createElement('canvas'));
+   canvas.width=Math.ceil(w*scale);canvas.height=Math.ceil(h*scale);
+   const a=canvas.getContext('2d'),mask=new Path2D();
+   a.scale(canvas.width/w,canvas.height/h);a.translate(-m.left,-m.top);
+   const gradient=a.createLinearGradient(0,m.top,0,m.bottom);
+   gradient.addColorStop(0,'#89868a');gradient.addColorStop(.14,'#534f58');
+   gradient.addColorStop(.75,'#39363d');gradient.addColorStop(1,'#29262e');
+   if(o.brittle)mask.rect(m.left,m.top,w,h);
+   tile={canvas,a,mask,gradient,seed,step,mesh:m,ids:[],samples:[],count:0,glints:[],brittle:o.brittle};
+   charcoalLayers.set(b,tile)
+  }
+  const {a,canvas,gradient,mask,ids,glints,samples}=tile;
+  let l=m.right,r=m.left,t=m.bottom,bottom=m.top;
   const noise=(id,n)=>{
    let v=id^Math.imul(n,0x9e3779b1)^seed;
    v=Math.imul(v^(v>>>16),0x7feb352d);v=Math.imul(v^(v>>>15),0x846ca68b);
    return ((v^(v>>>16))>>>0)/4294967296
   };
-  const mask=new Path2D();
-  if(o.brittle)mask.rect(m.left,m.top,w,h);
-  else for(const i of chars.keys()){
-   const x=X(i),y=Y(i);
-   mask.moveTo(x+1.28,y+.5);mask.ellipse(x+.5,y+.5,.78,.76,0,0,Math.PI*2)
+  if(chars.size!==tile.count){
+   let j=0;
+   for(const i of chars.keys()){
+    if(j++<tile.count)continue;
+    ids.push(i);
+    const x=X(i)+.5,y=Y(i)+.5;
+    l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);bottom=Math.max(bottom,y);
+    if(!o.brittle){mask.moveTo(x+.78,y);mask.ellipse(x,y,.78,.76,0,0,Math.PI*2)}
+    if((j-1)%step)continue;
+    const z=noise(i,7),q=noise(i,13);
+    const p={i,x,y,z,r:q};
+    if(q<.32){
+     p.stain=new Path2D();p.stain.ellipse(x,y,.6+z*1.6,.24+.63*q,z-.45,0,Math.PI*2)
+    }
+    if(z<.19){
+     const radius=.08+.27*q;
+     p.rim=new Path2D();p.rim.ellipse(x,y+.10,radius,radius*.78,q,0,6.29);
+     p.pore=new Path2D();p.pore.ellipse(x,y,radius,radius*.78,q,0,6.29)
+    }
+    if(z>.976){
+     const d=q<.5?-1:1,path=p.crack=new Path2D();
+     path.moveTo(x-.84*d,y-1.6);path.lineTo(x+.26*d,y-.46);
+     path.lineTo(x-.21*d,y+.09);path.lineTo(x+.58*d,y+1.35);
+     path.moveTo(x+.26*d,y-.46);path.lineTo(x+1.12*d,y-.7)
+    }
+    if(q>.959&&glints.length<80)glints.push(p);
+    samples.push(p)
+   }
+   // Repaint old edges too. Clear in device pixels, then replay all
+   // overlapping pigment in insertion order under the complete mask.
+   const sx=canvas.width/w,sy=canvas.height/h;
+   a.save();
+   if(retain){
+    const x=Math.max(0,Math.floor((l-m.left-4)*sx)-2),y=Math.max(0,Math.floor((t-m.top-4)*sy)-2);
+    const x1=Math.min(canvas.width,Math.ceil((r-m.left+4)*sx)+2),y1=Math.min(canvas.height,Math.ceil((bottom-m.top+4)*sy)+2);
+    a.resetTransform();a.clearRect(x,y,x1-x,y1-y);
+    a.beginPath();a.rect(x,y,x1-x,y1-y);a.clip();
+    a.scale(sx,sy);a.translate(-m.left,-m.top);
+    l=m.left+x/sx-3-2/sx;r=m.left+x1/sx+3+2/sx;t=m.top+y/sy-3-2/sy;bottom=m.top+y1/sy+3+2/sy
+   }
+   a.clip(mask);a.fillStyle=gradient;a.fillRect(m.left,m.top,w,h);
+   for(const p of samples){
+    const {x,y,z,i,r:q}=p;
+    if(retain&&(x<l||x>r||y<t||y>bottom))continue;
+    if(p.stain){a.fillStyle=z<.5?'#dedad524':'#14121e31';a.fill(p.stain)}
+    if(p.pore){a.fillStyle='#cac3c42a';a.fill(p.rim);a.fillStyle='#16141d9c';a.fill(p.pore)}
+    if(p.crack){
+     a.lineJoin=a.lineCap='round';a.lineWidth=.21;a.strokeStyle='#12111acd';a.stroke(p.crack)
+    }
+    if(!chars.has(i-stride)||!chars.has(i+1)||!chars.has(i+stride)||!chars.has(i-1)){
+     a.fillStyle=!chars.has(i-stride)?'#c7c3ca45':'#16152066';
+     a.beginPath();a.ellipse(x,y-.22,.35+.55*z,.1+.32*q,z-.5,0,Math.PI*2);a.fill()
+    }
+   }
+   a.restore()
   }
-  a.save();a.clip(mask);
-  const gradient=a.createLinearGradient(0,m.top,0,m.bottom);
-  gradient.addColorStop(0,'#89868a');gradient.addColorStop(.14,'#534f58');
-  gradient.addColorStop(.75,'#39363d');gradient.addColorStop(1,'#29262e');
-  a.fillStyle=gradient;a.fillRect(m.left,m.top,w,h);
-  let sample=0;
-  for(const [i,t] of chars){
-   if(sample++%step)continue;
-   const x=X(i)+.5,y=Y(i)+.5,z=noise(i,7),r=noise(i,13);
-   if(r<.32){
-    a.fillStyle=z<.5?'#dedad524':'#14121e31';
-    a.beginPath();a.ellipse(x,y,.6+z*1.6,.24+.63*r,z-.45,0,Math.PI*2);a.fill()
-   }
-   if(z<.19){
-    const l=.08+.27*r;
-    a.fillStyle='#cac3c42a';a.beginPath();a.ellipse(x,y+.10,l,l*.78,r,0,6.29);a.fill();
-    a.fillStyle='#16141d9c';a.beginPath();a.ellipse(x,y,l,l*.78,r,0,6.29);a.fill()
-   }
-   if(z>.976){
-    const d=r<.5?-1:1;
-    a.lineJoin=a.lineCap='round';a.lineWidth=.21;a.strokeStyle='#12111acd';
-    a.beginPath();a.moveTo(x-.84*d,y-1.6);a.lineTo(x+.26*d,y-.46);
-    a.lineTo(x-.21*d,y+.09);a.lineTo(x+.58*d,y+1.35);
-    a.moveTo(x+.26*d,y-.46);a.lineTo(x+1.12*d,y-.7);a.stroke()
-   }
-   if(!chars.has(i-stride)||!chars.has(i+1)||!chars.has(i+stride)||!chars.has(i-1)){
-    a.fillStyle=!chars.has(i-stride)?'#c7c3ca45':'#16152066';
-    a.beginPath();a.ellipse(x,y-.22,.35+.55*z,.1+.32*r,z-.5,0,Math.PI*2);a.fill()
-   }
-   if(r>.959&&glints.length<80)glints.push({x,y,i,z})
-  }
-  a.restore()
+  tile.map=chars;tile.count=chars.size;tile.rev=o.burnRevision
  }
  const alpha=c.globalAlpha;
  c.globalAlpha=alpha*.966;c.imageSmoothingEnabled=true;
- c.drawImage(tile.canvas,m.left-m.cx,m.top-m.cy,m.right-m.left,m.bottom-m.top);
+ {const cpu157=globalThis.paint157;cpu157?.push('copy');c.drawImage(tile.canvas,m.left-m.cx,m.top-m.cy,m.right-m.left,m.bottom-m.top);cpu157?.pop()};
  if(time-o.lastGlow<Ash.config.glow)for(const p of tile.glints){
   const life=1-(time-(chars.get(p.i)??-Infinity))/(Ash.config.glow*(.66+.34*p.z));
   if(life<=0)continue;
@@ -4567,7 +4613,9 @@ function scorch(c,b,time=0,materialSpace=false,crowded=false,renderer=null){
  if(o.mesh)c.clip(outline(m),'evenodd');
  else{c.beginPath();c.roundRect(-m.cx,-m.cy,m.right,m.bottom,3);c.clip()}
  const compact=false; // Always retain pores, glowing strokes and charcoal.
- if(o.charred?.size&&!compact)charcoal(c,b,m,time);
+ if(o.charred?.size&&!compact){
+  const cpu=root.paint157;cpu?.push('char');charcoal(c,b,m,time);cpu?.pop()
+ }
  if(o.temper||o.damp?.size||o.quenched?.size||o.fire&&o.embers){
   if(!renderer?.glow(c,b,m))thermalLayer(c,b,m,compact,renderer)
  }

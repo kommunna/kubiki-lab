@@ -106,7 +106,7 @@ class WoodGL {
   c.save();
   try{
    c.resetTransform();c.globalAlpha=1;
-   c.drawImage(image,u,v,w,h,x,y,w,h)
+   {const cpu157=globalThis.paint157;cpu157?.push('copy');c.drawImage(image,u,v,w,h,x,y,w,h);cpu157?.pop()}
   }finally{c.restore()}
  }
  // The v146 stamp already contains the grain, border and baked cracks.
@@ -174,6 +174,7 @@ class WoodGL {
  flush(c){
   const q=this.faces;
   if(!q.length)return;
+  const cpu=globalThis.paint157;cpu?.push('gl');
   try{
    if(!this.failed){
     if(this.hot||this.solids){
@@ -182,14 +183,14 @@ class WoodGL {
     }else if(this.batch(c,q))return
    }
   }catch(e){this.fail(e.message)}
-  finally{this.surfaces?.reset()}
+  finally{this.surfaces?.reset();cpu?.pop()}
   // A lost context, an oversized target or an unsupported texture can
   // always be replayed from the same stamps in the original order.
   c.save();c.globalAlpha=1;
   for(const {m,item:p,overlay:o} of q){
    c.setTransform(m.a,m.b,m.c,m.d,m.e,m.f);
-   c.drawImage(p.canvas,p.x,p.y,p.sw,p.sh,p.u,p.v,p.dw,p.dh)
-   if(o){c.resetTransform();c.drawImage(this.surfaces.sheet,o.u,o.v,o.w,o.h,o.l,o.t,o.w,o.h)}
+   {const cpu157=globalThis.paint157;cpu157?.push('copy');c.drawImage(p.canvas,p.x,p.y,p.sw,p.sh,p.u,p.v,p.dw,p.dh);cpu157?.pop()}
+   if(o){c.resetTransform();{const cpu157=globalThis.paint157;cpu157?.push('copy');c.drawImage(this.surfaces.sheet,o.u,o.v,o.w,o.h,o.l,o.t,o.w,o.h);cpu157?.pop()}}
   }
   c.restore();q.length=0
  }
@@ -223,7 +224,7 @@ class WoodGL {
  // once per hot body. Place their *projected* extents side by side, so
  // overlapping shards cannot paint into a neighbour's clip. Sorting only
  // affects placement in scratch space, never order on the world canvas.
- prepare(c,bodies,filled,shapes,early=false){
+ prepare(c,bodies,filled,shapes,early=false,skip=null){
   this.materialHits=this.batched=this.marks=0;this.tiles.clear();
   if(this.failed||c.globalAlpha!==1||c.globalCompositeOperation!=='source-over')return;
   const view=c.getTransform();
@@ -231,12 +232,14 @@ class WoodGL {
   const jobs=this.jobs;
   let capacity=0;
   for(const body of bodies){
+   if(skip?.has(body))continue;
    const o=body.art;
    if((body.label!=='wood'&&body.label!=='coal')||!o.fire||!o.embers?.size||
       o.fade!=null||filled.has(body)||o.relax?.elastic)continue;
    const scale=view.a*o.s/shapes.N;
    if(scale<.6||scale>32)continue;
-   const heat=shapes.prepareGlow(body,this);
+   const cpu=globalThis.paint157;
+   cpu?.push('heat');const heat=shapes.prepareGlow(body,this);cpu?.pop();
    if(!heat?.marks?.length)continue;
    capacity+=heat.marks.length;
    const job=this.jobPool[jobs.length]??={};
@@ -257,10 +260,10 @@ class WoodGL {
   if(!n)return;
   tiles.sort((a,b)=>b.h-a.h);
   const width=Math.min(this.max,Math.max(widest,Math.ceil(Math.sqrt(area*1.6))));
-  let x=0,y=0,row=0;
+  let x=0,y=0,row=0,usedWidth=0;
   for(const tile of tiles){
    if(x+tile.w>width){y+=row;x=0;row=0}
-   tile.u=x;tile.v=y;x+=tile.w;row=Math.max(row,tile.h);
+   tile.u=x;tile.v=y;x+=tile.w;row=Math.max(row,tile.h);usedWidth=Math.max(usedWidth,x);
    if(this.projectGL)continue;
    const end=(tile.first+tile.count)*12;
    for(let i=tile.first*12;i<end;i+=12){
@@ -284,14 +287,16 @@ class WoodGL {
    }
    // One WebGL source import for the entire sheet. Keep integer device
    // coordinates and the original per-body even-odd clips on the receiver.
+   // Import only occupied columns. Keep one Canvas import for many
+   // receivers. gpu=direct remains available for driver comparisons.
    if(this.stage&&(tiles.length>1||early)){
-    const sheet=this.sheet??=new OffscreenCanvas(width,y+row);
-    if(sheet.width<width)sheet.width=Math.ceil(width/64)*64;
+    const sheet=this.sheet??=new OffscreenCanvas(usedWidth,y+row);
+    if(sheet.width<usedWidth)sheet.width=Math.ceil(usedWidth/64)*64;
     if(sheet.height<y+row)sheet.height=Math.ceil((y+row)/64)*64;
     const g=sheet.getContext('2d');
     if(g){
      g.globalCompositeOperation='copy';
-     g.drawImage(this.canvas,0,0,width,y+row,0,0,width,y+row);
+     {const cpu157=globalThis.paint157;cpu157?.push('copy');g.drawImage(this.canvas,0,0,usedWidth,y+row,0,0,usedWidth,y+row);cpu157?.pop()};
      this.snapshot=sheet
     }else if(early)this.snapshot=this.canvas.transferToImageBitmap()
    }
@@ -332,8 +337,8 @@ class WoodGL {
    const data=this.data;
    for(const p of marks){
     if(!p.dark&&!p.strength)continue;
-    const u=p.u+.5-m.cx,v=p.v+.5-m.cy;
-    const radius=scale*(p.strength?Math.max(p.span,.72)+.18:.32)+1;
+    const u=p.localX157,v=p.localY157;
+    const radius=scale*p.radius157+1;
     marg=Math.max(marg,radius);u0=Math.min(u0,u);v0=Math.min(v0,v);u1=Math.max(u1,u);v1=Math.max(v1,v);
     let i=12*(start+n++);
     data[i++]=u;data[i++]=v;data[i++]=co;data[i++]=si;
@@ -353,9 +358,9 @@ class WoodGL {
   let l=Infinity,t=Infinity,r=-Infinity,bottom=-Infinity,n=0;
   for(const p of marks){
    if(!p.dark&&!p.strength)continue;
-   const u=p.u+.5-m.cx,v=p.v+.5-m.cy;
+   const u=p.localX157,v=p.localY157;
    const x=a*u-b*v+e,y=b*u+a*v+f;
-   const radius=scale*(p.strength?Math.max(p.span,.72)+.18:.32)+1;
+   const radius=scale*p.radius157+1;
    if(x+radius<0||y+radius<0||x-radius>c.canvas.width||y-radius>c.canvas.height)continue;
    l=Math.min(l,x-radius);r=Math.max(r,x+radius);
    t=Math.min(t,y-radius);bottom=Math.max(bottom,y+radius);
@@ -376,7 +381,7 @@ class WoodGL {
   this.tiles.delete(body);
   const {heat,l,t,w,h,u,v}=tile;
   c.imageSmoothingEnabled=true;
-  c.drawImage(heat.layer,m.left-m.cx,m.top-m.cy,m.right-m.left,m.bottom-m.top);
+  {const cpu157=globalThis.paint157;cpu157?.push('copy');c.drawImage(heat.layer,m.left-m.cx,m.top-m.cy,m.right-m.left,m.bottom-m.top);cpu157?.pop()};
   try{
    this.blit(c,l+(this.shiftX||0),t+(this.shiftY||0),w,h,u,v,this.snapshot||this.canvas);
    this.probe155?.piece(body);this.marks+=tile.count

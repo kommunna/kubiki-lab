@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f4efe9">
 <title>Кубики · Физическая песочница</title>
-<link rel="stylesheet" href="style.css?v=155">
+<link rel="stylesheet" href="style.css?v=157">
 <script defer src="world.js?v=122"></script>
 <script defer src="contacts.js?v=154"></script>
 <script defer src="geometry.js?v=150"></script>
@@ -20,22 +20,22 @@
 <script defer src="surface.js?v=114"></script>
 <script defer src="fracture.js?v=149"></script>
 <script defer src="iron.js?v=134"></script>
-<script defer src="shapes.js?v=154"></script>
+<script defer src="shapes.js?v=157"></script>
 <script defer src="buoyancy.js?v=120"></script>
 <script defer src="sat149.js?v=149"></script>
 <script defer src="contours.js?v=154"></script>
 <script defer src="rigid.js?v=154"></script>
 <script defer src="physics.js?v=154"></script>
-<script defer src="art.js?v=156"></script>
+<script defer src="art.js?v=157"></script>
 <script defer src="catalog.js?v=150"></script>
 <script defer src="journal.js?v=34"></script>
-<script defer src="meter.js?v=156"></script>
-<script defer src="wood-gl.js?v=155"></script>
-<script defer src="fire-gl.js?v=155"></script>
-<script defer src="passes.js?v=155"></script>
+<script defer src="meter.js?v=157"></script>
+<script defer src="wood-gl.js?v=157"></script>
+<script defer src="fire-gl.js?v=157"></script>
+<script defer src="passes.js?v=157"></script>
 <script defer src="skin148.js?v=156"></script>
-<script defer src="compute148.js?v=156"></script>
-<script defer src="game.js?v=156"></script>
+<script defer src="compute148.js?v=157"></script>
+<script defer src="game.js?v=157"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -216,6 +216,11 @@
    <div>Жидкости<b id="msWater"></b></div><div title="Твёрдые тела, эффекты и остальные расчёты симуляции">Физика<b id="msPhysics"></b></div>
    <div title="Время вызовов рисования на основном потоке">Отрисовка<b id="msDraw"></b></div><div>Интерфейс<b id="msUI"></b></div>
   </div>
+  <details id="cpuOpen157">
+   <summary>Рисование CPU по этапам</summary>
+   <p>Первые два значения делят работу до и после ответа Worker. Ниже — те же затраты по операциям и время интерфейса. Ожидание исключено.</p>
+   <div id="cpu157"></div>
+  </details>
   <details id="gpuExtra">
    <summary>Подробности WebGL и Worker</summary>
    <div id="renderWork"></div><div id="fireInfo" hidden></div>

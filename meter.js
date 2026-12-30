@@ -122,6 +122,11 @@ class GPUMonitor155{
    toggle.setAttribute('aria-hidden','true');b.append(title,state,toggle);
    b.onclick=()=>this.change(i);$('gpuModes').append(b);return b
   });
+  this.cpuRows=Paint157.labels.map(([key,label])=>{
+   const cell=document.createElement('span'),value=document.createElement('b');
+   cell.append(label+' ',value);$('cpu157').append(cell);
+   return [key,value]
+  });
   this.thresholds=$('gpuSlow').querySelectorAll('b');
   $('gpuAll').onclick=()=>this.change('all');
   $('gpuDefault').onclick=()=>this.change('base');
@@ -181,6 +186,7 @@ class GPUMonitor155{
   const d=this.device;
   this.fields=!!d&&FieldPass.supported(d);
   if(d)this.timer=new GPUClock155(d);
+  for(const [,value] of this.cpuRows)value.textContent='—';
   this.states(null);
   this.summary([]);
   for(const id of ['gpuCPU','gpuSim','gpuWait','gpuBytes','gpuPieces','gpuDraws','fpsValue','frameMs','workMs',...this.meter.outputs.map(b=>b.id)])$(id).textContent='—';
@@ -235,6 +241,8 @@ class GPUMonitor155{
  readout(row){
   const rows=this.meter.snapshot||this.meter.data;
   this.states(row);this.summary(rows);
+  if(row.cpu&&$('cpuOpen157').open)
+   for(const [key,value] of this.cpuRows)value.textContent=ms155(row.cpu[key]||0);
   $('gpuCopy').disabled=!rows.length;
   $('gpuSim').textContent=ms155(row.simMs);
   $('gpuCPU').textContent=ms155(row.draw);
@@ -257,7 +265,7 @@ class GPUMonitor155{
   const d=this.device,c=this.compute;
   const timed=rows.filter(p=>Number.isFinite(p.gpuMs));
   const result=[
-   'Кубики v156 · '+(d?'WebGL 2':'Canvas')+' · '+(c?.label||'База'),
+   'Кубики v157 · '+(d?'WebGL 2':'Canvas')+' · '+(c?.label||'База'),
    'SIMD '+(c?.vector?'вкл':'выкл')+' · Worker '+(c?.threaded?'вкл':'выкл')+
     ' · '+innerWidth+'×'+innerHeight+' · DPR '+devicePixelRatio,
    'Кадры '+rows[0].number+'–'+rows[s.n-1].number+' · выборка '+s.n+' / 300',
@@ -271,6 +279,11 @@ class GPUMonitor155{
    'Текстуры '+Math.round(avg('bytes'))+' Б · вызовы WebGL '+avg('calls').toFixed(1)+' · обломки GL '+avg('pieces').toFixed(1),
    'Режимы и число кадров, в которых они сработали'
   ];
+  if(rows[0].cpu){
+   const mean={};
+   for(const [key] of Paint157.labels)mean[key]=rows.reduce((n,r)=>n+(r.cpu[key]||0),0)/rows.length;
+   result.splice(-1,0,'Рисование CPU · среднее за кадр',Paint157.text(mean))
+  }
   const jobs=rows.filter(p=>p.workerMs!=null);
   if(jobs.length){
    const peak=k=>ms155(jobs.reduce((m,p)=>Math.max(m,p[k]),0));
@@ -303,6 +316,42 @@ class GPUMonitor155{
   if(done)this.notice=setTimeout(()=>out.hidden=true,2300)
  }
 }
+
+// Exclusive main-thread slices. Suspension for the Worker is a gap,
+// not work. The before/after totals are a different view of these slices.
+class Paint157{
+ constructor(){
+  this.stack=[];this.key='base';this.before=this.after=0;
+  this.start=this.at=performance.now()
+ }
+ enter(key,now){
+  if(this.key)this[this.key]=(this[this.key]||0)+now-this.at;
+  this.at=now;this.key=key
+ }
+ push(key){this.stack.push(this.key);this.enter(key,performance.now())}
+ pop(){this.enter(this.stack.pop(),performance.now())}
+ pause(){
+  const now=performance.now();this.before=now-this.start;this.enter(null,now)
+ }
+ resume(){
+  this.replied=true;this.start=performance.now();this.enter('base',this.start)
+ }
+ finish(){
+  const now=performance.now();this.enter(null,now);
+  if(this.replied)this.after=now-this.start;else this.before=now-this.start;
+  this.stack=null
+ }
+ static text(p){
+  return Paint157.labels.map(([key,label])=>label+' '+ms155(p[key]||0)).join(' · ')
+ }
+}
+Paint157.labels=[
+ ['before','До ответа'],['after','После ответа'],['faces','Поверхности'],['debris','Обломки'],
+ ['heat','Нагрев'],['char','Обугливание'],['gl','WebGL на CPU'],['copy','Копирование'],
+ ['reply','Результат Worker'],['fire','Огонь'],['smoke','Дым'],['ash','Пепел'],
+ ['effects','Частицы'],['shadows','Тени'],['grains','Сыпучие'],['ui','Интерфейс'],['base','Прочее']
+];
+globalThis.paint157=null;
 
 class FrameMeter{
  constructor(){
@@ -366,6 +415,7 @@ class FrameMeter{
   this.panel.style.top=Math.max(4,Math.min(y,window.innerHeight-box.height-4))+'px'
  }
  toggle(enabled){
+  if(!enabled)globalThis.paint157=null;
   this.enabled=enabled;this.panel.hidden=!enabled;
   $('debugTool').setAttribute('aria-pressed',String(enabled));
   this.reset();
@@ -487,6 +537,7 @@ class FrameMeter{
   }
   p.work=Math.max(0,performance.now()-p.begin-(p.yieldMs||0)-p.wait);
   p.ui=Math.max(0,p.work-p.draw-p.physics);
+  if(p.cpu)p.cpu.ui+=p.ui;
   p.physics=Math.max(0,p.physics-p.water-p.grains-p.pbd);
   this.pending=p
  }
