@@ -325,7 +325,9 @@ function size(){
  const w=world.clientWidth,h=world.clientHeight,s=Math.round(Math.min(w*.051,h*.099,76));
  return [w,h,Math.max(29,s)]
 }
+let compute148;
 function resize(){
+ compute148?.invalidate();
  let [w,h,s]=size();dpr=Math.min(devicePixelRatio||1,2);
  world.width=Math.round(w*dpr);world.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
  view=world.getBoundingClientRect();
@@ -873,6 +875,7 @@ shop.onclick=e=>{
 };
 shop.onclose=()=>{if(!shop.open){end();const first=tray[page*perPage];moveDock('dockHome');showItems(first)}last=performance.now();timing.reset();if(!book.open&&document.activeElement===document.body)$('catalogs').focus()};
 function toggle(){
+ compute148?.invalidate();
  sim.paused=!sim.paused;if(sim.paused)sim.onPause();dialog();
  $('pause').setAttribute('aria-pressed',sim.paused);
  $('pause').querySelector('use').setAttribute('href',sim.paused?'#run':'#stop');
@@ -929,7 +932,7 @@ $('emptyTray').onclick=()=>{
 $('emptyField').onclick=()=>{
  clearMenu(false);$('clear').focus();
  if(!sim.bodies.length&&!sim.pbd.items.length&&!sim.water.drops.length&&!sim.particles.length&&!sim.rings.length&&!sim.gusts.length)return;
- end();checkpoint();selection.clear();sim.clear();dialog();choose(null);refreshOptions(true)
+ end();checkpoint();selection.clear();compute148.invalidate(true);sim.clear();dialog();choose(null);refreshOptions(true)
 };
 
 const selection=new Set(),touches=new Map();
@@ -944,6 +947,7 @@ function captureStep(){
   settings:structuredClone({prefs,defaultOptions})}
 }
 function checkpoint(entry=captureStep()){
+ compute148?.invalidate();
  redoStack.length=0;
  undoStack.push(entry);
  let total=undoStack.reduce((sum,e)=>sum+e.cost,0);
@@ -955,6 +959,7 @@ function restoreSelection(step){
  for(const b of sim.bodies)if(ids.has(b.id))selection.add(b)
 }
 function undo(redo=false){
+ compute148?.invalidate(true);
  if(gesture||pinch)return;
  const source=redo?redoStack:undoStack,target=redo?undoStack:redoStack;
  const step=source.pop();
@@ -1047,6 +1052,7 @@ let zoom=1,dpr=1,pinch=null,angle=0,force=9.81;
 const bound=(v,a,b)=>Math.max(a,Math.min(v,b));
 let lastCrop=-Infinity;
 function camera(z,focus,screen){
+ compute148?.invalidate();
  const w=world.clientWidth,h=world.clientHeight;
  const prev=zoom;
  zoom=bound(Math.round(z*100)/100,.5,2);
@@ -1449,6 +1455,7 @@ window.addEventListener('pointerup',end);
 window.addEventListener('pointercancel',end);
 window.addEventListener('blur',()=>{end();sim.finalSweep=null;mouse=null;touches.clear();pinch=null});
 window.addEventListener('keydown',e=>{
+ if(e.target?.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return;
  if(book.open&&!offer.open&&['ArrowLeft','ArrowRight'].includes(e.key)){
   e.preventDefault();turnPage(e.key==='ArrowRight'?1:-1);return
  }
@@ -1469,6 +1476,9 @@ window.addEventListener('keydown',e=>{
   return
  }
  if(e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
+ if(e.code==='KeyI'||e.code==='KeyT'){
+  e.preventDefault();flipCompute148(e.code==='KeyI');return
+ }
  if(e.code==='KeyB')mode('ellipse');
  if(e.code==='KeyO')mode('ring');
  if(e.code==='KeyR')mode('rectangle');
@@ -1521,6 +1531,7 @@ function rendererError(reason,device){
  if(notify)toast('WebGL 2 недоступен. Включён Canvas v146',3400)
 }
 function switchRenderer(enable,initial=false){
+ compute148?.invalidate();
  renderReason='';
  if(enable){
   try{
@@ -1535,12 +1546,57 @@ function switchRenderer(enable,initial=false){
 $('renderer').onclick=()=>switchRenderer(!woodRenderer);
 const renderChoice=new URLSearchParams(location.search).get('renderer')||read('woodRenderer147');
 switchRenderer(renderChoice!=='canvas',true);
+const params148=new URLSearchParams(location.search);
+function option148(k){
+ const value=params148.get(k);
+ return value==='1'||value!=='0'&&read(k+'148')==='1'
+}
+const simdButton148=$('simd148'),threadButton148=$('worker148');
+const hints148=[simdButton148.title,threadButton148.title];
+function showCompute148(d){
+ simdButton148.setAttribute('aria-pressed',String(d.vector));
+ threadButton148.setAttribute('aria-pressed',String(d.threaded));
+ threadButton148.textContent=d.worker&&!d.running&&!d.hidden?'Запуск…':'Worker';
+ const msg=d.status;
+ $('computeMode148').textContent=d.label+(msg?' · '+msg:'');
+ for(const [i,btn] of [simdButton148,threadButton148].entries()){
+  btn.title=hints148[i]+' · '+d.label+(msg?' · '+msg:'');
+  btn.dataset.error=String(i?!!d.reason:d.simd&&!d.vector&&!d.hidden)
+ }
+ if(msg&&!d.hidden&&(d.reason||d.simd&&!d.vector&&(!d.worker||d.running)))toast(d.label+' · '+msg,3200)
+}
+function flipCompute148(vector){
+ const d=compute148;
+ d.set(vector?!d.simd:d.simd,vector?d.worker:!d.worker);
+ remember(vector?'simd148':'worker148',(vector?d.simd:d.worker)?'1':'0')
+}
+compute148=new Compute148(showCompute148);
+simdButton148.onclick=()=>flipCompute148(true);
+threadButton148.onclick=()=>flipCompute148(false);
+compute148.set(option148('simd'),option148('worker'));
+let lastComputeInfo148=-Infinity;
+function updateCompute148(){
+ const d=compute148,{calls,sent,done,applied,dropped,fallback}=d.stats,m=d.sample;
+ $('computeWork148').textContent=' · SIMD '+calls+' · Worker '+applied+'/'+done+'/'+sent+
+  ' (применено/готово/отправлено) · Отброшено '+dropped+' · Резерв '+fallback+
+  (m.used?' · Расчёт '+m.workerMs.toFixed(1)+' мс · Ожидание '+m.wait.toFixed(1)+' мс · '+Math.round(m.bytes/1024)+' КиБ':
+   d.threaded?' · Нет задания':'')
+}
+// Moving a grip only updates its next target. Edits can change geometry
+// immediately, so no replies computed before such an event may be used.
+window.addEventListener('pointermove',()=>{
+ if(compute148.pending&&gesture&&gesture.mode!=='grab')compute148.invalidate()
+},true);
+for(const type of ['pointerdown','pointerup','pointercancel','contextmenu','input','change']){
+ document.addEventListener(type,()=>{if(compute148.pending)compute148.invalidate()},true)
+}
 const timing=new FrameBudget();
 let last=performance.now();
 // A background tab should not simulate minutes of missed input on return.
-document.addEventListener?.('visibilitychange',()=>{last=performance.now();timing.reset();meter.reset()});
+document.addEventListener?.('visibilitychange',()=>{compute148.visibility(document.hidden);last=performance.now();timing.reset();meter.reset()});
 
-function frame(now){
+async function frame(now){
+ if(document.hidden){requestAnimationFrame(frame);return}
  const elapsed=Math.max(0,now-last);last=now;
  if(shop.open||book.open||offer.open||adBusy){meter.suspend();requestAnimationFrame(frame);return}
  const clock=meter.enabled?meter.start(now,sim):null;
@@ -1572,7 +1628,10 @@ function frame(now){
  const paintStart=clock&&performance.now();
  let hover=gesture?.mode==='shelf'?(gesture.over&&!parcels.has(gesture.kind)?gesture.kind:null):gesture||editor!=='pointer'?null:tool;
  ctx.setTransform(dpr*zoom,0,0,dpr*zoom,0,0);
- Art.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null,clock&&meter.metal,woodRenderer);
+ const work=compute148.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null,clock&&meter.metal,woodRenderer,()=>woodRenderer);
+ if(work)await work;
+ if(document.hidden){requestAnimationFrame(frame);return}
+ if(clock&&!meter.snapshot&&now-lastComputeInfo148>=200){lastComputeInfo148=now;updateCompute148()}
  if(clock&&woodRenderer&&!meter.snapshot&&now-lastRenderInfo>=200){
   lastRenderInfo=now;
   const status=woodRenderer.fireFault?'Canvas · '+woodRenderer.fireFault:woodRenderer.fireDrawn?'GPU':'—';

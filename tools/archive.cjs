@@ -32,7 +32,15 @@ function buildStudy(source){
   .replace(/<script src="([^"?]+)[^"]*"><\/script>/g,(_,src)=>inline(source,src))
 }
 const study=buildStudy(test);
-if(scripts.length!==27||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
+// The dedicated worker is composed from local declarations in compute148.js
+// and art.js. No worker URL, CDN, WASM fetch or server headers required.
+const binary=require('node:child_process').execFileSync(process.execPath,['tools/skin148.cjs'],{encoding:'utf8'});
+if(read('skin148.js')!==binary)throw Error('Regenerate skin148.js with node tools/skin148.cjs');
+for(const html of [page,study]){
+ if((html.match(/<script>/g)||[]).length!==29)throw Error('Unexpected game or study script count');
+ for(const name of ['skin148.js','compute148.js','art.js'])if(!html.includes(read(name)))throw Error('Missing '+name)
+}
+if(scripts.length!==29||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
 fs.mkdirSync(folder);
 fs.writeFileSync(path.join(folder,game),page);
 fs.writeFileSync(path.join(folder,'test.html'),study);

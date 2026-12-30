@@ -1,0 +1,394 @@
+'use strict';
+// The same kernel runs on either side of the message boundary. Never
+// transfer a view into wasm memory, an engine buffer or the visible field.
+function makeSkin148(encoded){
+ const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+ if(typeof WebAssembly==='undefined'||!WebAssembly.validate(bytes))throw Error('SIMD не поддерживается');
+ const {memory,skin}=new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+ // Exercise the vector body and the odd tail on the actual execution lane.
+ const probe=new Float64Array(memory.buffer,16,8);
+ probe.set([1,0,.25,1,0,2,0,0]);skin(16,1,3);
+ const test=new Float32Array(memory.buffer,0,3);
+ if(test[0]!==.5625||test[1]!==1||test[2]!==.5625)throw Error('Самопроверка SIMD');
+ return {
+  calls:0,cells:0,used:0,
+  reserve(field,n){
+   const offset=(field.byteLength+7)&~7;
+   const need=offset+n*64;
+   if(need>memory.buffer.byteLength){
+    memory.grow(Math.ceil((need-memory.buffer.byteLength)/65536))
+   }
+   if(this.buffer!==memory.buffer||this.pixels.length!==field.length){
+    this.buffer=memory.buffer;
+    this.pixels=new Float32Array(this.buffer,0,field.length);
+    this.data=new Float64Array(this.buffer,offset)
+   }
+   this.used=0
+  },
+  flush(field,w){
+   if(!this.used)return;
+   this.pixels.set(field);
+   skin(this.data.byteOffset,this.used/8,w);
+   field.set(this.pixels);this.calls++;this.cells+=this.used/8;this.used=0
+  }
+ }
+}
+
+// Only rigid poses, lighting parameters and sparse fuel samples cross the
+// boundary. Geometry is keyed by identity AND the ordered cell sequence.
+// An edit can replace one cell without changing the map's length.
+class FirePacket148 {
+ constructor(){this.keys=new WeakMap();this.next=0;this.serial=0}
+ pack(sim,plan){
+  const list=this.list??=[];list.length=0;
+  let length=0;
+  for(const body of sim.bodies){
+   const o=body.art;
+   if(!o.fire||body.pocket)continue;
+   if(o.charring||!o.embers?.size){list.length=0;return null}
+   list.push(body);
+   length+=21+2*o.embers.size+(o.damp?.size||0)
+  }
+  if(!list.length)return null;
+  if(!this.input||this.input.byteLength<length*8)this.input=new ArrayBuffer(Math.ceil(length/4096)*32768);
+  const a=new Float64Array(this.input);
+  let i=0;
+  for(const b of list){
+   const o=b.art,map=o.embers,m=o.mesh;
+   let key=this.keys.get(b);
+   if(!key||key.mesh!==m||key.map!==map){
+    key={id:++this.next,version:0,mesh:m,map,ids:null};this.keys.set(b,key)
+   }
+   let changed=!key.ids||key.ids.length!==map.size||key.last!==this.serial;
+   key.last=this.serial+1;
+   if(changed)key.ids=new Float64Array(map.size);
+   a[i++]=key.id;
+   const rev=i++;
+   a[i++]=b.position.x;a[i++]=b.position.y;a[i++]=b.angle;
+   a[i++]=b.velocity.x;a[i++]=b.velocity.y;a[i++]=b.angularVelocity;
+   a[i++]=b.timeScale??1;a[i++]=o.s;
+   a[i++]=m?.cx??Math.round(o.width*Shapes.N)/2;
+   a[i++]=m?.cy??Math.round(o.height*Shapes.N)/2;
+   a[i++]=Shapes.Ash.lifetime(o);a[i++]=Shapes.Ash.fuelStep(sim,b);
+   a[i++]=o.kind==='coal'?1:0;a[i++]=+!!o.charPiece;
+   a[i++]=o.charred?.size||0;a[i++]=o.burnRevision??0;a[i++]=o.wetFrame??0;
+   a[i++]=map.size;a[i++]=o.damp?.size||0;
+   let j=0;
+   for(const [id,age] of map){
+    if(key.ids[j]!==id){key.ids[j]=id;changed=true}
+    a[i++]=age;j++
+   }
+   if(changed){a.set(key.ids,i);i+=map.size;key.version++}
+   a[rev]=key.version;
+   if(o.damp)for(const id of o.damp.keys())a[i++]=id
+  }
+  this.serial++;
+  const count=list.length;list.length=0;
+  return {input:this.input,output:this.output,bytes:i*8,count,size:sim.size,burning:sim.burning,
+   scale:sim.engine.timing.timeScale??1,time:sim.t,plan}
+ }
+}
+
+// Exchange layout: source intensity, coverage, mask, tile flags, wind,
+// weights, zones and just the two core values consumed during transport.
+function fields148(plan,buffer,groups){
+ const {W,H,nx,ny,tw,th}=plan,n=W*H,m=nx*ny;
+ const start=8*Math.ceil((9*n+tw*th)/8);
+ const size=start+16*m+16*(groups+1);
+ if(!buffer||buffer.byteLength<size)buffer=new ArrayBuffer(Math.ceil(size/65536)*65536);
+ return {buffer,size,next:new Float32Array(buffer,0,n),skin:new Float32Array(buffer,4*n,n),
+  mask:new Uint8Array(buffer,8*n,n),fed:new Uint8Array(buffer,9*n,tw*th),
+  fx:new Float32Array(buffer,start,m),fy:new Float32Array(buffer,start+4*m,m),
+  weight:new Float32Array(buffer,start+8*m,m),zones:new Int32Array(buffer,start+12*m,m),
+  cores:new Float64Array(buffer,start+16*m,2*(groups+1))}
+}
+
+function sourceWorker148(){
+ let kernel,reason='',field,epoch=-1;
+ const cache=new Map(),sim={bodies:[],engine:{timing:{}}};
+ const Shapes={N:18,Ash:{config:{},lifetime:o=>o.life,fuelStep:(s,b)=>b.advance}};
+ const tune={},lowCost=true;
+ function unpack(job){
+  if(epoch!==job.epoch){cache.clear();field=null;epoch=job.epoch}
+  const a=new Float64Array(job.input);
+  sim.t=job.time;sim.size=job.size;sim.burning=job.burning;sim.engine.timing.timeScale=job.scale;
+  sim.bodies.length=0;
+  let i=0;
+  for(let n=0;n<job.count;n++){
+   const id=a[i++],rev=a[i++];
+   let b=cache.get(id);
+   const fresh=!b||b.rev!==rev;
+   if(fresh){
+    const embers=new Set();
+    b={rev,position:{},velocity:{},art:{fire:true,mesh:{},charred:{},embers,damp:new Set()}};
+    cache.set(id,b)
+   }
+   const o=b.art;
+   b.last=job.id;b.position.x=a[i++];b.position.y=a[i++];b.angle=a[i++];
+   b.velocity.x=a[i++];b.velocity.y=a[i++];b.angularVelocity=a[i++];
+   b.timeScale=a[i++];o.s=a[i++];o.mesh.cx=a[i++];o.mesh.cy=a[i++];
+   o.life=a[i++];b.advance=a[i++];o.kind=a[i++]?'coal':'wood';o.charPiece=a[i++];
+   o.charred.size=a[i++];o.burnRevision=a[i++];o.wetFrame=a[i++];
+   const count=a[i++],wet=a[i++];
+   o.ages=a.subarray(i,i+count);i+=count;
+   if(fresh){
+    o.order148=a.slice(i,i+count);i+=count;
+    for(const k of o.order148)o.embers.add(k)
+   }
+   o.damp.clear();for(let j=0;j<wet;j++)o.damp.add(a[i++]);
+   sim.bodies.push(b)
+  }
+  if(i*8!==job.bytes)throw Error('Версия геометрии');
+  for(const [id,b] of cache)if(b.last!==job.id)cache.delete(id);
+  const p=job.plan;
+  if(!field||field.W!==p.W||field.H!==p.H||field.step!==p.step||field.unit!==p.unit||p.reset){
+   field=sourceField148(p)
+  }
+  Object.assign(field,p);Shapes.Ash.config=p.config;
+  return field
+ }
+ self.onmessage=({data:j})=>{
+  if(j.clear){cache.clear();sim.bodies.length=0;field=null;return}
+  if(j.init){
+   try{kernel=makeSkin148(j.binary)}catch(e){reason=e.message}
+   self.postMessage({ready:true,simd:!!kernel,reason});return
+  }
+  const start=performance.timeOrigin+performance.now();
+  try{
+   let f=unpack(j),k=j.simd?kernel:null;
+   try{
+    if(k){k.reserve(f.skin,j.cells);k.calls=k.cells=0}
+    f.next.fill(0);
+    fireSources(f,sim,null,f.gx,f.gy,j.time,k,1)
+   }catch(e){
+    if(!k)throw e;
+    // A SIMD trap (e.g. failure to grow memory) must not disable the
+    // worker. A partial projection and all its stamps are invalid.
+    k=kernel=null;
+    f=field=sourceField148(j.plan);
+    fireSources(f,sim,null,f.gx,f.gy,j.time,null,1)
+   }
+   const out=fields148(f,j.output,f.groups);
+   for(const name of ['next','skin','mask','fed','fx','fy','weight','zones'])out[name].set(f[name]);
+   for(let i=1;i<=f.groups;i++){
+    out.cores[2*i]=f.cores[i].focus;out.cores[2*i+1]=f.cores[i].w
+   }
+   const end=performance.timeOrigin+performance.now();
+   self.postMessage({id:j.id,epoch,step:j.step,input:j.input,output:out.buffer,groups:f.groups,
+    bytes:j.bytes+out.size,start,end,lostSIMD:j.simd&&!k,calls:k?.calls||0,cells:k?.cells||0},[j.input,out.buffer])
+  }catch(e){self.postMessage({error:String(e),simd:!!j.simd})}
+ }
+}
+
+function sourceField148(p){
+ const n=p.W*p.H,m=p.nx*p.ny;
+ return {...p,next:new Float32Array(n),skin:new Float32Array(n),mask:new Uint8Array(n),
+  fed:new Uint8Array(p.tw*p.th),fx:new Float32Array(m),fy:new Float32Array(m),
+  weight:new Float32Array(m),area:new Float32Array(m),zones:new Int32Array(m),
+  queue:new Int32Array(m),cores:[],stamps:new WeakMap(),epoch:0,roots:new Float32Array(512)}
+}
+
+class Compute148 {
+ constructor(update=()=>{}){
+  this.update=update;
+  this.epoch=0;this.sequence=0;this.simd=this.worker=false;
+  this.stats={calls:0,cells:0,sent:0,done:0,applied:0,dropped:0,fallback:0};
+  this.sheetReady=false;this.packet=new FirePacket148();
+  this.hidden=!!document.hidden;
+  this.reason='';this.ready=Promise.resolve()
+ }
+ get threaded(){return !!(this.worker&&this.running&&!this.hidden)}
+ get vector(){return !!(this.simd&&(this.threaded?this.remoteSIMD:this.kernel))}
+ get label(){return this.threaded?(this.vector?'SIMD + Worker':'Worker'):(this.vector?'SIMD':'База')}
+ get status(){
+  if(this.hidden)return 'Фон';
+  if(this.worker&&this.thread&&!this.running)return 'Запуск Worker…';
+  return [this.reason,this.simd&&!this.vector?(this.threaded?this.remoteReason:this.localReason):''].filter(Boolean).join(' · ')
+ }
+ invalidate(release=false){
+  this.epoch++;this.packet=new FirePacket148();
+  if(this.pending)this.pending.invalid=true;
+  if(release&&this.thread){
+   try{this.thread.postMessage({clear:true})}catch{this.fail('Ошибка обмена')}
+  }
+ }
+ set(simd,worker){
+  this.invalidate();this.reason='';
+  this.simd=!!simd;this.worker=!!worker;
+  if(this.simd&&!this.kernel&&!this.localReason){
+   try{this.kernel=makeSkin148(skin148Binary)}
+   catch(e){this.localReason='SIMD недоступен';this.stats.fallback++}
+  }
+  if(!this.worker||this.hidden)this.stop();
+  else if(!this.thread)this.start();
+  this.update(this);
+  return this.ready
+ }
+ visibility(hidden){
+  if(this.hidden===hidden)return;
+  this.hidden=hidden;this.invalidate();
+  if(hidden)this.stop();
+  else if(this.worker)this.start();
+  this.update(this)
+ }
+ stop(){
+  clearTimeout(this.timer);
+  this.running=false;
+  if(this.thread){this.thread.terminate();this.thread=null}
+  if(this.pending){this.stats.dropped++;this.pending.resolve(null);this.pending=null}
+  this.started?.();this.started=null;
+  this.ready=Promise.resolve()
+ }
+ fail(why){
+  this.worker=false;this.reason=why;this.stats.fallback++;
+  this.invalidate();this.stop();this.update(this)
+ }
+ start(){
+  if(this.thread||this.hidden)return;
+  let url;
+  try{
+   // A local Blob keeps both archived pages usable offline and on Pages.
+   // Shared routines are copied from their declarations, never via eval.
+   const script="'use strict';\n"+[makeSkin148,sourceField148,fields148].map(f=>f.toString()).join('\n')+
+    '\n('+sourceWorker148.toString().replace('function sourceWorker148(){',
+      'function sourceWorker148(){\n'+Art.workerSource148()+'\n')+')();';
+   url=URL.createObjectURL(new Blob([script],{type:'text/javascript'}));
+   const w=this.thread=new Worker(url,{name:'kubiki-fire'});
+   this.ready=new Promise(r=>this.started=r);
+   w.onerror=e=>{if(this.thread===w){e.preventDefault();this.fail('Ошибка Worker')}};
+   w.onmessageerror=()=>{if(this.thread===w)this.fail('Ошибка обмена')};
+   w.onmessage=({data})=>{
+    if(this.thread!==w)return;
+    clearTimeout(this.timer);
+    if(data.ready){
+     this.running=true;this.remoteSIMD=data.simd;this.remoteReason=data.reason?'SIMD в Worker недоступен':'';
+     if(this.simd&&!data.simd)this.stats.fallback++;
+     this.started?.();this.started=null;this.update(this);return
+    }
+    const job=this.pending;
+    if(data.error||!job||data.id!==job.id){this.fail('Сбой расчёта Worker');return}
+    this.pending=null;
+    if(data.lostSIMD){
+     this.remoteSIMD=false;this.remoteReason='Ошибка SIMD в Worker';this.stats.fallback++;this.update(this)
+    }
+    this.stats.done++;this.stats.calls+=data.calls;this.stats.cells+=data.cells;
+    if(job.invalid||data.epoch!==this.epoch||data.step!==job.step){
+     this.stats.dropped++;job.resolve(null);return
+    }
+    this.packet.input=data.input;this.packet.output=data.output;
+    job.resolve(data)
+   };
+   w.postMessage({init:true,binary:skin148Binary});
+   this.timer=setTimeout(()=>this.fail('Worker не запустился'),5000)
+  }catch{this.fail('Worker недоступен')}
+  finally{if(url)URL.revokeObjectURL(url)}
+ }
+ // No queue. A frame owns its plan until completion. All simulation
+ // mutation remains on the main thread, before drawing starts.
+ send(job,step){
+  job.step=step;job.epoch=this.epoch;job.id=++this.sequence;job.cells=job.plan.cells;
+  job.simd=this.vector;
+  const transfers=job.output?[job.input,job.output]:[job.input];
+  this.sample.transfer=transfers.reduce((s,b)=>s+b.byteLength,0);
+  return new Promise(resolve=>{
+   this.pending={id:job.id,step,resolve};
+   try{
+    this.thread.postMessage(job,transfers);
+    this.stats.sent++;
+    this.timer=setTimeout(()=>this.fail('Worker не ответил'),4000)
+   }catch{this.fail('Ошибка передачи в Worker')}
+  })
+ }
+ warm(c,sim,renderer){
+  // The GL drawing buffer may be recycled before the worker reply. Keep
+  // a complete 1:1 sheet, including when a single slab is burning.
+  if(renderer?.stage&&!renderer.failed){
+   const filled=new Set(sim.bodies.filter(b=>b.pocket).map(b=>b.pocket.host));
+   renderer.prepare(c,sim.bodies,filled,Shapes,true);
+   this.sheetReady=!renderer.failed;
+   return
+  }
+  // Prime only cacheable layers. In Canvas mode thermalLayer uses its
+  // existing burnRevision key; wet or changing stains stay in order.
+  for(const body of sim.bodies){
+   const o=body.art;
+   if(!o.fire||!o.embers?.size||o.fade!=null||o.relax?.elastic||
+      body.label!=='wood'&&body.label!=='coal'||o.damp?.size||o.temper||o.quenched?.size)continue;
+   Shapes.prepareGlow(body,renderer)
+  }
+ }
+ discardSheet(renderer){
+  if(this.sheetReady)renderer?.end();
+  this.sheetReady=false
+ }
+ draw(c,sim,preview,metal,renderer,current=()=>renderer){
+  this.sample={workerMs:0,wait:0,overlap:0,pack:0,transfer:0,used:0,bytes:0};
+  if(this.hidden)return;
+  if(this.owner!==sim){this.invalidate();this.owner=sim}
+  if(!this.threaded||sim.paused||this.pending){
+   return Art.draw(c,sim,preview,metal,renderer,this)
+  }
+  const plan=Art.firePlan148(sim);
+  if(!plan)return Art.draw(c,sim,preview,metal,renderer,this);
+  const ts=performance.now(),time=sim.t,epoch=this.epoch,bodies=sim.bodies,count=bodies.length;
+  const m=c.getTransform(),w=c.canvas.width,h=c.canvas.height;
+  let job;
+  try{job=this.packet.pack(sim,plan)}catch{this.fail('Не удалось подготовить данные')}
+  if(!job)return Art.draw(c,sim,preview,metal,renderer,this);
+  const reply=this.send(job,Math.round(time*60));
+  const start=performance.now();this.sample.pack=start-ts;
+  this.warm(c,sim,renderer);
+  const end=performance.now();
+  // Await before touching the destination. A delayed reply cannot expose
+  // a half-painted frame, or hold the main thread in a busy wait.
+  return reply.then(data=>{
+   const done=performance.now(),origin=performance.timeOrigin;
+   this.sample.wait=done-end;
+   if(this.hidden){this.discardSheet(renderer);return}
+   const active=current(),view=c.getTransform();
+   if(data&&epoch===this.epoch&&sim.t===time&&sim.bodies===bodies&&count===bodies.length&&
+      !sim.paused&&renderer===active&&w===c.canvas.width&&h===c.canvas.height&&
+      ['a','b','c','d','e','f'].every(k=>view[k]===m[k])){
+    this.sample.workerMs=data.end-data.start;
+    this.sample.bytes=data.bytes;
+    this.sample.overlap=Math.max(0,Math.min(end,data.end-origin)-Math.max(start,data.start-origin));
+    this.sample.transfer+=data.input.byteLength+data.output.byteLength;
+    this.result={data,plan}
+   }else{
+    if(data){this.stats.dropped++;this.invalidate()}
+    this.discardSheet(renderer)
+   }
+   try{Art.draw(c,sim,preview,metal,active,this)}
+   finally{this.result=null;this.sheetReady=false}
+  })
+ }
+ sources(f,sim,particles,gx,gy,time,run){
+  const r=this.result,p=r?.plan;
+  if(p&&f.W===p.W&&f.H===p.H&&f.step===p.step&&f.bx===p.bx&&f.by===p.by&&gx===p.gx&&gy===p.gy){
+   const {data}=r,v=fields148(p,data.output,data.groups);
+   for(const name of ['next','skin','mask','fed','fx','fy','weight','zones'])f[name].set(v[name]);
+   f.gx=gx;f.gy=gy;f.groups=data.groups;
+   // A local steady cache predating this job no longer owns these arrays.
+   f.until=0;
+   for(let i=1;i<=data.groups;i++){
+    const a=f.cores[i]??={};a.focus=v.cores[2*i];a.w=v.cores[2*i+1]
+   }
+   run(f,sim,particles,gx,gy,time,null,2);this.stats.applied++;this.sample.used=1;
+   return true
+  }
+  if(r){this.stats.dropped++;this.stats.fallback++}
+  if(!this.vector||!this.kernel||sim.paused||this.hidden)return false;
+  let count=0;
+  for(const b of sim.bodies)if(b.art.fire&&!b.pocket)count+=b.art.embers?.size||0;
+  if(!count)return false;
+  const k=this.kernel;
+  try{
+   k.reserve(f.skin,count);k.calls=k.cells=0;
+   f.next.fill(0);run(f,sim,particles,gx,gy,time,k);
+   this.stats.calls+=k.calls;this.stats.cells+=k.cells;return true
+  }catch{
+   this.kernel=null;this.localReason='Ошибка SIMD';this.stats.fallback++;
+   f.until=0;f.staticSources=null;this.update(this);return false
+  }
+ }
+}

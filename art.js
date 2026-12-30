@@ -2061,10 +2061,11 @@ function steady(f,sim,gx,gy){
 }
 // Fixed, smooth noise in world space. Keep the simulation RNG untouched.
 // Each row has an independent phase, including the rows sampled over time.
-const eddies=Float32Array.from({length:16384},(_,i)=>{
+const eddies=makeEddies148();
+function makeEddies148(){return Float32Array.from({length:16384},(_,i)=>{
  let v=Math.imul(i+349,0x9e3779b1);v=Math.imul(v^(v>>>16),0x7feb352d);
  return (v^(v>>>15))/2147483648
-});
+})}
 function swirl(u,v){
  const x=Math.floor(u),y=Math.floor(v),a=u-x,b=v-y;
  const s=a*a*(3-2*a),t=b*b*(3-2*b),k=(y&127)<<7,j=(k+128)&16383;
@@ -2159,12 +2160,47 @@ function addProjection(f,a){
   skin[k]+=a.skin[k];if(!mask[k])mask[k]=a.mask[k]
  }
 }
-function fireSources(f,sim,particles,gx,gy,time){
+function fireSources(f,sim,particles,gx,gy,time,kernel=null,phase=0){
  const {W,H,grid,nx,ny,unit,step,weight,fx,fy,next:out,fed,tw}=f;
  let {area,mask,skin}=f;
  const s=sim.size,tab=fireSine;
+ let primary=false;
+ function flow(x,y,vx,vy,power,wind=false){
+  const px=x/grid,py=y/grid,r=wind?2.3:4;
+  const x0=Math.max(0,Math.ceil(px-r)),x1=Math.min(nx-1,Math.floor(px+r));
+  const y0=Math.max(0,Math.ceil(py-r)),y1=Math.min(ny-1,Math.floor(py+r));
+  for(let j=y0;j<=y1;j++)for(let i=x0;i<=x1;i++){
+   const k=j*nx+i,dx=px-i,dy=py-j;
+   if(wind){
+    const t=1-(dx*dx+dy*dy)/5;
+    if(t>0){const w=power*t*t;fx[k]+=vx*w;fy[k]+=vy*w;weight[k]+=w}
+    continue
+   }
+   const side=(-gy*dx+gx*dy)*grid/unit,h=-(gx*dx+gy*dy)*grid/unit;
+   const w=gx||gy?1-side*side*.45-(h-.59)*(h-.59)*1.04:1-(dx*dx+dy*dy)/5;
+   if(w<=0)continue;
+   const z=w*power,drag=Math.max(.035,plume.point-h*.31);
+   const pull=side*Math.min(plume.pull,Math.max(.15,.83+2.6*h));
+   fx[k]+=(vx*drag-gy*pull)*z;fy[k]+=(vy*drag+gx*pull)*z;weight[k]+=z
+  }
+ }
+ function feed(x,y,r,power){
+  if(power<.033)return;
+  const x0=Math.max(1,Math.ceil(x-r)),x1=Math.min(W-2,Math.floor(x+r));
+  const y0=Math.max(1,Math.ceil(y-r)),y1=Math.min(H-2,Math.floor(y+r)),inv=1/(r*r);
+  for(let j=y0;j<=y1;j++){
+   const h=1-(y-j)*(y-j)*inv;
+   for(let i=x0;i<=x1;i++){
+    const v=power*(h-(x-i)*(x-i)*inv),k=j*W+i;
+    if(v>out[k]){if(primary&&mask[k]===1)mask[k]=3;out[k]=v;fed[(j>>2)*tw+(i>>2)]=1}
+   }
+  }
+ }
+ // Phase 0 executes the whole source pass locally. Phase 1 produces
+ // the lattice in the worker. Phase 2 completes the same lattice in place.
+ if(phase!==2){
  const reuse=steady(f,sim,gx,gy);
- let roots=f.roots,count=0,primary=false;
+ let roots=f.roots,count=0;
  fed.fill(0);
  if(reuse){
   count=f.count;mask.set(f.warm);
@@ -2219,6 +2255,7 @@ function fireSources(f,sim,particles,gx,gy,time){
     (tune.undo4||(f.cacheBytes+=mask.length*5+area.byteLength+embers.size*24)<=12*1024*1024);
    let tile,offset=count,changed=false;
    if(still){
+    kernel?.flush(skin,W);
     const map=f.staticSources??=new WeakMap();
     tile=map.get(b);
     if(tile&&tile.embers===embers&&tile.mesh===o.mesh&&tile.count===embers.size&&tile.x===dx&&tile.y===dy&&
@@ -2247,7 +2284,9 @@ function fireSources(f,sim,particles,gx,gy,time){
     for(let j=Math.max(1,Math.ceil(py-.7*sc));j<=Math.min(H-2,py+.7*sc);j++)
      for(let i=Math.max(1,Math.ceil(px-.7*sc));i<=Math.min(W-2,px+.7*sc);i++)mask[j*W+i]=1
    }
-   for(const [id,age] of embers){
+   let index=0;
+   for(const cell of o.order148||embers){
+    const id=o.order148?cell:cell[0],age=o.order148?o.ages[index++]:cell[1];
     const t=age/life;
     if((tile&&!changed||f.until&&!f.ageSensitive)&&(.37+age*interval/plume.rise<1||t+advance>=end-plume.fade)){
      changed=true;f.ageSensitive=true
@@ -2276,7 +2315,12 @@ function fireSources(f,sim,particles,gx,gy,time){
     if(xi<f.sl)f.sl=xi;if(xe>f.sr)f.sr=xe;if(yi<f.st)f.st=yi;if(ye>f.sb)f.sb=ye;
     if(tile){tile.l=Math.min(tile.l,xi);tile.r=Math.max(tile.r,xe);tile.t=Math.min(tile.t,yi);tile.b=Math.max(tile.b,ye)}
     const gain=density*strength;
-    for(let j=yi;j<=ye;j++){
+    if(kernel){
+     const data=kernel.data;let n=kernel.used;
+     data[n++]=px;data[n++]=py;data[n++]=inv;data[n++]=gain;
+     data[n++]=xi;data[n++]=xe;data[n++]=yi;data[n++]=ye;
+     kernel.used=n
+    }else for(let j=yi;j<=ye;j++){
      const a=1-(py-j)*(py-j)*inv;
      for(let q=xi;q<=xe;q++){
       const v=a-(px-q)*(px-q)*inv;
@@ -2300,10 +2344,12 @@ function fireSources(f,sim,particles,gx,gy,time){
     roots[count++]=vx-omega*(py-dy);roots[count++]=vy+omega*(px-dx)
    }
    if(tile){
+    kernel?.flush(skin,W);
     tile.jets=roots.slice(offset,count);tile.dynamic=changed;
     area=f.area;mask=f.mask;skin=f.skin;addProjection(f,tile)
    }
   }
+  kernel?.flush(skin,W);
   if(f.sources&&f.until){
    f.count=count;(f.warm??=new Uint8Array(mask.length)).set(mask)
   }else f.until=0
@@ -2373,37 +2419,6 @@ function fireSources(f,sim,particles,gx,gy,time){
   }
  }
  // The solver has already consumed gusts. Sample the moving air locally.
- function flow(x,y,vx,vy,power,wind=false){
-  const px=x/grid,py=y/grid,r=wind?2.3:4;
-  const x0=Math.max(0,Math.ceil(px-r)),x1=Math.min(nx-1,Math.floor(px+r));
-  const y0=Math.max(0,Math.ceil(py-r)),y1=Math.min(ny-1,Math.floor(py+r));
-  for(let j=y0;j<=y1;j++)for(let i=x0;i<=x1;i++){
-   const k=j*nx+i,dx=px-i,dy=py-j;
-   if(wind){
-    const t=1-(dx*dx+dy*dy)/5;
-    if(t>0){const w=power*t*t;fx[k]+=vx*w;fy[k]+=vy*w;weight[k]+=w}
-    continue
-   }
-   const side=(-gy*dx+gx*dy)*grid/unit,h=-(gx*dx+gy*dy)*grid/unit;
-   const w=gx||gy?1-side*side*.45-(h-.59)*(h-.59)*1.04:1-(dx*dx+dy*dy)/5;
-   if(w<=0)continue;
-   const z=w*power,drag=Math.max(.035,plume.point-h*.31);
-   const pull=side*Math.min(plume.pull,Math.max(.15,.83+2.6*h));
-   fx[k]+=(vx*drag-gy*pull)*z;fy[k]+=(vy*drag+gx*pull)*z;weight[k]+=z
-  }
- }
- function feed(x,y,r,power){
-  if(power<.033)return;
-  const x0=Math.max(1,Math.ceil(x-r)),x1=Math.min(W-2,Math.floor(x+r));
-  const y0=Math.max(1,Math.ceil(y-r)),y1=Math.min(H-2,Math.floor(y+r)),inv=1/(r*r);
-  for(let j=y0;j<=y1;j++){
-   const h=1-(y-j)*(y-j)*inv;
-   for(let i=x0;i<=x1;i++){
-    const v=power*(h-(x-i)*(x-i)*inv),k=j*W+i;
-    if(v>out[k]){if(primary&&mask[k]===1)mask[k]=3;out[k]=v;fed[(j>>2)*tw+(i>>2)]=1}
-   }
-  }
- }
  for(let a=0;a<count;a+=6){
   const x=roots[a],y=roots[a+1],sc=roots[a+2],reach=Math.max(1.2,sc*1.12);
   if(gx||gy){
@@ -2435,6 +2450,8 @@ function fireSources(f,sim,particles,gx,gy,time){
   (f.sy??=new Float32Array(fy.length)).set(fy);
   (f.sw??=new Float32Array(weight.length)).set(weight)
  }
+ }
+ if(phase===1)return;
  // Rasterise cold obstacles before adding independent sparks. A torch
  // touching a cold plate is visible on the plate but cannot flow through it.
  for(const body of sim.bodies){
@@ -2734,7 +2751,51 @@ function transportCPU(f,time,dt,smoke,gm,bx,by){
   f.prev=out;f.next=old;f.on=l<r;
   if(f.on)presentCPU(f,l-1,top-1,r,bottom)
 }
-function firelight(c,particles,s,time,sim,renderer){
+function fieldSize148(sim,s){
+ const budget=plume.pixels;
+ const step=Math.max(s/plume.detail,Math.sqrt(sim.w*sim.h/budget),1);
+ const W=Math.ceil(sim.w/step)+2,H=Math.ceil(sim.h/step)+2,unit=s/step;
+ return {step,W,H,unit}
+}
+function wind148(f,sim,dt){
+  // Let the emitter, convergence, colour and air rotate together. Keep
+  // the old wake in world coordinates, even as the driving force fades.
+  const g=sim.engine.gravity,force=Math.hypot(g.x,g.y);
+  const gain=force?Math.min(1.25,1/force):0,keep=f.on?Math.exp(-dt*8):0;
+  let bx=(f.bx||0)*keep-g.x*gain*(1-keep),by=(f.by||0)*keep-g.y*gain*(1-keep);
+  if(Math.abs(bx+g.x*gain)+Math.abs(by+g.y*gain)<.001){bx=-g.x*gain;by=-g.y*gain}
+
+  const gm=Math.hypot(bx,by),gx=gm?bx/gm:0,gy=gm?by/gm:0;
+  return {bx,by,gx,gy,gm}
+}
+function firePlan148(sim){
+ const time=sim.t,s=sim.size,old=flames.get(sim);
+ if(!(s>0&&sim.w>0&&sim.h>0)||old&&time>=old.t&&time-old.t<1/60-1e-6)return;
+ let cells=0;
+ for(const b of sim.bodies){
+  if(!b.art.fire||b.pocket)continue;
+  if(b.art.charring||!b.art.embers?.size)return;
+  cells+=b.art.embers.size
+ }
+ if(!cells)return;
+ const {W,H,step,unit}=fieldSize148(sim,s);
+ const reset=!old||time<old.t||time-old.t>.2||old.bodies!==sim.bodies;
+ // A resize may require reading the old field once. Keep the existing
+ // handoff in firelight, then resume parallel work on the next step.
+ if(!reset&&(old.W!==W||old.H!==H||step!==old.step||unit!==old.unit))return;
+ const f=reset?{on:false,t:time-1/60}:old;
+ const grid=Math.max(3,unit*plume.grid);
+ const {woodInterval,coalInterval,brittleAt}=Shapes.Ash.config;
+ return {W,H,step,unit,grid,nx:Math.ceil(W/grid)+3,ny:Math.ceil(H/grid)+3,
+  tw:Math.ceil(W/4),th:Math.ceil(H/4),reset,cells,config:{woodInterval,coalInterval,brittleAt},
+  ...wind148(f,sim,Math.min(.05,time-f.t))}
+}
+function workerSource148(){
+ return [steady,swirl,makeEddies148,gather,burners,sourcesWorthCaching,addProjection,fireSources]
+  .map(fn=>fn.toString()).join('\n')+
+  '\nconst plume='+JSON.stringify(plume)+',eddies=makeEddies148(),fireSine=new Float32Array(1024);'
+}
+function firelight(c,particles,s,time,sim,renderer,work){
  if(renderer)renderer.fireDrawn=false;
  const gpu=renderer&&!renderer.failed&&!renderer.fireFault&&typeof FireGL!=='undefined'?renderer:null;
  let f=flames.get(sim);
@@ -2759,9 +2820,7 @@ function firelight(c,particles,s,time,sim,renderer){
  const crowded=busy&&(sources>=(f?.crowded?8:14)||!!(f?.crowded&&!active));
 
  const slab=busy&&!crowded&&(cells>(f?.slab?3450:4850)||!!(f?.slab&&!active));
- const budget=plume.pixels;
- const step=Math.max(s/plume.detail,Math.sqrt(sim.w*sim.h/budget),1);
- const W=Math.ceil(sim.w/step)+2,H=Math.ceil(sim.h/step)+2,unit=s/step;
+ const {step,W,H,unit}=fieldSize148(sim,s);
  const reset=!f||time<f.t||time-f.t>.2||f.bodies!==sim.bodies;
  if(reset||f.W!==W||f.H!==H||f.step!==step||f.unit!==unit){
   const old=f;
@@ -2773,16 +2832,12 @@ function firelight(c,particles,s,time,sim,renderer){
  f.busy=busy;f.crowded=crowded;f.slab=slab;
  if(time-f.t>1/60-1e-6){
   const dt=Math.min(.05,time-f.t);f.t=time;
-  // Let the emitter, convergence, colour and air rotate together. Keep
-  // the old wake in world coordinates, even as the driving force fades.
-  const g=sim.engine.gravity,force=Math.hypot(g.x,g.y);
-  const gain=force?Math.min(1.25,1/force):0,keep=f.on?Math.exp(-dt*8):0;
-  let bx=(f.bx||0)*keep-g.x*gain*(1-keep),by=(f.by||0)*keep-g.y*gain*(1-keep);
-  if(Math.abs(bx+g.x*gain)+Math.abs(by+g.y*gain)<.001){bx=-g.x*gain;by=-g.y*gain}
+  const {bx,by,gx,gy,gm}=wind148(f,sim,dt);
   f.bx=bx;f.by=by;
-  const gm=Math.hypot(bx,by),gx=gm?bx/gm:0,gy=gm?by/gm:0;
-  f.next.fill(0);
-  fireSources(f,sim,particles,gx,gy,time);
+  if(!work?.sources(f,sim,particles,gx,gy,time,fireSources)){
+   f.next.fill(0);
+   fireSources(f,sim,particles,gx,gy,time)
+  }
   const {mask}=f;
   // Cool the field locally, including the wake left by doused wood.
   for(const p of sim.water.drops)if(!p.fluid){
@@ -2840,7 +2895,7 @@ function batchable(b,o,filled,metal,renderer,live){
  return !live&&renderer.solids&&o.mesh&&
   (b.label==='stone'&&o.sheet||['iron','brick','plastic','rubber'].includes(b.label))
 }
-function draw(c,sim,preview,metal,renderer=null){
+function draw(c,sim,preview,metal,renderer=null,work=null){
  const {w,h,bodies,particles,rings,size:s}=sim;
  detailLoss=0;
  pixelScale=Math.abs(c.getTransform?.()?.a)||1;paintBudget=24;paintFrame++;
@@ -2874,7 +2929,7 @@ function draw(c,sim,preview,metal,renderer=null){
  // Render jelly as a translucent skin above its contents.
  const filled=new Set(bodies.filter(b=>b.pocket).map(b=>b.pocket.host));
  const ordered=filled.size?[...bodies.filter(b=>!filled.has(b)),...filled]:bodies;
- renderer?.prepare(c,ordered,filled,Shapes);
+ if(!work?.sheetReady)renderer?.prepare(c,ordered,filled,Shapes);
  for(let b of ordered){
   if(b.label==='hole')continue;
   const {x,y}=b.position,o=b.art;
@@ -2967,7 +3022,7 @@ function draw(c,sim,preview,metal,renderer=null){
   c.strokeStyle='rgba(255,154,38,'+(.65-r.t*1.65)+')';c.lineWidth=2+s*(.39-r.t)*.32;
   c.beginPath();c.arc(r.x,r.y,s*(.42+7*r.t),0,Math.PI*2);c.stroke()
  }
- firelight(c,particles,s,sim.t,sim,renderer);
+ firelight(c,particles,s,sim.t,sim,renderer,work);
  if(!renderer?.fx||!EffectBatch.run(renderer,c,particles.length+(sim.ashFx?.length||0)+11*bodies.length,
     'fx',sparkStamp,pass=>effects(pass,c,sim)))drawParticles(c,sim);
  c.globalAlpha=1;
@@ -3053,5 +3108,5 @@ function makeAshAudio(read,remember,toast){
  }
  return {unlock,play,toggle,get muted(){return muted}}
 }
-return {badge,draw,range,ink,sandAccelerated,makeAshAudio};
+return {badge,draw,range,ink,sandAccelerated,makeAshAudio,firePlan148,workerSource148};
 })();

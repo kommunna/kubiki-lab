@@ -75,9 +75,11 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
 <script src="../contours.js?v=131"></script>
 <script src="../rigid.js?v=137"></script>
 <script src="../physics.js?v=137"></script>
-<script src="../art.js?v=147.3"></script>
-<script src="../wood-gl.js?v=147.3"></script>
+<script src="../art.js?v=148"></script>
+<script src="../wood-gl.js?v=148"></script>
 <script src="../fire-gl.js?v=147.3"></script>
+<script src="../skin148.js?v=148"></script>
+<script src="../compute148.js?v=148"></script>
 <script src="../passes.js?v=147.3"></script>
 <script src="../meter.js?v=125"></script>
 <script src="avalanche.js?v=81"></script>
@@ -97,10 +99,13 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
   }catch(e){fallback(e.message)}
  }
  const el=k=>document.getElementById(k),ctx=el('screen').getContext('2d'),menu=el('scene');
+ const compute=new Compute148();
+ const cfg=new URLSearchParams(location.search);
+ compute.set(cfg.get('simd')==='1',cfg.get('worker')==='1');
  const keys=['rate','physics','paint','tail'];
- let id,active=false;
+ let id,active=false,revision=0;
  function start(){
-  cancelAnimationFrame(id);active=true;
+  compute.invalidate();const generation=++revision;cancelAnimationFrame(id);active=true;
   const kind=menu.value,lane=kind==='lane',end=lane?90:180;
   el('moisture').disabled=lane;
   const moisture=Number(el('moisture').value)/100;
@@ -109,24 +114,24 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
   const times=[];
   for(const key of keys)el(key).textContent='—';
   el('progress').max=end;el('progress').value=0;
-  el('info').textContent=lane?'Кубик проходит 780 пикселей за шаг по пустой полосе. Нижние стопки ещё немного оседают под собственным весом.':'Поле 1280 × 720, 10 000 песчинок. Разрешение слоя песка и число проходов по контактам меняются автоматически, как в игре.';
+  el('info').textContent=lane?'Кубик проходит 780 пикселей за шаг по пустой полосе. Нижние стопки ещё немного оседают под собственным весом.':'Поле 1280 × 720, 10 000 песчинок. Детализация постоянна. Новые вычисления огня без горения простаивают.';
   el('detail').textContent='';
   el('status').textContent=lane?'Собираем стопки…':'Ждём оседания песка…';
-  function ready(){
+  async function ready(){
    const begin=performance.now();
    do{
     if(!scene.warm()){
      if(moisture)for(const p of q.items)q.setMoisture(p,moisture,s.t);
-     scene.mount();Art.draw(ctx,s,null,null,renderer);
+     scene.mount();await compute.draw(ctx,s,null,null,renderer);if(generation!==revision)return;
      el('status').textContent='Разогрев…';
      id=requestAnimationFrame(frame);return
     }
     if(++warm>800){active=false;el('status').textContent='Поле не успело осесть. Повторите опыт.';return}
    }while(performance.now()-begin<12);
-   Art.draw(ctx,s,null,null,renderer);
+   await compute.draw(ctx,s,null,null,renderer);if(generation!==revision)return;
    id=requestAnimationFrame(ready)
   }
-  function frame(now){
+  async function frame(now){
    if(last==null){last=now;id=requestAnimationFrame(frame);return}
    const interval=Math.max(0,now-last);last=now;
    if(pending){
@@ -151,12 +156,17 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
     scene.move(tick++);s.tick();count++
    }
    const middle=performance.now();
-   Art.draw(ctx,s,null,null,renderer);
+   await compute.draw(ctx,s,null,null,renderer);if(generation!==revision)return;
    const finish=performance.now();
-   if(renderer&&tick%10===0){
+   if(tick%10===0){
+    let display='Canvas';
+    if(renderer){
     const d=renderer.stats;
-    el('backend').textContent='WebGL 2 · Грани '+renderer.batched+' · Волокна '+renderer.marks+
+    display='WebGL 2 · Грани '+renderer.batched+' · Волокна '+renderer.marks+
      (d.fields?' · Песок на GPU '+d.fields:'')+(d.shadow?' · Тени '+d.shadow:'')
+    }
+    el('backend').textContent=display+' · '+compute.label+
+    ' · SIMD '+compute.stats.calls+' · Заданий '+compute.stats.applied+(compute.status?' · '+compute.status:'');
    }
    budget.sample(s,count,middle-begin,finish-middle);
    scene.measure();el('progress').value=tick;
@@ -168,6 +178,7 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
  menu.onchange=el('moisture').onchange=start;
  el('controls').onsubmit=e=>{e.preventDefault();start()};
  document.addEventListener('visibilitychange',()=>{
+  compute.visibility(document.hidden);
   if(!active)return;
   if(document.hidden)cancelAnimationFrame(id);else start()
  });

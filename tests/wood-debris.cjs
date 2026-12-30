@@ -108,11 +108,18 @@ if(require.main===module){
  assert(Math.abs(falling.bodies.reduce((m,p)=>m+p.mass,0)-original)<1e-6);
  for(const j of falling.lab.joints)assert(falling.bodies.includes(j.bodyA)&&falling.bodies.includes(j.bodyB));
  // Lower-energy repeated blows still produce ordinary physical chips.
- const busy=chips(S,24,true);
- for(let i=0;i<176;i++)busy.add('wood',1030+65*(i%11),70+66*Math.floor(i/11));
- assert.equal(busy.bodies.length,200);tick(busy,137);
- assert.equal(busy.bodies.filter(b=>b.art.fade>0).length,24);
- tick(busy,70);assert.equal(busy.bodies.length,176);
+ // The original v115 assertion expected crowding to age every chip
+ // faster. Insist on the full v147.3 lifetime even in a 200-body scene.
+ for(const Engine of [archiveEngine(147.3),S]){
+  const busy=chips(Engine,24,true);
+  for(let i=0;i<176;i++)busy.add('wood',1030+65*(i%11),70+66*Math.floor(i/11));
+  let elapsed=0;
+  for(const [step,count,fading] of [[0,200,0],[137,200,0],[207,200,0],[280,200,24],[360,176,0]]){
+   tick(busy,step-elapsed);elapsed=step;
+   assert.equal(busy.bodies.length,count);
+   assert.equal(busy.bodies.filter(b=>b.art.fade>0).length,fading)
+  }
+ }
  const sim=impact(24,true),chip=sim.bodies.find(b=>b.art.chipAge!=null);
  assert(chip&&chip.art.mesh.cells.size===43);
  const piece=sim.shapes.create(sim,'wood','rectangle',{x:790,y:100,w:15,h:15},{seed:91});

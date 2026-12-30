@@ -218,7 +218,7 @@ class WoodGL {
  // once per hot body. Place their *projected* extents side by side, so
  // overlapping shards cannot paint into a neighbour's clip. Sorting only
  // affects placement in scratch space, never order on the world canvas.
- prepare(c,bodies,filled,shapes){
+ prepare(c,bodies,filled,shapes,early=false){
   this.materialHits=this.batched=this.marks=0;this.tiles.clear();
   if(this.failed||c.globalAlpha!==1||c.globalCompositeOperation!=='source-over')return;
   const view=c.getTransform();
@@ -273,7 +273,7 @@ class WoodGL {
    this.submit(n);
    // One WebGL source import for the entire sheet. Keep integer device
    // coordinates and the original per-body even-odd clips on the receiver.
-   if(this.stage&&tiles.length>1){
+   if(this.stage&&(tiles.length>1||early)){
     const sheet=this.sheet??=new OffscreenCanvas(width,y+row);
     if(sheet.width<width)sheet.width=Math.ceil(width/64)*64;
     if(sheet.height<y+row)sheet.height=Math.ceil((y+row)/64)*64;
@@ -282,7 +282,7 @@ class WoodGL {
      g.globalCompositeOperation='copy';
      g.drawImage(this.canvas,0,0,width,y+row,0,0,width,y+row);
      this.snapshot=sheet
-    }
+    }else if(early)this.snapshot=this.canvas.transferToImageBitmap()
    }
    for(const tile of tiles)this.tiles.set(tile.body,tile)
   }catch(e){this.fail(e.message)}

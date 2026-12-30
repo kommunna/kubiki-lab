@@ -58,7 +58,17 @@ function counts(s){
  for(const p of s.engine.pairs.list)if(p.isActive)pairs++;
  return {n:s.bodies.length,active,sleep:s.bodies.length-active,parts,pairs,fire,cells,ash,grains:s.pbd.items.length}
 }
-module.exports={setup,engine,seed,steer,controller,plan,counts,Canvas};
+// Exact replay checkpoint for validation only. Never serialise this state
+// on a timed frame or send it to the worker.
+function state148(s){
+ return JSON.stringify([s.t,counts(s),s.bodies.map(b=>{
+  const o=b.art;
+  return [b.position.x,b.position.y,b.angle,b.velocity.x,b.velocity.y,b.angularVelocity,
+   b.isSleeping,b.mass,b.inertia,o.fire,o.heat,o.burnRevision,o.charTime,
+   o.embers&&Array.from(o.embers),o.charred&&Array.from(o.charred),o.damp&&Array.from(o.damp)]
+ })])
+}
+module.exports={setup,engine,seed,steer,controller,plan,counts,state148,Canvas};
 if(require.main===module){
  const E=engine(+process.argv[2]||143,{diag:process.argv.includes('diag')}),s=setup(E),ctrl=controller(s);
  let last=0,start=performance.now();

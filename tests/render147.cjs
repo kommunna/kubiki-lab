@@ -49,8 +49,8 @@ for(const [name,Type,stride] of [
  data[data.length-1]=1;update();assert.equal(calls.at(-1),1)
 }
 for(const file of ['index','test']){
- const archive=read('versions/v147.3/'+file+'.html');
- for(const name of ['wood-gl','fire-gl','passes','art'])assert.ok(archive.includes(read(name+'.js')),name);
+ const archive=read('versions/v148/'+file+'.html');
+ for(const name of ['wood-gl','fire-gl','passes','art','skin148','compute148'])assert.ok(archive.includes(read(name+'.js')),name);
  assert.ok(!/<script [^>]*src=/.test(archive))
 }
 console.log('OK: full detail, clock, six maps, disappearance, dense updates, both archives');
