@@ -188,17 +188,20 @@ for(const side of [false,true]){
  console.log('standard ash, mixed sand, sleep, gravity, plow and blast OK')
 }
 {
- // A simultaneous shock must drain the queue, not discard excess hits.
- const s=new S(960,580,60);seed=175;
- for(let j=0;j<4;j++)sample(s,350+75*j,550);
- tick(s,220);
- const total=s.bodies.length,cap=A.Ash.config.maxDeposits;
- assert(total>cap&&s.bodies.every(b=>b.art.brittle));
- s.blast(465,500,false,false);tick(s);
- assert.equal(s.bodies.length,total-cap);
- assert(s.bodies.every(b=>b.art.coalBlow&&s.engine.world.bodies.includes(b)));
- tick(s,Math.ceil(total/cap));
- assert(!s.bodies.length&&!s.engine.world.bodies.some(b=>b.label==='wood'));
- assert(s.pbd.items.length>=20&&s.pbd.items.length<=30);
- console.log('batched impacts',total,cap,s.pbd.items.length)
+ // The v148 solver already has no maxDeposits queue. Every eligible
+ // hit must be processed in this step, including the last one.
+ const counts=[];
+ for(const Engine of [require('../tools/reference.cjs')(148).Sandbox,S]){
+  const s=new Engine(960,580,60);seed=175;
+  for(let j=0;j<4;j++)sample(s,350+75*j,550);
+  tick(s,220);
+  const total=s.bodies.length;
+  assert.equal(total,32);assert(s.bodies.every(b=>b.art.brittle));
+  s.blast(465,500,false,false);tick(s);
+  assert(!s.bodies.length&&!s.engine.world.bodies.some(b=>b.label==='wood'));
+  assert(s.pbd.items.length>=20&&s.pbd.items.length<=30);
+  counts.push(s.pbd.items.length)
+ }
+ assert.equal(counts[0],counts[1]);
+ console.log('simultaneous shock, ash grains',counts)
 }

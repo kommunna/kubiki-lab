@@ -201,6 +201,126 @@ function separated(a,b){
 // vertices directly, without allocating per-axis vectors or intervals.
 // Keep the axis order, ties and support convention of Matter.js 0.20
 // (Liam Brummitt, MIT, vendor/Matter-LICENSE.txt) for its impulse cache.
+const opt149_2=true;
+const opt149_3=true;
+// Self intervals are valid only during this search. A refit or restore
+// can reuse IDs (or even part objects), so no interval crosses a frame.
+const own149=new WeakMap();
+function range149(p,frame){
+ let entry=own149.get(p);
+ const axes=p.axes,n=axes.length;
+ if(!entry||entry.data.length<n*2){
+  entry={frame:-1,data:new Float64Array(n*2)};own149.set(p,entry)
+ }
+ if(entry.frame!==frame){
+  entry.frame=frame;
+  for(let i=0;i<n;i++){
+   const h=axes[i],v=p.vertices;
+   let lo=Infinity,hi=-Infinity;
+   for(let j=0;j<v.length;j++){
+    const t=h.x*v[j].x+h.y*v[j].y;
+    if(t<lo)lo=t;if(t>hi)hi=t
+   }
+   entry.data[i*2]=lo;entry.data[i*2+1]=hi
+  }
+ }
+ return entry.data
+}
+function span149(interval,i,h,v){
+ let lo=Infinity,hi=-Infinity;
+ for(let j=0;j<v.length;j++){
+  const t=h.x*v[j].x+h.y*v[j].y;
+  if(t<lo)lo=t;if(t>hi)hi=t
+ }
+ return Math.min(interval[2*i+1]-lo,hi-interval[2*i])
+}
+function hinted149(p,q,w){
+ const left=range149(p,w.frame),right=range149(q,w.frame);
+ // Remember just an ordinal. Always test it on a current axis and
+ // current vertices. Even a stale hint cannot eliminate a live contact.
+ const map=w.separation??=new WeakMap();
+ let hints=map.get(p);
+ const last=hints?.get(q);
+ if(last){
+  const side=last<0,i=Math.abs(last)-1,h=(side?q:p).axes[i];
+  if(h&&span149(side?right:left,i,h,(side?p:q).vertices)<=0){w.cached++;return 0}
+ }
+ let depth=Infinity,normal;
+ for(let side=0;side<2;side++){
+  const axes=(side?q:p).axes,other=(side?p:q).vertices,own=side?right:left;
+  let best=Infinity,axis;
+  for(let j=0;j<axes.length;j++){
+   const overlap=span149(own,j,axes[j],other);
+   if(overlap<=0){
+    if(!hints)map.set(p,hints=new WeakMap());
+    hints.set(q,side?-1-j:j+1);return 0
+   }
+   if(overlap<best){best=overlap;axis=axes[j]}
+  }
+  if(best<=depth){depth=best;normal=axis}
+ }
+ w.axis=normal;
+ return depth
+}
+// The common one-piece fracture has a triangular or quadrilateral
+// contact proxy. Use its packed record and the original support objects.
+function shard149(a,b,det){
+ const p=a.parts[1],q=b.parts[1],w=det.contours;
+ if(separated(p.bounds,q.bounds))return;
+ // The original tri/quad kernel reads live corners directly. Packing
+ // these tiny pairs costs more than skipping the compound traversal.
+ return collide(p,q,det,measure(p,q,w))
+}
+// The stock shape has 16 vertices and 8 axes. Only independent
+// projections run in SIMD. Resolve supports, events and impulses in order.
+const capacity149=512;
+function make149(){
+ try{
+  if(!root.sat149)return null;
+  const bytes=Uint8Array.from(atob(root.sat149),c=>c.charCodeAt(0));
+  const {sat,memory}=new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+  memory.grow(Math.ceil((capacity149*(24+2*512))/65536)-1);
+  return {sat,f:new Float64Array(memory.buffer),i:new Int32Array(memory.buffer),
+   poses:new WeakMap(),a:[],b:[],n:0,stamp:0,calls:0,pairs:0}
+ }catch{return null}
+}
+function address149(batch,p){
+ let item=batch.poses.get(p);
+ if(!item){item={stamp:-1,offset:0};batch.poses.set(p,item)}
+ if(item.stamp!==batch.stamp){
+  const f=batch.f,d=batch.pos;batch.pos+=64;
+  item.offset=d*8;item.stamp=batch.stamp;
+  for(let j=0;j<16;j++){
+   const v=p.vertices[j];f[d+j]=v.x;f[d+16+j]=v.y
+  }
+  for(let j=0,k=d+32;j<8;j++,k+=4){
+   const h=p.axes[j];f[k]=h.x;f[k+1]=h.y;f[k+2]=Infinity
+  }
+ }
+ return item.offset
+}
+function push149(batch,p,q){
+ const k=batch.n++;
+ if(!k){batch.pos=capacity149*3;batch.stamp++}
+ batch.a[k]=p;batch.b[k]=q;
+ batch.i[k*6]=address149(batch,p);batch.i[k*6+1]=address149(batch,q)
+}
+function flush149(batch,det,n){
+ const w=det.contours,out=det.collisions;
+ try{batch.sat(batch.n);batch.calls++;batch.pairs+=batch.n}
+ catch{batch.failed=true;w.batch149=null}
+ for(let k=0;k<batch.n;k++){
+  const p=batch.a[k],q=batch.b[k],depth=batch.f[k*3+1];
+  batch.a[k]=batch.b[k]=null;
+  if(!depth&&!batch.failed)continue;
+  const axis=batch.i[k*6+4];
+  w.axis=(axis<8?p:q).axes[axis&7];
+  const c=batch.failed?collide(p,q,det):collide(p,q,det,depth);
+  if(c){c.face=n;out[n++]=c}
+ }
+ batch.n=0;return n
+}
+
 function measure(p,q,hit,gap=0){
  const a=p.vertices,b=q.vertices,an=a.length,bn=b.length;
  const a0=a[0],a1=a[1],a2=a[2],b0=b[0],b1=b[1],b2=b[2];
@@ -249,9 +369,15 @@ function insideConvex(vertices,p){
 function supports(a,b,nx,ny,out,count){
  const vertices=b.vertices,c=a.position,len=vertices.length;
  let top=0,best=Infinity;
+ // A cached corner is a hint, never a bound. Validate ties in original
+ // order and leave tiny polygons on their tight straight scan.
+ const old=opt149_2&&len>=8&&out[count];
+ if(old&&vertices[old.index]===old){
+  top=old.index;best=nx*(c.x-old.x)+ny*(c.y-old.y)
+ }
  for(let i=0;i<len;i++){
   const v=vertices[i],d=nx*(c.x-v.x)+ny*(c.y-v.y);
-  if(d<best){best=d;top=i}
+  if(d<best||d===best&&i<top){best=d;top=i}
  }
  const first=vertices[top],prev=vertices[top?top-1:len-1],next=vertices[top+1===len?0:top+1];
  const neighbour=nx*(c.x-next.x)+ny*(c.y-next.y)<nx*(c.x-prev.x)+ny*(c.y-prev.y)?next:prev;
@@ -287,7 +413,7 @@ function pick(a,i,b,j,c,vertices,nx,ny,out,count){
  if(count<2&&insideRecord(a,i,b[other],b[other+1]))out[count++]=vertices[(other-start)/2];
  return count
 }
-function collide(p,q,det,depth=measure(p,q,det.contours),u,i,v,j){
+function collide(p,q,det,depth=opt149_2&&p.vertices.length>=8&&q.vertices.length>=8?hinted149(p,q,det.contours):measure(p,q,det.contours),u,i,v,j){
  const work=det.contours;
  if(!depth)return null;
  const a=p.id<q.id?p:q,b=p.id<q.id?q:p;
@@ -727,6 +853,11 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
  work.indexed=work.cached=work.pruned=0;
  work.frame=frame;work.possible=work.tested=work.exact=work.reused=work.rebuilt=0;
  bodies.sort(byLeftEdge);
+ let batch=null;
+ if(opt149_3&&bodies.length>=96){
+  if(work.batch149===undefined)work.batch149=make149();
+  batch=work.batch149
+ }
  for(let i=0;i<bodies.length;i++){
   const a=bodies[i],box=a.bounds,fixed=a.isStatic||a.isSleeping;
   for(let j=i+1;j<bodies.length;j++){
@@ -735,6 +866,17 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
    if(box.max.y<other.min.y||box.min.y>other.max.y||fixed&&(b.isStatic||b.isSleeping)||
       !Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
    const x=a.parts.length,y=b.parts.length;
+   if(batch&&!batch.failed&&x===1&&y===1&&a.vertices.length===16&&b.vertices.length===16&&a.axes.length===8&&b.axes.length===8){
+    push149(batch,a,b);
+    if(batch.n===capacity149)n=flush149(batch,det,n);
+    continue
+   }
+   if(batch?.n)n=flush149(batch,det,n);
+   if(opt149_3&&x===2&&y===2&&a.parts[1].vertices.length<=4&&b.parts[1].vertices.length<=4){
+    const c=shard149(a,b,det);
+    if(c){c.face=n;out[n++]=c}
+    continue
+   }
    if(x===1&&y===1){
     const c=collide(a,b,det);
     if(c){c.face=n;out[n++]=c}
@@ -759,6 +901,7 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
    }
   }
  }
+ if(batch?.n)n=flush149(batch,det,n);
  out.length=n;
  return out
 }

@@ -110,7 +110,7 @@ if(require.main===module){
  // Lower-energy repeated blows still produce ordinary physical chips.
  // The original v115 assertion expected crowding to age every chip
  // faster. Insist on the full v147.3 lifetime even in a 200-body scene.
- for(const Engine of [archiveEngine(147.3),S]){
+ for(const Engine of [archiveEngine(147.3),archiveEngine(148),archiveEngine(149),S]){
   const busy=chips(Engine,24,true);
   for(let i=0;i<176;i++)busy.add('wood',1030+65*(i%11),70+66*Math.floor(i/11));
   let elapsed=0;

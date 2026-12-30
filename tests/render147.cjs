@@ -48,8 +48,9 @@ for(const [name,Type,stride] of [
  device.sparse=true;data.fill(0);update();
  data[data.length-1]=1;update();assert.equal(calls.at(-1),1)
 }
-for(const file of ['index','test']){
- const archive=read('versions/v148/'+file+'.html');
+for(const v of [148,149])for(const file of ['index','test']){
+ const archive=read('versions/v'+v+'/'+file+'.html');
+ if(v===149)assert.ok(archive.includes(read('sat149.js')));
  for(const name of ['wood-gl','fire-gl','passes','art','skin148','compute148'])assert.ok(archive.includes(read(name+'.js')),name);
  assert.ok(!/<script [^>]*src=/.test(archive))
 }

@@ -10,6 +10,8 @@ const Flex=typeof require==="function"?require("./flex.js"):root.Flex;
 const Surface=typeof require==="function"?require("./surface.js"):root.Surface;
 // Test harness can replay cumulative stages in a separate JS realm.
 const tuning=root.__K144||{},stage=tuning.stages??7;
+const opt149_4=true;
+const opt149_6=true;
 const coordinate=stage>=1&&!tuning.no1;
 const separated=new WeakMap();
 // History retains immutable sheet sources, seam trees and material masks.
@@ -308,16 +310,32 @@ function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
  sim.contain(b)
 }
 function wakeNearby(sim,parts){
- const active=new Set(parts),gap=sim.size*.067;
+ const gap=sim.size*.067;
+ // Most simultaneous tears involve a moving pile with few sleepers.
+ // Scan sleepers once per wave, retaining their original scene order.
+ // If an event handler can change sleep state, use the live scan.
+ let candidates=sim.bodies;
+ const pool=opt149_4&&candidates.length>=24?sim.wakeScratch??=[]:null;
+ if(pool&&!pool.length){
+  let plain=true;
+  for(const other of candidates){
+   if(other.events?.sleepEnd?.length){plain=false;break}
+   if(other.isSleeping&&!other.isStatic&&!other.isSensor)pool.push(other)
+  }
+  if(plain&&!pool.length)return;
+  if(plain)candidates=pool;else pool.length=0
+ }
+ const active=new Set(parts);
  for(const a of active){
   const {min,max}=a.bounds;
-  for(const other of sim.bodies){
+  for(const other of candidates){
    if(other.isStatic||other.isSensor||!other.isSleeping||active.has(other))continue;
    const r=other.bounds;
    if(r.max.x<min.x-gap||r.min.x>max.x+gap||r.max.y<min.y-gap||r.min.y>max.y+gap)continue;
    Sleeping.set(other,false);active.add(other)
   }
  }
+ if(candidates===pool)pool.length=0
 }
 // A cursor point uses the very same material interpolation as the skin.
 // Invert the deformed point only on pickup, keep the binding off the body.
@@ -783,7 +801,7 @@ class MotionPatches {
   split.fill(0,0,length);
   for(const b of walls.list){
    const prev=walls.old.get(b);
-   if(prev.mesh!==b.art.mesh||!sim.bodies.includes(b))continue;
+   if(prev.mesh!==b.art.mesh||!(sim.liveBodies?sim.liveBodies.has(b):sim.bodies.includes(b)))continue;
    const dx=b.position.x-prev.x,dy=b.position.y-prev.y,angle=b.angle-prev.angle;
    if(Math.abs(dx)+Math.abs(dy)+Math.abs(angle)*b.art.s*(b.art.width+b.art.height)<sim.size*.012)continue;
    const co=Math.cos(angle),si=Math.sin(angle),{min,max}=b.bounds;
@@ -816,7 +834,7 @@ class MotionPatches {
 class ParticleWalls{
  constructor(){this.list=[];this.old=new WeakMap()}
  begin(sim){
-  this.list.length=0;
+  this.indexed=false;this.list.length=0;
   if(!sim.pbd.items.length&&!sim.water.drops.length)return;
   for(const b of sim.bodies){
    const o=b.art,m=o.mesh;
@@ -905,7 +923,7 @@ class ParticleWalls{
    if(prev.mesh!==b.art.mesh)continue;
    const dx=b.position.x-prev.x,dy=b.position.y-prev.y,angle=b.angle-prev.angle;
    if(Math.abs(dx)+Math.abs(dy)+Math.abs(angle)*b.art.s*(b.art.width+b.art.height)<sim.size*.012)continue;
-   if(!sim.bodies.includes(b))continue;
+   if(!(sim.liveBodies?sim.liveBodies.has(b):sim.bodies.includes(b)))continue;
    const co=Math.cos(angle),si=Math.sin(angle);
    // Exact relative path stays within the chord between current and old
    // transforms. Bound its rotation for every point in the world.
@@ -944,8 +962,36 @@ class ParticleWalls{
   }
   p.x=x;p.y=y
  }
+ // Index current wall bounds only for repeated PBD projections. The
+ // preceding moving-wall sweep always uses both original and final poses.
+ lanes149(sim){
+  this.indexed=false;
+  if(!opt149_6||this.list.length<24||sim.pbd.items.length<16)return;
+  const bins=this.lanes??=[],pitch=this.pitch149=sim.size*1.5;
+  const width=this.width149=Math.ceil(sim.w/pitch);
+  for(const a of bins)if(a)a.length=0;
+  for(let i=0;i<this.list.length;i++){
+   const {min,max}=this.list[i].bounds;
+   const lo=Math.max(0,Math.floor(min.x/pitch)),hi=Math.min(width-1,Math.floor(max.x/pitch));
+   for(let j=lo;j<=hi;j++)(bins[j]??=[]).push(i)
+  }
+  this.indexed=true
+ }
  clip(p,x0,y0,r){
   if(Math.abs(p.x-x0)+Math.abs(p.y-y0)<r*.7)return;
+  if(this.indexed){
+   const lane=Math.floor(x0/this.pitch149);
+   if(lane>=0&&lane<this.width149&&lane===Math.floor(p.x/this.pitch149)){
+    const bin=this.lanes[lane];
+    if(!bin)return;
+    for(const i of bin)if(traceWall(this.list[i],x0,y0,p.x,p.y,r,p)){
+     // The first correction can cross the edge of this lane.
+     for(let j=i+1;j<this.list.length;j++)traceWall(this.list[j],x0,y0,p.x,p.y,r,p);
+     break
+    }
+    return
+   }
+  }
   for(const b of this.list)traceWall(b,x0,y0,p.x,p.y,r,p)
  }
 }
@@ -1846,7 +1892,7 @@ function station(b,r,p){
 // Keep one undo record per gesture and refit the collider only on the
 // last sample (or fracture). Coordinates and the brush radius are in px.
 function displace(sim,b,from,to,radius){
- if(!deformable(b)||b.isStatic||b.pocket||!sim.bodies.includes(b))return;
+ if(!deformable(b)||b.isStatic||b.pocket||!(sim.liveBodies?sim.liveBodies.has(b):sim.bodies.includes(b)))return;
  const dist=Math.hypot(to.x-from.x,to.y-from.y);
  if(dist<.01)return;
  const existed=b.art.flex;
@@ -3633,6 +3679,22 @@ const Ash=(()=>{
   }
   return p.node
  }
+ // Stable, ordered material partition. Fuel age and wetness remain live
+ // until the instant of fracture. Never clone the sheet or reserve IDs.
+ function cutCells149(m,node,meshes){
+  const {nx,ny,d}=node;
+  const sets=[new Set(),new Set()];
+  for(const z of meshes){z.left=z.top=Infinity;z.right=z.bottom=-Infinity}
+  for(const id of m.cells){
+   const y=Y(id),x=id-y*stride,j=+((x+.5)*nx+(y+.5)*ny>d),z=meshes[j];
+   sets[j].add(id);
+   if(x<z.left)z.left=x;if(x>=z.right)z.right=x+1;
+   if(y<z.top)z.top=y;if(y>=z.bottom)z.bottom=y+1
+  }
+  if(!sets[0].size||!sets[1].size)return null;
+  meshes[0].cells=sets[0];meshes[1].cells=sets[1];
+  return sets
+ }
  function cutGeometry(b,m,node,ahead=false){
   const found=!tuning.undo2&&prepared.get(node);
   if(found&&found.mask===m&&!b.art.flex)return found;
@@ -3642,7 +3704,10 @@ const Ash=(()=>{
   if(!meshes.every(z=>z?.rects.length))return;
   for(const z of meshes)z.sheetCut=z.carbonCut=true;
   const value={mask:m,meshes};
-  if(ahead&&b.art.mesh)prepared.set(node,value);
+  if(ahead&&b.art.mesh){
+   if(opt149_4&&!b.art.flex)value.sets=cutCells149(m,node,meshes);
+   prepared.set(node,value)
+  }
   return value
  }
  function divide(sim,b,m,node,mechanical=false){
@@ -3651,20 +3716,19 @@ const Ash=(()=>{
   if(!geo)return false;
   prepared.delete(node);
   const {nx,ny,d}=node,{meshes}=geo;
-  const sets=[new Set(),new Set()],embers=b.art.embers;
-  for(const z of meshes){z.left=z.top=Infinity;z.right=z.bottom=-Infinity}
-  for(const id of m.cells){
-   const y=Y(id),x=id-y*stride,j=+((x+.5)*nx+(y+.5)*ny>d),z=meshes[j];
-   sets[j].add(id);
-   if(x<z.left)z.left=x;if(x>=z.right)z.right=x+1;
-   if(y<z.top)z.top=y;if(y>=z.bottom)z.bottom=y+1
-  }
-  if(!sets[0].size||!sets[1].size)return false;
-  meshes[0].cells=sets[0];meshes[1].cells=sets[1];
+  const sets=geo.sets||cutCells149(m,node,meshes),embers=b.art.embers;
+  if(!sets)return false;
   const {x,y}=b.position,vx=b.velocity.x,vy=b.velocity.y,omega=b.angularVelocity,mass=b.mass;
   const a=b.art.carbon,seed=a.seed;
   const hot=embers&&[new Map(),new Map()];
-  if(embers)for(const [i,age] of embers)hot[sets[0].has(i)?0:1].set(i,age);
+  if(embers){
+   // Move entries to a fresh child in insertion order. When there is no
+   // shared history, retain the first map instead of rebuilding both.
+   if(opt149_4&&!retained.has(embers)){
+    hot[0]=embers;
+    for(const [id,age] of embers)if(!sets[0].has(id)){hot[1].set(id,age);embers.delete(id)}
+   }else for(const [id,age] of embers)hot[sets[0].has(id)?0:1].set(id,age)
+  }
   const large=b.label==='wood'&&(b.art.largeFire||b.area>=config.largeArea*sq(sim.size));
   const parts=replace(sim,b,m,sets,'edit',meshes,hot);
   sim.cutCells+=m.cells.size;
@@ -4655,7 +4719,7 @@ function step(sim,b){
  if(o.fracturing){
   const hit=o.fracturing;o.fracturing=null;
   if(b.label==='coal'||b.label==='brick'||b.label==='stone')fracture(sim,b,hit);
-  if(!sim.bodies.includes(b))return
+  if(!(sim.liveBodies?sim.liveBodies.has(b):sim.bodies.includes(b)))return
  }
  if(o.relax?.elastic){
   if(sim.t>=o.relax.at)o.relax=null;
@@ -4789,7 +4853,7 @@ function project(m,b,a,base,contact,sim,fields){
  return out
 }
 function join(sim,a,b,contact){
- if(a===b||!sim.bodies.includes(a)||!sim.bodies.includes(b)||a.label!==b.label)return false;
+ if(a===b||!sim.bodies.includes(a)||!(sim.liveBodies?sim.liveBodies.has(b):sim.bodies.includes(b))||a.label!==b.label)return false;
  // Carry wet patches and combustion through the very same transform as
  // their material. In particular, never ignite the centre of a new stroke.
  const fields=[];

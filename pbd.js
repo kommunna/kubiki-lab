@@ -183,7 +183,37 @@ function routeBuffers(n){
   return {route,buffer:memory.buffer,result:new Int32Array(memory.buffer,0,2)}
  }catch{routeModule=null}
 }
+const opt149_5=true;
 class PressFlow {
+ // Reservation can move a grain one cell diagonally. Add all exits plus
+ // one further layer for a newly filled outlet. The mask is a union,
+ // not a rectangle containing two possibly distant ash deposits.
+ region149(sim){
+  const {W,H,sx,sy,items}=this;
+  if(!this.region||this.region.length!==W*H)this.region=new Uint8Array(W*H);
+  const a=this.region;a.fill(0);
+  for(const p of items){
+   const x=1+Math.floor(p.x/sx),y=1+Math.floor(p.y/sy);
+   const l=Math.max(1,x-3),r=Math.min(W-1,x+4);
+   for(let j=Math.max(1,y-3);j<=Math.min(H-2,y+3);j++)a.fill(1,j*W+l,j*W+r)
+  }
+  // guard() counts ALL openings along the blade, including remote
+  // ones. Keep its continuous sweep and its old pose unchanged.
+  if(sim.grab?.parts.length===1){
+   const b=sim.grab.parts[0].b,o=b.art;
+   if(!b.isSensor&&!b.pocket&&Math.max(o.width,o.height)*o.s>=sim.size){
+    const t=b.angle+(o.width>=o.height?0:Math.PI/2),c=Math.cos(t),s=Math.sin(t);
+    const normal=b.position.y*c-b.position.x*s;
+    for(let j=1;j<H-1;j++)for(let i=1;i<W-1;i++)
+     if(Math.abs((j-.5)*sy*c-(i-.5)*sx*s-normal)<=sx*.5+1e-8)a[j*W+i]=1
+   }
+  }
+  return a
+ }
+ interior149(k){
+  const {W,H,region:a}=this,i=k%W,j=(k/W)|0;
+  return (i===1||a[k-1])&&(i===W-2||a[k+1])&&(j===1||a[k-W])&&(j===H-2||a[k+W])
+ }
  prepare(sim,n){
   const pitch=sim.size*.104;
   const cols=Math.max(1,Math.floor(sim.w/pitch)),rows=Math.max(1,Math.floor(sim.h/pitch));
@@ -227,7 +257,8 @@ class PressFlow {
   // Bit order is east, west, south, north. Mark closed forward links
   // first, then replace these with bidirectional open links.
   free.fill(0);links.fill(0);
-  for(let j=1;j<H-1;j++)free.fill(1,j*W+1,(j+1)*W-1);
+  if(this.local149&&!occupancyOnly)free.set(this.region149(sim));
+  else for(let j=1;j<H-1;j++)free.fill(1,j*W+1,(j+1)*W-1);
   if(occupancyOnly){
    // During assign a grain may reserve one adjacent site. crowded
    // examines its 3x3 neighbourhood. The union therefore fits in
@@ -519,6 +550,9 @@ class PressFlow {
     path[len++]=k;k=dest
    }
   }
+  // Internal owner/path arrays are provisional. Stop before committing a
+  // grain to the outer ring. move() can then replay from original items.
+  if(this.local149&&!this.interior149(k)){this.expand149=true;return budget}
   this.changed(k);
   this.transfers+=len;
   for(let i=len-1;i>=0;i--){
@@ -557,13 +591,15 @@ class PressFlow {
   // over fights gravity. Keep single-slot precision next to a held tool.
   return amount-space>=(space<=3&&this.near[k]===2?1:4)
  }
- move(sand,sim,solids,press){
+ move(sand,sim,solids,press,whole=false){
   const {items}=sand;
   this.time=sim.t;this.items=items;this.prepare(sim,items.length);
   // A few grains of ash among many shards rarely need routing. The
   // initial assignment uses occupancy, not the transfer graph. Build
   // exactly the same links and guards if a transfer really starts.
   const lazy=(items.length<256||!options144.undo3)&&solids.length>=8&&items.every(p=>p.cinder);
+  this.local149=opt149_5&&!whole&&lazy&&items.length*20<this.free.length;
+  this.expand149=false;
   this.geometry(sim,solids,lazy);
   if(!lazy)this.guard(sim);
   const end=this.assign(items,solids);
@@ -589,6 +625,7 @@ class PressFlow {
     this.distances(true);this.cost.fill(0);budget=interval;
    }
    budget=this.transfer(a,budget);
+   if(this.expand149)return this.move(sand,sim,solids,press,true);
    // Retry an unfinished route against a fresh field. Only a complete
    // chain can change ownership, so we never lose a grain on timeout.
    if(budget<0)i--;
@@ -2390,6 +2427,7 @@ class PBDSand extends Grains {
   // Its sweep and all solid collision passes still run as usual.
   if(solids.some(b=>!b.isStatic&&!b.isSleeping&&!sim.grab?.members.has(b)))this.support(sim,true);
   sim.barriers?.sweep(sim,items);
+  sim.barriers?.lanes149?.(sim);
   this.trackSolids(solids);
   // Swept poses are known here, including several moves per physics tick.
   // A handle in empty air must not pressurise an unrelated bed. The

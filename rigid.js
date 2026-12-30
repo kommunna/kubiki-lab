@@ -343,6 +343,39 @@ function pressurePath(z,engine,count,left,dx,dy){
 // A slice advances the driven bodies and all their potential neighbours.
 // The rest keep their own full tick, including sleep, gravity, friction and
 // impact speed. Static walls are available to both sets but never connect them.
+const opt149_1=true;
+// Exact transitive closure of swept hull boxes. On a large connected bed
+// removing each neighbour from a linear list costs O(n²). Sort only scratch
+// references, then binary search the last possible start and stop at the
+// prefix maximum. The real solver still visits bodies in world order.
+// Buffered pressure pushes retain their order-sensitive promotion path.
+function islands149(z,count,left){
+ const {queue,far}=z;
+ const sorted=z.ordered??=[];
+ sorted.length=left;
+ for(let j=0;j<left;j++){
+  const q=far[j];q.taken=false;sorted[j]=q
+ }
+ sorted.sort((a,b)=>a.l-b.l);
+ let max=-Infinity;
+ for(let i=0;i<left;i++)sorted[i].prefix=max=Math.max(max,sorted[i].r);
+ let remaining=left;
+ for(let i=0;i<count&&remaining;i++){
+  const a=queue[i];
+  let lo=0,hi=left;
+  while(lo<hi){const m=(lo+hi)>>>1;if(sorted[m].l>a.r)hi=m;else lo=m+1}
+  for(let j=lo-1;j>=0;j--){
+   const b=sorted[j];
+   if(b.prefix<a.l)break;
+   if(b.taken||a.l>b.r||a.u>b.d||a.d<b.u)continue;
+   queue[count++]=b;b.taken=true;remaining--
+  }
+ }
+ let n=0;
+ for(let j=0;j<left;j++)if(!far[j].taken)far[n++]=far[j];
+ sorted.length=0;
+ return count
+}
 function partition(engine,seeds,grip,dx,dy,steps,driveSteps=1){
  const bodies=engine.world.bodies,n=bodies.length;
  const z=engine.region??={boxes:[],queue:[],far:[],fast:[],slow:[],sweep:[],
@@ -422,7 +455,11 @@ function partition(engine,seeds,grip,dx,dy,steps,driveSteps=1){
   }
  }
  z.roots=count;
- for(let i=0;i<count&&left;i++){
+ if(opt149_1&&!z.buffered&&count&&left>=192){
+  const total=count+left;
+  count=islands149(z,count,left);
+  left=total-count
+ }else for(let i=0;i<count&&left;i++){
   if(z.buffered&&i===z.roots)break;
   const a=queue[i];
   for(let j=left-1;j>=0;j--){

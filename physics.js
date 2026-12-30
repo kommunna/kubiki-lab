@@ -23,8 +23,14 @@ function captureWorld(scene){
   if(v instanceof ArrayBuffer){const item=v.slice(0);memo.set(v,item);return item}
   if(v instanceof Map){const map=new Map();memo.set(v,map);for(const [a,b] of v)map.set(copy(a),copy(b));return map}
   if(v instanceof Set){const set=new Set();memo.set(v,set);for(const a of v)set.add(copy(a));return set}
+  const keys=Object.keys(v);
+  // Most graph nodes are vectors. Preserve aliasing, including x/y
+  // objects shared between tools and bodies, and leave plugins alone.
+  if(opt149_4&&keys.length===2&&keys[0]==='x'&&keys[1]==='y'&&typeof v.x==='number'&&typeof v.y==='number'){
+   const point={x:v.x,y:v.y};memo.set(v,point);return point
+  }
   const out=Array.isArray(v)?new Array(v.length):{};memo.set(v,out);
-  for(const key of Object.keys(v))out[key]=copy(v[key]);
+  for(const key of keys)out[key]=copy(v[key]);
   return out
  }
  return copy(scene)
@@ -36,6 +42,8 @@ const {Bodies,Body}=typeof require==='function'?require('./bodies.js'):root.Rigi
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
 const rand=(a,b)=>a+(b-a)*Math.random();
 const dt=1/60;
+const opt149_6=true;
+const opt149_4=true;
 // Compare the normal impact energy with the pane's capacity. Area and
 // the shorter side both matter: a long thin shard is still fragile.
 // Use the reference glass density for a fixed pane (static mass = Infinity).
@@ -136,7 +144,7 @@ class Sandbox{
    this.rebounds.clear()
   });
   this.ashFx=[];this.ashPool=[];this.ashCarry=this.ashVolume=0;
-  this.blastTimes=[];this.bodies=[];this.walls=[];this.particles=[];this.rings=[];
+  this.blastTimes=[];this.bodies=[];this.liveBodies=opt149_6?new Set():null;this.walls=[];this.particles=[];this.rings=[];
   this.t=0;this.paused=false;this.grab=null;this.notify=notify;this.count=0;this.won=false;
   this.fusions=[];this.gusts=[];this.launches=new Map();this.vandal=false;this.motor=false;this.cooling=false;
   this.balloons=[];this.links=new Map();this.bonds=false;this.space=false;this.houston=false;this.omnom=false;
@@ -191,7 +199,7 @@ class Sandbox{
   if(kind==='magnet')this.configure(b,{targets:options.targets??['iron'],radius:options.radius??6.5});
   if(kind==='spring'){b.art.ready=0;Body.setInertia(b,Infinity)}
   if(!shell){Body.setAngle(b,rotation);this.contain(b)}
-  this.engine.world.add(b);this.bodies.push(b);
+  this.engine.world.add(b);this.bodies.push(b);this.liveBodies?.add(b);
   this.lab.init(b,options);
   if((kind==='wood'||kind==='stone')&&!options.fragment&&!options.drawing)Shapes.initSurface(b,options.seed);
   if(kind==='rubber'&&!options.fragment)this.countRubber();
@@ -293,7 +301,7 @@ class Sandbox{
   for(const part of b.parts)part.restitution=e
  }
  nail(b,point=b.position){
-  if(!this.bodies.includes(b))return;
+  if(!this.hasBody(b))return;
   Sleeping.set(b,false);
   Body.setVelocity(b,{x:0,y:0});Body.setAngularVelocity(b,0);
   this.unpack(b);
@@ -315,7 +323,7 @@ class Sandbox{
   if(pinned)Body.setStatic(b,true)
  }
  balloon(b){
-  if(!this.bodies.includes(b))return;
+  if(!this.hasBody(b))return;
   const s=this.size,g=this.engine.gravity;
   const count=this.balloons.reduce((n,f)=>n+Number(f.owner===b),0);
   const fan=count%2===1?-1:1;
@@ -761,6 +769,7 @@ class Sandbox{
   }
   this.remove(b)
  }
+ hasBody(b){return this.liveBodies?this.liveBodies.has(b):this.bodies.includes(b)}
  remove(b,localWake=false){
   if(b.label==='jelly')for(const c of this.bodies)if(c.pocket?.host===b)this.unpack(c);
   this.lab.remove(b);
@@ -773,7 +782,7 @@ class Sandbox{
    this[key].parts=this[key].parts.filter(part=>part.b!==b);
    if(!this[key].parts.length)this[key]=null
   }
-  this.engine.world.remove(b);let i=this.bodies.indexOf(b);if(i>=0){this.bodies.splice(i,1);if(!localWake)this.wakeStack()}
+  this.engine.world.remove(b);let i=this.bodies.indexOf(b);if(i>=0){this.bodies.splice(i,1);this.liveBodies?.delete(b);if(!localWake)this.wakeStack()}
  }
  // Copy only the selected construction. A rope needs both endpoints, while
  // a nail, balloon or a piece inside jelly belongs to its owner.
@@ -852,7 +861,7 @@ class Sandbox{
   for(const j of joints)j.id=Runtime.nextId();
   batch.offset={x:0,y:0};
   this.moveCopy(batch,this.copyOffset(data,x,y));
-  this.bodies.push(...bodies);if(this.bodies.length===300)this.earn('overload');this.lab.joints.push(...joints);this.balloons.push(...balloons);
+  this.bodies.push(...bodies);if(this.liveBodies)for(const b of bodies)this.liveBodies.add(b);if(this.bodies.length===300)this.earn('overload');this.lab.joints.push(...joints);this.balloons.push(...balloons);
   for(const link of links){
    if(link.b.label==='slime'&&link.a.id>link.b.id)[link.a,link.b]=[link.b,link.a];
    this.links.set(link.a.id+':'+link.b.id,link)
@@ -875,6 +884,7 @@ class Sandbox{
   const {t,w,h,bodies,balloons,particles,rings,gusts,links,count}=state;
   if(this.w!==w||this.h!==h)this.setWalls(w,h);
   Object.assign(this,{t,w,h,bodies,balloons,particles,rings,gusts,links,count});
+  if(this.liveBodies)for(const b of bodies)this.liveBodies.add(b);
   this.ashFx=state.ashFx||[];this.ashCarry=state.ashCarry||0;
   this.crop=new WeakMap();this.engine.timing.timestamp=state.clock;
   Object.assign(this.engine.gravity,state.gravity);
@@ -934,7 +944,7 @@ class Sandbox{
   for(const f of [...this.balloons])this.pop(f);
   this.blastTimes=[];this.fusions.length=0;this.lab.clear();this.links.clear();this.pbd.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)this.engine.world.remove(b);
   this.ashFx.length=this.ashPool.length=this.ashCarry=this.ashVolume=0;
-  this.bodies.length=this.particles.length=this.rings.length=this.gusts.length=0;this.launches.clear();this.count=0;
+  this.liveBodies?.clear();this.bodies.length=this.particles.length=this.rings.length=this.gusts.length=0;this.launches.clear();this.count=0;
  }
  setWalls(w,h){
   for(const a of this.walls)this.engine.world.remove(a);
@@ -1819,7 +1829,7 @@ class Sandbox{
    if(Shapes.deformable(a)&&o.kind!=='glass'&&o.kind!=='coal'&&
       (o.kind==='iron'||o.kind==='wood'||d<=s*(small?1.12:2.55)+Math.hypot(o.width,o.height)*o.s)){
     if(Shapes.blastDamage(this,a,{x,y},small)&&airborne)this.awardHouston();
-    if(!this.bodies.includes(a))continue
+    if(!this.hasBody(a))continue
    }
    if(o.kind==='coal'&&d<s*(small?1.6:2.7)){
     const p=Shapes.local(a,{x,y}),scale=Math.max(1,Math.abs(p.x)/(o.width*9),Math.abs(p.y)/(o.height*9));
@@ -1943,7 +1953,11 @@ class Sandbox{
    else p.vy+=s*dt*7;
   }
   this.particles=this.particles.filter(p=>p.life>0);
-  for(let b of [...this.bodies]){
+  // Snapshot just the iteration order. A synchronous fracture can
+  // replace a body or append children while this pass is running.
+  const scan=opt149_6?(this.thermalOrder??=[]):[...this.bodies];
+  if(opt149_6)for(const b of this.bodies)scan.push(b);
+  for(let b of scan){
    const o=b.art,{x,y}=b.position;
    if(o.rocketUntil||o.liftTest)this.checkMotion(b);
    if(o.wallsHit){
@@ -1953,13 +1967,13 @@ class Sandbox{
    if(o.acidHits){
     const hits=o.acidHits;o.acidHits=null;
     Shapes.corrode(this,b,hits);
-    if(!this.bodies.includes(b))continue
+    if(!this.hasBody(b))continue
    }
    Shapes.step(this,b);
-   if(!this.bodies.includes(b))continue;
+   if(!this.hasBody(b))continue;
    if(o.broken){this.shatter(b);continue}
    if(!b.isSensor)this.temperature(b);
-   if(!this.bodies.includes(b))continue;
+   if(!this.hasBody(b))continue;
    if(o.kind==='sponge')this.spongeStep(b);
    if(o.kind==='slime')o.squash*=.84;
    if(this.lab.stepBody(b))continue
@@ -1972,11 +1986,11 @@ class Sandbox{
     if(o.charring){
      if((o.charTime-=dt)<=0)this.burnout(b)
     }else Shapes.burn(this,b);
-    if(!this.bodies.includes(b))continue
+    if(!this.hasBody(b))continue
    }
    if(o.fire||o.brittle||o.carbon){
     Shapes.Ash.advance(this,b);
-    if(!this.bodies.includes(b))continue
+    if(!this.hasBody(b))continue
    }
    // The ordinary cap for solver impulses must not clip a player throw
    // on its first free tick. Return to it once the body slows down.
@@ -1985,6 +1999,7 @@ class Sandbox{
    if(b.speed>limit)Body.setSpeed(b,limit);
    this.contain(b)
   }
+  if(opt149_6)scan.length=0;
   Shapes.Ash.animate(this);
   this.carry();this.wakeMeltingStacks();
   if(this.materialsNeeded&&!this.orderly&&Math.round(this.t*60)%10===0)this.checkField();
