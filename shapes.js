@@ -144,6 +144,7 @@ function resetIron(b){
 // A live (including sleeping) pair or a pending collisionEnd still owns
 // its supports. Reserve the matching first-piece slots used by v98 too.
 function fractureParts(sim,b,first){
+ sim.origin150?.refit(b);
  const free=[],pairs=sim.engine.pairs;
  // A donor can change vertex count before its old slot is visited.
  // Decide which slots will be refitted before mutating any donor.
@@ -221,6 +222,7 @@ function refitIron(part,points,mesh,d,density,fresh,recycle){
 // Rebuild outside the solver. Keep the parent identity for constraints,
 // object selection, magnets, timers and existing achievements.
 function rebuild(sim,b,mesh,pos,angle,velocity,spin,flex=false,pool=null){
+ sim.origin150?.refit(b);
  if(!flex){delete b.art.flex;delete b.art.strikes}
  const pin=b.isStatic,o=b.art,d=o.s/N;
  if(pin)Body.setStatic(b,false);

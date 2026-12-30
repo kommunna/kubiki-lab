@@ -25,6 +25,11 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
 </style>
 <main>
 <header><h1>Кубики · Проверка плавности</h1><a href="../">Открыть игру</a></header>
+<section style="background:#fffaf4;border-radius:14px;padding:14px 16px;margin-top:12px">
+ <button id="compareGrip" type="button">Сравнить захват · 1000 тел</button>
+ <output id="gripStatus" aria-live="polite" style="margin-left:8px"></output>
+ <p>Медиана времени нажатия в v149 и v150. По 12 щелчков по спящей куче без движения. Сравнение остановит тест плавности. Чтобы запустить его снова, нажмите «Повторить».</p>
+</section>
 <form id="controls">
 <select id="scene" aria-label="Сценарий">
 <option value="paddle+blocks">Лопатка и 36 кубиков</option>
@@ -58,7 +63,7 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
 </main>
 <script src="../world.js?v=122"></script>
 <script src="../contacts.js?v=149"></script>
-<script src="../geometry.js?v=123"></script>
+<script src="../geometry.js?v=150"></script>
 <script src="../bodies.js?v=122"></script>
 <script src="../flip.js?v=47"></script>
 <script src="../water.js?v=120"></script>
@@ -70,19 +75,19 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
 <script src="../surface.js?v=114"></script>
 <script src="../fracture.js?v=149"></script>
 <script src="../iron.js?v=134"></script>
-<script src="../shapes.js?v=149"></script>
+<script src="../shapes.js?v=150"></script>
 <script src="../buoyancy.js?v=120"></script>
 <script src="../sat149.js?v=149"></script>
 <script src="../contours.js?v=149"></script>
 <script src="../rigid.js?v=149"></script>
-<script src="../physics.js?v=149"></script>
+<script src="../physics.js?v=150"></script>
 <script src="../art.js?v=148"></script>
 <script src="../wood-gl.js?v=148"></script>
 <script src="../fire-gl.js?v=147.3"></script>
 <script src="../skin148.js?v=148"></script>
 <script src="../compute148.js?v=148"></script>
 <script src="../passes.js?v=147.3"></script>
-<script src="../meter.js?v=125"></script>
+<script src="../meter.js?v=150"></script>
 <script src="avalanche.js?v=81"></script>
 <script src="frame-scene.js?v=83"></script>
 <script>
@@ -183,7 +188,79 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
   if(!active)return;
   if(document.hidden)cancelAnimationFrame(id);else start()
  });
- start()
+ // Optional local comparison. Each same-origin archive runs its own real
+ // pointer handler. The main stress test stops before either game starts.
+ function prepareGrabTest(){
+  const raf=window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame=fn=>fn===frame?0:raf(fn);
+  let seed=175;
+  Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  end();choose(null);editor='pointer';zoom=1;selection.clear();$('progress').hidden=true;
+  const s=sim=new Sandbox(600,540,32);
+  s.gravity(9.81,0);sim.paused=true;
+  for(let i=0;i<1000;i++){
+   const x=10+16.6*(i%35),y=10+16.6*Math.floor(i/35);
+   const b=s.add('wood',x,y,0,0,{fragment:true,stage:1});
+   Shapes.initSurface(b,349+i)
+  }
+  world.setPointerCapture=()=>{};
+  window.testPress=()=>{
+   for(const body of s.bodies)Contacts.Sleeping.set(body,true);
+   const p=s.bodies[421].position;
+   view=world.getBoundingClientRect();
+   const event=type=>new PointerEvent(type,{bubbles:true,pointerType:'mouse',pointerId:17,button:0,buttons:type==='pointerdown'?1:0,
+    clientX:view.left+p.x*view.width/world.clientWidth,clientY:view.top+p.y*view.height/world.clientHeight});
+   const down=event('pointerdown'),up=event('pointerup');
+   const start=performance.now();world.dispatchEvent(down);const ms=performance.now()-start;
+   if(gesture?.mode!=='grab'||!s.grab||s.bodies.length!==1000)throw Error('grab');
+   window.dispatchEvent(up);return ms
+  }
+ }
+ const compare=el('compareGrip'),notice=el('gripStatus');
+ async function testPress(v){
+  const child=document.createElement('iframe');
+  child.style.cssText='position:fixed;left:0;top:0;width:1280px;height:720px;visibility:hidden;pointer-events:none;border:0';
+  child.setAttribute('aria-hidden','true');child.tabIndex=-1;
+  let timeout;
+  try{
+   await new Promise((ok,fail)=>{
+    timeout=setTimeout(()=>fail(Error('load')),20000);
+    child.onload=ok;child.onerror=fail;
+    const base=location.pathname.endsWith('/tests/frame.html')?'../versions/':'../';
+    child.src=base+'v'+v+'/index.html?renderer=canvas&simd=0&worker=0';
+    document.body.append(child)
+   });
+   const doc=child.contentDocument,setup=doc.createElement('script');
+   setup.textContent='('+prepareGrabTest.toString()+')()';doc.body.append(setup);
+   const times=[];
+   for(let j=0;j<14;j++){
+    await new Promise(r=>setTimeout(r,16));
+    if(document.hidden)throw Error('hidden');
+    const t=child.contentWindow.testPress();
+    if(j>=2)times.push(t)
+   }
+   times.sort((a,b)=>a-b);
+   return ((times[5]+times[6])/2).toLocaleString('ru-RU',{maximumFractionDigits:2})+' мс'
+  }finally{clearTimeout(timeout);child.remove()}
+ }
+ compare.onclick=async()=>{
+  ++revision;active=false;cancelAnimationFrame(id);compute.invalidate();
+  el('status').textContent='Тест плавности остановлен';
+  const controls=[compare,...el('controls').elements];
+  for(const c of controls)c.disabled=true;
+  try{
+   notice.textContent='Измеряем v149…';
+   const old=await testPress(149);
+   notice.textContent='v149 · '+old+'   /   Измеряем v150…';
+   notice.textContent='v149 · '+old+'   /   v150 · '+await testPress(150)
+  }catch{
+   notice.textContent='Для сравнения откройте стенд на GitHub Pages и оставьте вкладку активной.'
+  }finally{
+   for(const c of controls)c.disabled=false;
+   el('moisture').disabled=menu.value==='lane'
+  }
+ };
+ if(cfg.get('grab')==='1')compare.click();else start()
 })();
 </script>
 </html>

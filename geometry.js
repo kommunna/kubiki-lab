@@ -4,6 +4,14 @@
 // No typed arrays become part of a clipboard or history snapshot.
 (function(root){
 const stores=new WeakMap();
+const writing150=new WeakMap();
+let watching150=0;
+function watch150(body,origin){
+ if(origin){
+  if(!writing150.has(body))watching150++;
+  writing150.set(body,origin)
+ }else if(writing150.delete(body))watching150--
+}
 let stamp=0;
 function begin(){return ++stamp}
 // Each record contains tight [left,right,top,bottom], vertex count,
@@ -35,6 +43,7 @@ function required(parts){
  return count
 }
 function invalidate(body){
+ if(watching150)writing150.get(body)?.moving(body);
  const g=stores.get(body.parent||body);
  if(g)g.frame=0
 }
@@ -83,6 +92,7 @@ function read(body,frame=begin()){
 // this pass. Do not fetch axes, compute angles, or repack for a search.
 // Keep velocity padding separate from the exact endpoints of each span.
 function translate(body,dx,dy,frame){
+ if(watching150)writing150.get(body)?.moving(body);
  const g=frame&&stores.get(body);
  if(g&&g.frame===frame){
   // During position correction all corners get exactly the same shift.
@@ -128,6 +138,7 @@ function translate(body,dx,dy,frame){
 // Integration translates before rotating about the new centre. A freshly
 // assembled local shape rotates first and is then placed in the world.
 function transform(body,dx,dy,angle,frame,editing=false){
+ if(watching150)writing150.get(body)?.moving(body);
  const c=Math.cos(angle),s=Math.sin(angle),v=body.velocity;
  const cx=body.position.x,cy=body.position.y,parts=body.parts;
  const preX=editing?0:dx,preY=editing?0:dy,postX=editing?dx:0,postY=editing?dy:0;
@@ -177,6 +188,6 @@ function transform(body,dx,dy,angle,frame,editing=false){
   box.min.x=left;box.min.y=top;box.max.x=right;box.max.y=bottom
  }
 }
-const api={begin,read,transform,translate,invalidate};
+const api={watch150,begin,read,transform,translate,invalidate};
 if(typeof module!=='undefined')module.exports=api;else root.Geometry=api
 })(globalThis);

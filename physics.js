@@ -119,6 +119,186 @@ function gripSize(part){
  part.offsetX=chip?(r-l)*.5:0;part.offsetY=chip?(d-t)*.5:0;
  part.ex=ex;part.ey=ey;part.mesh=b.art.mesh;part.scale=b.art.s
 }
+// Start wake grid
+// Same breadth-first traversal as the original live scan. The grid only
+// rejects disjoint bounds. Sorted source indices preserve sleepEnd order.
+function wake150(sim,parts,defer=false){
+ const list=sim.bodies,stack=new Set(parts.map(p=>p.b)),gap=sim.size*.067;
+ const todo=defer?[]:null;
+ function consider(a,other){
+  if(other.isStatic||other.isSensor||!other.isSleeping||stack.has(other))return;
+  const {min,max}=a.bounds,r=other.bounds;
+  if(r.max.x<min.x-gap||r.min.x>max.x+gap||r.max.y<min.y-gap||r.min.y>max.y+gap)return;
+  if(todo)todo.push(other);else Sleeping.set(other,false);
+  stack.add(other)
+ }
+ // A listener can move another sleeper during the traversal.
+ if(list.length<64||list.some(b=>b.events?.sleepEnd?.length)){
+  for(const a of stack)for(const other of list)consider(a,other);
+  return todo
+ }
+ const work=sim.wakeGrid??={buckets:new Map(),pool:[],candidates:[],marks:new Uint32Array(0),stamp:0};
+ const {buckets,pool,candidates}=work;
+ if(work.marks.length<list.length)work.marks=new Uint32Array(list.length*2);
+ const marks=work.marks;
+ const pitch=sim.size*.67,cols=Math.ceil(sim.w/pitch)+1,rows=Math.ceil(sim.h/pitch)+1;
+ const ix=x=>Math.max(0,Math.min(cols-1,Math.floor(x/pitch)));
+ const iy=y=>Math.max(0,Math.min(rows-1,Math.floor(y/pitch)));
+ for(let i=0;i<list.length;i++){
+  const b=list[i];if(!b.isSleeping||b.isStatic||b.isSensor||stack.has(b))continue;
+  const {min,max}=b.bounds,l=ix(min.x),r=ix(max.x),d=iy(max.y);
+  for(let y=iy(min.y);y<=d;y++)for(let x=l;x<=r;x++){
+   const k=y*cols+x;let bin=buckets.get(k);
+   if(!bin)buckets.set(k,bin=pool.pop()||[]);
+   bin.push(i)
+  }
+ }
+ if(!buckets.size)return todo;
+ for(const a of stack){
+  const {min,max}=a.bounds,l=ix(min.x-gap),r=ix(max.x+gap),d=iy(max.y+gap);
+  if(work.stamp===4294967295){marks.fill(0);work.stamp=0}
+  const stamp=++work.stamp;candidates.length=0;
+  for(let y=iy(min.y-gap);y<=d;y++)for(let x=l;x<=r;x++){
+   const bin=buckets.get(y*cols+x);if(!bin)continue;
+   for(const i of bin)if(marks[i]!==stamp){
+    marks[i]=stamp;
+    if(list[i].isSleeping&&!stack.has(list[i]))candidates.push(i)
+   }
+  }
+  candidates.sort((i,j)=>i-j);
+  for(const i of candidates)consider(a,list[i])
+ }
+ for(const bin of buckets.values()){bin.length=0;pool.push(bin)}
+ buckets.clear();candidates.length=0;
+ return todo
+}
+// End wake grid
+// One transient Alt gesture. The press stores only references to selected
+// bodies. No stack, world clone, replay or background job. Undoing a live
+// drag on Alt must also undo its collisions, fire and time advancement.
+const pose150=typeof require==='function'?require('./geometry.js'):root.Geometry;
+const vectors150=['position','positionPrev','velocity','force','positionImpulse','constraintImpulse','collisionFilter'];
+class Origin150{
+ constructor(sim,selection){
+  this.sim=sim;this.selection=[...selection];
+  this.bodies=new Map();this.woken=new Map();this.memo=new Map();
+  this.coords=new Map();this.refits=new Map()
+ }
+ waking(b){this.woken.set(b,b.sleepCounter)}
+ // Only copy mutable side channels. Graph edges remain references to
+ // original objects, even for cycles through pockets, portals or ropes.
+ field(v){
+  if(v===null||typeof v!=='object'||v.type==='body')return v;
+  const memo=this.memo;
+  if(memo.has(v))return memo.get(v);
+  if(ArrayBuffer.isView(v)||v instanceof ArrayBuffer){
+   const a=structuredClone(v);memo.set(v,a);return a
+  }
+  if(v instanceof Map){
+   const r=new Map();memo.set(v,r);
+   for(const [k,q] of v)r.set(k,this.field(q));return r
+  }
+  if(v instanceof Set){const r=new Set(v);memo.set(v,r);return r}
+  const out=Array.isArray(v)?[]:{};memo.set(v,out);
+  for(const k of Object.keys(v))out[k]=this.field(v[k]);
+  return out
+ }
+ remember(b){
+  if(this.bodies.has(b))return;
+  const a=b.art;
+  if(a){
+   Shapes.holdFields(a,this.memo);
+   if(a.mesh&&!a.flex)this.memo.set(a.mesh,a.mesh)
+  }
+  // The actual collider, hull and parts are shared until first write.
+  // Preserve velocity before hold zeros it, not after the first tick.
+  const row={...b};
+  for(const k of vectors150)row[k]={...b[k]};
+  if(a)row.art=this.field(a);
+  if(b.pocket)row.pocket={...b.pocket};
+  this.bodies.set(b,row);
+  pose150.watch150(b,this)
+ }
+ beforeStep(){
+  if(this.order)return;
+  // A tick can mutate every thermal clock, including sleeping bodies.
+  // These mutable channels must be recoverable independently of geometry.
+  const s=this.sim;
+  this.order=s.bodies.slice();
+  for(const b of this.order)this.remember(b);
+  for(const f of s.balloons)this.remember(f.orb);
+  this.t=s.t;this.clock=s.engine.timing.timestamp;this.w=s.w;this.h=s.h;
+  this.gravity={...s.engine.gravity};this.count=s.count;this.ashCarry=s.ashCarry;
+  this.joints=this.field(s.lab.joints);this.queue=this.field(s.lab.queue);
+  this.balloons=this.field(s.balloons);this.links=this.field(s.links);
+  this.channels={};
+  for(const k of ['particles','rings','gusts','ashFx'])if(s[k].length)this.channels[k]=this.field(s[k]);
+  if(s.pbd.items.length){
+   this.grains=this.field(s.pbd.items);this.rest=this.field(s.pbd.restState())
+  }
+  if(s.water.drops.length||s.water.tints.size)this.drops=s.water.snapshot();
+  else this.drops={length:0,tints:[],spacing:s.water.spacing}
+ }
+ // The solver transforms corners in place. Keep their exact binary64
+ // values on first write only, avoiding roundoff from an inverse rotation.
+ moving(b){
+  if(this.coords.has(b))return;
+  let n=0;
+  for(const p of b.parts)n+=7+2*(p.vertices.length+p.axes.length);
+  const a=new Float64Array(n);let i=0;
+  for(const p of b.parts){
+   a[i++]=p.position.x;a[i++]=p.position.y;a[i++]=p.angle;
+   a[i++]=p.bounds.min.x;a[i++]=p.bounds.min.y;a[i++]=p.bounds.max.x;a[i++]=p.bounds.max.y;
+   for(const v of p.vertices){a[i++]=v.x;a[i++]=v.y}
+   for(const h of p.axes){a[i++]=h.x;a[i++]=h.y}
+  }
+  this.coords.set(b,a);pose150.watch150(b,null)
+ }
+ // Passive part slots may be donated to another body by fracture.
+ // Preserve topology only for bodies actually refitted during this drag.
+ refit(b){
+  if(!this.bodies.has(b)||this.refits.has(b))return;
+  this.moving(b);
+  const list=b.parts.slice();
+  this.refits.set(b,list.map(p=>{
+   const data=p===b?this.bodies.get(b):{...p};
+   if(p!==b)for(const k of vectors150)data[k]={...p[k]};
+   data.parts=p===b?list:[p];data.parent=b;
+   data.vertices=p.vertices.map(v=>({...v,body:p}));
+   data.axes=p.axes.map(v=>({...v}));
+   return [p,data]
+  }))
+ }
+ detach(){for(const b of this.bodies.keys())pose150.watch150(b,null)}
+ rewind(){
+  const s=this.sim;
+  const restore=(b,row)=>{
+   for(const k of Object.keys(b))if(!(k in row))delete b[k];
+   Object.assign(b,row);pose150.invalidate(b)
+  };
+  if(this.order)s.clear();
+  for(const [b,r] of this.bodies)restore(b,r);
+  for(const entries of this.refits.values())for(const [p,data] of entries)restore(p,data);
+  for(const [b,a] of this.coords){
+   let i=0;
+   for(const p of b.parts){
+    if(p===b)i+=3;
+    else{p.position.x=a[i++];p.position.y=a[i++];p.angle=a[i++]}
+    p.bounds.min.x=a[i++];p.bounds.min.y=a[i++];p.bounds.max.x=a[i++];p.bounds.max.y=a[i++];
+    for(const v of p.vertices){v.x=a[i++];v.y=a[i++]}
+    for(const h of p.axes){h.x=a[i++];h.y=a[i++]}
+   }
+  }
+  for(const [b,c] of this.woken){b.isSleeping=true;b.sleepCounter=c}
+  if(this.order){
+   const {w,h,t,clock,gravity,joints,queue,balloons,links,count,ashCarry,channels}=this;
+   const items=this.grains||[];
+   s.restore({w,h,t,clock,gravity,bodies:this.order,joints,queue,balloons,links,count,ashCarry,
+    particles:[],rings:[],gusts:[],...channels,items,pbd:items,sandRest:this.rest,drops:this.drops})
+  }
+  return this.selection
+ }
+}
 class Sandbox{
  constructor(w,h,size,notify=()=>{}){
   this.pointer={...pointer};
@@ -870,7 +1050,7 @@ class Sandbox{
   return batch
  }
  // Store the graph as a unit so body references in ropes, portals and
- // compound parts still point at the same bodies after undo.
+ // compound parts still point at the same bodies after a test restore.
  snapshot(){
   const {t,w,h,bodies,balloons,particles,rings,gusts,links,count}=this;
   const {queue,joints}=this.lab;
@@ -940,7 +1120,21 @@ class Sandbox{
    }
   }
  }
+ remember150(selection){
+  // The existing editor's paste rule already rejects this gesture.
+  // Never apply it to simulation or to newly created fragments.
+  if(this.grab&&this.bodies.length+selection.size<=300)this.origin150=new Origin150(this,selection)
+ }
+ forget150(){
+  if(this.origin150){this.origin150.detach();this.origin150=null}
+ }
+ rewind150(){
+  const origin=this.origin150;if(!origin)return;
+  this.forget150();this.grab=null;
+  return origin.rewind()
+ }
  clear(){
+  this.forget150();
   for(const f of [...this.balloons])this.pop(f);
   this.blastTimes=[];this.fusions.length=0;this.lab.clear();this.links.clear();this.pbd.clear();this.water.clear();this.grab=this.finalSweep=null;for(let b of this.bodies)this.engine.world.remove(b);
   this.ashFx.length=this.ashPool.length=this.ashCarry=this.ashVolume=0;
@@ -1089,43 +1283,48 @@ class Sandbox{
   Body.setAngularVelocity(b,0);Sleeping.set(b,false);
   return Math.abs(moved-angle)<1e-6?clamp(moved,-.25,.25):0
  }
- hold(b,p,group=[b],time){
+ // The handle and its exact support chain are ready on pointerdown. A
+ // same-frame click never needs to mutate velocity, sleep or achievements.
+ hold(b,p,group=[b],time,interactive=false){
   this.release();
-  this.finalSweep=null;
+  if(!interactive)this.finalSweep=null;
   if((b.isStatic&&!b.isSensor)||this.lab.nails(b).length)return;
   const all=Array.from(group),target={x:p.x,y:p.y};
-  // Keep the clicked member as the reference frame for a selection.
   const index=all.indexOf(b);
   if(index>0)[all[0],all[index]]=[b,all[0]];
-  const parts=all.filter(a=>(!a.isStatic||a.isSensor)&&!this.lab.nails(a).length&&!all.includes(a.pocket?.host)).map(b=>{
-   this.unpack(b);
-   Sleeping.set(b,false);
-   Body.setAngularVelocity(b,0);
-   Body.setVelocity(b,{x:0,y:0});
-   const o=b.art;
-   o.thrown=false;
-   o.laps=o.rocketUntil=0;o.liftTest=o.orbitTrack=null;
-   if(b.label==='stone'){o.grabY=b.position.y;o.dropped=false}
-   o.grabs=(o.grabs||0)+1;if(o.grabs>=30)this.earn('hands');
-   b.art.flight=null;b.art.wallsHit=0;
+  const chosen=new Set(all);
+  const parts=all.filter(a=>(!a.isStatic||a.isSensor)&&!this.lab.nails(a).length&&!chosen.has(a.pocket?.host)).map(b=>{
+   if(!interactive)this.take150(b);
    return gripPart(b,p,target,this.pointer)
   });
   if(!parts.length)return;
-  // Wake only the stack that may have lost its support. A remote
-  // sleeping pile should stay asleep when a new handle is picked up.
-  const stack=new Set(parts.map(p=>p.b)),gap=this.size*.067;
-  for(const a of stack){
-   const {min,max}=a.bounds;
-   for(const other of this.bodies){
-    if(other.isStatic||other.isSensor||!other.isSleeping||stack.has(other))continue;
-    const r=other.bounds;
-    if(r.max.x<min.x-gap||r.min.x>max.x+gap||r.max.y<min.y-gap||r.min.y>max.y+gap)continue;
-    Sleeping.set(other,false);stack.add(other)
-   }
-  }
+  const waiting=wake150(this,parts,interactive);
   this.grab={parts,members:new Map(parts.map(p=>[p.b,p])),target,hit:{},pins:new Set(),
    x:p.x,y:p.y,fromX:p.x,fromY:p.y,vx:0,vy:0,last:time,pending:false,
-   lastX:p.x,lastY:p.y,steps:1,goal:{},lastTravel:0}
+   lastX:p.x,lastY:p.y,steps:1,goal:{},lastTravel:0,waiting}
+ }
+ take150(b){
+  this.unpack(b);Sleeping.set(b,false);
+  Body.setAngularVelocity(b,0);Body.setVelocity(b,{x:0,y:0});
+  const o=b.art;
+  o.thrown=false;
+  o.laps=o.rocketUntil=0;o.liftTest=o.orbitTrack=null;
+  if(b.label==='stone'){o.grabY=b.position.y;o.dropped=false}
+  o.grabs=(o.grabs||0)+1;if(o.grabs>=30)this.earn('hands');
+  o.flight=null;o.wallsHit=0
+ }
+ startHold150(){
+  const g=this.grab;if(!g?.waiting)return;
+  this.finalSweep=null;
+  for(const {b} of g.parts){
+   this.origin150?.remember(b);
+   this.take150(b)
+  }
+  for(const b of g.waiting){
+   this.origin150?.waking(b);
+   Sleeping.set(b,false)
+  }
+  g.waiting=null
  }
  rebindGrip(g,part,piece,mark){
   const i=g.parts.indexOf(part);
@@ -1368,6 +1567,8 @@ class Sandbox{
   const g=this.grab;if(!g)return;
   let ux=p.x-g.x,uy=p.y-g.y;
   if(!ux&&!uy)return;
+  this.startHold150();
+
   if(g.limited&&!g.pending){
    ux=clamp(ux,Math.min(0,p.x-g.fromX),Math.max(0,p.x-g.fromX));
    uy=clamp(uy,Math.min(0,p.y-g.fromY),Math.max(0,p.y-g.fromY))
@@ -1390,6 +1591,13 @@ class Sandbox{
   g.sample=g.pending=true;
   g.x=p.x;g.y=p.y;g.last=time;
   if(this.paused){
+   // With the clock stopped, only the held group, pockets and their
+   // balloons can move. Do not retain particle or fluid channels here.
+   const origin=this.origin150;
+   if(origin&&!origin.order){
+    for(const b of this.bodies)if(b.pocket)origin.remember(b);
+    for(const f of this.balloons)if(g.members.has(f.owner))origin.remember(f.orb)
+   }
    this.guide(g,true);this.carry();
    for(const f of this.balloons)if(g.members.has(f.owner)){
     Body.translate(f.orb,{x:g.target.x-g.fromX,y:g.target.y-g.fromY});this.contain(f.orb)
@@ -1600,6 +1808,8 @@ class Sandbox{
   }
  }
  release(time=Infinity){
+  this.forget150();
+  if(this.grab?.waiting){this.grab=null;return}
   const g=this.grab;if(!g)return;
   const speed=Math.hypot(g.vx,g.vy);
   // Keep the measured speed for normal throws. Soften extreme flicks,
@@ -1865,6 +2075,8 @@ class Sandbox{
  }
  tick(){
   if(this.paused)return;
+  if(this.grab?.waiting)this.startHold150();
+  this.origin150?.beforeStep();
   this.t+=dt;
   const s=this.size;
   this.pack();this.lab.before();this.inflate();this.pull();this.blow();this.stick();

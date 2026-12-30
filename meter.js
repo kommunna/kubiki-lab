@@ -221,7 +221,8 @@ class FrameMeter{
 class FrameBudget{
  constructor(){this.reset()}
  reset(){this.credit=0}
- begin(ms){
+ begin(ms,sand,bodies,paused=false){
+  if(paused)return 0;
   this.credit+=ms*.06;
   const due=Math.min(6,Math.floor(this.credit+1e-8));
   this.credit-=due;

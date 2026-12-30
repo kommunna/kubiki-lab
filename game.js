@@ -45,7 +45,7 @@ function labOptions(kind){
   }
   select.value=editing.every(b=>read(b)===current)?current:'';
   select.onchange=()=>{
-   checkpoint();
+   compute148?.invalidate();
    const v=values.find(v=>String(v)===select.value);
    if(!editing.length)prefs[kind][key]=v;
    for(const b of editing){
@@ -421,25 +421,23 @@ function refreshOptions(forceUpdate=false){
   const all=sets.every(t=>t.has(kind));
   btn.setAttribute('aria-pressed',all?'true':sets.some(t=>t.has(kind))?'mixed':'false');
   btn.onclick=()=>{
-   checkpoint();for(const set of sets)if(all)set.delete(kind);else set.add(kind);
+   compute148?.invalidate();for(const set of sets)if(all)set.delete(kind);else set.add(kind);
    sim.checkMotor();refreshOptions(true);
   };
   $('targetList').append(btn)
  }
  fitStrip()
 }
-$('strength').onchange=()=>{$('strength').tracking=false};
 $('strength').oninput=()=>{
- if(!$('strength').tracking){checkpoint();$('strength').tracking=true}
+ compute148.invalidate();
  const strength=Number($('strength').value);
  if(editing.length)for(const b of editing)sim.configure(b,{strength});
  else defaultOptions.strength=strength;
  $('strengthValue').textContent=strength+'%'
 };
 $('strength').onkeydown=e=>{if(e.key!=='Escape')e.stopPropagation()};
-$('radius').onchange=()=>{$('radius').tracking=false};
 $('radius').oninput=()=>{
- if(!$('radius').tracking){checkpoint();$('radius').tracking=true}
+ compute148.invalidate();
  const radius=Number($('radius').value);
  if(editing.length)for(const b of editing)sim.configure(b,{radius});
  else defaultOptions.radius=radius;
@@ -448,7 +446,7 @@ $('radius').oninput=()=>{
 $('radius').onkeydown=e=>{if(e.key!=='Escape')e.stopPropagation()};
 $('targetToggle').onclick=()=>{expanded=!expanded;refreshOptions(true)};
 function timer(delta=0){
- checkpoint();
+ compute148?.invalidate();
  const field=$('seconds');
  const n=Number(field.value||editing[0]?.art.duration||defaultOptions.seconds);
  const seconds=Math.max(1,Math.min(60,Math.round(n+delta)));
@@ -873,9 +871,12 @@ shop.onclick=e=>{
  const r=shop.getBoundingClientRect();
  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)shop.close()
 };
-shop.onclose=()=>{if(!shop.open){end();const first=tray[page*perPage];moveDock('dockHome');showItems(first)}last=performance.now();timing.reset();if(!book.open&&document.activeElement===document.body)$('catalogs').focus()};
+shop.onclose=()=>{if(!shop.open){end();const first=tray[page*perPage];moveDock('dockHome');showItems(first)}last=performance.now();if(!book.open&&document.activeElement===document.body)$('catalogs').focus()};
 function toggle(){
  compute148?.invalidate();
+ const now=performance.now();
+ if(!sim.paused&&!document.hidden)timing.credit+=Math.max(0,now-last)*.06;
+ last=now;
  sim.paused=!sim.paused;if(sim.paused)sim.onPause();dialog();
  $('pause').setAttribute('aria-pressed',sim.paused);
  $('pause').querySelector('use').setAttribute('href',sim.paused?'#run':'#stop');
@@ -886,7 +887,7 @@ function toggle(){
 $('pause').onclick=$('paused').onclick=toggle;
 book.onclose=()=>{
  stopPageTurn();book.hidden=true;refreshTabs();
- last=performance.now();timing.reset();$(volumes[volume].tab).focus()
+ last=performance.now();$(volumes[volume].tab).focus()
 };
 book.onclick=e=>{
  if(e.target!==book)return;
@@ -932,48 +933,11 @@ $('emptyTray').onclick=()=>{
 $('emptyField').onclick=()=>{
  clearMenu(false);$('clear').focus();
  if(!sim.bodies.length&&!sim.pbd.items.length&&!sim.water.drops.length&&!sim.particles.length&&!sim.rings.length&&!sim.gusts.length)return;
- end();checkpoint();selection.clear();compute148.invalidate(true);sim.clear();dialog();choose(null);refreshOptions(true)
+ end();selection.clear();compute148.invalidate(true);sim.clear();dialog();choose(null);refreshOptions(true)
 };
 
 const selection=new Set(),touches=new Map();
-// A gesture is one undo step, independent of the number of frames it took.
-// Store scene data only. Achievements, currency and pause are user state.
-const undoStack=[],redoStack=[];
-function captureStep(){
- const state=sim.snapshot();
- let cost=state.items.length+state.drops.length+state.particles.length+state.ashFx.length;
- for(const b of state.bodies)cost+=40+b.parts.length*25+(b.art.mesh?.cells.size||0)*.35+(b.art.quenched?.size||0)+(b.art.charred?.size||0);
- return {state,cost,force,angle,zoom,selected:[...selection].map(b=>b.id),
-  settings:structuredClone({prefs,defaultOptions})}
-}
-function checkpoint(entry=captureStep()){
- compute148?.invalidate();
- redoStack.length=0;
- undoStack.push(entry);
- let total=undoStack.reduce((sum,e)=>sum+e.cost,0);
- while(undoStack.length>1&&(undoStack.length>20||total>225000))total-=undoStack.shift().cost
-}
-function restoreSelection(step){
- const ids=new Set(step.selected);
- selection.clear();
- for(const b of sim.bodies)if(ids.has(b.id))selection.add(b)
-}
-function undo(redo=false){
- compute148?.invalidate(true);
- if(gesture||pinch)return;
- const source=redo?redoStack:undoStack,target=redo?undoStack:redoStack;
- const step=source.pop();
- if(!step){toast(redo?'Нет действий для повтора':'Нет действий для отмены',1000);return}
- target.push(captureStep());
- sim.restore(step.state);
- angle=step.angle;force=step.force;zoom=step.zoom;
- Object.assign(defaultOptions,step.settings.defaultOptions);
- Object.assign(prefs,step.settings.prefs);
- restoreSelection(step);
- dialog();camera(zoom);formatForce();gravity();syncTools();refreshOptions(true);
- toast(redo?'Действие повторено':'Действие отменено',900)
-}
-// The clipboard stays inside this tab and survives undo or clearing the field.
+// The internal clipboard survives clearing the field.
 let clipboard=null;
 function copySelected(){
  const data=sim.copySelection(selection);
@@ -1009,7 +973,7 @@ function pasteSelected(){
  if(!clipboard){toast('Сначала скопируйте выделенные предметы',1100);return}
  if(!canPaste(clipboard))return;
  const {x,y}=pastePoint(clipboard);
- checkpoint();choose(null);
+ compute148?.invalidate();choose(null);
  const batch=sim.pasteSelection(clipboard,x,y);
  selectCopy(batch);sim.pack();sim.checkMotor()
 }
@@ -1019,34 +983,37 @@ function dragCopy(g,p){
   if(g.blocked||Math.hypot(dx,dy)<2/zoom)return;
   const data=sim.copySelection(selection);
   if(!canPaste(data)){g.blocked=true;return}
-  if(!g.saved)checkpoint();
+  compute148.invalidate();
   g.batch=sim.pasteSelection(data,dx,dy);
   selectCopy(g.batch)
  }else sim.moveCopy(g.batch,sim.copyOffset(g.batch,dx,dy))
 }
 function changeToCopy(g,p){
- // Alt may be pressed after a normal drag has already started. Replay from
- // its starting pose so that the original stays exactly where it was.
- const entry=g.saved?undoStack.at(-1):g.before;
- sim.restore(structuredClone(entry.state));
- restoreSelection(entry);
+ if(!sim.origin150){
+  if(!g.blocked)toast('Копия не поместится. Максимум 300 предметов');
+  g.blocked=true;return
+ }
+ compute148.invalidate(true);
+ const originals=sim.rewind150();
+ selection.clear();
+ for(const b of originals)if(sim.hasBody(b))selection.add(b);
  g.mode='duplicate';world.style.cursor='copy';
  dragCopy(g,p)
 }
 function trackDrag(g,p){
- if(!g.saved&&Math.hypot(p.x-g.start.x,p.y-g.start.y)>.5/zoom){
-  g.saved=true;
-  checkpoint(g.before);g.before=null
+ if(!g.moved&&Math.hypot(p.x-g.start.x,p.y-g.start.y)>.5/zoom){
+  g.moved=true;
+  compute148.invalidate()
  }
 }
 function beginGrab(id,b,p,time){
- // Hold immediately. A click without movement only changes the selection.
- gesture={id,mode:'grab',start:p,before:captureStep()};
- sim.hold(b,p,selection,time)
+ gesture={id,mode:'grab',start:p};
+ sim.hold(b,p,selection,time,true);
+ sim.remember150(selection)
 }
 function dragSelection(g,p,time){
  trackDrag(g,p);
- if(g.saved)sim.move(p,time)
+ if(g.moved)sim.move(p,time)
 }
 let zoom=1,dpr=1,pinch=null,angle=0,force=9.81;
 const bound=(v,a,b)=>Math.max(a,Math.min(v,b));
@@ -1098,13 +1065,13 @@ function turn(e){
 }
 $('dial').onpointerdown=e=>{
  if(e.button!==0)return;
- checkpoint();$('dial').setPointerCapture(e.pointerId);turn(e)
+ compute148?.invalidate();$('dial').setPointerCapture(e.pointerId);turn(e)
 };
 $('dial').onpointermove=e=>{if($('dial').hasPointerCapture(e.pointerId))turn(e)};
-$('dial').ondblclick=()=>{checkpoint();angle=0;gravity()};
+$('dial').ondblclick=()=>{compute148?.invalidate();angle=0;gravity()};
 $('dial').onkeydown=e=>{
  if(['ArrowLeft','ArrowRight','Home'].includes(e.key)){
-  e.preventDefault();checkpoint();angle=e.key==='Home'?0:angle+(e.key==='ArrowRight'?-5:5);gravity()
+  e.preventDefault();compute148?.invalidate();angle=e.key==='Home'?0:angle+(e.key==='ArrowRight'?-5:5);gravity()
  }
 };
 const input=$('force');
@@ -1117,7 +1084,7 @@ input.onblur=()=>{
  const raw=input.value.trim().replace(',','.');
  if(raw&&Number.isFinite(Number(raw))){
   const next=bound(Math.round(Number(raw)*100)/100,0,1000);
-  if(next!==force){checkpoint();force=next;gravity()}
+  if(next!==force){compute148?.invalidate();force=next;gravity()}
  }
  formatForce()
 };
@@ -1234,8 +1201,8 @@ function bendStroke(g,p,finish=false){
  const h=g.grip;
  if(g.done||!Shapes.pullHandle(sim,h,p))return;
  const dist=h.target-h.origin;
- if(!g.saved&&Math.abs(dist)<(h.r.cloud?.035:.25))return;
- if(!g.saved){checkpoint(g.before);g.before=null;g.saved=true}
+ if(!g.moved&&Math.abs(dist)<(h.r.cloud?.035:.25))return;
+ if(!g.moved){compute148.invalidate();g.moved=true}
  // Resample a fast flick so pointer event frequency does not decide the break.
  if(h.r.cloud){
   // Move to the actual cursor coordinate, including fractions of a cell.
@@ -1273,7 +1240,7 @@ function deformStroke(g,p,final=false){
  const result=Shapes.displace(sim,g.b,g.last,p,g.width/2);
  g.last=p;
  if(!result)return;
- if(g.before){checkpoint(g.before);g.before=null}
+ compute148.invalidate()
  if(result!=='moved'){
   g.done=true;toast(result==='blocked'?'Для разрыва освободите место на поле':'Материал разорван',1600)
  }
@@ -1282,9 +1249,7 @@ function fingerStroke(g,p,time,final=false){
  // Treat tiny mouse events as one stroke. A flick between two frames
  // still reaches the solver even when the pointer has already lifted.
  if(!final&&Math.hypot(p.x-g.last.x,p.y-g.last.y)<1/zoom)return;
- if(sim.pushFinger(g.last,p,g.width/2,time-g.time)&&g.before){
-  checkpoint(g.before);g.before=null
- }
+ if(sim.pushFinger(g.last,p,g.width/2,time-g.time))compute148.invalidate()
  g.last=p;g.time=time
 }
 world.addEventListener('pointerdown',e=>{
@@ -1310,48 +1275,48 @@ world.addEventListener('pointerdown',e=>{
  }
  if(editor==='deform'){
   if(!Shapes.deformable(b)||b.isStatic||b.pocket){toast('Начните движение внутри твёрдой детали.',1800);return}
-  gesture={id,mode:'deform',b,last:p,width:penWidth(),before:captureStep()};return
+  gesture={id,mode:'deform',b,last:p,width:penWidth()};return
  }
  if(editor==='bend'){
-  const before=b&&captureStep(),grip=b&&Shapes.bendHandle(sim,b,p);
+  const grip=b&&Shapes.bendHandle(sim,b,p);
   if(!grip){toast('Выберите деталь покрупнее. Устройства и частицы не сгибаются.',1800);return}
-  gesture={id,mode:'bend',grip,before};return
+  gesture={id,mode:'bend',grip};return
  }
  if(editor==='finger'){
   if(sim.paused){toast('Снимите паузу, чтобы толкать материалы',1600);return}
-  gesture={id,mode:'finger',width:penWidth(),last:p,time:e.timeStamp,before:captureStep()};
+  gesture={id,mode:'finger',width:penWidth(),last:p,time:e.timeStamp};
   return
  }
  const corner=handleAt(p,e.pointerType==='touch'?15:9);
  if(corner){
-  const before=captureStep();
+  compute148.invalidate();
   if(corner.rotate){
-   gesture=startTurn(id,p);gesture.before=before;world.style.cursor=corner.cursor;return
+   gesture=startTurn(id,p);world.style.cursor=corner.cursor;return
   }
   sim.unpack(corner.b);
-  gesture={id,mode:'resize',before,session:Shapes.startResize(sim,corner.b,corner.sx,corner.sy),last:p,start:p};
+  gesture={id,mode:'resize',session:Shapes.startResize(sim,corner.b,corner.sx,corner.sy),last:p,start:p};
   world.style.cursor=corner.cursor;return
  }
  if(shapeMode(editor)){
-  checkpoint();gesture={id,mode:editor,kind:ink,width:editor==='line'?penWidth():0,points:[p],last:p};
+  compute148?.invalidate();gesture={id,mode:editor,kind:ink,width:editor==='line'?penWidth():0,points:[p],last:p};
   gesture.box=editor==='line'?lineAt(gesture,p,e.shiftKey):boxAt(gesture,p,e.shiftKey);return
  }
  if(editor!=='pointer'&&!e.shiftKey){
-  checkpoint();gesture={id,mode:editor,kind:ink,width:penWidth(),points:[p],last:p};
+  compute148?.invalidate();gesture={id,mode:editor,kind:ink,width:penWidth(),points:[p],last:p};
   if(editor==='eraser')mark(gesture,p);
   return
  }
  if(e.shiftKey&&editor==='eraser')choose(null);
  if(!tool&&!e.shiftKey){
   const f=sim.balloonAt(p);
-  if(f){checkpoint();sim.pop(f);return}
+  if(f){compute148?.invalidate();sim.pop(f);return}
  }
  if(tool&&!e.shiftKey){
   if(tool==='rope'){
-   if(b){checkpoint();gesture={id,mode:'rope',from:b,to:p}}else toast('Начните на первом предмете',1200);
+   if(b){compute148?.invalidate();gesture={id,mode:'rope',from:b,to:p}}else toast('Начните на первом предмете',1200);
    return
   }
-  checkpoint();
+  compute148?.invalidate();
   if(oneClick.includes(tool)){place(tool,p);return}
   gesture={id,mode:'paint',last:p,kind:tool,time:e.timeStamp};if(tool!=='wind')place(tool,p);return
  }
@@ -1411,13 +1376,13 @@ function end(e){
  if(e&&touches.delete(e.pointerId)&&!touches.size)pinch=null;
  if(!gesture||e&&e.pointerId!==gesture.id)return;
  const g=gesture;gesture=null;
- if(g.mode==='bend'&&!g.grip.existed&&!g.saved&&(!e||e.type!=='pointerup'))delete g.grip.b.art.flex;
+ if(g.mode==='bend'&&!g.grip.existed&&!g.moved&&(!e||e.type!=='pointerup'))delete g.grip.b.art.flex;
  if(g.mode==='shelf'){finishShelfDrag(g,e);mouse=null;return}
  if(e?.type==='pointerup'){
   const p=point(e);
   if(g.mode==='bend'){
    bendStroke(g,p,true);
-   if(!g.saved&&!g.grip.existed)delete g.grip.b.art.flex
+   if(!g.moved&&!g.grip.existed)delete g.grip.b.art.flex
   }
   if(g.mode==='deform')deformStroke(g,p,true);
   if(g.mode==='finger')fingerStroke(g,p,e.timeStamp,true);
@@ -1447,6 +1412,9 @@ function end(e){
    if(e.altKey)changeToCopy(g,p);else dragSelection(g,p,e.timeStamp)
   }
  }
+ if(g.mode==='grab'&&sim.grab?.waiting){
+  sim.release();mouse=null;syncTools();return
+ }
  if(g.batch)sim.checkMotor();
  sim.release(e?.type==='pointerup'?e.timeStamp:Infinity);sim.carry();sim.pack();mouse=null;
  syncTools()
@@ -1464,13 +1432,11 @@ window.addEventListener('keydown',e=>{
  if((e.ctrlKey||e.metaKey)&&!e.altKey){
   if(e.target?.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return;
   const code=e.code||'Key'+e.key?.toUpperCase();
-  if(code==='KeyZ'||!e.shiftKey&&['KeyC','KeyV'].includes(code)){
-   if(code==='KeyZ'&&gesture?.mode==='grab'&&!e.repeat)end();
+  if(!e.shiftKey&&['KeyC','KeyV'].includes(code)){
    if(gesture||pinch||!$('progress').hidden)return;
    e.preventDefault();
    if(e.repeat)return;
-   if(code==='KeyZ')undo(!!e.shiftKey);
-   else if(code==='KeyC')copySelected();
+   if(code==='KeyC')copySelected();
    else pasteSelected()
   }
   return
@@ -1494,13 +1460,13 @@ window.addEventListener('keydown',e=>{
  if(e.code==='Space'){e.preventDefault();toggle()}
  if(e.code==='Escape'){end();selection.clear();choose(null)}
  if(e.code==='Delete'||e.code==='Backspace'){
-  e.preventDefault();end();if(selection.size)checkpoint();for(const b of selection)sim.remove(b);selection.clear()
+  e.preventDefault();end();if(selection.size)compute148?.invalidate();for(const b of selection)sim.remove(b);selection.clear()
  }
  if(e.key==='+'||e.key==='=')setZoom(zoom+.1);
  if(e.key==='-')setZoom(zoom-.1);
  if(e.key==='0')setZoom(1)
 });
-world.oncontextmenu=e=>{e.preventDefault();if(tool||editor!=='pointer'){end();choose(null)}else{let b=sim.pick(point(e));if(b){checkpoint();if(selection.has(b)){for(const a of selection)sim.remove(a);selection.clear()}else sim.remove(b)}}};
+world.oncontextmenu=e=>{e.preventDefault();if(tool||editor!=='pointer'){end();choose(null)}else{let b=sim.pick(point(e));if(b){compute148?.invalidate();if(selection.has(b)){for(const a of selection)sim.remove(a);selection.clear()}else sim.remove(b)}}};
 world.onpointerleave=()=>{if(!gesture)mouse=null};
 window.addEventListener('resize',resize);
 const reducedMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -1593,15 +1559,22 @@ for(const type of ['pointerdown','pointerup','pointercancel','contextmenu','inpu
 const timing=new FrameBudget();
 let last=performance.now();
 // A background tab should not simulate minutes of missed input on return.
-document.addEventListener?.('visibilitychange',()=>{compute148.visibility(document.hidden);last=performance.now();timing.reset();meter.reset()});
+document.addEventListener?.('visibilitychange',()=>{compute148.visibility(document.hidden);last=performance.now();meter.reset()});
 
 async function frame(now){
- if(document.hidden){requestAnimationFrame(frame);return}
- const elapsed=Math.max(0,now-last);last=now;
- if(shop.open||book.open||offer.open||adBusy){meter.suspend();requestAnimationFrame(frame);return}
+ try{await renderFrame150(now)}
+ catch(error){
+  compute148.invalidate(true);meter.suspend();
+  console.error('Ошибка игрового кадра',error)
+ }finally{requestAnimationFrame(frame)}
+}
+async function renderFrame150(now){
+ if(document.hidden){return}
+ const elapsed=Math.max(0,now-last);last=Math.max(last,now);
+ if(shop.open||book.open||offer.open||adBusy){meter.suspend();return}
  const clock=meter.enabled?meter.start(now,sim):null;
  if(!sandboxMode&&!sim.paused)BookInk.step(elapsed/1000,sim.engine.gravity,reducedMotion?.matches);
- const due=timing.begin(elapsed,sim.pbd.items.length>0,sim.bodies.length),stepStart=performance.now();
+ const due=timing.begin(elapsed,sim.pbd.items.length>0,sim.bodies.length,sim.paused),stepStart=performance.now();
  timing.apply(sim);
  let ticks=0;
  for(;ticks<due;ticks++){
@@ -1630,7 +1603,7 @@ async function frame(now){
  ctx.setTransform(dpr*zoom,0,0,dpr*zoom,0,0);
  const work=compute148.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null,clock&&meter.metal,woodRenderer,()=>woodRenderer);
  if(work)await work;
- if(document.hidden){requestAnimationFrame(frame);return}
+ if(document.hidden){return}
  if(clock&&!meter.snapshot&&now-lastComputeInfo148>=200){lastComputeInfo148=now;updateCompute148()}
  if(clock&&woodRenderer&&!meter.snapshot&&now-lastRenderInfo>=200){
   lastRenderInfo=now;
@@ -1651,6 +1624,5 @@ async function frame(now){
  drawSelection();drawTip();
  if(clock)meter.end(sim,paintStart,ctx,zoom);
  timing.sample(sim,ticks,stepEnd-stepStart,performance.now()-stepEnd);
- requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
