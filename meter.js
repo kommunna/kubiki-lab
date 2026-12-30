@@ -9,6 +9,12 @@ class FrameMeter{
   this.outputs=['msGrains','msPBD','msWater','msPhysics','msDraw','msUI'].map($);
   $('debugTool').onclick=()=>this.toggle(!this.enabled);
   $('meterClose').onclick=()=>this.toggle(false);
+  this.sandDetail=$('sandDetail');
+  this.sandDetail.ontoggle=()=>{
+   const box=this.panel.getBoundingClientRect();
+   if(box.bottom>innerHeight)this.move(box.left,box.top);
+   if(this.snapshot)$('sandNumbers').textContent='Выберите кадр с детализацией'
+  };
   this.map=false;
   $('packingMap').onclick=()=>{
    this.map=!this.map;
@@ -86,7 +92,12 @@ class FrameMeter{
     if(now-this.lastText>=150){this.readout(p);this.lastText=now}
    }
   }
-  return sim.profile={time:now,begin,water:0,grains:0,pbd:0,physics:0}
+  const sand=this.sandDetail.open?{
+   steps:0,cycles:0,passes:0,work:0,hand:0,solve:0,flow:0,field:0,
+   bodies:0,pairs:0,wake:0,layer:0,probes:0,candidates:0,reused:0,sleepChecks:0,
+   moving:0,support:0,sleeping:0
+  }:null;
+  return sim.profile={time:now,begin,water:0,grains:0,pbd:0,physics:0,sand}
  }
  // The overlay uses the same packing values as the graph. Arrows are
  // net transfers between sites on the last tick, not particle velocity.
@@ -152,6 +163,16 @@ class FrameMeter{
   }
   let sand=0;for(const grain of sim.grains.items)if(grain.moisture>0)sand++;
   p.countSand=sand;
+  if(p.sand){
+   const q=sim.pbd,d=p.sand;
+   d.sim=p.physics;
+   for(let i=0;i<q.items.length;i++){
+    const a=q.items[i];
+    if(a.vx*a.vx+a.vy*a.vy>1e-6)d.moving++;
+    if(a.support||(q.seat?.[i]&4))d.support++;
+    if(q.locked?.[i])d.sleeping++
+   }
+  }
   p.work=performance.now()-p.begin;
   p.ui=Math.max(0,p.work-p.draw-p.physics);
   p.physics=Math.max(0,p.physics-p.water-p.grains-p.pbd);
@@ -163,7 +184,33 @@ class FrameMeter{
   const cursor=Math.max(0,Math.min(data.length-1,i));
   this.plot(data,cursor);this.readout(data[cursor])
  }
+ sandReadout(p){
+  const d=p.sand,out=$('sandNumbers');
+  if(!d){out.textContent='Выберите кадр с детализацией';return}
+  const percent=n=>n?(100*p.pbd/n).toFixed(1)+'%':'—';
+  const ms=v=>v.toFixed(2).replace('.',',');
+  const line=(k,v)=>k.padEnd(16)+(d.steps?ms(v/d.steps):'—').padStart(6)+ms(v).padStart(8);
+  const rest=Math.max(0,d.solve-d.flow-d.bodies-d.pairs-d.wake);
+  out.textContent=[
+   'Шаги '+d.steps+' · подшаги '+d.cycles+' · проходы '+d.passes,
+   'мс                 шаг    кадр',
+   line('Рука',d.hand),line('Поле и места',d.field),
+   line('Путь и перенос',Math.max(0,d.flow-d.field)),
+   line('Твёрдые тела',d.bodies),line('Соседи и пары',d.pairs),
+   line('Пробужд. и опоры',d.wake),line('Прочее',rest),
+   line('Всего сыпучие',p.pbd),
+   'Доля симуляции '+percent(d.sim)+' · кадра '+percent(p.interval),
+   'Отрисовка слоя  '+ms(d.layer)+' мс/кадр',
+   'Всего '+p.countPBD+' · движутся '+d.moving,
+   'С опорой '+d.support+' · спят '+d.sleeping,
+   'В работе за кадр '+d.work,
+   'Без повторов в подшагах '+d.sleepChecks,
+   'Кандидаты '+d.candidates+' · точные '+d.probes,
+   'Из кеша '+d.reused
+  ].join('\n')
+ }
  readout(p){
+  if(this.sandDetail.open)this.sandReadout(p);
   const ms=v=>v.toFixed(1).replace('.',',');
   $('fpsValue').textContent=p.fps;$('frameMs').textContent=ms(p.interval);
   $('meterState').textContent=this.snapshot?'Срез':'Кадр';

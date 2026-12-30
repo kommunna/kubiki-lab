@@ -1023,6 +1023,9 @@ button:active{transform:scale(.94)}
 #meterLegend div:nth-child(5){--swatch:var(--draw)}
 #meterLegend div:nth-child(6){--swatch:var(--ui)}
 #meterLegend b{margin-left:auto;font-weight:900}
+#sandDetail{border-top:1px solid #ede5db;padding:5px 0;color:inherit}
+#sandDetail summary{font-size:12px;font-weight:850;cursor:pointer}
+#sandNumbers{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.36 ui-monospace,monospace;padding:6px 0 2px}
 #meterFoot{border-top:1px solid #ede5db;padding-top:6px;font-size:11px}
 #meterFoot strong{margin-left:auto;font-size:13px;font-weight:950}
 #performancePanel[data-frozen=true] #meterState{color:#b13c36}

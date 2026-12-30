@@ -1,5 +1,9 @@
 # Кубики · Лаборатория
 
+[Играть в v151](https://kommunna.github.io/kubiki-lab/versions/v151/?renderer=webgl2) · [Стенд v151](https://kommunna.github.io/kubiki-lab/versions/v151/test.html?ash=1&renderer=webgl2) · [Сравнение с v150](reports/v151.md)
+
+В v151 ускорены проверки пепла и смесей. В панели графика откройте «Сыпучие · подробнее», чтобы увидеть стоимость отдельных операций. Переключатели W, I и T сохранены.
+
 [Играть в v150](https://kommunna.github.io/kubiki-lab/versions/v150/?renderer=webgl2) · [Сравнить захват с v149](https://kommunna.github.io/kubiki-lab/versions/v150/test.html?grab=1) · [Проверить плавность](https://kommunna.github.io/kubiki-lab/versions/v150/test.html?renderer=webgl2) · [Результаты](reports/v150.md)
 
 В v150 щелчок без движения между двумя шагами только выделяет предмет. Цепочка опор находится по пространственной сетке. **Игровая отмена и повтор удалены. Удаление предметов и очистка поля необратимы.** Копирование через Alt работает и в середине переноса. Клавиши **W**, **I**, **T** и кнопки переключают отрисовку, SIMD и один Worker.

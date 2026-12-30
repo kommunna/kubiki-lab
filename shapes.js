@@ -662,23 +662,43 @@ function sandEdges(m,x,y){
 // An immutable bitmap is shared by every pose. Edges and their order
 // remain authoritative for resolved contact normals and deep overlaps.
 const ashMasks=new WeakMap();
-function touchesCell(m,x,y,r){
+const use151_1=true;
+// Two empty cells on each side include centres just outside the mask.
+// No pose or grain references are retained by a mask.
+function ashField(m){
  let field=ashMasks.get(m);
- if(!field){
-  const w=m.right-m.left,h=m.bottom-m.top;
-  if(w*h>Math.max(8192,6*m.cells.size))return null;
-  const bits=new Uint8Array(w*h);
-  for(const id of m.cells){
-   const j=Y(id);
-   bits[(j-m.top)*w+id-j*stride-m.left]=1
-  }
-  ashMasks.set(m,field={bits,w})
+ if(field&&field.cells===m.cells&&field.count===m.cells.size)return field;
+ const width=m.right-m.left,height=m.bottom-m.top;
+ if(width*height>Math.max(8192,6*m.cells.size))return null;
+ const w=width+4,bits=new Uint8Array(w*(height+4));
+ for(const id of m.cells){
+  const j=Y(id);
+  bits[(j-m.top+2)*w+id-j*stride-m.left+2]=1
  }
+ field={w,bits,cells:m.cells,count:m.cells.size};
+ ashMasks.set(m,field);return field
+}
+// Call only after the outer AABB check. At distance exactly one cell
+// the next column can only be tangent. Preserve strict inequality.
+function smallDisc(field,i,j,x,y,r,k){
+ const {bits,w}=field,r2=r*r;
+ const l=x-(i-1)-1,h=i+1-x,t=y-(j-1)-1,b=j+1-y;
+ // Match floor(x-r) and floor(y-r) before squaring. For a tangent,
+ // subtraction can round to the integer even when l or t rounds down.
+ const ll=x-r<i?l*l:r2,hh=x+r>=i+1?h*h:r2;
+ const tt=y-r<j?t*t:r2,bb=y+r>=j+1?b*b:r2;
+ return bits[k-1]&&ll<r2||bits[k+1]&&hh<r2||
+  bits[k-w]&&tt<r2||bits[k+w]&&bb<r2||
+  bits[k-w-1]&&ll+tt<r2||bits[k-w+1]&&hh+tt<r2||
+  bits[k+w-1]&&ll+bb<r2||bits[k+w+1]&&hh+bb<r2
+}
+function touchesCell(m,x,y,r){
+ const field=ashField(m);if(!field)return null;
  const {w,bits}=field;
  const l=Math.max(m.left,Math.floor(x-r)),right=Math.min(m.right-1,Math.floor(x+r));
  const t=Math.max(m.top,Math.floor(y-r)),end=Math.min(m.bottom-1,Math.floor(y+r));
  for(let j=t;j<=end;j++){
-  const dy=Math.max(0,j-y,y-j-1),k=(j-m.top)*w-m.left;
+  const dy=Math.max(0,j-y,y-j-1),k=(j-m.top+2)*w-m.left+2;
   for(let i=l;i<=right;i++)if(bits[k+i]){
    const dx=Math.max(0,i-x,x-i-1);
    if(dx*dx+dy*dy<r*r)return true
@@ -690,10 +710,14 @@ function probe(b,u,v,r,sand=false){
  const m=b.art.mesh,d=b.art.s/N,x=u/d+m.cx,y=v/d+m.cy;
  if(x<m.left-r/d||y<m.top-r/d||x>m.right+r/d||y>m.bottom+r/d)return;
  if(m.rects.length===1&&!m.rim)return rectangleHit(u,v,(m.right-m.left)*d/2,(m.bottom-m.top)*d/2,r);
- const inside=m.cells.has(key(Math.floor(x),Math.floor(y)));
+ const fast=sand&&!tuning.undo3&&m.carbonCut&&r<=2*d;
+ const field=use151_1&&fast&&r<=d&&ashField(m);
+ const i=Math.floor(x),j=Math.floor(y);
+ const k=field?(j-m.top+2)*field.w+i-m.left+2:0;
+ const inside=field?field.bits[k]:m.cells.has(key(i,j));
  if(inside&&sand==="occupancy")return true;
- if(!tuning.undo3&&!inside&&sand&&m.carbonCut&&r<=2*d){
-  const touching=touchesCell(m,x,y,r/d);
+ if(!inside&&fast){
+  const touching=field?smallDisc(field,i,j,x,y,r/d,k):touchesCell(m,x,y,r/d);
   if(touching!==null&&(sand==="occupancy"||!touching))return touching||undefined
  }
  const edges=boundary(m);
@@ -1562,6 +1586,7 @@ function sampleMask(loops,total,target,wood=false,iron=false){
  return rows&&fillMask(rows,target)
 }
 function fillMask(rows,target){
+ if(target)ashMasks.delete(target);
  const prev=target&&previousRows.get(target.cells),cells=prev?(retained.has(target.cells)?new Set(target.cells):target.cells):new Set();
  if(prev)for(const [y,old] of prev){
   const next=rows.get(y);

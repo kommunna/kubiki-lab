@@ -28,10 +28,11 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
 <section style="background:#fffaf4;border-radius:14px;padding:14px 16px;margin-top:12px">
  <button id="compareGrip" type="button">Сравнить захват · 1000 тел</button>
  <output id="gripStatus" aria-live="polite" style="margin-left:8px"></output>
- <p>Медиана времени нажатия в v149 и v150. По 12 щелчков по спящей куче без движения. Сравнение остановит тест плавности. Чтобы запустить его снова, нажмите «Повторить».</p>
+ <p>Медиана времени нажатия в v150 и v151. По 12 щелчков по спящей куче без движения. Сравнение остановит тест плавности. Чтобы запустить его снова, нажмите «Повторить».</p>
 </section>
 <form id="controls">
 <select id="scene" aria-label="Сценарий">
+<option value="ash">Горящее дерево · прижатие и пепел</option>
 <option value="paddle+blocks">Лопатка и 36 кубиков</option>
 <option value="wide">Гребёнка из 203 частей</option>
 <option value="comb">Гребёнка из 53 частей</option>
@@ -68,26 +69,26 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
 <script src="../flip.js?v=47"></script>
 <script src="../water.js?v=120"></script>
 <script src="../grains.js?v=137"></script>
-<script src="../pbd.js?v=149"></script>
+<script src="../pbd.js?v=151"></script>
 <script src="../joints.js?v=127"></script>
 <script src="../lab.js?v=122"></script>
 <script src="../flex.js?v=113"></script>
 <script src="../surface.js?v=114"></script>
 <script src="../fracture.js?v=149"></script>
 <script src="../iron.js?v=134"></script>
-<script src="../shapes.js?v=150"></script>
+<script src="../shapes.js?v=151"></script>
 <script src="../buoyancy.js?v=120"></script>
 <script src="../sat149.js?v=149"></script>
 <script src="../contours.js?v=149"></script>
 <script src="../rigid.js?v=149"></script>
-<script src="../physics.js?v=150"></script>
-<script src="../art.js?v=148"></script>
+<script src="../physics.js?v=151"></script>
+<script src="../art.js?v=151"></script>
 <script src="../wood-gl.js?v=148"></script>
 <script src="../fire-gl.js?v=147.3"></script>
 <script src="../skin148.js?v=148"></script>
 <script src="../compute148.js?v=148"></script>
 <script src="../passes.js?v=147.3"></script>
-<script src="../meter.js?v=150"></script>
+<script src="../meter.js?v=151"></script>
 <script src="avalanche.js?v=81"></script>
 <script src="frame-scene.js?v=83"></script>
 <script>
@@ -110,31 +111,89 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
  compute.set(cfg.get('simd')==='1',cfg.get('worker')==='1');
  const keys=['rate','physics','paint','tail'];
  let id,active=false,revision=0;
+ // Copied from bench/variant.cjs so the archived test also works offline.
+ function ashScene(){
+function seed(){let z=175;Math.random=()=>((z=Math.imul(z,1664525)+1013904223>>>0)/4294967296)}
+function setup(E){
+ seed();const s=new E.Sandbox(1280,720,65);s.gravity(9.81,0);
+ E.Shapes.create(s,'wood','rectangle',{x:160,y:108,w:960,h:504},{seed:349});return s
+}
+// Each row specifies step, release, desired x,y, target x,y, pressure flag.
+// Coordinates refer to 1280 × 720. Choose a visible grip inside the body.
+const plan=[[1000,1090,250,460,1000,425,0],[1220,1310,440,265,1030,390,0],
+ [1450,1530,180,570,1110,555,0],[1550,1640,500,630,1100,600,0],
+ [1650,1760,670,370,1255,700,1],[1768,1860,280,490,1090,490,0],
+ [1865,1965,730,380,1255,700,1],[1970,2065,320,535,1140,610,0],
+ [2070,2175,750,400,1260,690,1],[2180,2280,825,415,1260,705,1]];
+function steer(s,i,ctx){
+ const k=s.w/1280,l=s.h/720,ms=i*1000/60;
+ if(i>=60&&i<80)s.flame(s.w/2,s.h/2,3,.18);
+ const row=plan.find(a=>a[0]===i);
+ if(row){
+  const [start,end,x,y,tx,ty,press]=row;
+  const score=b=>Math.hypot(b.position.x-x*k,b.position.y-y*l)-(press?3.7:.62)*Math.sqrt(b.area);
+  for(const b of s.bodies.slice().sort((a,b)=>score(a)-score(b))){
+   let p={...b.position};
+   if(s.pick(p)!==b){
+    const part=b.parts.slice(1).sort((a,b)=>b.area-a.area).find(p=>s.pick(p.position)===b);
+    if(!part)continue;p={...part.position}
+   }
+   ctx.drag={p,start,end,x:tx*k,y:ty*l,press};
+   ctx.start(b,p,ms);break
+  }
+ }
+ const d=ctx.drag;if(!d)return;
+ if(i>=d.end){ctx.stop(ms);ctx.drag=null;return}
+ const f=Math.min(1,(i-d.start)/(d.end-d.start-(d.press?12:5))),u=f*f*(3-2*f);
+ if(f>0)ctx.move({x:d.p.x+u*(d.x-d.p.x),y:d.p.y+u*(d.y-d.p.y)},ms)
+}
+function controller(s,hooks={}){
+ return {start(b,p,t){s.hold(b,p,[b],t)},move(p,t){s.move(p,t)},stop(t){s.release(t)},...hooks}
+}
+
+  const saved=Math.random;
+  let sim,rng;
+  try{sim=setup({Sandbox,Shapes});rng=Math.random}finally{Math.random=saved}
+  const hand=controller(sim);
+  let index=0;
+  function step(){
+   const original=Math.random;Math.random=rng;
+   try{steer(sim,index++,hand);sim.tick()}finally{Math.random=original}
+  }
+  return {sim,step,measure(){},mount(){},warm(){
+   if(index>=1794)return false;
+   step();return true
+  }}
+ }
  function start(){
   compute.invalidate();const generation=++revision;cancelAnimationFrame(id);active=true;
-  const kind=menu.value,lane=kind==='lane',end=lane?90:180;
-  el('moisture').disabled=lane;
+  const kind=menu.value,lane=kind==='lane',ash=kind==='ash',end=ash?586:lane?90:180;
+  el('moisture').disabled=lane||ash;
   const moisture=Number(el('moisture').value)/100;
-  const scene=new FrameScene(Sandbox,SandTrial,kind),s=scene.sim,q=s.pbd,budget=new FrameBudget();
+  const scene=ash?ashScene():new FrameScene(Sandbox,SandTrial,kind),s=scene.sim,q=s.pbd,budget=new FrameBudget();
   let tick=0,last,elapsed=0,physics=0,paint=0,warm=0,pending=null,reduced=0,steps=0;
   const times=[];
   for(const key of keys)el(key).textContent='—';
   el('progress').max=end;el('progress').value=0;
-  el('info').textContent=lane?'Кубик проходит 780 пикселей за шаг по пустой полосе. Нижние стопки ещё немного оседают под собственным весом.':'Поле 1280 × 720, 10 000 песчинок. Детализация постоянна. Новые вычисления огня без горения простаивают.';
+  el('info').textContent=ash?'Огонь и захват по маршруту v150. После подготовки замеряются шаги 1830–2379. Режимы SIMD и Worker задаются в адресе стенда.':lane?'Кубик проходит 780 пикселей за шаг по пустой полосе. Нижние стопки ещё немного оседают под собственным весом.':'Поле 1280 × 720, 10 000 песчинок. Детализация постоянна. Новые вычисления огня без горения простаивают.';
   el('detail').textContent='';
-  el('status').textContent=lane?'Собираем стопки…':'Ждём оседания песка…';
+  el('status').textContent=ash?'Поджигаем дерево…':lane?'Собираем стопки…':'Ждём оседания песка…';
   async function ready(){
    const begin=performance.now();
    do{
     if(!scene.warm()){
-     if(moisture)for(const p of q.items)q.setMoisture(p,moisture,s.t);
+     if(!ash&&moisture)for(const p of q.items)q.setMoisture(p,moisture,s.t);
      scene.mount();await compute.draw(ctx,s,null,null,renderer);if(generation!==revision)return;
      el('status').textContent='Разогрев…';
      id=requestAnimationFrame(frame);return
     }
-    if(++warm>800){active=false;el('status').textContent='Поле не успело осесть. Повторите опыт.';return}
+    if(++warm>(ash?1795:800)){active=false;el('status').textContent='Поле не успело осесть. Повторите опыт.';return}
    }while(performance.now()-begin<12);
-   await compute.draw(ctx,s,null,null,renderer);if(generation!==revision)return;
+   if(ash){
+    el('status').textContent='Подготовка дерева · '+Math.round(warm*100/1794)+'%';
+    if(generation!==revision)return
+   }else await compute.draw(ctx,s,null,null,renderer);
+   if(generation!==revision)return;
    id=requestAnimationFrame(ready)
   }
   async function frame(now){
@@ -148,7 +207,7 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
      const values=[Math.round(1000*n/elapsed),ms(physics/n),ms(paint/n),ms(times.slice().sort((x,y)=>x-y)[Math.ceil(.95*n)-1])];
      keys.forEach((k,i)=>el(k).textContent=values[i]);
      el('status').textContent=(tick>=end?'Готово':'Замер')+' · '+tick+' из '+end+' шагов';
-     el('detail').textContent=lane?'Наибольшее смещение блока '+scene.maxTravel.toFixed(1).replace('.',',')+' пикс.':
+     el('detail').textContent=ash?'Шаг '+(tick+1793)+' · тел '+s.bodies.length+' · крупинок '+q.items.length+' · шагов/с '+Math.round(steps*1000/elapsed):lane?'Наибольшее смещение блока '+scene.maxTravel.toFixed(1).replace('.',',')+' пикс.':
       'Шагов в секунду '+Math.round(steps*1000/elapsed)+' · Сниженная детализация в '+Math.round(100*reduced/n)+'% кадров'
     }
    }
@@ -159,7 +218,8 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
    let count=0;
    while(count<due&&tick<end){
     if(count&&!budget.fits(count,performance.now()-begin))break;
-    scene.move(tick++);s.tick();count++
+    if(ash){scene.step();tick++}else{scene.move(tick++);s.tick()}
+    count++
    }
    const middle=performance.now();
    await compute.draw(ctx,s,null,null,renderer);if(generation!==revision)return;
@@ -249,17 +309,18 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
   const controls=[compare,...el('controls').elements];
   for(const c of controls)c.disabled=true;
   try{
-   notice.textContent='Измеряем v149…';
-   const old=await testPress(149);
-   notice.textContent='v149 · '+old+'   /   Измеряем v150…';
-   notice.textContent='v149 · '+old+'   /   v150 · '+await testPress(150)
+   notice.textContent='Измеряем v150…';
+   const old=await testPress(150);
+   notice.textContent='v150 · '+old+'   /   Измеряем v151…';
+   notice.textContent='v150 · '+old+'   /   v151 · '+await testPress(151)
   }catch{
    notice.textContent='Для сравнения откройте стенд на GitHub Pages и оставьте вкладку активной.'
   }finally{
    for(const c of controls)c.disabled=false;
-   el('moisture').disabled=menu.value==='lane'
+   el('moisture').disabled=['lane','ash'].includes(menu.value)
   }
  };
+ menu.value=cfg.get('ash')==='1'?'ash':'paddle+blocks';
  if(cfg.get('grab')==='1')compare.click();else start()
 })();
 </script>

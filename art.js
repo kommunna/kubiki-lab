@@ -1168,6 +1168,7 @@ function uploadRegion(layer,x,y,w,h){
 // Keep the last *drawn* state. There may be several physics steps between
 // frames, and editing a paused scene may remove grains without a step.
 // The layer is at most 1600 px wide, so one 32-bit mask covers a tile row.
+const use151_5=true;
 const tileShift=6,tileSize=1<<tileShift;
 function sandMask(x,r){
  return (2<<((x+r)>>tileShift))-(1<<Math.max(0,(x-r)>>tileShift))
@@ -1176,7 +1177,7 @@ function sandMask(x,r){
 // Invalidate that entire influence on both sides of each changed footprint.
 function markSand(rows,x,y,r,shadow,seal){
  const mask=sandMask(x,r);
- for(let row=Math.max(0,(y-r-seal)>>tileShift);row<=((y+r+shadow)>>tileShift)&&row<rows.length;row++)rows[row]|=mask
+ for(let row=Math.max(0,(y-r-seal)>>rows.shiftY);row<=((y+r+shadow)>>rows.shiftY)&&row<rows.length;row++)rows[row]|=mask
 }
 // Average heat over neighbours of the same material on a small grid.
 // Quadratic weights avoid jumps when a grain crosses a cell boundary.
@@ -1195,7 +1196,7 @@ function heatField(layer,items,sim,scale,rows){
  if(!field||field.sum.length<n)layer.heat=field={
   sum:new Float32Array(n),weight:new Float32Array(n),dirty:new Uint32Array(rows.length)
  };
- const {sum,weight,dirty}=field;
+ const {sum,weight,dirty}=field;dirty.shiftY=rows.shiftY;
  sum.fill(0,0,n);weight.fill(0,0,n);dirty.fill(0);
  let l=w,r=0,t=h,d=0;
  const pad=Math.ceil(step*2.5)+1;
@@ -1248,7 +1249,8 @@ function tintHeat(layer,regions){
 }
 function sandRegions(layer,items,sim,scale,device){
  const {w,h}=layer;
- const rows=layer.rows??=new Uint32Array(Math.ceil(h/tileSize));
+ const rows=layer.rows??=new Uint32Array(Math.ceil(h/(1<<layer.shiftY)));
+ rows.shiftY=layer.shiftY;
  const grains=layer.grains??=[];
  const count=grains.length,shadow=layer.depth?16:0;
  const flight=layer.depth&&!sim.pbd.plainSurface&&flightGrid(layer,items,sim);
@@ -1312,8 +1314,8 @@ function repaintSand(layer,rows,grains,left,top,right,bottom,device){
    let b=a+1;
    while(bits&(1<<b))b++;
    bits&=~((1<<b)-(1<<a));
-   const l=Math.max(a*tileSize,x0),t=Math.max(j*tileSize,y0);
-   const r=Math.min(b*tileSize,x1),d=Math.min((j+1)*tileSize,y1);
+   const l=Math.max(a*tileSize,x0),t=Math.max(j<<rows.shiftY,y0);
+   const r=Math.min(b*tileSize,x1),d=Math.min((j+1)<<rows.shiftY,y1);
    if(l>=r||t>=d)continue;
    area+=(r-l)*(d-t);
    const last=regions.find(q=>q.l===l&&q.r===r&&q.d===t);
@@ -1346,7 +1348,7 @@ function repaintSand(layer,rows,grains,left,top,right,bottom,device){
    if(!full){
     const mask=sandMask(x,s);
     // Zoomed sprays can span more than two tile rows.
-    const top=(y-s-layer.seal)>>tileShift,bottom=(y+s)>>tileShift;
+    const top=(y-s-layer.seal)>>rows.shiftY,bottom=(y+s)>>rows.shiftY;
     let bits=rows[top]|rows[bottom];
     for(let row=top+1;row<bottom;row++)bits|=rows[row];
     if(!(bits&mask))continue
@@ -1428,7 +1430,14 @@ function grainCloud(c,sim,items,system,device){
  // The comparison scene can request the original particle view.
  const surface=!!system.finish||system===sim.pbd&&!system.showParticles;
  const seal=surface?Math.min(8,Math.max(2,Math.round(sim.size*scale*.075))):0;
- if(!grainLayer||grainLayer.w!==w||grainLayer.h!==h||grainLayer.seal!==seal||grainLayer.ox!==ox||grainLayer.oy!==oy){
+ // Only change dirty rows, never the texture resolution or sampling.
+ // Keep dense material on square tiles. GPU fields draw the whole crop.
+ const fields=!!device?.fields;
+ const thin=use151_5&&!fields&&system.finish&&items[0]?.kind==='ash'&&
+  items.length*(sim.size*scale*.1)**2<w*h*(grainLayer?.shiftY===4?.42:.32);
+ const shiftY=thin?4:tileShift;
+ if(!grainLayer||grainLayer.shiftY!==shiftY||grainLayer.fields!==fields||
+    grainLayer.scale!==scale||grainLayer.w!==w||grainLayer.h!==h||grainLayer.seal!==seal||grainLayer.ox!==ox||grainLayer.oy!==oy){
   const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(w,h):document.createElement('canvas');
   canvas.width=w;canvas.height=h;
   const ctx=canvas.getContext('2d');
@@ -1440,7 +1449,7 @@ function grainCloud(c,sim,items,system,device){
   const pixels=fast?.pixels||(surface?new Int32Array(image.data.buffer):new Uint32Array(image.data.buffer));
   const depth=fast?.depth||(surface?new Uint16Array(w*(h+1)):null);
   const output=fast&&pixels.buffer!==image.data.buffer?new Int32Array(image.data.buffer):null;
-  grainLayer={canvas,w,h,ox,oy,ramp,noise,darken,ctx,image,pixels,cache:new Map(),depth,seal,kernel:fast?.kernel,table:fast?.table,output};
+  grainLayer={canvas,w,h,ox,oy,scale,fields,shiftY,ramp,noise,darken,ctx,image,pixels,cache:new Map(),depth,seal,kernel:fast?.kernel,table:fast?.table,output};
   grainLayers.set(system,grainLayer)
  }
  const layer=grainLayer,{pixels}=layer;
@@ -2999,13 +3008,15 @@ function draw(c,sim,preview,metal,renderer=null,work=null){
  if(!renderer?.shadows||!EffectBatch.run(renderer,c,sim.engine?.pairs?.list?.length,'shadow',sparkStamp,
     pass=>contactShade(c,sim,pass)))contactShade(c,sim);
  // The solver still sees one bed. A new material needs only a finish.
- const q=sim.pbd;
+ const q=sim.pbd,sandStats=sim.profile?.sand;
+ const sandStart=sandStats&&performance.now();
  if(q?.mixed&&!q.showParticles)drawMixture(c,sim,q,renderer);
  else if(q){
   mixedLayers.delete(q);
   grains(c,sim,q,q.items,renderer)
  }
  if(sim.grains&&sim.grains!==q)grains(c,sim,sim.grains,sim.grains.items,renderer);
+ if(sandStats)sandStats.layer+=performance.now()-sandStart;
  attachments(c,sim);
  for(const b of bodies)if(b.label==='hole'){
   c.save();c.translate(b.position.x,b.position.y);c.rotate(b.angle);

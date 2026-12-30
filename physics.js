@@ -1792,7 +1792,11 @@ class Sandbox{
     }
     if(!this.barriers.list.includes(b))system.plow(this,b,x-g.fromX,y-g.fromY)
    }
-   if(this.profile)this.profile.pbd+=performance.now()-start
+   if(this.profile){
+    const elapsed=performance.now()-start;
+    this.profile.pbd+=elapsed;
+    if(this.profile.sand)this.profile.sand.hand+=elapsed
+   }
   }
   g.fromX=x;g.fromY=y;
   if(g===this.finalSweep){
@@ -2076,6 +2080,7 @@ class Sandbox{
  tick(){
   if(this.paused)return;
   if(this.grab?.waiting)this.startHold150();
+  if(this.profile?.sand)this.profile.sand.steps++;
   this.origin150?.beforeStep();
   this.t+=dt;
   const s=this.size;
@@ -2131,7 +2136,11 @@ class Sandbox{
   this.pbd.environment(this);
   if(timing){const now=performance.now();timing.grains+=now-start;start=now}
   this.pbd.step(this);
-  if(timing)timing.pbd+=performance.now()-start;
+  if(timing){
+   const elapsed=performance.now()-start;
+   timing.pbd+=elapsed;
+   if(timing.sand)timing.sand.solve+=elapsed
+  }
   if(this.pbd.transform||this.bodies.some(b=>b.art.units))this.lab.settle();
   this.transferHeat();
   this.rings=this.rings.filter(p=>(p.t+=dt)<.39);

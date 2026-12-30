@@ -6,6 +6,10 @@ const {Body}=typeof require==='function'?require('./bodies.js'):root.RigidBodies
 // The two downhill sides are relative to the current gravity vector.
 const options144=root.__K144||{},ashGrid=(options144.stages??7)>=5&&!options144.no5;
 const LEFT=1,RIGHT=2,BASE=4,PASSES=4;
+const use151_2=true;
+const use151_3=true;
+const use151_4=true;
+const use151_6=true;
 // Effective sand density for 2D contact patches, in the same mass/area
 // units as the bodies. A tuning parameter, not extra particle mass.
 const BED_DENSITY=.0016;
@@ -252,30 +256,42 @@ class PressFlow {
   const dx=Math.max(0,Math.abs(u)-w+corner),dy=Math.max(0,Math.abs(v)-h+corner);
   return dx*dx+dy*dy<(r+corner*(o.kind==='bomb'?.89:1))**2
  }
- geometry(sim,solids,occupancyOnly=false){
+ geometry(sim,solids,occupancyOnly=false,reuse=false){
+  const stats=sim.profile?.sand,start=stats&&performance.now();
   const {W,H,sx,sy,near,free,links}=this;
   // Bit order is east, west, south, north. Mark closed forward links
   // first, then replace these with bidirectional open links.
-  free.fill(0);links.fill(0);
-  if(this.local149&&!occupancyOnly)free.set(this.region149(sim));
-  else for(let j=1;j<H-1;j++)free.fill(1,j*W+1,(j+1)*W-1);
+  // Only the two phases of one synchronous move can share clearance.
+  // A fresh move, including a wider retry, always starts with no known sites.
+  const known=occupancyOnly||reuse?
+   (this.known?.length===free.length?this.known:this.known=new Uint8Array(free.length)):null;
+  links.fill(0);
+  if(!reuse){
+   free.fill(0);
+   if(this.local149&&!occupancyOnly)free.set(this.region149(sim));
+   else for(let j=1;j<H-1;j++)free.fill(1,j*W+1,(j+1)*W-1)
+  }else if(this.local149){
+   const region=this.region149(sim);
+   for(let k=0;k<free.length;k++)free[k]&=region[k]
+  }
   if(occupancyOnly){
-   // During assign a grain may reserve one adjacent site. crowded
-   // examines its 3x3 neighbourhood. The union therefore fits in
-   // radius two. Reuse the still-empty link array as a scratch mask.
+   // known=0 means unknown, otherwise free distinguishes clear and blocked.
+   known.fill(0);
    for(const p of this.items){
     const x=1+Math.floor(p.x/sx),y=1+Math.floor(p.y/sy);
     const lo=Math.max(1,x-2),hi=Math.min(W-1,x+3);
-    for(let j=Math.max(1,y-2);j<=Math.min(H-2,y+2);j++)links.fill(1,j*W+lo,j*W+hi)
+    for(let j=Math.max(1,y-2);j<=Math.min(H-2,y+2);j++)known.fill(1,j*W+lo,j*W+hi)
    }
   }
   // Mark the swept-disc clearance, not a body's bounding rectangle.
   // Continuous segment tests also cover thin or rotated walls.
   const r=sim.size*.049,span=Math.max(sx,sy);
   const faces=this.faces??=new PressureFaces();
-  for(const b of solids)faces.prepare(b);
-  const large=solids.some(b=>b.parts.length>12);
-  this.index=solids.length>=8||large?(this.allIndex??=new PressureIndex()).build(solids,sim,span,faces):null;
+  if(!reuse){
+   for(const b of solids)faces.prepare(b);
+   const large=solids.some(b=>b.parts.length>12);
+   this.index=solids.length>=8||large?(this.allIndex??=new PressureIndex()).build(solids,sim,span,faces):null;
+  }
   const raster=this.raster??=new WeakMap();
   for(const b of solids){
    const {min,max}=b.bounds,probe={x:0,y:0,r},one=[b];
@@ -300,7 +316,7 @@ class PressFlow {
    const c=Math.cos(b.angle),s=Math.sin(b.angle);
    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
     const k=j*W+i;
-    if(occupancyOnly&&!links[k])continue;
+    if(occupancyOnly?!known[k]:reuse&&known[k])continue;
     near[k]=Math.max(near[k],proximity);
     if(!free[k])continue;
     const lane=(j-j0)*(i1-i0+1)+i-i0;
@@ -321,17 +337,18 @@ class PressFlow {
     probe.x=(i-.5)*sx;probe.y=(j-.5)*sy;
     const hits=index?index.query(probe,span,one):one;
     if(!hits?.length)continue;
-    if(free[k+1]&&faces.blocked(probe,sx,0,hits))links[k]|=1;
-    if(free[k+W]&&faces.blocked(probe,0,sy,hits))links[k]|=4
+    if(free[k+1]&&!(links[k]&1)&&faces.blocked(probe,sx,0,hits))links[k]|=1;
+    if(free[k+W]&&!(links[k]&4)&&faces.blocked(probe,0,sy,hits))links[k]|=4
    }
   }
-  if(occupancyOnly)return;
+  if(occupancyOnly){if(stats)stats.field+=performance.now()-start;return}
   for(let j=1;j<H-1;j++)for(let k=j*W+1;k<(j+1)*W-1;k++){
    const blocked=links[k];links[k]&=10;
    if(!free[k])continue;
    if(free[k+1]&&!(blocked&1)){links[k]|=1;links[k+1]|=2}
    if(free[k+W]&&!(blocked&4)){links[k]|=4;links[k+W]|=8}
   }
+  if(stats)stats.field+=performance.now()-start
  }
  // A chain may span the whole bed. Give grains leaving a blade at
  // least one tick outside its tip before they can flow back over it.
@@ -597,12 +614,17 @@ class PressFlow {
   // A few grains of ash among many shards rarely need routing. The
   // initial assignment uses occupancy, not the transfer graph. Build
   // exactly the same links and guards if a transfer really starts.
-  const lazy=(items.length<256||!options144.undo3)&&solids.length>=8&&items.every(p=>p.cinder);
-  this.local149=opt149_5&&!whole&&lazy&&items.length*20<this.free.length;
+  // Reservation, coverage and clearance are independent of material.
+  // A sparse mixed bed may defer links but retains the full flood.
+  const mixedSparse=use151_3&&!sand.ashOnly&&items.length*8<this.free.length;
+  const lazy=(items.length<256||!options144.undo3)&&solids.length>=8&&(sand.ashOnly||mixedSparse);
+  this.local149=opt149_5&&!whole&&lazy&&sand.ashOnly&&items.length*20<this.free.length;
   this.expand149=false;
   this.geometry(sim,solids,lazy);
   if(!lazy)this.guard(sim);
+  const stats=sim.profile?.sand,start=stats&&performance.now();
   const end=this.assign(items,solids);
+  if(stats)stats.field+=performance.now()-start;
   const {W,H,sx,sy,at,extra,moved,near,owner}=this;
   this.pending=false;this.backlog=0;
   if(!end)return;
@@ -615,7 +637,7 @@ class PressFlow {
    const a=extra[i],k=at[a];
    if(!(press&&near[k]===2)&&((items[a].rest&&near[k]!==2)||!this.crowded(k)))continue;
    if(!started){
-    if(lazy){this.geometry(sim,solids);this.guard(sim)}
+    if(lazy){this.geometry(sim,solids,false,use151_2);this.guard(sim)}
     this.distances();started=true
    }
    // Cap repair work per tick. Under a deep press a fresh reverse
@@ -1086,6 +1108,25 @@ class SandCore {
 // PBD uses the contact position and the support direction only. Its
 // commitStep derives velocity from displacement. Reuse the local frame
 // over a whole block instead of computing a discarded drop impulse.
+// Exact direct-mapped lookup, scoped to one synchronous solve. Collisions
+// only evict answers. A changed input always repeats the full query.
+class DiscQueries {
+ constructor(){
+  this.id=new Float64Array(4096);
+  this.u=new Float64Array(4096);this.v=new Float64Array(4096);
+  this.r=new Float64Array(4096);this.hit=[]
+ }
+ read(sim,b,i,u,v,r,stats){
+  const k=(i+131*b.id)&4095;
+  if(this.id[k]===b.id+1&&this.u[k]===u&&this.v[k]===v&&this.r[k]===r){
+   if(stats)stats.reused++;
+   return this.hit[k]
+  }
+  this.id[k]=b.id+1;this.u[k]=u;this.v[k]=v;this.r[k]=r;
+  if(stats)stats.probes++;
+  return this.hit[k]=sim.shapes.probe(b,u,v,r,true)
+ }
+}
 class SandContact {
  frame(b){
   const o=b.art;
@@ -1095,16 +1136,20 @@ class SandContact {
    Math.min(this.hy*.9,o.s*(o.kind==='brick'||o.kind==='glass'?.09:.196));
   this.base=o.kind==='bomb'?this.round*.89:this.round
  }
- resolve(sim,b,p,r){
+ resolve(sim,b,p,r,i){
   const {c,s,hx,hy,round}=this;
   const dx=p.x-b.position.x,dy=p.y-b.position.y;
   const u=c*dx+s*dy,v=c*dy-s*dx,target=this.base+r;
   let nx,ny,d;
   if(b.art.mesh){
-   const hit=sim.shapes.probe(b,u,v,r,true);
+   const stats=sim.profile?.sand;
+   const memo=i!==undefined&&this.memo&&b.art.mesh.carbonCut;
+   if(stats&&!memo)stats.probes++;
+   const hit=memo?this.memo.read(sim,b,i,u,v,r,stats):sim.shapes.probe(b,u,v,r,true);
    if(!hit)return false;
    nx=hit.nx;ny=hit.ny;d=target-hit.depth
   }else{
+   if(sim.profile?.sand)sim.profile.sand.probes++;
    nx=u-clamp(u,round-hx,hx-round);ny=v-clamp(v,round-hy,hy-round);
    if(nx*nx+ny*ny>target*target*1.0000001)return false;
    d=Math.hypot(nx,ny);
@@ -2198,7 +2243,7 @@ class PBDSand extends Grains {
  // order. Candidate positions are still tested after each projection.
  ashCandidates(solids,n){
   const {pitch,cols,rows,first}=this,pad=pitch*1.6;
-  const pool=this.ashPool??=[],near=this.ashNearby??[];
+  const pool=this.ashPool??=[],near=use151_3?(this.ashNearby??=[]):[];
   near.length=0;
   // Bound the occupied region once. Include an extra cell for floor()
   // rounding and bypass this shortcut if PressFlow has a backlog.
@@ -2260,7 +2305,7 @@ class PBDSand extends Grains {
   // Body bounds cull most tests. For busy scenes query the local grain
   // grid instead of testing every grain against every body.
   const {pitch,cols,first,next}=this,probe=this.probe;
-  const cached=solids===this.ashNearby;
+  const cached=solids===this.ashNearby,still=this.still151,stats=sim.profile?.sand;
   let index=0;
   for(const b of solids){
    const cells=cached?this.ashPool[index++]:null;
@@ -2273,10 +2318,13 @@ class PBDSand extends Grains {
    const top=Math.max(0,Math.floor((min.y-pad)/pitch)+2),bottom=Math.min(this.rows-1,Math.floor((max.y+pad)/pitch)+2);
    for(let j=cached?0:top;j<=(cached?0:bottom);j++)for(let k=cached?0:j*cols+left;k<=(cached?cells.length-1:j*cols+right);k++){
     for(let i=first[cached?cells[k]:k];i>=0;i=next[i]){
+     if(still&&still[i]===1&&locked[i]&&x[i]===x0[i]&&y[i]===y0[i])continue;
+     if(stats)stats.candidates++;
      const r=radii[i];
      if(x[i]<min.x-r||x[i]>max.x+r||y[i]<min.y-r||y[i]>max.y+r)continue;
      probe.x=x[i];probe.y=y[i];
      if(disk){
+      if(stats)stats.probes++;
       const dx=x[i]-b.position.x,dy=y[i]-b.position.y,d2=dx*dx+dy*dy;
       if(d2>=(disk+r)**2)continue;
       const k=(disk+r)/Math.sqrt(d2||1);
@@ -2293,13 +2341,14 @@ class PBDSand extends Grains {
         const steps=Math.ceil(span/(r*.45));
         for(let j=1;j<steps;j++){
          probe.x=x0[i]+du*j/steps;probe.y=y0[i]+dv*j/steps;
-         if(this.contact.resolve(sim,b,probe,r)){hit=true;break}
+         if(this.contact.resolve(sim,b,probe,r,i)){hit=true;break}
         }
         if(!hit){probe.x=x[i];probe.y=y[i]}
        }
       }
-      if(!hit&&!this.contact.resolve(sim,b,probe,r))continue
+      if(!hit&&!this.contact.resolve(sim,b,probe,r,i))continue
      }
+     if(still)still[i]=2;
      if((probe.x-x[i])*gx+(probe.y-y[i])*gy<0){
       const p=items[i];
       if(!p.support&&!b.isSleeping&&!b.isStatic&&!sim.grab?.members.has(b)&&!sim.barriers?.list.includes(b))
@@ -2376,6 +2425,8 @@ class PBDSand extends Grains {
   this.lowEnergy=peak<(s*.021)**2&&energy<n*(s*.0022)**2
  }
  step(sim){
+  const stats=sim.profile?.sand;
+  let clock=stats&&performance.now();
   if(this.tipping?.size)this.followTips(sim);
   const {items}=this,n=items.length;
   this.workCount=0;this.packets=null;this.grouped=0;
@@ -2444,7 +2495,9 @@ class PBDSand extends Grains {
   if(press||this.flow?.pending||this.overload){
    this.overload=false;
    if(!this.flow)this.flow=new PressFlow();
+   if(stats){const now=performance.now();stats.wake+=now-clock;clock=now}
    this.flow.move(this,sim,solids,press);
+   if(stats){const now=performance.now();stats.flow+=now-clock;clock=now}
   }
   this.longStroke=false;
   this.queueing=this.flow?.time===sim.t&&this.flow.backlog>0;
@@ -2490,21 +2543,50 @@ class PBDSand extends Grains {
   // directions of friction, but do fewer relaxation iterations during
   // mass stirring. Slow settling and isolated contacts retain all four.
   const passes=this.relaxed&&press&&size>=2048&&steps===2&&this.burst?2:PASSES;
+  // Only immutable masks are memoized. Keep every integration, sweep,
+  // pressure link, support update and impulse in the original order.
+  this.contact.memo=use151_6&&steps>1&&solids.length>=8&&size>=24?
+   (this.queries??=new DiscQueries()):null;
+  if(this.contact.memo)this.contact.memo.id.fill(0);
+  const localRest=use151_4&&this.cacheSupports&&solids.length>=4;
+  if(localRest&&!(this.quietMask?.length>=n))this.quietMask=new Uint8Array(x.length);
+  const still=this.still151=localRest?this.quietMask:null;
+  if(stats){stats.cycles+=steps;stats.passes+=passes*steps;stats.work+=size}
   const bind=(this.wet||this.mixed)&&this.phaseData(size,full);
   for(let sub=0;sub<steps;sub++){
+   if(still)still.fill(0,0,n);
    this.predict(size,full,s,dt,gx,gy,contactGravity,residual);
+   if(stats){const now=performance.now();stats.wake+=now-clock;clock=now}
    const count=this.neighbours(size,pitch,ux,uy);
-   const nearby=this.ashOnly&&solids.length>=4?this.ashCandidates(solids,size):solids;
+   // Use the common grid for sparse mixed material. Do not opt it in
+   // to the cinder-only sweep or change radii, phase, or contact rules.
+   const sparse=use151_3&&solids.length>=8&&size*3<this.cols*this.rows;
+   const nearby=(this.ashOnly||sparse)&&solids.length>=4?this.ashCandidates(solids,size):solids;
    const coupled=bind&&this.kernel&&this.wetKernel!==false&&count>=256&&
     this.pairs.buffer===this.x.buffer&&this.phase.buffer===this.x.buffer;
    if(bind&&!coupled)this.bindPairs(count);
+   if(stats){const now=performance.now();stats.pairs+=now-clock;clock=now}
    for(let pass=0;pass<passes;pass++){
     // On gravity changes the old load direction must not pin a falling layer.
     this.project(count,this.reorient?0:ux,this.reorient?0:uy,pass,passes,coupled&&pass===0);
-    this.bounds(sim,nearby,gx,gy)
+    if(stats){const now=performance.now();stats.pairs+=now-clock;clock=now}
+    this.bounds(sim,nearby,gx,gy);
+    // Re-certify after each prediction on the swept poses. Only a locked
+    // support with NO contact anywhere in the first traversal may sleep.
+    // Loaded boundaries stay in the pair graph. Any displacement or
+    // unlocking immediately restores exact tests, even within a pass.
+    if(still&&!pass)for(let a=0;a<size;a++){
+     const i=full?a:work[a];
+     if(!still[i]&&locked[i]&&x[i]===this.x0[i]&&y[i]===this.y0[i]){
+      still[i]=1;
+      if(stats)stats.sleepChecks++
+     }
+    }
+    if(stats){const now=performance.now();stats.bodies+=now-clock;clock=now}
    }
    this.commitStep(sim,moving,size,full,ux,uy,steps,restSpeed)
   }
+  this.contact.memo=null;
   let slipped=false;
   if(this.naturalSlopes&&n>=12&&(gx||gy)&&!this.queueing&&!press){
    const slopes=this.slopes??=new SandSlopes(sim,ux,uy);
