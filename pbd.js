@@ -83,8 +83,9 @@ class PressureFaces {
   let faces=this.cache.get(b);
   // No time or viewport key. A cached support must have the same pose,
   // collision parts and material as when the planes were computed.
-  const fixed=!options144.undo3&&(b.isStatic||b.isSleeping)&&b.art?.mesh?.carbonCut;
+  const fixed=!options144.undo3&&(b.isStatic||b.isSleeping)&&!b.art.flex&&!b.art.relax;
   if(fixed&&faces?.fixed&&faces.mesh===b.art.mesh&&faces.parts===b.parts&&
+     faces.scale===b.art.s&&faces.w===b.art.width&&faces.h===b.art.height&&faces.area===b.area&&
      faces.x===b.position.x&&faces.y===b.position.y&&faces.angle===b.angle)return faces;
   if(!faces)this.cache.set(b,faces=[]);
   let count=0;
@@ -102,7 +103,7 @@ class PressureFaces {
    count++
   }
   faces.length=count;faces.fixed=fixed;
-  if(fixed){faces.mesh=b.art.mesh;faces.parts=b.parts;faces.x=b.position.x;faces.y=b.position.y;faces.angle=b.angle}
+  if(fixed){faces.scale=b.art.s;faces.w=b.art.width;faces.h=b.art.height;faces.area=b.area;faces.mesh=b.art.mesh;faces.parts=b.parts;faces.x=b.position.x;faces.y=b.position.y;faces.angle=b.angle}
   return faces
  }
  blocked(p,dx,dy,hits){
@@ -139,7 +140,7 @@ class PressureFaces {
  }
 }
 class PressureIndex {
- constructor(){this.bins=[];this.used=[]}
+ constructor(){this.bins=[];this.used=[];this.instances=new WeakMap()}
  build(solids,sim,span,faces){
   const {bins,used}=this;
   for(const a of used)a.length=0;
@@ -154,7 +155,12 @@ class PressureIndex {
     const top=Math.max(0,Math.floor((min.y-m)/step)),bottom=Math.min(h-1,Math.floor((max.y+m)/step));
     // Keep parent bounds. Splitting a rectangular compound only affects
     // which faces are visited, not the cut-off at the parent perimeter.
-    const candidate=split?{bounds:b.bounds,parts:[part],faces:[faces.cache.get(b)[i-1]]}:b;
+    let candidate=b;
+    if(split){
+     candidate=this.instances.get(part);
+     if(!candidate){candidate={bounds:null,parts:[part],faces:[]};this.instances.set(part,candidate)}
+     candidate.bounds=b.bounds;candidate.faces[0]=faces.cache.get(b)[i-1]
+    }
     for(let j=top;j<=bottom;j++)for(let k=j*w+left;k<=j*w+right;k++){
      const a=bins[k]??=[];
      if(!a.length)used.push(a);
@@ -195,11 +201,11 @@ class PressFlow {
  region149(sim){
   const {W,H,sx,sy,items}=this;
   if(!this.region||this.region.length!==W*H)this.region=new Uint8Array(W*H);
-  const a=this.region;a.fill(0);
+  const a=this.region;a.fill(0);this.west.fill(W);this.east.fill(0);
   for(const p of items){
    const x=1+Math.floor(p.x/sx),y=1+Math.floor(p.y/sy);
    const l=Math.max(1,x-3),r=Math.min(W-1,x+4);
-   for(let j=Math.max(1,y-3);j<=Math.min(H-2,y+3);j++)a.fill(1,j*W+l,j*W+r)
+   for(let j=Math.max(1,y-3);j<=Math.min(H-2,y+3);j++)this.markRow(a,j,l,r)
   }
   // guard() counts ALL openings along the blade, including remote
   // ones. Keep its continuous sweep and its old pose unchanged.
@@ -209,10 +215,15 @@ class PressFlow {
     const t=b.angle+(o.width>=o.height?0:Math.PI/2),c=Math.cos(t),s=Math.sin(t);
     const normal=b.position.y*c-b.position.x*s;
     for(let j=1;j<H-1;j++)for(let i=1;i<W-1;i++)
-     if(Math.abs((j-.5)*sy*c-(i-.5)*sx*s-normal)<=sx*.5+1e-8)a[j*W+i]=1
+     if(Math.abs((j-.5)*sy*c-(i-.5)*sx*s-normal)<=sx*.5+1e-8)this.markRow(a,j,i,i+1)
    }
   }
   return a
+ }
+ markRow(mask,j,l,r){
+  this.west[j]=Math.min(this.west[j],l);
+  this.east[j]=Math.max(this.east[j],r);
+  mask.fill(1,j*this.W+l,j*this.W+r)
  }
  interior149(k){
   const {W,H,region:a}=this,i=k%W,j=(k/W)|0;
@@ -223,7 +234,7 @@ class PressFlow {
   const cols=Math.max(1,Math.floor(sim.w/pitch)),rows=Math.max(1,Math.floor(sim.h/pitch));
   const W=cols+2,H=rows+2,N=W*H;
   if(this.W!==W||this.H!==H){
-   this.W=W;this.H=H;
+   this.W=W;this.H=H;this.west=new Int32Array(H);this.east=new Int32Array(H);
    const fast=this.fast=routeBuffers(N);
    let offset=8;
    const array=Type=>{
@@ -256,6 +267,16 @@ class PressFlow {
   const dx=Math.max(0,Math.abs(u)-w+corner),dy=Math.max(0,Math.abs(v)-h+corner);
   return dx*dx+dy*dy<(r+corner*(o.kind==='bomb'?.89:1))**2
  }
+ // Most sparse assignments have no excess grain. Build the continuous
+ // face index only on demand, once per synchronous move or wider retry.
+ ensureFaces(sim,solids){
+  if(this.indexReady)return;
+  this.indexReady=true;
+  const span=Math.max(this.sx,this.sy),faces=this.faces;
+  for(const b of solids)faces.prepare(b);
+  this.index=solids.length>=8||solids.some(b=>b.parts.length>12)?
+   (this.allIndex??=new PressureIndex()).build(solids,sim,span,faces):null
+ }
  geometry(sim,solids,occupancyOnly=false,reuse=false){
   const stats=sim.profile?.sand,start=stats&&performance.now();
   const {W,H,sx,sy,near,free,links}=this;
@@ -265,7 +286,8 @@ class PressFlow {
   // A fresh move, including a wider retry, always starts with no known sites.
   const known=occupancyOnly||reuse?
    (this.known?.length===free.length?this.known:this.known=new Uint8Array(free.length)):null;
-  links.fill(0);
+  if(!occupancyOnly)links.fill(0);
+  if(!reuse)this.indexReady=false;
   if(!reuse){
    free.fill(0);
    if(this.local149&&!occupancyOnly)free.set(this.region149(sim));
@@ -276,25 +298,25 @@ class PressFlow {
   }
   if(occupancyOnly){
    // known=0 means unknown, otherwise free distinguishes clear and blocked.
-   known.fill(0);
+   known.fill(0);this.west.fill(W);this.east.fill(0);
    for(const p of this.items){
     const x=1+Math.floor(p.x/sx),y=1+Math.floor(p.y/sy);
     const lo=Math.max(1,x-2),hi=Math.min(W-1,x+3);
-    for(let j=Math.max(1,y-2);j<=Math.min(H-2,y+2);j++)known.fill(1,j*W+lo,j*W+hi)
+    for(let j=Math.max(1,y-2);j<=Math.min(H-2,y+2);j++)this.markRow(known,j,lo,hi)
    }
   }
   // Mark the swept-disc clearance, not a body's bounding rectangle.
   // Continuous segment tests also cover thin or rotated walls.
   const r=sim.size*.049,span=Math.max(sx,sy);
   const faces=this.faces??=new PressureFaces();
-  if(!reuse){
-   for(const b of solids)faces.prepare(b);
-   const large=solids.some(b=>b.parts.length>12);
-   this.index=solids.length>=8||large?(this.allIndex??=new PressureIndex()).build(solids,sim,span,faces):null;
-  }
+  if(!occupancyOnly)this.ensureFaces(sim,solids);
+  if(!occupancyOnly&&!this.local149){this.west.fill(1);this.east.fill(W-1)}
+  const {west,east}=this;
+  const probe=this.probe??={};probe.r=r;
+  const one=this.one??=[];
   const raster=this.raster??=new WeakMap();
   for(const b of solids){
-   const {min,max}=b.bounds,probe={x:0,y:0,r},one=[b];
+   const {min,max}=b.bounds;one[0]=b;
    const index=occupancyOnly||b.parts.length<=12?null:solids.length===1?this.index:
     (this.partIndex??=new PressureIndex()).build(one,sim,span,faces);
    const proximity=sim.grab?.members.has(b)?2:1;
@@ -304,45 +326,69 @@ class PressFlow {
    // overlapping solids then need no invalidation list. Unknown cells
    // (lazy query) are filled on first use, including later full floods.
    let stamp;
-   if(!options144.undo3&&b.art.mesh?.carbonCut&&(b.isSleeping||b.isStatic)){
+   if(!options144.undo3&&(b.isSleeping||b.isStatic)&&!b.art.flex&&!b.art.relax){
     stamp=raster.get(b);
-    if(!stamp||stamp.mesh!==b.art.mesh||stamp.x!==b.position.x||stamp.y!==b.position.y||
+    if(!stamp||stamp.mesh!==b.art.mesh||stamp.parts!==b.parts||stamp.area!==b.area||
+       stamp.w!==b.art.width||stamp.h!==b.art.height||stamp.kind!==b.art.kind||
+       stamp.x!==b.position.x||stamp.y!==b.position.y||
        stamp.angle!==b.angle||stamp.r!==r||stamp.sx!==sx||stamp.sy!==sy||stamp.scale!==b.art.s||
        stamp.i0!==i0||stamp.i1!==i1||stamp.j0!==j0||stamp.j1!==j1){
-     stamp={mesh:b.art.mesh,x:b.position.x,y:b.position.y,angle:b.angle,r,sx,sy,scale:b.art.s,i0,i1,j0,j1,
+     stamp={mesh:b.art.mesh,parts:b.parts,area:b.area,w:b.art.width,h:b.art.height,kind:b.art.kind,
+      x:b.position.x,y:b.position.y,angle:b.angle,r,sx,sy,scale:b.art.s,i0,i1,j0,j1,
       hit:new Uint8Array(Math.max(0,i1-i0+1)*Math.max(0,j1-j0+1))};raster.set(b,stamp)
     }
    }
    const c=Math.cos(b.angle),s=Math.sin(b.angle);
-   for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
+   const mask=sim.shapes.pressureMask(b,r),d=b.art.s/sim.shapes.N,radius=r/d;
+   const x0=b.position.x,y0=b.position.y;
+   for(let j=j0;j<=j1;j++)for(let i=Math.max(i0,west[j]),end=Math.min(i1+1,east[j]);i<end;i++){
     const k=j*W+i;
     if(occupancyOnly?!known[k]:reuse&&known[k])continue;
     near[k]=Math.max(near[k],proximity);
     if(!free[k])continue;
     const lane=(j-j0)*(i1-i0+1)+i-i0;
-    if(stamp&&stamp.hit[lane]){if(stamp.hit[lane]===2)free[k]=0;continue}
-    probe.x=(i-.5)*sx;probe.y=(j-.5)*sy;
-    const x=probe.x-b.position.x,y=probe.y-b.position.y;
+    if(stamp&&stamp.hit[lane]){if(stamp.hit[lane]&2)free[k]=0;continue}
+    const x=(i-.5)*sx-x0,y=(j-.5)*sy-y0;
     const u=c*x+s*y,v=c*y-s*x;
-    if(b.art.mesh?sim.shapes.probe(b,u,v,r,"occupancy"):
+    if(mask?sim.shapes.pressureCell(b.art.mesh,mask,d,u,v,radius):
+       b.art.mesh?sim.shapes.probe(b,u,v,r,"occupancy"):
        this.inside(b.art,u,v,r)){
      free[k]=0;if(stamp)stamp.hit[lane]=2;continue
     }
     if(stamp)stamp.hit[lane]=1
    }
    if(occupancyOnly)continue;
-   for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
+   for(let j=j0;j<=j1;j++)for(let i=Math.max(i0,west[j]),end=Math.min(i1+1,east[j]);i<end;i++){
     const k=j*W+i;
-    if(!free[k]||!free[k+1]&&!free[k+W])continue;
-    probe.x=(i-.5)*sx;probe.y=(j-.5)*sy;
+    if(!free[k])continue;
+    const lane=(j-j0)*(i1-i0+1)+i-i0;
+    // Low bits are occupancy. Upper bits remember tested directions
+    // and the result for this solid only. Blade gates are never cached.
+    const cache=stamp?stamp.hit[lane]:0;
+    if(cache)links[k]|=(cache>>4)&5;
+    const px=(i-.5)*sx,py=(j-.5)*sy;
+    if(px>max.x+r||py>max.y+r)continue;
+    const right=free[k+1]&&!(links[k]&1)&&!(cache&4)&&py>=min.y-r&&px+sx>=min.x-r;
+    const down=free[k+W]&&!(links[k]&4)&&!(cache&8)&&px>=min.x-r&&py+sy>=min.y-r;
+    if(!right&&!down)continue;
+    probe.x=px;probe.y=py;
     const hits=index?index.query(probe,span,one):one;
     if(!hits?.length)continue;
-    if(free[k+1]&&!(links[k]&1)&&faces.blocked(probe,sx,0,hits))links[k]|=1;
-    if(free[k+W]&&!(links[k]&4)&&faces.blocked(probe,0,sy,hits))links[k]|=4
+    if(right){
+     const hit=faces.blocked(probe,sx,0,hits);
+     if(hit)links[k]|=1;
+     if(stamp)stamp.hit[lane]|=hit?20:4
+    }
+    if(down){
+     const hit=faces.blocked(probe,0,sy,hits);
+     if(hit)links[k]|=4;
+     if(stamp)stamp.hit[lane]|=hit?72:8
+    }
    }
   }
+  one.length=0;
   if(occupancyOnly){if(stats)stats.field+=performance.now()-start;return}
-  for(let j=1;j<H-1;j++)for(let k=j*W+1;k<(j+1)*W-1;k++){
+  for(let j=1;j<H-1;j++)for(let k=j*W+west[j],end=j*W+east[j];k<end;k++){
    const blocked=links[k];links[k]&=10;
    if(!free[k])continue;
    if(free[k+1]&&!(blocked&1)){links[k]|=1;links[k+1]|=2}
@@ -436,7 +482,7 @@ class PressFlow {
  }
  // Reserve nearby space first. A small mismatch between an irregular
  // packing and the lattice should never move distant sleeping grains.
- assign(items,solids){
+ assign(items,solids,sim){
   const {W,sx,sy,at,free,owner,near,extra,offset}=this;
   let count=0;
   for(let a=0;a<items.length;a++){
@@ -458,6 +504,7 @@ class PressFlow {
     const cost=x*x+y*y+(owner[t]?4*sx*sy:0);
     if(cost>=best)continue;
     if(near[k]){
+     if(!this.indexReady)this.ensureFaces(sim,solids);
      const hits=this.index?this.index.query(probe,Math.max(Math.abs(x),Math.abs(y)),solids):solids;
      if(hits?.length&&this.faces.blocked(probe,x,y,hits))continue
     }
@@ -525,11 +572,25 @@ class PressFlow {
  }
  flood(){
   const {field:dist,links,owner,queue,free,W}=this;
-  dist.fill(UNREACHABLE);
   let tail=0;
-  for(let k=W;k<free.length-W;k++)if(free[k]&&!owner[k]){
-   dist[k]=0;
-   if(owner[k-1]||owner[k+1]||owner[k-W]||owner[k+W])queue[tail++]=k
+  if(this.items.length*4<free.length){
+   // Reverse BFS starts on occupied cells with an open edge to a
+   // vacancy. Closed cells have no links and are never route endpoints.
+   // Consult current owners, including all transfers since the last repair.
+   dist.fill(0);
+   for(let i=0;i<this.items.length;i++){
+    const k=this.at[i];if(owner[k]!==i+1)continue;
+    const bits=links[k];
+    if(bits&1&&!owner[k+1]||bits&2&&!owner[k-1]||bits&4&&!owner[k+W]||bits&8&&!owner[k-W]){
+     dist[k]=1;queue[tail++]=k
+    }else dist[k]=UNREACHABLE
+   }
+  }else{
+   dist.fill(UNREACHABLE);
+   for(let k=W;k<free.length-W;k++)if(free[k]&&!owner[k]){
+    dist[k]=0;
+    if(owner[k-1]||owner[k+1]||owner[k-W]||owner[k+W])queue[tail++]=k
+   }
   }
   for(let head=0;head<tail;head++){
    const k=queue[head],d=dist[k]+1;
@@ -623,7 +684,7 @@ class PressFlow {
   this.geometry(sim,solids,lazy);
   if(!lazy)this.guard(sim);
   const stats=sim.profile?.sand,start=stats&&performance.now();
-  const end=this.assign(items,solids);
+  const end=this.assign(items,solids,sim);
   if(stats)stats.field+=performance.now()-start;
   const {W,H,sx,sy,at,extra,moved,near,owner}=this;
   this.pending=false;this.backlog=0;
@@ -1300,13 +1361,17 @@ class PBDSand extends Grains {
  }
  wakeStack(base){this.traceStack(new Set([base]),true)}
  traceStack(queue,wake){
-  const gap=this.scale*.067;
+  // AABB proximity is not a load path through a cutout. Look up
+  // Contours lazily: the bundled page loads pbd.js before contours.js.
+  const contour=typeof require==='function'?require('./contours.js'):root.Contours;
+  const gap=this.scale*.009;
   for(const current of queue){
    const {min,max}=current.bounds;
    for(const b of this.poses.keys()){
     if(b.isStatic||!b.isSleeping||queue.has(b))continue;
     const r=b.bounds;
     if(r.max.x<min.x-gap||r.min.x>max.x+gap||r.max.y<min.y-gap||r.min.y>max.y+gap)continue;
+    if(!contour.near(current,b,gap))continue;
     if(this.sleepers.has(b)){
      if(!wake)return true;
      continue
@@ -2573,8 +2638,16 @@ class PBDSand extends Grains {
   for(const b of this.sleepers){
    const track=this.tracks.get(b);
    if(!b.isSleeping){
+    // A direct wake may leave both grain anchors in place. Preserve
+    // the direct response, but only relay if the support actually moved.
+    const pose=this.poses.get(b),feet=track.feet;
+    const seated=pose&&pose.mesh===b.art.mesh&&feet&&
+     Math.abs(b.position.x-pose.x)+Math.abs(b.position.y-pose.y)+
+     Math.abs(b.angle-pose.a)*Math.max(b.art.width,b.art.height)*s*.5<=.12&&
+     this.stillSeated(feet[0],s*.035)&&this.stillSeated(feet[1],s*.035);
     track.quiet=track.stableSteps=0;track.feet=null;
-    this.sleepers.delete(b);this.wakeStack(b)
+    this.sleepers.delete(b);
+    if(!seated||sim.grab?.members.has(b)||b.speed*b.speed>.08)this.wakeStack(b)
    }else track.time=sim.t
   }
   // A held tool is excluded from load transfer in Grains.support.

@@ -213,7 +213,7 @@ function range149(p,frame){
   entry={frame:-1,data:new Float64Array(n*2)};own149.set(p,entry)
  }
  if(entry.frame!==frame){
-  entry.frame=frame;
+  entry.frame=frame;entry.walk=ordered158(p);
   for(let i=0;i<n;i++){
    const h=axes[i],v=p.vertices;
    let lo=Infinity,hi=-Infinity;
@@ -234,8 +234,49 @@ function span149(interval,i,h,v){
  }
  return Math.min(interval[2*i+1]-lo,hi-interval[2*i])
 }
+// Ordered support walk from kubiki-check.cjs. Validate the actual polygon
+// on every fresh pose. A mesh tag alone cannot prove convexity after edits.
+function ordered158(p){
+ const v=p.vertices,a=p.axes,o=p.parent.art;
+ if(v.length!==40||a.length!==20||o?.mesh?.primitive!=='ellipse'||o.flex||o.relax)return false;
+ let prev=v[39],next=v[0],x=next.x-prev.x,y=next.y-prev.y;
+ for(let i=0;i<40;i++){
+  const t=v[(i+1)%40],dx=t.x-next.x,dy=t.y-next.y;
+  if(!(x*dy-y*dx>0))return false;
+  x=dx;y=dy;next=t
+ }
+ for(let i=1;i<20;i++){
+  const u=a[i-1],t=a[i];
+  if(!(u.x*t.y-u.y*t.x>0&&u.x*t.x+u.y*t.y>0))return false
+ }
+ return true
+}
+function poly157(p,q,w,L,R,skin=0){
+ let normal,depth=Infinity;
+ for(let side=0;side<2;side++){
+  const axes=(side?q:p).axes,V=(side?p:q).vertices,I=side?R:L;
+  let best=Infinity,axis,li=0,hi=0;
+  for(let j=0;j<20;j++){
+   const h=axes[j],x=h.x,y=h.y;
+   let a=V[li],b=V[hi],low=x*a.x+y*a.y,high=x*b.x+y*b.y;
+   if(!j){
+    for(let i=1;i<40;i++){const u=V[i],v=x*u.x+y*u.y;if(v<low){low=v;li=i}if(v>high){high=v;hi=i}}
+   }else{
+    for(;;){let ii=li===39?0:li+1;let u=V[ii],v=x*u.x+y*u.y;if(v>=low)break;low=v;li=ii}
+    for(;;){let ii=hi===39?0:hi+1;let u=V[ii],v=x*u.x+y*u.y;if(v<=high)break;high=v;hi=ii}
+   }
+   const overlap=Math.min(I[2*j+1]-low,high-I[2*j]);
+   if(overlap<=-skin)return skin?-Infinity:0;
+   if(overlap<best){best=overlap;axis=h}
+  }
+  if(best<=depth){depth=best;normal=axis}
+ }
+ w.axis=normal;return depth
+}
 function hinted149(p,q,w){
  const left=range149(p,w.frame),right=range149(q,w.frame);
+ if(p.vertices.length===40&&q.vertices.length===40&&own149.get(p).walk&&own149.get(q).walk)
+  return poly157(p,q,w,left,right);
  // Remember just an ordinal. Always test it on a current axis and
  // current vertices. Even a stale hint cannot eliminate a live contact.
  const map=w.separation??=new WeakMap();
@@ -846,9 +887,29 @@ function outside(a,b,frame){
  const p=outline(a,frame),q=outline(b,frame);
  return p.l>q.r+eps||q.l>p.r+eps||p.t>q.d+eps||q.t>p.d+eps
 }
-function search(det,frame=Geometry.begin(),bodies=det.bodies){
+// Include the gap to a neighbour in the pressure solve. A negative
+// depth can only constrain a correction that actually crosses that gap.
+// These are not impact events, friction supports or active collision pairs.
+function proximity(w,a,b,skin){
+ const left=range149(a,w.frame),right=range149(b,w.frame);
+ if(own149.get(a).walk&&own149.get(b).walk)return poly157(a,b,w,left,right,skin);
+ let depth=Infinity,normal;
+ for(let side=0;side<2;side++){
+  const axes=(side?b:a).axes,v=(side?a:b).vertices,I=side?right:left;
+  let best=Infinity,axis;
+  for(let i=0;i<axes.length;i++){
+   const h=axes[i],gap=span149(I,i,h,v);
+   if(gap<=-skin)return -Infinity;
+   if(gap<best){best=gap;axis=h}
+  }
+  if(best<=depth){depth=best;normal=axis}
+ }
+ w.axis=normal;return depth
+}
+function search(det,frame=Geometry.begin(),bodies=det.bodies,skin=0){
  const work=det.contours;
- const out=det.collisions;
+ const out=det.collisions,guards=work.guards??=[];
+ guards.length=0;
  let n=0;
  work.indexed=work.cached=work.pruned=0;
  work.frame=frame;work.possible=work.tested=work.exact=work.reused=work.rebuilt=0;
@@ -873,13 +934,27 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
  }
  for(let i=0;i<bodies.length;i++){
   const a=bodies[i],box=a.bounds,fixed=a.isStatic||a.isSleeping;
-  const jump=fixed&&next;
+  const jump=fixed&&next,pad=skin&&a.parts.length<=2&&!a.isStatic&&!a.isSensor?skin:0;
   for(let j=jump?jump[i+1]:i+1;j<bodies.length;j=jump?jump[j+1]:j+1){
    const b=bodies[j],other=b.bounds;
-   if(other.min.x>box.max.x)break;
-   if(box.max.y<other.min.y||box.min.y>other.max.y||fixed&&(b.isStatic||b.isSleeping)||
+   if(other.min.x>box.max.x+pad)break;
+   const band=pad&&b.parts.length<=2&&!b.isStatic&&!b.isSensor?pad:0;
+   if(other.min.x>box.max.x+band||box.max.y+band<other.min.y||box.min.y>other.max.y+band||fixed&&(b.isStatic||b.isSleeping)||
       !Runtime.canCollide(a.collisionFilter,b.collisionFilter))continue;
    const x=a.parts.length,y=b.parts.length;
+   if(band){
+    if(batch?.n)n=flush149(batch,det,n);
+    const p=a.parts[x-1],q=b.parts[y-1];
+    const depth=proximity(work,p,q,band);
+    if(depth>0){
+     const c=collide(p,q,det,depth);
+     if(c){c.face=n;out[n++]=c}
+    }else if(depth>-Infinity){
+     const h=work.axis,sign=h.x*(b.position.x-a.position.x)+h.y*(b.position.y-a.position.y)>=0?-1:1;
+     guards.push(a,b,h.x*sign,h.y*sign,depth)
+    }
+    continue
+   }
    if(batch&&!batch.failed&&x===1&&y===1&&a.vertices.length===16&&b.vertices.length===16&&a.axes.length===8&&b.axes.length===8){
     push149(batch,a,b);
     if(batch.n===capacity149)n=flush149(batch,det,n);

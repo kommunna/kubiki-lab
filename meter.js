@@ -265,7 +265,7 @@ class GPUMonitor155{
   const d=this.device,c=this.compute;
   const timed=rows.filter(p=>Number.isFinite(p.gpuMs));
   const result=[
-   'Кубики v157 · '+(d?'WebGL 2':'Canvas')+' · '+(c?.label||'База'),
+   'Кубики v158 · '+(d?'WebGL 2':'Canvas')+' · '+(c?.label||'База'),
    'SIMD '+(c?.vector?'вкл':'выкл')+' · Worker '+(c?.threaded?'вкл':'выкл')+
     ' · '+innerWidth+'×'+innerHeight+' · DPR '+devicePixelRatio,
    'Кадры '+rows[0].number+'–'+rows[s.n-1].number+' · выборка '+s.n+' / 300',

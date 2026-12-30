@@ -315,7 +315,7 @@ function wakeNearby(sim,parts){
  // Include awake bridges at a fracture, and the deleted parent's outline.
  if(sim.areas?.running&&sim.areas.sleepers&&!sim.areas.listeners){
   for(const b of parts)sim.areas.wave.push({b});
-  sim.areas.cascade();return
+  sim.areas.cascade("loss");return
  }
  const gap=sim.size*.067;
  // Most simultaneous tears involve a moving pile with few sleepers.
@@ -716,6 +716,18 @@ function touchesCell(m,x,y,r){
   }
  }
  return false
+}
+// Exact occupied-cell predicate for a batch of PressFlow probes. Borrow
+// the mask only for this synchronous body pass. Other meshes use probe().
+function pressureMask(b,r){
+ const m=b.art.mesh,d=b.art.s/N;
+ return use151_1&&!tuning.undo3&&m?.carbonCut&&r<=d&&(m.rects.length!==1||m.rim)&&ashField(m)
+}
+function pressureCell(m,field,d,u,v,r){
+ const x=u/d+m.cx,y=v/d+m.cy;
+ if(x<m.left-r||y<m.top-r||x>m.right+r||y>m.bottom+r)return false;
+ const i=Math.floor(x),j=Math.floor(y),k=(j-m.top+2)*field.w+i-m.left+2;
+ return field.bits[k]||smallDisc(field,i,j,x,y,r,k)
 }
 function probe(b,u,v,r,sand=false,out){
  const m=b.art.mesh,d=b.art.s/N,x=u/d+m.cx,y=v/d+m.cy;
@@ -5379,6 +5391,6 @@ function releaseHeat(b){
  if(coal){coal.canvas.width=coal.canvas.height=1;charcoalLayers.delete(b)}
  dryBurnLayers.delete(b)
 }
-const Shapes={Ash,releaseHeat,refineSupport,holdFields,materialPick,bindHandle,followHandle,splinters,initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,prepareGlow,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
+const Shapes={Ash,pressureMask,pressureCell,releaseHeat,refineSupport,holdFields,materialPick,bindHandle,followHandle,splinters,initWood:initSurface,initSurface,grainAngle,setGrain,deformable,ironField,displace,bendHandle,pullHandle,stepBeam,pressBeams,ParticleWalls,thermalContact,conduct,metalAt,wetFuel,warmFuel,heatFuel,strike,burn,kindle,scorch,prepareGlow,castGlass,contains,consume,create,overlap,join,bounds,startResize,resize,corrode,blastDamage,draw,erase,step,impact,probe,reaches,world,local,outline,inertia,pens,N};
 if(typeof module!=='undefined')module.exports=Shapes;else root.Shapes=Shapes
 })(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);
