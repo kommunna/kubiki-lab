@@ -1785,7 +1785,7 @@ class Sandbox{
    g.lastTravel=fresh;
    g.lastX=g.x;g.lastY=g.y
   }
-  g.limited=chase||step<1;g.touch=false;g.speed=this.size*config.impact;
+  g.limited=chase||step<1;g.touch=false;g.thinStop=false;g.speed=this.size*config.impact;
   // Continue short strokes through an established compound contact.
   // Never use the width of one interior triangle as a speed limit.
   // Long sweeps, fresh approaches and all immovable stops still use CCD.
@@ -1872,6 +1872,16 @@ class Sandbox{
        // Do not advance to the far side of the separating plane when
        // the previous slice has already used some of the clearance.
        if(g.steps>1)room=Math.min(room,Math.max(0,span*.86-hit.overlap+clamp(travel,-span*.42,span*.35)));
+       // A broad handle touching a small convex body used to be
+       // permitted to advance by more than that body's entire diameter.
+       // Advance with a yielding face; bound compression by its thickness.
+       if(a.parts.length<=2&&b.parts.length<=2&&hit.span<span*.7&&hit.span>0){
+        const width=hit.span;
+        const follow=clamp(travel,-.2*width,.5*width);
+        const roomAtFace=Math.max(0,width*.16-hit.overlap+follow);
+        if(roomAtFace<room&&t+roomAtFace/speed<limit)g.thinStop=true;
+        room=Math.min(room,roomAtFace)
+       }
        if(clearance<span&&aligned)room=Math.min(room,Math.max(0,clearance-hit.overlap+span*.035));
        // A floor contact must not discard the entire tangent stroke.
        if(!room&&!aligned)slideFace=true
@@ -2092,7 +2102,13 @@ class Sandbox{
    !p.b.art.charPiece&&this.barriers.list.includes(p.b));
   const incoming=projected?1:this.incomingSteps(g);
   const budget=Math.min(g.travel-g.clear,g.budget);
-  const split=!projected&&(incoming>1||budget>g.pitch);
+  // An unloaded path still needs full CCD. When a smaller solid
+  // actually blocks the joint, use the *verified* target if it fits
+  // one safe slice. Incoming impacts, flight and refinement still vote.
+  const reachable=Math.hypot(g.target.x-x0,g.target.y-y0);
+  const blocked=g.limited&&g.touch&&(reachable<1e-7||
+    g.thinStop&&reachable<=g.pitch&&g.parts.length===1);
+  const split=!projected&&(incoming>1||!blocked&&budget>g.pitch);
   const amount=split&&g.travel?(g.clear+budget)/g.travel:1;
   const dx=split?g.planX*amount:g.target.x-x0,dy=split?g.planY*amount:g.target.y-y0;
   if(this.water.drops.length){
@@ -2450,6 +2466,7 @@ class Sandbox{
   if(this.paused)return;
   Contours.reset();
   if(this.grab?.waiting)this.startHold150();
+  if(this.profile)this.profile.solver160??={ms:0,pairs:0,repeat:0,hits:0,anchors:0,islands:0};
   if(this.profile?.sand)this.profile.sand.steps++;
   this.origin150?.beforeStep();
   this.t+=dt;

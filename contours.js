@@ -138,6 +138,17 @@ function candidates(a,b,x,y,dx,dy,pad,out){
  stats.possible+=possible;stats.culled+=possible-out.length;
  return out
 }
+function intersects(a,b,l,u,r,d){
+ const x=a.box,y=b.box;
+ if(x.max.x+r<y.min.x||x.min.x+l>y.max.x||x.max.y+d<y.min.y||x.min.y+u>y.max.y)return false;
+ if(a.count>=b.count&&a.count>1)
+  return intersects(a.left,b,l,u,r,d)||intersects(a.right,b,l,u,r,d);
+ if(b.count>1)return intersects(a,b.left,l,u,r,d)||intersects(a,b.right,l,u,r,d);
+ return true
+}
+function corridors(a,b){
+ return intersects(tree(a.b),tree(b.b),a.dx0-b.dx1,a.dy0-b.dy1,a.dx1-b.dx0,a.dy1-b.dy0)
+}
 function windowParts(node,l,u,r,d,out){
  const b=node.box;
  if(b.max.x<l||b.min.x>r||b.max.y<u||b.min.y>d)return;
@@ -170,6 +181,38 @@ const opt149_3=true;
 // Self intervals are valid only during this search. A refit or restore
 // can reuse IDs (or even part objects), so no interval crosses a frame.
 const own149=new WeakMap();
+// Exact support on strictly convex, consistently ordered outlines. The
+// previous extremum is only a starting point. Validate both neighbours
+// on each new axis. Nonconvex/degenerate or edited paths use the full scan.
+function ordered(p){
+ const v=p.vertices,n=v.length;
+ if(n<12)return false;
+ let sum=0;
+ for(let i=0;i<n;i++){
+  const a=v[i],b=v[(i+1)%n],c=v[(i+2)%n];
+  if((b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x)<=1e-10)return false;
+  if(a.y<=b.y&&b.y>c.y)sum++
+ }
+ return sum===1
+}
+function extreme(v,x,y,i){
+ const n=v.length;
+ let top=i,t=x*v[i].x+y*v[i].y;
+ const next=i+1===n?0:i+1;
+ const right=x*v[next].x+y*v[next].y;
+ const dir=right>t?1:-1;
+ if(right===t){
+  const j=next+1===n?0:next+1;
+  if(x*v[j].x+y*v[j].y>t)return extreme(v,x,y,j)
+ }
+ for(let k=0;k<n;k++){
+  i=top+dir;if(i===n)i=0;else if(i<0)i=n-1;
+  const z=x*v[i].x+y*v[i].y;
+  if(z<=t)break;
+  t=z;top=i
+ }
+ return top
+}
 function range149(p,frame){
  let entry=own149.get(p);
  const axes=p.axes,n=axes.length;
@@ -178,6 +221,22 @@ function range149(p,frame){
  }
  if(entry.frame!==frame){
   entry.frame=frame;
+  const rev=p.parent.shapeRevision;
+  if(entry.path!==p.vertices||entry.rev!==rev){
+   entry.path=p.vertices;entry.rev=rev;
+   entry.ordered=ordered(p);
+   if(entry.ordered)entry.indices=new Uint32Array(2*n)
+  }
+  if(entry.ordered){
+   const v=p.vertices,ids=entry.indices;
+   for(let i=0;i<n;i++){
+    const {x,y}=axes[i];
+    const a=v[ids[2*i]=extreme(v,-x,-y,ids[2*i])];
+    const b=v[ids[2*i+1]=extreme(v,x,y,ids[2*i+1])];
+    entry.data[i*2]=x*a.x+y*a.y;entry.data[i*2+1]=x*b.x+y*b.y
+   }
+   return entry
+  }
   for(let i=0;i<n;i++){
    const h=axes[i],v=p.vertices;
    let lo=Infinity,hi=-Infinity;
@@ -188,7 +247,7 @@ function range149(p,frame){
    entry.data[i*2]=lo;entry.data[i*2+1]=hi
   }
  }
- return entry.data
+ return entry
 }
 function span149(interval,i,h,v){
  let lo=Infinity,hi=-Infinity;
@@ -199,7 +258,8 @@ function span149(interval,i,h,v){
  return Math.min(interval[2*i+1]-lo,hi-interval[2*i])
 }
 function hinted149(p,q,w){
- const left=range149(p,w.frame),right=range149(q,w.frame);
+ const P=range149(p,w.frame),Q=range149(q,w.frame);
+ const left=P.data,right=Q.data;
  // Remember just an ordinal. Always test it on a current axis and
  // current vertices. Even a stale hint cannot eliminate a live contact.
  const map=w.separation??=new WeakMap();
@@ -212,9 +272,15 @@ function hinted149(p,q,w){
  let depth=Infinity,normal;
  for(let side=0;side<2;side++){
   const axes=(side?q:p).axes,other=(side?p:q).vertices,own=side?right:left;
-  let best=Infinity,axis;
+  const fast=side?P.ordered:Q.ordered;
+  let best=Infinity,axis,imin=0,imax=0;
   for(let j=0;j<axes.length;j++){
-   const overlap=span149(own,j,axes[j],other);
+   let overlap;
+   if(fast){
+    const x=axes[j].x,y=axes[j].y;
+    const a=other[imin=extreme(other,-x,-y,imin)],b=other[imax=extreme(other,x,y,imax)];
+    overlap=Math.min(own[j*2+1]-(a.x*x+a.y*y),(b.x*x+b.y*y)-own[j*2])
+   }else overlap=span149(own,j,axes[j],other);
    if(overlap<=0){
     if(!hints)map.set(p,hints=new WeakMap());
     hints.set(q,side?-1-j:j+1);return 0
@@ -772,12 +838,23 @@ function group(hits,first,end,work){
    if(reverse<0)reverse=i;
    c.patch=reverse
   }
+  // Reuse a persistent face only when its leader is in this same
+  // live run and still has the identical ordered parents and normal.
+  const anchor=first+c.leader;
+  if(anchor>=first&&anchor<i&&c.pair?.isActive){
+   const h=hits[anchor];
+   if(h.face===anchor&&h.parentA===c.parentA&&h.parentB===c.parentB&&
+      h.normal.x===normal.x&&h.normal.y===normal.y){
+    c.face=anchor;work.faceHits++;continue
+   }
+  }
   let j=0;
   for(;j<n;j++){
    const h=hits[faces[j]];
    if(h.parentA===c.parentA&&h.parentB===c.parentB&&
       h.normal.x===normal.x&&h.normal.y===normal.y)break
   }
+  c.leader=j<n?faces[j]-first:-1;
   if(j<n)c.face=faces[j];
   else{
    c.face=i;
@@ -847,7 +924,7 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
  const work=det.contours;
  const out=det.collisions;
  let n=0;
- work.indexed=work.cached=work.pruned=0;
+ work.faceHits=work.indexed=work.cached=work.pruned=0;
  work.frame=frame;work.possible=work.tested=work.exact=work.reused=work.rebuilt=0;
  bodies.sort(byLeftEdge);
  // Preserve the stable sweep order (including ties). A stationary row
@@ -922,17 +999,25 @@ function search(det,frame=Geometry.begin(),bodies=det.bodies){
 function sweepPart(a,b,x,y,dx,dy,hit){
  stats.checks++;
  const left=a.bounds.min,right=a.bounds.max,lo=b.bounds.min,hi=b.bounds.max;
+ // At zero TOI only initial overlaps can replace the winning normal.
+ if(hit.t===0&&(right.x+x<lo.x||left.x+x>hi.x||right.y+y<lo.y||left.y+y>hi.y))return;
  if(right.x+x+Math.max(0,dx)<lo.x||left.x+x+Math.min(0,dx)>hi.x||
     right.y+y+Math.max(0,dy)<lo.y||left.y+y+Math.min(0,dy)>hi.y)return;
  let enter=-Infinity,exit=1,nx=0,ny=0,depth=Infinity,px=0,py=0,span=0,overlapSpan=0,width=0,overlapWidth=0;
- for(let i=0;i<2;i++)for(const axis of (i?b:a).axes){
-  const u=axis.x,v=axis.y,speed=dx*u+dy*v;
-  let amin=Infinity,amax=-Infinity,bmin=Infinity,bmax=-Infinity;
-  for(const p of a.vertices){
-   const q=p.x*u+p.y*v;amin=Math.min(amin,q);amax=Math.max(amax,q)
+ const av=a.vertices,bv=b.vertices;
+ for(let i=0;i<2;i++){
+  const axes=i?b.axes:a.axes;
+  for(let j=0;j<axes.length;j++){
+  const u=axes[j].x,v=axes[j].y,speed=dx*u+dy*v;
+  const h=av[0].x*u+av[0].y*v,k=av[1].x*u+av[1].y*v,w=av[2].x*u+av[2].y*v;
+  let amin=Math.min(h,k,w),amax=Math.max(h,k,w);
+  const e=bv[0].x*u+bv[0].y*v,f=bv[1].x*u+bv[1].y*v,g=bv[2].x*u+bv[2].y*v;
+  let bmin=Math.min(e,f,g),bmax=Math.max(e,f,g);
+  for(let m=3;m<av.length;m++){
+   const t=av[m].x*u+av[m].y*v;amin=Math.min(amin,t);amax=Math.max(amax,t)
   }
-  for(const p of b.vertices){
-   const q=p.x*u+p.y*v;bmin=Math.min(bmin,q);bmax=Math.max(bmax,q)
+  for(let m=3;m<bv.length;m++){
+   const t=bv[m].x*u+bv[m].y*v;bmin=Math.min(bmin,t);bmax=Math.max(bmax,t)
   }
   const shift=x*u+y*v,l=bmin-amax-shift,r=bmax-amin-shift;
   if(Math.abs(speed)<1e-8){
@@ -951,6 +1036,7 @@ function sweepPart(a,b,x,y,dx,dy,hit){
    if(-l<=r){depth=-l;px=-u;py=-v}else{depth=r;px=u;py=v}
   }
  }
+ }
  // Allow a tiny initial overlap. Always allow separating motion.
  if(enter<0){
   if(dx*px+dy*py>=-1e-7)return;
@@ -967,7 +1053,8 @@ function sweep(a,b,x,y,dx,dy,hit,work,any=false){
  if(a.parts.length<=2&&b.parts.length<=2){
   sweepPart(a.parts[first(a)],b.parts[first(b)],x,y,dx,dy,hit);return
  }
- const ids=candidates(a,b,x,y,dx,dy,1e-7,work.swept),stride=b.parts.length;
+ const horizon=Math.min(1,Math.max(0,hit.t));
+ const ids=candidates(a,b,x,y,dx*horizon,dy*horizon,1e-7,work.swept),stride=b.parts.length;
  for(let k=0;k<ids.length;k++){
   const id=ids[k];
   sweepPart(a.parts[Math.floor(id/stride)],b.parts[id%stride],x,y,dx,dy,hit);
@@ -1077,6 +1164,6 @@ function compact(b){
  // Require at least 83% material coverage of the enclosing hull.
  return b.area>=Math.abs(area)*.5*.83
 }
-const api={candidates,range,stats,reset,measure,compact,sweepPart,attach,search,boundary,overlaps,contains,insideConvex,near,firstDepth,sweep,clearFlight,flightMargin,missesFlight};
+const api={corridors,candidates,range,stats,reset,measure,compact,sweepPart,attach,search,boundary,overlaps,contains,insideConvex,near,firstDepth,sweep,clearFlight,flightMargin,missesFlight};
 if(typeof module!=='undefined')module.exports=api;else root.Contours=api
 })(globalThis,typeof require==='function'?require('./world.js'):globalThis.KubikiWorld);

@@ -51,7 +51,11 @@ function required(parts){
  return count
 }
 function invalidate(body,poseOnly=false){
- if(!poseOnly)trees.delete(body.parent||body);
+ if(!poseOnly){
+  const parent=body.parent||body;
+  trees.delete(parent);
+  parent.shapeRevision=(parent.shapeRevision||0)+1
+ }
  if(watching150)writing150.get(body)?.moving(body);
  const g=stores.get(body.parent||body);
  if(g)g.frame=0

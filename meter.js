@@ -189,7 +189,7 @@ class GPUMonitor155{
   for(const [,value] of this.cpuRows)value.textContent='—';
   this.states(null);
   this.summary([]);
-  for(const id of ['collision159','slices159','gpuCPU','gpuSim','gpuWait','gpuBytes','gpuPieces','gpuDraws','fpsValue','frameMs','workMs',...this.meter.outputs.map(b=>b.id)])$(id).textContent='—';
+  for(const id of ['solver160','reuse160','collision159','slices159','gpuCPU','gpuSim','gpuWait','gpuBytes','gpuPieces','gpuDraws','fpsValue','frameMs','workMs',...this.meter.outputs.map(b=>b.id)])$(id).textContent='—';
   $('gpuTime').textContent=this.timer?.ext?'Ожидание':'Таймер недоступен';
   $('gpuMessage').hidden=$('gpuClipboard').hidden=true;
   $('gpuClipboard').value='';$('gpuCopy').disabled=true;
@@ -245,6 +245,9 @@ class GPUMonitor155{
    for(const [key,value] of this.cpuRows)value.textContent=ms155(row.cpu[key]||0);
   $('gpuCopy').disabled=!rows.length;
   $('gpuSim').textContent=ms155(row.simMs);
+  const solver=row.solver160;
+  $('solver160').textContent=solver?ms155(solver.ms)+' / '+solver.islands:'—';
+  $('reuse160').textContent=solver?solver.repeat+' / '+solver.hits:'—';
   $('collision159').textContent=row.parts159+' / '+row.checks159;
   $('slices159').textContent=row.steps159+' / '+(row.possible159?(100*row.culled159/row.possible159).toFixed(1)+'%':'—');
   $('gpuCPU').textContent=ms155(row.draw);
@@ -267,7 +270,7 @@ class GPUMonitor155{
   const d=this.device,c=this.compute;
   const timed=rows.filter(p=>Number.isFinite(p.gpuMs));
   const result=[
-   'Кубики v159 · '+(d?'WebGL 2':'Canvas')+' · '+(c?.label||'База'),
+   'Кубики v160 · '+(d?'WebGL 2':'Canvas')+' · '+(c?.label||'База'),
    'SIMD '+(c?.vector?'вкл':'выкл')+' · Worker '+(c?.threaded?'вкл':'выкл')+
     ' · '+innerWidth+'×'+innerHeight+' · DPR '+devicePixelRatio,
    'Кадры '+rows[0].number+'–'+rows[s.n-1].number+' · выборка '+s.n+' / 300',
@@ -276,6 +279,8 @@ class GPUMonitor155{
    'Дольше 16,7 / 33,3 / 50 мс — '+s.slow.join(' / '),
    'Столкновения за кадр · частей '+Math.round(avg('parts159'))+' · проверок '+Math.round(avg('checks159'))+
     ' · подшагов '+avg('steps159').toFixed(2)+' · отсев '+(100*avg('culled159')/(avg('possible159')||1)).toFixed(1)+'%',
+   'Решатель '+ms155(avg('solve160'))+' · повторных пар '+Math.round(avg('repeat160'))+
+    ' · попаданий в кеш '+Math.round(avg('hit160'))+' · активных островов '+avg('isles160').toFixed(1),
    'В среднем за кадр',
    'Физика '+ms155(avg('simMs'))+' · рисование CPU '+ms155(avg('draw'))+' · ожидание Worker '+ms155(avg('wait')),
    'WebGL на GPU — '+(!this.timer?.ext?'таймер недоступен':timed.length?
@@ -448,6 +453,8 @@ class FrameMeter{
    p.parts159=diag?.parts??sim.bodies.reduce((n,b)=>n+Math.max(1,b.parts.length-1),0);
    p.checks159=diag?.checks||0;p.steps159=diag?.steps||0;
    p.possible159=diag?.possible||0;p.culled159=diag?.culled||0;
+   const stat=p.solver160;
+   p.solve160=stat?.ms||0;p.repeat160=stat?.repeat||0;p.hit160=stat?.hits||0;p.isles160=stat?.islands||0;
    p.interval=now-p.time;
    if(this.data.length===this.limit)this.data.shift();
    this.data.push(p);

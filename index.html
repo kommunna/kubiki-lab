@@ -7,8 +7,8 @@
 <title>Кубики · Физическая песочница</title>
 <link rel="stylesheet" href="style.css?v=158.1">
 <script defer src="world.js?v=122"></script>
-<script defer src="contacts.js?v=154"></script>
-<script defer src="geometry.js?v=159"></script>
+<script defer src="contacts.js?v=160"></script>
+<script defer src="geometry.js?v=160"></script>
 <script defer src="bodies.js?v=159"></script>
 <script defer src="flip.js?v=47"></script>
 <script defer src="water.js?v=153"></script>
@@ -23,13 +23,13 @@
 <script defer src="shapes.js?v=159"></script>
 <script defer src="buoyancy.js?v=120"></script>
 <script defer src="sat149.js?v=149"></script>
-<script defer src="contours.js?v=159"></script>
-<script defer src="rigid.js?v=154"></script>
-<script defer src="physics.js?v=159"></script>
+<script defer src="contours.js?v=160"></script>
+<script defer src="rigid.js?v=160"></script>
+<script defer src="physics.js?v=160"></script>
 <script defer src="art.js?v=158.1"></script>
 <script defer src="catalog.js?v=150"></script>
 <script defer src="journal.js?v=34"></script>
-<script defer src="meter.js?v=159"></script>
+<script defer src="meter.js?v=160"></script>
 <script defer src="wood-gl.js?v=158.1"></script>
 <script defer src="fire-gl.js?v=157"></script>
 <script defer src="passes.js?v=158.1"></script>
@@ -172,6 +172,8 @@
    <div id="gpuModes" role="group" aria-label="Дополнительные режимы WebGL"></div>
    <div id="gpuNote" hidden></div>
    <div id="gpuTimes">
+    <div title="Время решателя за кадр и число активных групп на последнем общем шаге">Решатель / острова <b id="solver160">—</b></div>
+    <div title="Повторные пары за кадр / переиспользованные опоры, грани, оси и плечи">Повторы / кеш <b id="reuse160">—</b></div>
     <div title="Физические части в мире и проверки контактов, движения и пробуждения за кадр">Части / проверки <b id="collision159">—</b></div>
     <div title="Подшаги за кадр и доля пар частей, отброшенных пространственным поиском">Подшаги / отсев <b id="slices159">—</b></div>
     <div title="Все шаги симуляции за кадр, включая жидкости и сыпучие">Вся физика <b id="gpuSim">—</b></div>

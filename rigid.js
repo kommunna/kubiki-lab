@@ -75,6 +75,8 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
   state.index.fill(-1,0,faces)
  }
  const index=state.index,runs=state.runs;
+ state.loaded=false;
+ let ownerA,ownerB,drive=0,chips=false;
  let k=0,g=0,lastA,lastB,outerDepth,outerAxis,first=0,groups=0,duplicates=0;
  for(let i=0;i<list.length;i++){
   const p=list[i];
@@ -84,11 +86,18 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
   // Only after a real contact: the active triangles of the same solid
   // must not push the grip in opposite directions across an internal seam.
   // Cache a run of parent pairs, never a pose across solver steps.
-  const drive=grip&&!a.isStatic&&!b.isStatic&&!grip.pins.has(a)&&!grip.pins.has(b)
-   ? Number(grip.members.has(a))-Number(grip.members.has(b)):0;
+  if(a!==ownerA||b!==ownerB){
+   ownerA=a;ownerB=b;
+   drive=grip&&!a.isStatic&&!b.isStatic&&!grip.pins.has(a)&&!grip.pins.has(b)
+    ? Number(grip.members.has(a))-Number(grip.members.has(b)):0;
+   chips=drive&&a.art?.charPiece&&b.art?.charPiece
+  }
   // A pointer is a position constraint. Its correction can be large
   // even when the filtered velocity used by sleep is zero.
-  const chips=drive&&a.art?.charPiece&&b.art?.charPiece;
+  // Detect excessive compression relative to the smaller solid. Never
+  // use the area of a sliver of a compound as the size of its owner.
+  if(grip&&!state.loaded&&a.parts.length<=2&&b.parts.length<=2&&
+     !a.isStatic&&!b.isStatic&&depth*depth>.0169*Math.min(a.area,b.area))state.loaded=true;
   if(chips&&(grip.pending||depth>p.slop*2)){
    const pushed=drive>0?b:a;
    if(pushed.isSleeping||pushed.sleepCounter)Sleeping.set(pushed,false)
@@ -168,6 +177,7 @@ function projectPressure(state){
 }
 function distributePressure(state){
  const r=state.points,f=state.faces,A=state.a,B=state.b,end=state.rows*4,runs=state.runs;
+ let changed=false;
  for(let k=0;k<end;){
   const j=r[k+1],i=j/8,stop=runs[k>>2];
   const a=A[i],b=B[i],ma=f[j+2],mb=f[j+3];
@@ -177,45 +187,108 @@ function distributePressure(state){
   do{
    const depth=r[k+2],gap=depth+dx+dy;
    const p=(gap-slop)*factor,x=nx*p,y=ny*p;
+   if(!changed&&Math.abs(p)>1e-10&&(ma||mb))changed=true;
+   const ax=x*ma,ay=y*ma,bx=x*mb,by=y*mb;
    do{
     r[k+3]=gap;
-    if(ma){a.x+=x*ma;a.y+=y*ma}
-    if(mb){b.x-=x*mb;b.y-=y*mb}
+    if(ma){a.x+=ax;a.y+=ay}
+    if(mb){b.x-=bx;b.y-=by}
     k+=4
    }while(k<stop&&r[k+2]===depth)
   }while(k<stop)
  }
+ return changed
 }
-function solvePosition(state){
- projectPressure(state);
- distributePressure(state)
+// Pressure propagation on deeply compressed solid contacts. The regular
+// Jacobi pass divides correction by all supports; a wall can cancel most
+// of it in a corner. Project positive residuals in both directions,
+// sharing displacement with the handle. Never pull a separating pair
+// together or use an enclosing hull across a hole.
+// Limit the correction to available room at the world boundary now,
+// before contain() could clamp two centres to the same corner.
+function projectWall(body,imp,x,y,world){
+ const bounds=body.bounds;
+ if(bounds.min.x+imp.x+x<0||bounds.max.x+imp.x+x>world.w||
+    bounds.min.y+imp.y+y<0||bounds.max.y+imp.y+y>world.h){
+  let l=Infinity,r=-Infinity,t=Infinity,d=-Infinity;
+  const vertices=body.vertices;
+  for(let i=0;i<vertices.length;i++){
+   const v=vertices[i];l=Math.min(l,v.x);r=Math.max(r,v.x);
+   t=Math.min(t,v.y);d=Math.max(d,v.y)
+  }
+  imp.x=Math.min(world.w-r,Math.max(-l,imp.x+x));
+  imp.y=Math.min(world.h-d,Math.max(-t,imp.y+y))
+ }else{imp.x+=x;imp.y+=y}
+}
+function relieve(state,list,world){
+ const rows=state.points,f=state.faces,A=state.a,B=state.b,end=state.rows*4;
+ for(let pass=0;pass<2;pass++){
+  let changed=false;
+  for(let k=pass%2?end-4:0;k>=0&&k<end;k+=pass%2?-4:4){
+   const j=rows[k+1],a=A[j/8],b=B[j/8],x=f[j],y=f[j+1];
+   const gap=rows[k+2]+x*(b.x-a.x)+y*(b.y-a.y);
+   rows[k+3]=gap;
+   if(gap<=f[j+4])continue;
+   const c=list[rows[k]].collision,l=c.parentA,r=c.parentB;
+   if(l.parts.length>2||r.parts.length>2)continue;
+   const ma=f[j+2]>0,mb=f[j+3]>0;
+   if(!ma&&!mb)continue;
+   const depth=gap-f[j+4];
+   if(ma&&mb&&depth*depth<.0004*Math.min(l.area,r.area))continue;
+   const d=ma&&mb?Math.min(depth*.42,.065*Math.sqrt(Math.min(l.area,r.area))):depth;
+   if(ma&&mb&&world){
+    projectWall(l,a,x*d,y*d,world);projectWall(r,b,-x*d,-y*d,world)
+   }else{
+    if(ma){a.x+=x*d;a.y+=y*d}
+    if(mb){b.x-=x*d;b.y-=y*d}
+   }
+   changed=true
+  }
+  if(!changed)break
+ }
+}
+function positions(state,list,iterations,world){
+ for(let i=0;i<iterations;i++){
+  projectPressure(state);
+  if(!distributePressure(state))break
+ }
+ if(state.loaded&&iterations)relieve(state,list,world)
 }
 function prepareVelocities(state,list,dt){
  const ratio=dt/Runtime.delta,drag=ratio*ratio*ratio;
  const friction=frictionScale*ratio;
  const r=state.data,points=state.points,faces=state.faces;
  const left=state.left??=[],right=state.right??=[];
- let first=0,prevA,prevB;
+ let first=0,prevA,prevB,stick,dragScale,bounce;
+ state.armHits=0;
  for(let k=0,m=0;k<state.end;k+=stride,m+=4){
   const pair=list[r[k]=points[m]],c=pair.collision,a=c.parentA,b=c.parentB;
   if(a!==prevA||b!==prevB){
    // Do the pair -> collision -> parent lookup only on this pass.
    // Later velocity iterations read consecutive runs of parent pairs.
-   first=k;prevA=left[state.batches]=a;prevB=right[state.batches]=b;state.batches++
+   if(k)r[first+22]=k;
+   first=k;prevA=left[state.batches]=a;prevB=right[state.batches]=b;state.batches++;
+   stick=pair.friction*pair.frictionStatic*friction;
+   dragScale=pair.friction*drag;bounce=1+pair.restitution
   }
-  r[first+22]=k+stride;
+  // Verlet impulses are displacements. Reduce the seed on a shorter
+  // slice; never amplify an impact on return to a longer interval.
+  // Keep the existing pressure seed for a distributed multi-span patch.
+  // Rescaling every seam independently distorts the net torque on drag.
+  const scale=pair.lastDt>dt&&pair.reused&&a.parts.length<=2&&b.parts.length<=2?dt/pair.lastDt:1;
+  pair.lastDt=dt;
   r[k+6]=pair.separation=points[m+3];
   r[k+7]=pair.contactCount;
   const jFace=points[m+1];
   const nx=r[k+1]=faces[jFace],ny=r[k+2]=faces[jFace+1],share=1/pair.contactCount;
-  r[k+3]=pair.friction*pair.frictionStatic*friction;
-  r[k+4]=pair.friction*drag;
-  r[k+5]=1+pair.restitution;
+  r[k+3]=stick;r[k+4]=dragScale;r[k+5]=bounce;
+  const cached=pair.reused&&pair.axisX===nx&&pair.axisY===ny;
+  pair.axisX=nx;pair.axisY=ny;
   for(let i=0;i<pair.contactCount;i++){
    const j=k+8+7*i,contact=pair.contacts[i],v=contact.vertex;
    const ax=v.x-a.position.x,ay=v.y-a.position.y;
    const bx=v.x-b.position.x,by=v.y-b.position.y;
-   const normal=contact.normalImpulse,tangent=contact.tangentImpulse;
+   const normal=contact.normalImpulse*scale,tangent=contact.tangentImpulse*scale;
    r[j+5]=normal;r[j+6]=tangent;
    if(normal||tangent){
     const x=nx*normal-ny*tangent,y=ny*normal+nx*tangent;
@@ -228,11 +301,20 @@ function prepareVelocities(state,list,dt){
      b.anglePrev-=b.inverseInertia*(bx*y-by*x)
     }
    }
-   const armA=ax*ny-ay*nx,armB=bx*ny-by*nx;
+   // Live vertex references transport the anchor. Reuse its body-relative
+   // lever only if both offsets and the actual solver axis agree exactly.
+   let armA,armB;
+   if(cached&&ax===contact.ax&&ay===contact.ay&&bx===contact.bx&&by===contact.by){
+    armA=contact.armA;armB=contact.armB;state.armHits++
+   }else{
+    contact.ax=ax;contact.ay=ay;contact.bx=bx;contact.by=by;
+    armA=contact.armA=ax*ny-ay*nx;armB=contact.armB=bx*ny-by*nx
+   }
    r[j]=ax;r[j+1]=ay;r[j+2]=bx;r[j+3]=by;
    r[j+4]=share/(pair.inverseMass+a.inverseInertia*armA*armA+b.inverseInertia*armB*armB)
   }
  }
+ r[first+22]=state.end;
  state.threshold=-restSpeed*ratio;
 }
 // Consecutive manifolds acting on the same ordered pair can share a
@@ -240,7 +322,7 @@ function prepareVelocities(state,list,dt){
 // incremental impulse in the original order, including warm starts.
 function solveVelocity(state){
  const r=state.data,threshold=state.threshold,tangentLimit=slideSpeed;
- let k=0;
+ let k=0,changed=false;
  for(let h=0;h<state.batches;h++){
   const a=state.left[h],b=state.right[h],stop=r[k+22]|0;
   const moveA=!a.isStatic&&!a.isSleeping,moveB=!b.isStatic&&!b.isSleeping;
@@ -274,6 +356,8 @@ function solveVelocity(state){
      r[j+6]=slipping?Math.max(-abs,Math.min(abs,sum)):sum;
      tangent=r[j+6]-before
     }
+    if(!normal&&!tangent)continue;
+    changed=true;
     const x=nx*normal-ny*tangent,y=ny*normal+nx*tangent;
     if(moveA){
      xa+=x*ma;ya+=y*ma;ra+=(r[j]*y-r[j+1]*x)*ia
@@ -286,6 +370,7 @@ function solveVelocity(state){
   if(moveA){a.positionPrev.x=xa;a.positionPrev.y=ya;a.anglePrev=ra}
   if(moveB){b.positionPrev.x=xb;b.positionPrev.y=yb;b.anglePrev=rb}
  }
+ return changed
 }
 function storeImpulses(state,list){
  // Drop strong references to destroyed bodies, keep the slots.
@@ -350,6 +435,14 @@ const opt149_1=true;
 // references, then binary search the last possible start and stop at the
 // prefix maximum. The real solver still visits bodies in world order.
 // Buffered pressure pushes retain their order-sensitive promotion path.
+// Do not connect unrelated islands through empty space inside a tool.
+// Bounds include free flight, rotation, gravity and full pointer motion.
+// Existing pressure paths always intersect at the current pose.
+function adjacent(z,a,b){
+ if(!z.refine||a.b.parts.length<24&&b.b.parts.length<24)return true;
+ if(Contours.corridors(a,b))return true;
+ a.cut=b.cut=true;return false
+}
 function islands149(z,count,left){
  const {queue,far}=z;
  const sorted=z.ordered??=[];
@@ -368,7 +461,7 @@ function islands149(z,count,left){
   for(let j=lo-1;j>=0;j--){
    const b=sorted[j];
    if(b.prefix<a.l)break;
-   if(b.taken||a.l>b.r||a.u>b.d||a.d<b.u)continue;
+   if(b.taken||a.l>b.r||a.u>b.d||a.d<b.u||!adjacent(z,a,b))continue;
    queue[count++]=b;b.taken=true;remaining--
   }
  }
@@ -395,7 +488,9 @@ function partition(engine,seeds,grip,dx,dy,steps,driveSteps=1){
   const v=b.velocity,drive=grip?.members.has(b);
   const x=drive?dx:0,y=drive?dy:0;
   const pad=1+Contours.flightMargin(b,engine.gravity);
-  box.b=b;
+  box.b=b;box.cut=false;box.driveX=x;box.driveY=y;
+  box.dx0=Math.min(0,x,v.x)-pad;box.dx1=Math.max(0,x,v.x)+pad;
+  box.dy0=Math.min(0,y,v.y)-pad;box.dy1=Math.max(0,y,v.y)+pad;
   // Bounds may already include a velocity extension from the previous
   // substep. Derive a tight sweep from the live outer hull only.
   let l=Infinity,r=-Infinity,u=Infinity,d=-Infinity;
@@ -456,7 +551,9 @@ function partition(engine,seeds,grip,dx,dy,steps,driveSteps=1){
   }
  }
  z.roots=count;
- if(opt149_1&&!z.buffered&&count&&left>=192){
+ z.refine=!z.buffered&&heavy>0;
+
+ if(opt149_1&&!z.buffered&&count&&left>=(z.refine?32:96)){
   const total=count+left;
   count=islands149(z,count,left);
   left=total-count
@@ -465,7 +562,7 @@ function partition(engine,seeds,grip,dx,dy,steps,driveSteps=1){
   const a=queue[i];
   for(let j=left-1;j>=0;j--){
    const b=far[j];
-   if(a.r<b.l||a.l>b.r||a.d<b.u||a.u>b.d)continue;
+   if(a.r<b.l||a.l>b.r||a.d<b.u||a.u>b.d||!adjacent(z,a,b))continue;
    queue[count++]=b;far[j]=far[--left]
   }
  }
@@ -499,10 +596,20 @@ function approaching(z,engine){
   const pad=Contours.flightMargin(b,g);
   const l=p.min.x+Math.min(x,0)-pad,r=p.max.x+Math.max(x,0)+pad;
   const u=p.min.y+Math.min(y,0)-pad,d=p.max.y+Math.max(y,0)+pad;
-  if((!z.buffered||i<z.roots)&&l>=a.l&&r<=a.r&&u>=a.u&&d<=a.d)continue;
+  if(a.cut){
+   // A previous negative was shape-specific. Check live parts again
+   // before allowing another short slice without the remote island.
+   a.dx0=Math.min(0,x)-pad;a.dx1=Math.max(0,x)+pad;
+   a.dy0=Math.min(0,y)-pad;a.dy1=Math.max(0,y)+pad;
+   a.dx0+=Math.min(0,a.driveX);a.dx1+=Math.max(0,a.driveX);
+   a.dy0+=Math.min(0,a.driveY);a.dy1+=Math.max(0,a.driveY)
+  }
+  if(!a.cut&&(!z.buffered||i<z.roots)&&l>=a.l&&r<=a.r&&u>=a.u&&d<=a.d)continue;
   for(let j=z.far.length-1;j>=0;j--){
    const q=z.far[j];
-   if(l>q.r||r<q.l||u>q.d||d<q.u)continue;
+   if(a.cut){
+    if(!Contours.corridors(a,q))continue
+   }else if(l>q.r||r<q.l||u>q.d||d<q.u)continue;
    // The outer buffer is deliberately allowed to rest on slow
    // neighbours. Synchronise early for a kick that could carry a
    // feature through one of them before their normal update.
@@ -615,6 +722,31 @@ function step(engine,millis,grip){
  }
  timing.lastElapsed=now()-start
 }
+// Diagnostic only. Static walls cannot join independent moving groups.
+// Count connected components including isolated awake bodies and links.
+function islands(bodies,links,list,owner){
+ const ids=owner.ids??=new Map();
+ if(!(owner.parent?.length>=bodies.length))owner.parent=new Uint32Array(2*bodies.length);
+ const root=owner.parent;
+ let n=0;
+ for(const b of bodies)if(!b.isStatic&&!b.isSleeping){
+  ids.set(b,n);root[n]=n;n++
+ }
+ function unite(a,b){
+  let x=ids.get(a),y=ids.get(b);
+  if(x===undefined||y===undefined)return;
+  while(root[x]!==x)x=root[x]=root[root[x]];
+  while(root[y]!==y)y=root[y]=root[root[y]];
+  if(x!==y){root[y]=x;n--}
+ }
+ let a,b;
+ for(const p of list)if(p.isActive&&!p.isSensor){
+  const c=p.collision;
+  if(c.parentA!==a||c.parentB!==b)unite(a=c.parentA,b=c.parentB)
+ }
+ for(const j of links)unite(j.bodyA,j.bodyB);
+ ids.clear();return n
+}
 function advance(engine,bodies,links,event,stamp,grip,z){
  const {detector,pairs}=engine,dt=event.delta;
  const join=z?.join,fast=join?z.fast:bodies;
@@ -660,6 +792,8 @@ function advance(engine,bodies,links,event,stamp,grip,z){
   if(areas?.running)areas.cascade()
  }
  notify(engine,'collisionStart',pairs.collisionStart,event);
+ const metrics=engine.areas?.sim.profile?.solver160;
+ const startSolve=metrics&&now();
  const state=detector.contours.solver??={a:[],b:[],data:new Float64Array(0)};
  // Include sensors in the legacy support count, but never push against them.
  for(let i=0;i<list.length;i++){
@@ -695,17 +829,18 @@ function advance(engine,bodies,links,event,stamp,grip,z){
   // two clocks keep their own slop, friction and velocity time scales.
   for(let i=0;i<engine.positionIterations;i++){
    projectPressure(state);projectPressure(z.solver);
-   distributePressure(state);distributePressure(z.solver)
+   const a=distributePressure(state),b=distributePressure(z.solver);
+   if(!a&&!b)break
   }
  }else{
-  if(state.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(state);
-  if(join&&z.solver.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(z.solver)
+  if(state.end)positions(state,fine,engine.positionIterations,areas?.sim);
+  if(join&&z.solver.end)positions(z.solver,z.coarsePairs,engine.positionIterations)
  }
  applyPositions(bodies,frame);
  engine.joints.solve(bodies,links,dt,engine.constraintIterations,undefined,grip);
  if(state.end){
   prepareVelocities(state,fine,dt);
-  for(let i=0;i<engine.velocityIterations;i++)solveVelocity(state);
+  for(let i=0;i<engine.velocityIterations;i++)if(!solveVelocity(state))break;
   storeImpulses(state,fine)
  }
  if(join){
@@ -713,13 +848,21 @@ function advance(engine,bodies,links,event,stamp,grip,z){
   if(other.end){
    if(boundary)for(const b of boundary)retime(b,z.elapsed);
    prepareVelocities(other,z.coarsePairs,full);
-   for(let i=0;i<engine.velocityIterations;i++)solveVelocity(other);
+   for(let i=0;i<engine.velocityIterations;i++)if(!solveVelocity(other))break;
    storeImpulses(other,z.coarsePairs);
    if(boundary)for(const b of boundary)retime(b,1/z.elapsed)
   }
   boundary?.clear();
   state.rows+=other.rows;state.manifolds+=other.manifolds;state.batches+=other.batches
   state.pressures+=other.pressures;state.duplicates+=other.duplicates
+ }
+ if(metrics){
+  metrics.ms+=now()-startSolve;
+  metrics.pairs+=hits.length;metrics.repeat+=pairs.collisionActive.length;
+  metrics.anchors+=pairs.reused;
+  metrics.hits+=pairs.reused+(moving?detector.contours.cached+detector.contours.faceHits:0)+
+   (state.end?state.armHits:0)+(join&&z.solver.end?z.solver.armHits:0);
+  if(!z||join)metrics.islands=islands(bodies,links,list,detector.contours.islandMap??={})
  }
  if(areas?.running)areas.sweep(bodies);
  for(let i=0;i<bodies.length;i++)Body.updateVelocities(bodies[i]);

@@ -60,7 +60,7 @@ function hash(a,b){
  return h^(h>>>16)
 }
 function support(){
- return {vertex:null,normalImpulse:0,tangentImpulse:0}
+ return {vertex:null,normalImpulse:0,tangentImpulse:0,ax:0,ay:0,bx:0,by:0,armA:0,armB:0}
 }
 class Pair{
  constructor(){
@@ -74,25 +74,47 @@ class Pair{
   this.bodyA=a;this.bodyB=b;this.collision=c;
   this.isSensor=a.isSensor||b.isSensor;
   this.timeCreated=stamp;
+  this.lastDt=0;this.isActive=false;this.contactCount=0;
+  this.revA=this.revB=-1;this.nx=this.ny=0;this.reused=false;
   c.pair=this
  }
  get id(){return this.left.toString(36)+':'+this.right.toString(36)}
 }
-function refresh(p,c,stamp){
+// Keep the familiar scalar reaction across neighbouring features within
+// the same patch. Only identical anchors can reuse the local lever cache.
+function refresh(p,c,stamp,prior){
  const a=c.parentA,b=c.parentB,points=p.contacts;
- p.isActive=true;p.timeUpdated=stamp;p.separation=c.depth;
- p.inverseMass=a.inverseMass+b.inverseMass;
- p.friction=Math.min(a.friction,b.friction);
- p.frictionStatic=Math.max(a.frictionStatic,b.frictionStatic);
- p.restitution=Math.max(a.restitution,b.restitution);
- p.slop=Math.max(a.slop,b.slop);
- p.contactCount=c.supportCount;
- // Impulses follow the supporting vertex when the two corners swap.
- const u=c.supports[0],v=c.supports[1];
+ const ra=a.shapeRevision,rb=b.shapeRevision;
+ const u=c.supports[0],v=c.supports[1],nx=c.normal.x,ny=c.normal.y;
+ const geometry=p.revA===ra&&p.revB===rb;
+ const solid=a.parts.length<=2&&b.parts.length<=2;
+ const valid=geometry&&p.nx*nx+p.ny*ny>0;
  if(points[1].vertex===u||points[0].vertex===v){
   const first=points[0];points[0]=points[1];points[1]=first
  }
- points[0].vertex=u;points[1].vertex=v
+ // Multi-span normals can be internal seams. Their actual pressure
+ // direction is established later by preparePositions on the outer face.
+ if(!geometry||solid&&!valid){
+  points[0].normalImpulse=points[0].tangentImpulse=0;
+  points[1].normalImpulse=points[1].tangentImpulse=0
+ }
+ p.reused=valid&&p.isActive&&points[0].vertex===u&&
+  (c.supportCount===1||p.contactCount===2&&points[1].vertex===v);
+ p.nx=nx;p.ny=ny;p.revA=ra;p.revB=rb;
+ points[0].vertex=u;points[1].vertex=v;
+ p.isActive=true;p.timeUpdated=stamp;p.separation=c.depth;
+ p.contactCount=c.supportCount;
+ // Materials can change while a pair survives. Share this pass only.
+ if(prior&&prior.collision.parentA===a&&prior.collision.parentB===b){
+  p.inverseMass=prior.inverseMass;p.friction=prior.friction;
+  p.frictionStatic=prior.frictionStatic;p.restitution=prior.restitution;p.slop=prior.slop
+ }else{
+  p.inverseMass=a.inverseMass+b.inverseMass;
+  p.friction=Math.min(a.friction,b.friction);
+  p.frictionStatic=Math.max(a.frictionStatic,b.frictionStatic);
+  p.restitution=Math.max(a.restitution,b.restitution);
+  p.slop=Math.max(a.slop,b.slop)
+ }
 }
 // Keep insertion order for the solver, and a separate numeric index for
 // narrow-phase lookups. No string keys in the frame loop. Backward shifts
@@ -185,7 +207,7 @@ class PairStore{
   this.held=null;
   const list=this.list,start=this.collisionStart,active=this.collisionActive,end=this.collisionEnd;
   if(this.reuse&&end.length)this.recycle();
-  let ns=0,na=0,ne=0,keep=0;
+  let ns=0,na=0,ne=0,keep=0,prior=null,reused=0;
   for(let i=0;i<hits.length;i++){
    const c=hits[i];
    let p=c.pair;
@@ -195,8 +217,10 @@ class PairStore{
     this.insert(p);
     start[ns++]=p;list.push(p)
    }else if(p.isActive)active[na++]=p;
-   refresh(p,c,stamp)
+   refresh(p,c,stamp,prior);prior=p;
+   if(p.reused)reused++
   }
+  this.reused=reused;
   for(let i=0;i<list.length;i++){
    const p=list[i];
    if(p.timeUpdated<stamp){
