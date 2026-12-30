@@ -658,6 +658,6 @@ function finishShelfDrag(g,e){
    addFromCard(k,target?tray.indexOf(target):Math.min((page+1)*perPage,tray.length))
   }
  }else if(!shop.open&&inField(point(e))&&!parcels.has(k)){
-  if(k==='rope')choose('rope');else{checkpoint();place(k,point(e));choose(null)}
+  if(k==='rope')choose('rope');else{compute148.invalidate();place(k,point(e));choose(null)}
  }
 }

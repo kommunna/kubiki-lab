@@ -82,3 +82,23 @@ for(const debt of [0,.45,9.25]){
  assert.equal(steps,6+Math.floor(debt));assert(Math.abs(t.credit-debt%1)<1e-9)
 }
 console.log('OK click, sleep, quick throw, release, pause, debt');
+{
+ // Check every shipped module, including handlers outside game.js.
+ const fs=require('node:fs'),html=fs.readFileSync(__dirname+'/../versions/v150/index.html','utf8');
+ assert.doesNotMatch(html,/\b(undoStack|redoStack|checkpoint|captureStep|restoreSelection|KeyZ)\b|Ctrl\+Z|⌘Z/);
+ const source=html.match(/function finishShelfDrag\(g,e\)\{[\s\S]*?\n\}/)[0];
+ const calls=[],node={classList:{remove(){}}};
+ const actions={
+  lastCardTap:null,opening:new Set(),parcels:new Set(),shop:{open:false},$:()=>node,
+  shelfDrop:()=>null,inField:()=>true,point:e=>e.p,
+  compute148:{invalidate(){calls.push('invalidate')}},
+  place:(k,p)=>calls.push([k,p]),choose:k=>calls.push(k)
+ };
+ const drop=new Function(...Object.keys(actions),source+';return finishShelfDrag')(...Object.values(actions));
+ const g={kind:'wood',ghost:{remove(){}},source:node},e={type:'pointerup',p:{x:200,y:300}};
+ drop(g,e);
+ assert.deepEqual(calls,['invalidate',['wood',e.p],null]);
+ calls.length=0;drop({...g,kind:'rope'},e);assert.deepEqual(calls,['rope']);
+ calls.length=0;drop(g,{type:'pointercancel'});assert.deepEqual(calls,[]);
+ console.log('OK shipped gesture handlers, shelf drop, rope and cancel')
+}
