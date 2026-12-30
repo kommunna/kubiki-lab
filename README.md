@@ -1,5 +1,9 @@
 # Кубики · Лаборатория
 
+[Играть в v149](https://kommunna.github.io/kubiki-lab/versions/v149/?renderer=webgl2) · [Стенд v149](https://kommunna.github.io/kubiki-lab/versions/v149/test.html?renderer=webgl2) · [Сравнение с v148](reports/v149.md)
+
+В v149 ускорены столкновения плотной кучи, обработка расколов и вытеснение пепла. **W** переключает Canvas и WebGL 2, **I** и **T** управляют SIMD и одним Worker для подготовки огня. Число физических обломков не ограничено.
+
 [Играть в v148](https://kommunna.github.io/kubiki-lab/versions/v148/) · [Тест плавности](https://kommunna.github.io/kubiki-lab/versions/v148/test.html?renderer=webgl2) · [Результаты и четыре режима](reports/v148.md)
 
 В v148 клавиша **I** переключает SIMD для источников огня, **T** включает один Worker, **W** переключает Canvas и WebGL 2. Те же кнопки есть рядом с масштабом. При первом запуске оба новых ускорения выключены.

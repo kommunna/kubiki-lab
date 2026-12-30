@@ -109,6 +109,10 @@ def kernels():
     for scene in ['1000','fire']:
         a=[json.loads(line) for line in (root/f'k{scene}.log').read_text().splitlines()]
         result[scene]={r['id']:dict(hits=r['hits'],calls=r['calls'],n=len(r['search']),search=stats(r['search']),partition=stats(r['islands'])) for r in a}
+    result['release']={}
+    for step in (167,171):
+        lines=(root/f'k{step}.log').read_text().splitlines()
+        result['release'][step]={r['id']:dict(hits=r['hits'],n=len(r['search']),search=stats(r['search'])) for r in map(json.loads,lines)}
     queries=read('queries.log')
     result['queries']={v:{k:stats([r[j] for r in queries if str(r[0])==v]) for j,k in enumerate(['wall','membership','wake'],1)} for v in versions}
     edge,rows=map(json.loads,(root/'cost.log').read_text().splitlines())

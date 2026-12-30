@@ -7,7 +7,8 @@ const which=process.argv[2]||'1000',fire=which==='fire';
 const E=V.engine(148);
 const {s,input}=fire?flame():dense(V,E);
 function flame(){const s=V.setup(E),c=V.controller(s);return {s,input:i=>V.steer(s,i,c)}}
-for(let i=0;i<=(fire?1916:97);i++){input(i);s.tick()}
+const at=Number(process.argv.find(arg=>arg.startsWith('--step='))?.split('=')[1]??(fire?1916:97));
+for(let i=0;i<=at;i++){input(i);s.tick()}
 const hot=process.argv.includes('--hot'),warm=hot?240:12,samples=hot?240:32;
 function prototype(src,id){
  if(id==='packed')return src.replace(' return collide(p,q,det,measure(p,q,w))',` const u=Geometry.read(a,w.frame),v=Geometry.read(b,w.frame);
@@ -43,5 +44,5 @@ const sig=d=>d.det.collisions.map(c=>[c.bodyA.id,c.bodyB.id,c.depth,c.normal.x,c
 for(const d of sets){
  assert.deepEqual(sig(d),sig(sets[0]));
  const ms=k=>d[k].slice(warm).sort((a,b)=>a-b);
- console.log(JSON.stringify({which,id:d.id,hits:d.det.collisions.length,search:ms('search'),islands:ms('islands'),calls:d.det.contours.batch149?.calls||0}))
+ console.log(JSON.stringify({which,at,id:d.id,hits:d.det.collisions.length,search:ms('search'),islands:ms('islands'),calls:d.det.contours.batch149?.calls||0}))
 }

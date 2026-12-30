@@ -13,7 +13,15 @@
  const grip=sim.grab,history=undoStack.length;
  const stable=()=>sim.grab===grip&&grip&&history===undoStack.length;
  key('T');await d.ready;const w=d.thread;assert(!!w&&stable()&&d.threaded,'T');
- for(let i=0;i<4;i++)await next();
+ // Animation callbacks also run while the async draw is awaiting a reply.
+ // Require a completed job and a stable grip throughout the wait.
+ const start=performance.now();let callbacks=0;
+ do{
+  await next();callbacks++;
+  if(!stable())throw Error('grip/history changed at callback '+callbacks);
+  if(!d.threaded||performance.now()-start>8000)throw Error('worker wait '+JSON.stringify(d.stats))
+ }while(!d.stats.applied||callbacks<4);
+ log.push(['callbacks',callbacks]);
  assert(d.stats.applied&&stable(),'real loop');
  key('I');key('W');await next();
  assert(!woodRenderer&&d.vector&&w===d.thread&&stable(),'IW');

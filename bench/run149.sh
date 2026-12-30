@@ -33,6 +33,9 @@ for k in 1a 2a 3a 4a 5a 6a 6b 5b 4b 3b 2b 1b;do
     run 149 "$s" time "${k:0:1}" > "$out/149-$s-time-${k:0:1}-${k:1}.json"
   done
 done
+for step in 167 171;do
+  node bench/kernels149.cjs 1000 "--step=$step" > "$out/k$step.log"
+done
 for n in cost queries islands;do node "bench/${n}149.cjs" > "$out/$n.log";done
 for test in wood-debris compute148 frame fire-motion fire-memory thermal render147 physics149 sat149 ash;do
   node --expose-gc "tests/$test.cjs" > "$out/test-$test.log"
