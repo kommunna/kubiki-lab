@@ -31,7 +31,7 @@ function integrate(bodies,dt,g,frame){
   transform(b,v.x,v.y,b.angularVelocity,frame)
  }
 }
-function applyPositions(bodies,frame,pressure){
+function applyPositions(bodies,frame){
  for(let i=0;i<bodies.length;i++){
   const b=bodies[i],p=b.positionImpulse,x=p.x,y=p.y;
   b.totalContacts=0;
@@ -39,7 +39,7 @@ function applyPositions(bodies,frame,pressure){
   b.position.x+=x;b.position.y+=y;
   Geometry.translate(b,x,y,frame);
   b.positionPrev.x+=x;b.positionPrev.y+=y;
-  if(pressure||x*b.velocity.x+y*b.velocity.y<0){p.x=0;p.y=0}
+  if(x*b.velocity.x+y*b.velocity.y<0){p.x=0;p.y=0}
   else{p.x*=positionMemory;p.y*=positionMemory}
  }
 }
@@ -86,6 +86,13 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
   // Cache a run of parent pairs, never a pose across solver steps.
   const drive=grip&&!a.isStatic&&!b.isStatic&&!grip.pins.has(a)&&!grip.pins.has(b)
    ? Number(grip.members.has(a))-Number(grip.members.has(b)):0;
+  // A pointer is a position constraint. Its correction can be large
+  // even when the filtered velocity used by sleep is zero.
+  const chips=drive&&a.art?.charPiece&&b.art?.charPiece;
+  if(chips&&(grip.pending||depth>p.slop*2)){
+   const pushed=drive>0?b:a;
+   if(pushed.isSleeping||pushed.sleepCounter)Sleeping.set(pushed,false)
+  }
   // A fast release can meet the same freshly deformed surface on the
   // next tick. Keep a single outward face for that impact as well.
   if((a.parts.length>1||b.parts.length>1)&&(drive||
@@ -112,37 +119,33 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
    }
    f[g+2]=a.isStatic||a.isSleeping?0:factor/a.totalContacts;
    f[g+3]=b.isStatic||b.isSleeping?0:factor/b.totalContacts;
-   if(grip){
-    // Position-only mobility. Never modify real mass, inertia or friction.
-    // The hand has finite compliance, even against a much lighter object.
-    const ma=f[g+2]?a.inverseMass*(drive===1?.05:1):0;
-    const mb=f[g+3]?b.inverseMass*(drive===-1?.05:1):0;
-    const share=ma&&mb?Math.max(.001,Math.min(.999,ma/(ma+mb))):ma?1:0;
-    f[g+2]=share;f[g+3]=mb?1-share:0;
-    const width=Math.min(Math.sqrt(a.area),Math.sqrt(b.area));
-    f[g+4]=Math.min(p.slop,width*.0025)*scale;
-    f[g+5]=depth;f[g+6]=0;
-    // Keep the side relief of a compressed row. Resolve along the
-    // true SAT normal and use its tangent only for lateral displacement.
-    // The correction acts once per solve, never as an extra impact.
-    if(drive&&!grip.safe&&!grip.sealed&&a.parts.length<=2&&b.parts.length<=2&&
-       depth>.14*width&&width<grip.span*.6){
+   if(drive&&!grip.sealed){
+    // A row of parallel faces can only relieve lateral pressure by
+    // sliding up. Leave narrow channels and fixed contacts untouched.
+    const ratio=depth/grip.span;
+    if(ratio>.21&&(a.parts.length===1&&b.parts.length===1||chips&&a.parts.length<=2&&b.parts.length<=2)){
      const u=grip.gravity.x,v=grip.gravity.y,L=Math.hypot(u,v);
-     const x=f[g],y=f[g+1],dot=x*u+y*v;
-     if(L&&Math.abs(dot)<.5*L){
-      const relief=Math.min(depth-.14*width,width*.15)/L;
-      const imp=(drive>0?b:a).positionImpulse;
-      if(!(drive>0?b:a).isSleeping){
-       imp.x-=(u-x*dot)*relief;imp.y-=(v-y*dot)*relief
-      }
+     if(L&&Math.abs(f[g]*u+f[g+1]*v)<.5*L){
+      const blend=Math.min(1.25,(ratio-.21)*4)*drive/L;
+      const x=f[g]+u*blend,y=f[g+1]+v*blend,d=Math.hypot(x,y);
+      f[g]=x/d;f[g+1]=y/d
      }
     }
-   }else{
-    f[g+4]=p.slop*scale;
-    f[g+5]=a.isStatic||b.isStatic?2:1
+    // A stiff handle will re-apply most of its correction in the next
+    // joint pass. Let the movable partner absorb more of a deep overlap
+    // now, without changing either body's mass, friction or throw speed.
+    if(!grip.safe){
+     // On a split stroke each smaller overlap is part of the same push.
+     // Yield from the first slice, keeping a finite share on the handle.
+     const weight=chips?Math.min(.86,.38+ratio):grip.steps>1?Math.min(.86,.28+ratio)
+      :Math.min(.64,Math.max(0,(ratio-.18)*1.7));
+     f[g+2]*=1-drive*weight;f[g+3]*=1+drive*weight
+    }
    }
+   f[g+4]=p.slop*scale;
+   f[g+5]=a.isStatic||b.isStatic?2:1;
    g+=8
-  }else if(grip&&depth>f[j+5])f[j+5]=depth;
+  }
   // Only fold adjacent rows of the very same face. A later support on
   // the other side of a joint must keep its place in the impulse order.
   if(!k||r[k-3]!==j){first=k>>2;groups++}
@@ -155,88 +158,6 @@ function preparePositions(state,list,dt,grip,damping,faces=list.length){
  state.rows=k/4;state.manifolds=g/8;state.batches=0;
  state.pressures=groups;state.duplicates=duplicates;
  state.end=state.rows*stride
-}
-// Projected Gauss-Seidel for the loaded system. A parallel group needs
-// only its deepest inequality. Keep every original point for restitution,
-// angular velocity and material callbacks. Lambda is unilateral, so a
-// contact that has opened cannot pull two objects back together.
-function loadedPass(state,omega){
- const f=state.faces,A=state.a,B=state.b,n=state.manifolds;
- let error=0;
- for(let i=0;i<n;i++){
-  const j=i*8,a=A[i],b=B[i],x=f[j],y=f[j+1];
-  const gap=f[j+5]-f[j+4]+x*(b.x-a.x)+y*(b.y-a.y);
-  const old=f[j+6],change=Math.max(-old,omega*gap);
-  if(!change)continue;
-  f[j+6]=old+change;
-  const u=change*f[j+2],v=change*f[j+3];
-  a.x+=x*u;a.y+=y*u;b.x-=x*v;b.y-=y*v;
-  error=Math.max(error,Math.abs(change))
- }
- return error
-}
-function residuals(state){
- const f=state.faces,r=state.points;
- for(let k=0;k<state.rows*4;k+=4){
-  const j=r[k+1],i=j/8,a=state.a[i],b=state.b[i];
-  r[k+3]=r[k+2]+f[j]*(b.x-a.x)+f[j+1]*(b.y-a.y)
- }
-}
-// Solve bounds together with neighbours. Use exact support extrema and
-// apply the displacement once. In particular a pair trying to occupy the
-// same corner must see the constrained pose on the next iteration.
-function addGuards(state,guards,grip){
- const n=state.manifolds+guards.length/5;
- if(!guards.length)return;
- if(!state.faces||state.faces.length<n*8){
-  const next=new Float64Array(8*2**Math.ceil(Math.log2(n)));
-  if(state.faces)next.set(state.faces);
-  state.faces=next
- }
- const f=state.faces;
- for(let k=0;k<guards.length;k+=5){
-  const a=guards[k],b=guards[k+1],i=state.manifolds++,j=i*8;
-  const ma=a.isSleeping?0:a.inverseMass*(grip.members.has(a)?.05:1);
-  const mb=b.isSleeping?0:b.inverseMass*(grip.members.has(b)?.05:1);
-  const share=ma&&mb?Math.max(.001,Math.min(.999,ma/(ma+mb))):ma?1:0;
-  state.a[i]=a.positionImpulse;state.b[i]=b.positionImpulse;
-  f[j]=guards[k+2];f[j+1]=guards[k+3];f[j+2]=share;f[j+3]=mb?1-share:0;
-  f[j+4]=0;f[j+5]=guards[k+4];f[j+6]=0
- }
- guards.length=0
-}
-function loadedSolve(state,other,bodies,sim,iterations,grip){
- const walls=state.walls??=[],a=state.limits??=[];
- let n=0;
- for(let i=0;i<bodies.length;i++){
-  const b=bodies[i];if(b.isStatic||b.isSleeping||b.isSensor||!b.art||b.pocket)continue;
-  const p=b.positionImpulse;
-  if(!sim)continue;
-  let l=Infinity,r=-Infinity,t=Infinity,d=-Infinity;
-  for(let j=0;j<b.vertices.length;j++){
-   const v=b.vertices[j];
-   l=Math.min(l,v.x);r=Math.max(r,v.x);t=Math.min(t,v.y);d=Math.max(d,v.y)
-  }
-  walls[n>>2]=p;
-  a[n++]=-l;a[n++]=sim.w-r;a[n++]=-t;a[n++]=sim.h-d
- }
- walls.length=n>>2;
- // Iterate longer only for unresolved narrow contacts, with a tighter
- // residual than the positional slop. No change to dt or velocity passes.
- const narrow=grip.contactSpan<.5*grip.span,extra=narrow?10:3;
- for(let pass=0;pass<iterations+extra;pass++){
-  const omega=narrow&&pass<iterations+extra-2?1.56:1;
-  let error=loadedPass(state,omega);
-  if(other)error=Math.max(error,loadedPass(other,omega));
-  for(let j=0;j<n;j+=4){
-   const p=walls[j>>2];
-   const x=a[j]<=a[j+1]?Math.max(a[j],Math.min(a[j+1],p.x)):p.x;
-   const y=a[j+2]<=a[j+3]?Math.max(a[j+2],Math.min(a[j+3],p.y)):p.y;
-   error=Math.max(error,Math.abs(x-p.x),Math.abs(y-p.y));p.x=x;p.y=y
-  }
-  if(pass>=2&&error<.0001)break
- }
- residuals(state);if(other)residuals(other)
 }
 function projectPressure(state){
  const f=state.faces,A=state.a,B=state.b;
@@ -714,9 +635,6 @@ function advance(engine,bodies,links,event,stamp,grip,z){
  // A callback can change a pose or replace geometry between passes.
  if(engine.events?.beforeSolve?.length)frame=Geometry.begin();
  Events.emit(engine,'beforeSolve',event);
- // During a drag finish both sets of link iterations before searching.
- // The final operation on positions must belong to contacts, not the hand.
- if(grip&&links.length)engine.joints.solve(bodies,links,dt,engine.constraintIterations,frame);
  engine.joints.solve(bodies,links,dt,engine.constraintIterations,frame,grip);
  if(areas?.running)areas.sweep(bodies);
  // If all bodies rest, there can be no new collisions. Still retire
@@ -733,13 +651,12 @@ function advance(engine,bodies,links,event,stamp,grip,z){
  // Always keep all raw hits for material events. Only thin out the
  // interior of redundant contact patches between synchronisations.
  detector.contours.reduce=z?.buffered&&!z.push&&!join&&grip?grip.members:null;
- const skin=grip&&grip.touch?Math.min(grip.span*.14,grip.contactSpan*.45):0;
- const hits=moving?Contours.search(detector,frame,z&&!join?z.sweep:detector.bodies,skin):detector.collisions;
+ const hits=moving?Contours.search(detector,frame,z&&!join?z.sweep:detector.bodies):detector.collisions;
  detector.contours.reduce=null;
  pairs.update(hits,stamp);
  const list=pairs.list;
  if(engine.enableSleeping){
-  Sleeping.afterCollisions(list,areas,grip);
+  Sleeping.afterCollisions(list,areas);
   if(areas?.running)areas.cascade()
  }
  notify(engine,'collisionStart',pairs.collisionStart,event);
@@ -757,9 +674,6 @@ function advance(engine,bodies,links,event,stamp,grip,z){
   p.collision.parentA.totalContacts+=p.contactCount;
   p.collision.parentB.totalContacts+=p.contactCount
  }
- if(grip)for(let i=0;i<bodies.length;i++){
-  const p=bodies[i].positionImpulse;p.x=p.y=0
- }
  const fine=join?z.finePairs:list;
  const boundary=join&&z.buffered?(z.boundary??=new Set()):null;
  if(join)for(let i=0;i<list.length;i++){
@@ -774,13 +688,8 @@ function advance(engine,bodies,links,event,stamp,grip,z){
  }
  const damping=Math.min(1,20/engine.positionIterations);
  preparePositions(state,fine,dt,grip,damping,list.length);
- if(join)preparePositions(z.solver,z.coarsePairs,full,grip,damping,list.length);
- if(grip){
-  const count=state.manifolds;
-  if(skin&&moving)addGuards(state,detector.contours.guards,grip);
-  loadedSolve(state,join?z.solver:null,bodies,areas?.sim,engine.positionIterations,grip);
-  state.manifolds=count;state.a.length=state.b.length=count
- }else if(join&&z.push){
+ if(join)preparePositions(z.solver,z.coarsePairs,full,null,damping,list.length);
+ if(join&&z.push){
   // Sample both sides before accumulating either. Each iteration now
   // propagates pressure through the boundary, in both directions. The
   // two clocks keep their own slop, friction and velocity time scales.
@@ -792,8 +701,8 @@ function advance(engine,bodies,links,event,stamp,grip,z){
   if(state.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(state);
   if(join&&z.solver.end)for(let i=0;i<engine.positionIterations;i++)solvePosition(z.solver)
  }
- applyPositions(bodies,frame,grip);
- if(!grip)engine.joints.solve(bodies,links,dt,engine.constraintIterations);
+ applyPositions(bodies,frame);
+ engine.joints.solve(bodies,links,dt,engine.constraintIterations,undefined,grip);
  if(state.end){
   prepareVelocities(state,fine,dt);
   for(let i=0;i<engine.velocityIterations;i++)solveVelocity(state);
@@ -812,7 +721,7 @@ function advance(engine,bodies,links,event,stamp,grip,z){
   state.rows+=other.rows;state.manifolds+=other.manifolds;state.batches+=other.batches
   state.pressures+=other.pressures;state.duplicates+=other.duplicates
  }
- if(areas?.running){areas.sweep(bodies);areas.transmitted()}
+ if(areas?.running)areas.sweep(bodies);
  for(let i=0;i<bodies.length;i++)Body.updateVelocities(bodies[i]);
  notify(engine,'collisionActive',pairs.collisionActive,event);
  notify(engine,'collisionEnd',pairs.collisionEnd,event);

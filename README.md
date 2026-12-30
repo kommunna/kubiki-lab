@@ -1,7 +1,5 @@
 # Кубики · Лаборатория
 
-[Играть в v158](https://kommunna.github.io/kubiki-lab/versions/v158/?renderer=webgl2&worker=1&simd=1) · [Сдавливание и сравнение с v157](reports/v158.md)
-
 [Играть в v157](https://kommunna.github.io/kubiki-lab/versions/v157/?renderer=webgl2&worker=1&simd=1) · [Результаты и ограничения](reports/v157.md)
 
 Откройте график и разверните «Рисование CPU по этапам». В сводке доступны затраты по операциям и время до и после ответа Worker.

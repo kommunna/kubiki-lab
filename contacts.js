@@ -41,27 +41,15 @@ function update(bodies,dt){
   }else if(b.sleepCounter>0)b.sleepCounter--
  }
 }
-function afterCollisions(list,areas,grip){
+function afterCollisions(list,areas){
  for(let i=0;i<list.length;i++){
   const p=list[i];
   if(!p.isActive)continue;
   const a=p.bodyA.parent,b=p.bodyB.parent;
   if(a.isSleeping===b.isSleeping||a.isStatic||b.isStatic)continue;
-  const driver=a.isSleeping?b:a;
-  // A quasi-static cursor can move without any measured impact speed.
-  // Wake on an advancing constraint, not every frame of a resting touch.
-  if(driver.motion>threshold||grip&&!p.isSensor&&grip.members.has(driver)&&
-     (p.collision.depth>2*p.slop||grip.pending&&p.collision.depth>p.slop)){
+  if((a.isSleeping?b:a).motion>threshold){
    const sleeper=a.isSleeping?a:b;
-   const n=p.collision.normal,sign=driver===a?-1:1;
-   let closing=0;
-   for(let j=0;j<p.contactCount;j++){
-    const v=p.contacts[j].vertex,arm=(v.x-driver.position.x)*n.y-(v.y-driver.position.y)*n.x;
-    const speed=sign*(n.x*driver.velocity.x+n.y*driver.velocity.y+driver.angularVelocity*arm);
-    const response=speed*sleeper.inverseMass/(p.inverseMass+driver.inverseInertia*arm*arm);
-    closing=Math.max(closing,response)
-   }
-   set(sleeper,false);areas?.impact(sleeper,grip?.members.has(driver)||closing*closing>threshold)
+   set(sleeper,false);areas?.impact(sleeper)
   }
  }
 }

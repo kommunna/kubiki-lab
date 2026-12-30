@@ -94,8 +94,8 @@ function fingerContact(body,start,ux,uy,length,r,left,top,right,bottom){
 }
 // Tuning for the transient cursor constraint. Distances are multiples of
 // the local contact span or the scene unit, never absolute pixel cutoffs.
-const pointer={stiffness:.35,damping:.27,angularStiffness:1,length:.01,
- correction:24,catchUp:1.2,impact:.76,penetration:.445,slides:2,
+const pointer={stiffness:.16,damping:.22,angularStiffness:1,length:.01,
+ correction:24,catchUp:1.2,impact:.76,penetration:.98,slides:2,
  contactStep:.405,initialPush:1.5,maxPush:3.6};
 function gripPart(b,p,target,settings){
  const dx=b.position.x-p.x,dy=b.position.y-p.y;
@@ -122,23 +122,14 @@ function gripSize(part){
 // Start wake grid
 // Same breadth-first traversal as the original live scan. The grid only
 // rejects disjoint bounds. Sorted source indices preserve sleepEnd order.
-function wake150(sim,parts,defer=false,bridge=false,reason="hand"){
- const list=sim.bodies;
- // The traversal only wakes sleepers. Avoid rebuilding the support grid
- // for every new impact once the connected bed is already awake.
- if(!list.some(b=>b.isSleeping&&!b.isStatic&&!b.isSensor))return defer?[]:null;
- const shock=reason==="shock",loss=reason==="loss";
- const stack=new Set(parts.map(p=>p.b)),gap=sim.size*(shock?.0025:loss?.009:.067);
+function wake150(sim,parts,defer=false,bridge=false){
+ const list=sim.bodies,stack=new Set(parts.map(p=>p.b)),gap=sim.size*.067;
  const todo=defer?[]:null;
  function consider(a,other){
   if(other.isStatic||other.isSensor||!bridge&&!other.isSleeping||stack.has(other))return;
   const {min,max}=a.bounds,r=other.bounds;
   if(r.max.x<min.x-gap||r.min.x>max.x+gap||r.max.y<min.y-gap||r.min.y>max.y+gap)return;
   // Velocity padding and empty spaces in cut shapes are not supports.
-  if((shock||loss)&&a.collisionFilter&&!Runtime.canCollide(a.collisionFilter,other.collisionFilter))return;
-  // A free mover is a separate island until its own collision transfers
-  // momentum. Resting contact chains have no length or body count limit.
-  if(shock&&!other.isSleeping)return;
   if(bridge&&a.parts&&!Contours.near(a,other,gap))return;
   if(other.isSleeping){if(todo)todo.push(other);else Sleeping.set(other,false)}
   stack.add(other)
@@ -315,7 +306,7 @@ class Origin150{
 class ActiveAreas {
  constructor(sim){
   this.sim=sim;this.rows=new Map();this.moving=[];this.solid=[];
-  this.grid=[];this.empty=[];this.near=[];this.wave=[];this.receivers=[];this.serial=0;
+  this.grid=[];this.empty=[];this.near=[];this.wave=[];this.serial=0;
   this.running=false;this.indexed=false
  }
  // The source is always the world list, never the destination. Sleep
@@ -480,37 +471,14 @@ class ActiveAreas {
  }
  // A sleeping contact can bridge several tiles. Propagate without a
  // radius limit; a static wall does not connect unrelated piles.
- cascade(reason="shock"){
+ cascade(){
   if(!this.wave.length)return;
   if(this.sim.engine.local)this.sim.engine.local.wake=true;
-  wake150(this.sim,this.wave,false,true,reason);
+  wake150(this.sim,this.wave,false,true);
   this.wave.length=0
  }
- // Direct hits always wake their recipient. A stiff drive or hard impact
- // propagates immediately. For micro-contact, measure the velocity the
- // recipient actually gained after the solve (including angular motion).
- impact(b,hard=false){
-  if(!this.running||!this.sim.hasBody(b))return;
-  if(this.sim.engine.local)this.sim.engine.local.wake=true;
-  const row=this.rows.get(b);
-  if(!row||hard){this.wave.push(row||{b});return}
-  if(!row.checkWake){row.checkWake=true;this.receivers.push(row)}
- }
- transmitted(){
-  const q=this.receivers;
-  if(!q.length)return;
-  for(const row of q){
-   row.checkWake=false;
-   const b=row.b;
-   if(b.isSleeping||!this.sim.hasBody(b))continue;
-   const scale=Runtime.delta/b.deltaTime;
-   const dx=b.position.x-b.positionPrev.x,dy=b.position.y-b.positionPrev.y;
-   const spin=b.angle-b.anglePrev;
-   const r=b.bounds,rx=r.max.x-r.min.x,ry=r.max.y-r.min.y;
-   if((dx*dx+dy*dy+.25*spin*spin*(rx*rx+ry*ry))*scale*scale>.08)
-    this.wave.push(row)
-  }
-  q.length=0;this.cascade()
+ impact(b){
+  if(this.running&&this.sim.hasBody(b))this.wave.push({b})
  }
  sweep(bodies){
   if(!this.running||(!this.sim.pbd.items.length&&!this.sleepers))return;
@@ -570,10 +538,7 @@ class ActiveAreas {
   return false
  }
  touch(a){
-  const gap=this.pitch*.1,stamp=++this.serial;
-  const driver=a.b,held=this.sim.grab?.members.has(driver)||this.sim.finalSweep?.members.has(driver);
-  const x=driver.position.x-a.x,y=driver.position.y-a.y;
-  const hard=held||x*x+y*y>(this.sim.size*.055)**2;
+  const gap=this.pitch*.1;
   if(a.l>this.r+gap||a.r<this.l-gap||a.t>this.d+gap||a.d<this.t-gap)return;
   const x0=this.x(a.l-gap),x1=this.x(a.r+gap),y0=this.y(a.t-gap),y1=this.y(a.d+gap);
   for(let j=y0;j<=y1;j++)for(let k=j*this.cols+x0;k<=j*this.cols+x1;k++){
@@ -582,12 +547,8 @@ class ActiveAreas {
     if(!b.isSleeping||b.isStatic||b.isSensor||b===a.b)continue;
     const {min,max}=b.bounds;
     if(min.x>a.r+gap||max.x<a.l-gap||min.y>a.d+gap||max.y<a.t-gap)continue;
-    const row=this.rows.get(b);
-    if(!row||row.tag===stamp)continue;
-    row.tag=stamp;
-    if(!Runtime.canCollide(driver.collisionFilter,b.collisionFilter)||!this.crosses(a,b))continue;
-    const gain=driver.mass/(driver.mass+b.mass);
-    Sleeping.set(b,false);this.impact(b,held||hard&&gain*gain*(x*x+y*y)>.08)
+    if(!Runtime.canCollide(a.b.collisionFilter,b.collisionFilter)||!this.crosses(a,b))continue;
+    Sleeping.set(b,false);this.impact(b)
    }
   }
  }
@@ -648,9 +609,8 @@ class Sandbox{
    for(const {bodyA,bodyB} of pairs){
     // The pair store retires compound contacts when both parents are asleep.
     // Waking the stack here would restart it every sleep interval.
-    const a=bodyA.parent,b=bodyB.parent;
-    if(a.isSleeping&&b.isSleeping&&(this.pbd.inStack(a,b)||
-       this.hasBody(a)&&this.hasBody(b)&&Contours.measure(bodyA,bodyB,null,Math.max(a.slop,b.slop))))continue;
+    if(bodyA.parent.isSleeping&&bodyB.parent.isSleeping&&
+       this.pbd.inStack(bodyA.parent,bodyB.parent))continue;
     if(bodyA.isSleeping&&!this.pbd.sleepers.has(bodyA))Sleeping.set(bodyA,false);
     if(bodyB.isSleeping&&!this.pbd.sleepers.has(bodyB))Sleeping.set(bodyB,false)
    }
@@ -1283,9 +1243,9 @@ class Sandbox{
    if(!localWake){
     // A removed support has no future collisionEnd. Include old bounds
     // and transmit the wake through already moving intermediate bodies.
-    if(this.links.size||this.lab.joints.length||this.water.drops.length||
+    if(this.links.size||this.lab.joints.length||this.water.drops.length||this.pbd.sleepers.size||
        this.balloons.length||b.isSensor||this.areas.full)this.wakeStack();
-    else wake150(this,[{b}],false,true,"loss")
+    else wake150(this,[{b}],false,true)
    }
   }
  }
@@ -1513,11 +1473,6 @@ class Sandbox{
  }
  // Use the rotated shape, not the velocity-expanded broadphase bounds.
  contain(b,cull=false){
-  // The pressure pass enforces the four world planes in the contact
-  // loop. Recheck after edits, fracture or resizing, without snapping
-  // already resolved neighbours independently to the corner.
-  const box=b.bounds;
-  if(box.min.x>=0&&box.min.y>=0&&box.max.x<=this.w&&box.max.y<=this.h)return;
   let l=Infinity,r=-Infinity,t=Infinity,d=-Infinity;
   for(const v of b.vertices){
    l=Math.min(l,v.x);r=Math.max(r,v.x);t=Math.min(t,v.y);d=Math.max(d,v.y)
@@ -1745,8 +1700,8 @@ class Sandbox{
   let slide=false;
   // Measure the grip spring and pressure relief in units of the held
   // chip. A whole-block dead band could swallow most of a small shard.
-  g.span=g.parts.length===1?Math.min(this.size,2*lead.ex,2*lead.ey):this.size;
-  g.contactSpan=g.span;
+  g.span=g.parts.length===1&&lead.b.art.charPiece?
+   clamp(Math.sqrt(lead.b.area),this.size*.1,this.size):this.size;
   // Test distant fixed stops on the original stroke, then bound only
   // the catch-up left by a blocked tick. A fresh free flick stays exact.
   let chase=false;
@@ -1820,11 +1775,7 @@ class Sandbox{
       const aligned=-(ux*hit.x+uy*hit.y)>.96;
       const clearance=hit.x<-.96?this.w-b.bounds.max.x:hit.x>.96?b.bounds.min.x:
        hit.y<-.96?this.h-b.bounds.max.y:hit.y>.96?b.bounds.min.y:Infinity;
-      // Projected thickness, not the half-sum of a large tool and
-      // a small disk. An interior decomposition seam is not a wall.
-      const span=Math.min(this.size,hit.width*.5,compound&&!solid?
-       Math.max(hit.span,Math.min(Math.sqrt(a.area),Math.sqrt(b.area))*.5):hit.span);
-      g.contactSpan=Math.min(g.contactSpan,span);
+      const span=Math.min(this.size,hit.width*.5);
       const trapped=aligned&&(stop||sealed||clearance<span*.15);
       const travel=-(hit.x*b.velocity.x+hit.y*b.velocity.y)/g.steps;
       let room;
@@ -1834,7 +1785,7 @@ class Sandbox{
        slideFace=!stop&&!sealed&&speed<.999*Math.hypot(dx,dy)
       }else{
        // A chip with a 1px facet must not limit a 60px block to 1px/tick.
-       // Use the local thickness, account for existing compression
+       // Use the two projected radii, account for existing compression
        // and follow the normal velocity of a yielding thin obstacle.
        // A short stroke between large concave pieces still gets the
        // exact sweep and room limit below. An interior facet is not
@@ -1845,8 +1796,11 @@ class Sandbox{
         g.clear=Math.min(g.clear,entry*g.travel);
         g.pitch=Math.min(g.pitch,span*config.contactStep)
        }
-       const compression=compound&&!solid?.40:config.penetration;
-       room=Math.max(0,Math.min(.49*span,compression*span+clamp(travel,-span*.15,span*.24))-hit.overlap);
+       const thin=hit.span<span*.68||compound;
+       if(thin){
+        const compression=compound&&!solid ? .49 : .78;
+        room=Math.max(0,compression*span-hit.overlap+clamp(travel,-span*.15,span*1.35))
+       }else room=config.penetration*span+clamp(travel*.8,0,span*.26);
        // Do not advance to the far side of the separating plane when
        // the previous slice has already used some of the clearance.
        if(g.steps>1)room=Math.min(room,Math.max(0,span*.86-hit.overlap+clamp(travel,-span*.42,span*.35)));
@@ -2066,16 +2020,9 @@ class Sandbox{
   const projected=g.safe||g.sealed||g.particleStop||g.parts.some(p=>p.b.isSensor||
    !p.b.art.charPiece&&this.barriers.list.includes(p.b));
   const incoming=projected?1:this.incomingSteps(g);
-  // Subdivide the admissible stroke, not the growing cursor error
-  // behind an immovable stack. Every slice still checks the live shape.
-  const stroke=Math.hypot(g.target.x-x0,g.target.y-y0);
-  // A mobile pile can yield during the tick. Allow the next slice
-  // to use the fresh stroke as well as a local catch-up distance.
-  const advance=stroke>g.clear&&g.lastTravel>0?g.lastTravel+g.pitch:0;
-  const demand=g.limited?Math.min(g.travel,Math.max(stroke,advance)):g.travel;
-  const budget=Math.min(Math.max(0,demand-g.clear),g.budget);
+  const budget=Math.min(g.travel-g.clear,g.budget);
   const split=!projected&&(incoming>1||budget>g.pitch);
-  const amount=split&&g.travel?Math.min(1,(g.clear+budget)/g.travel):1;
+  const amount=split&&g.travel?(g.clear+budget)/g.travel:1;
   const dx=split?g.planX*amount:g.target.x-x0,dy=split?g.planY*amount:g.target.y-y0;
   if(this.water.drops.length){
    const k=Math.min(1,this.size*.32/(Math.hypot(dx,dy)||1));

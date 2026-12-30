@@ -126,7 +126,7 @@ class Solver{
  // A world point with a prescribed orientation has a closed form for N
  // projections. Solve the translation of a selection in one shared frame.
  // This transient row never enters World, the persistent joint list or undo.
- pointer(g,dt,iterations){
+ pointer(g,dt,iterations,first){
   const h=dt/Runtime.delta,parts=g.parts;
   let x=0,y=0,mass=0;
   for(const part of parts){
@@ -142,11 +142,9 @@ class Solver{
   const dx=p.x-x,dy=p.y-y,d=Math.hypot(dx,dy);
   // Each contact slice supplies a different absolute goal. Solve it as
   // a position constraint. Impact speed below still uses physical dt.
-  // One drive before detection. Hit-free strokes reach the target
-  // exactly. A loaded spring has bounded compliance in local units.
-  const scale=Math.min(1,g.contactSpan/(g.span||1));
-  const k=1-Math.pow(1-j.stiffness,iterations*(1+.4*g.drive));
-  const gain=!g.touch||g.safe?1:d>j.length?Math.max(k*(1-j.length/d),1-g.contactSpan*.04/d):0;
+  const passes=g.steps>1?1.8:!first&&g.touch&&!g.safe?(1+.4*g.drive)*h:h;
+  const k=1-Math.pow(1-j.stiffness,iterations*passes);
+  const gain=!first&&!g.touch?1:d>j.length?Math.max(k*(1-j.length/d),1-g.span*.18/d):0;
   x+=dx*gain;y+=dy*gain;
   if(g.safe){
    const sx=p.x-g.fromX,sy=p.y-g.fromY;
@@ -165,8 +163,8 @@ class Solver{
    b.position.x+=u;b.position.y+=v;b.angle+=turn;
    // Position projection can be much larger than an impact. Only the
    // resolved displacement, bounded by the contact speed, transfers energy.
-   const prev=b.positionPrev,retained=1-j.damping*(g.touch?1+.35*(1-scale):1);
-   let vx=(b.position.x-prev.x)*retained,vy=(b.position.y-prev.y)*retained;
+   const prev=b.positionPrev,scale=1-j.damping;
+   let vx=(b.position.x-prev.x)*scale,vy=(b.position.y-prev.y)*scale;
    const limit=g.speed*h,f=Math.min(1,limit/(Math.hypot(vx,vy)||1));
    vx*=f;vy*=f;
    prev.x=b.position.x-vx;prev.y=b.position.y-vy;
@@ -193,7 +191,7 @@ class Solver{
     for(let k=end;k>=this.mobile;k-=stride)project(links[r[k]],r,k)
    }
   }else if(!warm&&!grip)return;
-  if(grip)this.pointer(grip,dt,iterations);
+  if(grip)this.pointer(grip,dt,iterations,frame!==undefined);
   // Commit geometry once, not once per joint. Wake in scene order.
   for(let i=0;i<bodies.length;i++){
    const b=bodies[i],p=b.constraintImpulse;
