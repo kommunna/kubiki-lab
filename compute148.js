@@ -38,17 +38,25 @@ function makeSkin148(encoded){
 // boundary. Geometry is keyed by identity AND the ordered cell sequence.
 // An edit can replace one cell without changing the map's length.
 class FirePacket148 {
- constructor(){this.keys=new WeakMap();this.next=0;this.serial=0}
- pack(sim,plan){
-  const list=this.list??=[];list.length=0;
-  let length=0;
-  for(const body of sim.bodies){
-   const o=body.art;
-   if(!o.fire||body.pocket)continue;
-   if(o.charring||!o.embers?.size){list.length=0;return null}
-   list.push(body);
-   length+=21+2*o.embers.size+(o.damp?.size||0)
+ constructor(){this.keys=new WeakMap();this.next=0;this.serial=0;this.list=[]}
+ reset(){
+  // Force a full cell order on the next epoch. Retain attached buffers.
+  this.serial+=2;this.list.length=0;
+  if(this.output&&!this.output.byteLength)this.output=null
+ }
+ pack(sim,plan,prepared=false){
+  const list=this.list;
+  if(!prepared){
+   list.length=0;
+   for(const body of sim.bodies){
+    const o=body.art;
+    if(!o.fire||body.pocket)continue;
+    if(o.charring||!o.embers?.size){list.length=0;return null}
+    list.push(body)
+   }
   }
+  let length=0;
+  for(const b of list)length+=21+2*b.art.embers.size+(b.art.damp?.size||0);
   if(!list.length)return null;
   if(!this.input||this.input.byteLength<length*8)this.input=new ArrayBuffer(Math.ceil(length/4096)*32768);
   const a=new Float64Array(this.input);
@@ -61,7 +69,7 @@ class FirePacket148 {
    }
    let changed=!key.ids||key.ids.length!==map.size||key.last!==this.serial;
    key.last=this.serial+1;
-   if(changed)key.ids=new Float64Array(map.size);
+   if(!key.ids||key.ids.length!==map.size)key.ids=new Float64Array(map.size);
    a[i++]=key.id;
    const rev=i++;
    a[i++]=b.position.x;a[i++]=b.position.y;a[i++]=b.angle;
@@ -193,7 +201,7 @@ class Compute148 {
   this.update=update;
   this.epoch=0;this.sequence=0;this.simd=this.worker=false;
   this.stats={calls:0,cells:0,sent:0,done:0,applied:0,dropped:0,fallback:0};
-  this.sheetReady=false;this.packet=new FirePacket148();
+  this.packet=new FirePacket148();this.sample={};this.stage=null;
   this.hidden=!!document.hidden;
   this.reason='';this.ready=Promise.resolve()
  }
@@ -206,8 +214,13 @@ class Compute148 {
   return [this.reason,this.simd&&!this.vector?(this.threaded?this.remoteReason:this.localReason):''].filter(Boolean).join(' · ')
  }
  invalidate(release=false){
-  this.epoch++;this.packet=new FirePacket148();
-  if(this.pending)this.pending.invalid=true;
+  this.epoch++;this.packet.reset();
+  if(this.pending){
+   this.pending.invalid=true;
+   // An edit may cancel the presentation immediately. Keep ownership of
+   // the transfer until the late reply returns or the worker is stopped.
+   if(this.pending.drawing)this.pending.resolve(null)
+  }
   if(release&&this.thread){
    try{this.thread.postMessage({clear:true})}catch{this.fail('Ошибка обмена')}
   }
@@ -233,7 +246,7 @@ class Compute148 {
  }
  stop(){
   clearTimeout(this.timer);
-  this.running=false;
+  this.stage=null;this.running=false;
   if(this.thread){this.thread.terminate();this.thread=null}
   if(this.pending){this.stats.dropped++;this.pending.resolve(null);this.pending=null}
   this.started?.();this.started=null;
@@ -289,7 +302,7 @@ class Compute148 {
   job.step=step;job.epoch=this.epoch;job.id=++this.sequence;job.cells=job.plan.cells;
   job.simd=this.vector;
   const transfers=job.output?[job.input,job.output]:[job.input];
-  this.sample.transfer=transfers.reduce((s,b)=>s+b.byteLength,0);
+  this.sample.transfer=job.input.byteLength+(job.output?.byteLength||0);
   return new Promise(resolve=>{
    this.pending={id:job.id,step,resolve};
    try{
@@ -299,67 +312,73 @@ class Compute148 {
    }catch{this.fail('Ошибка передачи в Worker')}
   })
  }
- warm(c,sim,renderer){
-  // The GL drawing buffer may be recycled before the worker reply. Keep
-  // a complete 1:1 sheet, including when a single slab is burning.
-  if(renderer?.stage&&!renderer.failed){
-   const filled=new Set(sim.bodies.filter(b=>b.pocket).map(b=>b.pocket.host));
-   renderer.prepare(c,sim.bodies,filled,Shapes,true);
-   this.sheetReady=!renderer.failed;
-   return
+ // One reusable bitmap at the actual backing size. The visible canvas
+ // keeps the previous complete frame while the task crosses a turn.
+ surface(w,h){
+  if(!w||!h||typeof document==='undefined')return null;
+  let c=this.stage;
+  if(!c){
+   const canvas=document.createElement('canvas');
+   canvas.width=w;canvas.height=h;
+   this.stage=c=canvas.getContext('2d')
+  }else if(c.canvas.width!==w||c.canvas.height!==h){
+   c.canvas.width=w;c.canvas.height=h
   }
-  // Prime only cacheable layers. In Canvas mode thermalLayer uses its
-  // existing burnRevision key; wet or changing stains stay in order.
-  for(const body of sim.bodies){
-   const o=body.art;
-   if(!o.fire||!o.embers?.size||o.fade!=null||o.relax?.elastic||
-      body.label!=='wood'&&body.label!=='coal'||o.damp?.size||o.temper||o.quenched?.size)continue;
-   Shapes.prepareGlow(body,renderer)
-  }
+  return c
  }
- discardSheet(renderer){
-  if(this.sheetReady)renderer?.end();
-  this.sheetReady=false
- }
- draw(c,sim,preview,metal,renderer,current=()=>renderer){
-  this.sample={workerMs:0,wait:0,overlap:0,pack:0,transfer:0,used:0,bytes:0};
+ draw(c,sim,preview,metal,renderer,current){
+  const sample=this.sample;
+  sample.workerMs=sample.wait=sample.overlap=sample.pack=sample.transfer=sample.used=sample.bytes=0;
+  sample.cancelled=false;
   if(this.hidden)return;
   if(this.owner!==sim){this.invalidate();this.owner=sim}
-  if(!this.threaded||sim.paused||this.pending){
-   return Art.draw(c,sim,preview,metal,renderer,this)
-  }
-  const plan=Art.firePlan148(sim);
-  if(!plan)return Art.draw(c,sim,preview,metal,renderer,this);
-  const ts=performance.now(),time=sim.t,epoch=this.epoch,bodies=sim.bodies,count=bodies.length;
-  const m=c.getTransform(),w=c.canvas.width,h=c.canvas.height;
-  let job;
-  try{job=this.packet.pack(sim,plan)}catch{this.fail('Не удалось подготовить данные')}
+  if(!this.threaded||sim.paused||this.pending)
+   return Art.draw(c,sim,preview,metal,renderer,this);
+  const ts=performance.now();
+  const plan=Art.firePlan148(sim,this.packet.list);
+  if(!plan){this.packet.list.length=0;return Art.draw(c,sim,preview,metal,renderer,this)}
+  const w=c.canvas.width,h=c.canvas.height;
+  let job,stage;
+  try{
+   stage=this.surface(w,h);
+   if(stage)job=this.packet.pack(sim,plan,true)
+  }catch{this.fail('Не удалось подготовить данные')}
   if(!job)return Art.draw(c,sim,preview,metal,renderer,this);
+  const time=sim.t,epoch=this.epoch,bodies=sim.bodies,count=bodies.length,m=c.getTransform();
   const reply=this.send(job,Math.round(time*60));
-  const start=performance.now();this.sample.pack=start-ts;
-  this.warm(c,sim,renderer);
+  if(this.pending)this.pending.drawing=true;
+  const start=performance.now();sample.pack=start-ts;
+  stage.setTransform(1,0,0,1,0,0);
+  stage.clearRect(0,0,w,h);
+  stage.setTransform(m.a,m.b,m.c,m.d,m.e,m.f);
+  Art.drawBase(stage,sim,metal,renderer,this);
   const end=performance.now();
-  // Await before touching the destination. A delayed reply cannot expose
-  // a half-painted frame, or hold the main thread in a busy wait.
   return reply.then(data=>{
    const done=performance.now(),origin=performance.timeOrigin;
-   this.sample.wait=done-end;
-   if(this.hidden){this.discardSheet(renderer);return}
-   const active=current(),view=c.getTransform();
-   if(data&&epoch===this.epoch&&sim.t===time&&sim.bodies===bodies&&count===bodies.length&&
-      !sim.paused&&renderer===active&&w===c.canvas.width&&h===c.canvas.height&&
-      ['a','b','c','d','e','f'].every(k=>view[k]===m[k])){
-    this.sample.workerMs=data.end-data.start;
-    this.sample.bytes=data.bytes;
-    this.sample.overlap=Math.max(0,Math.min(end,data.end-origin)-Math.max(start,data.start-origin));
-    this.sample.transfer+=data.input.byteLength+data.output.byteLength;
-    this.result={data,plan}
-   }else{
+   sample.wait=done-end;
+   const view=c.getTransform();
+   if(!data||this.hidden||epoch!==this.epoch||sim!==this.owner||sim.t!==time||
+      sim.bodies!==bodies||bodies.length!==count||sim.paused||(current&&renderer!==current())||
+      w!==c.canvas.width||h!==c.canvas.height||view.a!==m.a||view.b!==m.b||
+      view.c!==m.c||view.d!==m.d||view.e!==m.e||view.f!==m.f){
     if(data){this.stats.dropped++;this.invalidate()}
-    this.discardSheet(renderer)
+    sample.cancelled=true;
+    return
    }
-   try{Art.draw(c,sim,preview,metal,active,this)}
-   finally{this.result=null;this.sheetReady=false}
+   sample.workerMs=data.end-data.start;sample.bytes=data.bytes;
+   sample.overlap=Math.max(0,Math.min(end,data.end-origin)-Math.max(start,data.start-origin));
+   sample.transfer+=data.input.byteLength+data.output.byteLength;
+   this.result={data,plan};
+   try{
+    // Composite at integer device coordinates, with no scaling. Finish
+    // lighting and effects in this same synchronous presentation task.
+    c.save();
+    try{
+     c.setTransform(1,0,0,1,0,0);
+     c.globalCompositeOperation='copy';c.drawImage(stage.canvas,0,0)
+    }finally{c.restore()}
+    Art.drawFire(c,sim,preview,renderer,this)
+   }finally{this.result=null}
   })
  }
  sources(f,sim,particles,gx,gy,time,run){

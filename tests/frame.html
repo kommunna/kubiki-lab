@@ -28,7 +28,7 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
 <section style="background:#fffaf4;border-radius:14px;padding:14px 16px;margin-top:12px">
  <button id="compareGrip" type="button">Сравнить захват · 1000 тел</button>
  <output id="gripStatus" aria-live="polite" style="margin-left:8px"></output>
- <p>Медиана времени нажатия в v150 и v151. По 12 щелчков по спящей куче без движения. Сравнение остановит тест плавности. Чтобы запустить его снова, нажмите «Повторить».</p>
+ <p>Медиана времени нажатия в v151 и v152. По 12 щелчков по спящей куче без движения. Сравнение остановит тест плавности. Чтобы запустить его снова, нажмите «Повторить».</p>
 </section>
 <form id="controls">
 <select id="scene" aria-label="Сценарий">
@@ -82,13 +82,13 @@ p{margin:8px 0}output{font-weight:600}small{display:block}
 <script src="../contours.js?v=149"></script>
 <script src="../rigid.js?v=149"></script>
 <script src="../physics.js?v=151"></script>
-<script src="../art.js?v=151"></script>
+<script src="../art.js?v=152"></script>
 <script src="../wood-gl.js?v=148"></script>
 <script src="../fire-gl.js?v=147.3"></script>
 <script src="../skin148.js?v=148"></script>
-<script src="../compute148.js?v=148"></script>
+<script src="../compute148.js?v=152"></script>
 <script src="../passes.js?v=147.3"></script>
-<script src="../meter.js?v=151"></script>
+<script src="../meter.js?v=152"></script>
 <script src="avalanche.js?v=81"></script>
 <script src="frame-scene.js?v=83"></script>
 <script>
@@ -215,11 +215,21 @@ function controller(s,hooks={}){
    const measure=tick>=36,due=budget.begin(interval,!!q.items.length,s.bodies.length);
    budget.apply(s);
    const begin=performance.now();
-   let count=0;
+   let count=0,burst=0,slice=begin,spent=0;
    while(count<due&&tick<end){
-    if(count&&!budget.fits(count,performance.now()-begin))break;
+    if(!budget.fits(burst,performance.now()-slice)){
+     if(budget.present(spent,false))break;
+     if(globalThis.scheduler?.yield)await globalThis.scheduler.yield();
+     else await new Promise(resolve=>setTimeout(resolve,0));
+     if(generation!==revision||document.hidden)return;
+     slice=performance.now();burst=0;
+     continue
+    }
+    const stepBegin=performance.now();
     if(ash){scene.step();tick++}else{scene.move(tick++);s.tick()}
-    count++
+    const cost=performance.now()-stepBegin;
+    budget.spend(cost);spent+=cost;
+    count++;burst++
    }
    const middle=performance.now();
    await compute.draw(ctx,s,null,null,renderer);if(generation!==revision)return;
@@ -309,10 +319,10 @@ function controller(s,hooks={}){
   const controls=[compare,...el('controls').elements];
   for(const c of controls)c.disabled=true;
   try{
-   notice.textContent='Измеряем v150…';
-   const old=await testPress(150);
-   notice.textContent='v150 · '+old+'   /   Измеряем v151…';
-   notice.textContent='v150 · '+old+'   /   v151 · '+await testPress(151)
+   notice.textContent='Измеряем v151…';
+   const old=await testPress(151);
+   notice.textContent='v151 · '+old+'   /   Измеряем v152…';
+   notice.textContent='v151 · '+old+'   /   v152 · '+await testPress(152)
   }catch{
    notice.textContent='Для сравнения откройте стенд на GitHub Pages и оставьте вкладку активной.'
   }finally{

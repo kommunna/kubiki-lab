@@ -59,37 +59,40 @@ console.log('OK: nearby support wakes, remote cube and sand stay at rest');
 {
  const b=new Budget(),q={items:{length:10000},workCount:9000},sim={pbd:q};
  let total=0;
- for(let i=0;i<240;i++)total+=b.begin(1000/120,true);
+ for(let i=0;i<240;i++){
+  const n=b.begin(1000/120,true);
+  for(let j=0;j<n;j++){b.spend(2);total++}
+ }
  assert.equal(total,120);
  assert.equal(b.begin(1000/30,true),2);assert.ok(b.fits(1,4));
- let count=0;
+ b.spend(2);b.spend(2);
  for(let i=0;i<60;i++){
   const due=b.begin(1000/30,true);
+  assert.equal(due,2);
   b.apply(sim);
-  // The v147.2 clock never trades material quality for elapsed time.
   assert.equal(q.coarse,false);assert.equal(q.relaxed,false);
   assert.equal(sim.visualLevel,0);
-  for(let j=0;j<due;j++){
-   if(j&&!b.fits(j,j*21))break;
-   count++
-  }
-  b.sample(sim,1,21,6)
+  b.spend(21);
+  assert(!b.fits(1,21));
+  // A fresh task sees the same unpaid tick.
+  assert.equal(b.begin(0,true),1);
+  b.spend(21);b.sample(sim,2,42,6)
  }
- assert.equal(count,120);
- assert.equal(b.begin(5000,true),6);
- assert.equal(b.begin(0,true),6);b.reset();
- assert.equal(b.begin(1000/60,true),1);
+ assert.equal(b.begin(5000,true),300);
+ assert.equal(b.begin(0,true),300);
+ b.reset();assert.equal(b.begin(1000/60,true),1);b.spend(1);
  for(let i=0;i<90;i++)b.sample(sim,1,2,1);
  b.apply(sim);assert.ok(!q.coarse&&!q.relaxed);
  for(const bodies of [2,50,63,64,228]){
-  b.reset();assert(b.begin(300,false,bodies)>1);
-  assert(b.fits(1,21));
-  assert.equal(b.begin(0,false,bodies),6);assert.equal(b.begin(0,false,bodies),6);
-  assert.equal(b.begin(1000/60,false,bodies),1);
+  b.reset();assert.equal(b.begin(300,false,bodies),18);
+  assert(!b.fits(1,21));
+  for(let j=0;j<18;j++)b.spend(1);
+  assert.equal(b.begin(1000/60,false,bodies),1);b.spend(1);
   assert.equal(b.begin(1000/30,false,bodies),2);assert(b.fits(1,3))
  }
  b.reset();
- assert.equal(b.begin(250,false),6);assert.equal(b.begin(0,false),6);assert.equal(b.begin(0,false),3)
+ assert.equal(b.begin(250,false),15);
+ b.spend(7);assert.equal(b.begin(0,false),14)
 }
 console.log('OK: 120/30 Hz clocks, bounded overload, recovery, original liquid clock');
 {
@@ -131,36 +134,21 @@ console.log('OK: 120/30 Hz clocks, bounded overload, recovery, original liquid c
 console.log('OK: reduced iterations and pressure backlog, WASM and scalar paths agree');
 
 {
- // Service the outstanding steps without dropping the remaining time.
+ // Several turns of the browser clock must neither prepay nor lose work.
  const b=new Budget();
- assert.equal(b.begin(5000,false,120),6);
- assert(b.fits(1,21));
- for(let i=1;i<50;i++)assert.equal(b.begin(0,false,120),6);
- assert.equal(b.begin(0,false,120),0);
- assert.equal(b.begin(1000/60,false,120),1);
- assert.equal(b.begin(1000/30,false,120),2);
- assert(b.fits(1,6));
-}
-{
- // Replay a fixed synthetic CPU cost, feeding the time spent on one
- // frame into the next. No dependence on host scheduling or actual FPS.
- const page=require('node:fs').readFileSync(__dirname+'/../versions/v112/test.html','utf8');
- const src=[...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).find(s=>s.includes('class FrameBudget'));
- const Prior=new Function('module',src+';return FrameBudget;')(undefined);
- function overrun(Type,cost){
-  const b=new Type(),sim={paused:false,pbd:{items:[],idle:true,workCount:0}};
-  let elapsed=1000/30,work=[];
-  for(let i=0;i<60;i++){
-   const due=b.begin(elapsed,false,120);
-   let n=0;
-   for(;n<due;n++)if(n&&!b.fits(n,n*cost))break;
-   work.push(n);
-   elapsed=Math.max(1000/60,n*cost+6);
-   b.sample(sim,n,n*cost,6)
-  }
-  return work
+ assert.equal(b.begin(5000,false,120),300);
+ for(let i=0;i<300;i++){
+  assert.equal(b.begin(0,false,120),300-i);
+  assert.equal(b.begin(200,false,120,true),0);
+  b.spend(21);assert(!b.fits(1,21))
  }
- assert.deepEqual(overrun(Budget,3),overrun(Prior,3));
- assert.deepEqual(overrun(Prior,21).slice(-10),Array(10).fill(6));
- assert.deepEqual(overrun(Budget,21).slice(-10),Array(10).fill(6))
+ assert.equal(b.begin(0,false,120),0);
+ // At equal simulation cost, expensive drawing reduces the slice but
+ // warrants another task to repay debt before presenting.
+ b.reset();b.begin(250);
+ assert(b.fits(1,3));
+ b.sample({paused:false},1,1,20);
+ assert(!b.fits(1,3));
+ assert(!b.present(3,false));
+ assert(b.present(120,false))
 }

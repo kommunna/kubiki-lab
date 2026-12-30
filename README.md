@@ -1,5 +1,9 @@
 # Кубики · Лаборатория
 
+[Играть в v152](https://kommunna.github.io/kubiki-lab/versions/v152/?renderer=webgl2) · [Сравнение с v151](reports/v152.md)
+
+В v152 браузер может обрабатывать ввод между тяжёлыми шагами физики. В режиме **T** подготовка огня идёт параллельно с отрисовкой основной сцены. **W** переключает Canvas и WebGL, **I** переключает SIMD.
+
 [Играть в v151](https://kommunna.github.io/kubiki-lab/versions/v151/?renderer=webgl2) · [Стенд v151](https://kommunna.github.io/kubiki-lab/versions/v151/test.html?ash=1&renderer=webgl2) · [Сравнение с v150](reports/v151.md)
 
 В v151 ускорены проверки пепла и смесей. В панели графика откройте «Сыпучие · подробнее», чтобы увидеть стоимость отдельных операций. Переключатели W, I и T сохранены.

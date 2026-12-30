@@ -78,7 +78,11 @@ for(const debt of [0,.45,9.25]){
  const t=new FrameBudget();t.credit=debt;
  for(let i=0;i<5;i++)assert.equal(t.begin(200,false,20,true),0);
  assert.equal(t.credit,debt);
- let steps=0;for(let i=0;i<6;i++)steps+=t.begin(1000/60,false,20,false);
+ let steps=0;
+ for(let i=0;i<6;i++){
+  const due=t.begin(1000/60,false,20,false);
+  for(let j=0;j<due;j++){t.spend(1);steps++}
+ }
  assert.equal(steps,6+Math.floor(debt));assert(Math.abs(t.credit-debt%1)<1e-9)
 }
 console.log('OK click, sleep, quick throw, release, pause, debt');

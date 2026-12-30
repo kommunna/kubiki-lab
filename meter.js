@@ -173,7 +173,7 @@ class FrameMeter{
     if(q.locked?.[i])d.sleeping++
    }
   }
-  p.work=performance.now()-p.begin;
+  p.work=performance.now()-p.begin-(p.yieldMs||0);
   p.ui=Math.max(0,p.work-p.draw-p.physics);
   p.physics=Math.max(0,p.physics-p.water-p.grains-p.pbd);
   this.pending=p
@@ -262,24 +262,51 @@ class FrameMeter{
  }
 }
 
-// Accumulate whole fixed ticks across expensive frames. Never discard
-// elapsed simulation time to improve the frame counter. Yield to input
-// after a bounded burst and keep any outstanding debt for the next rAF.
+// All credit is in 60 Hz ticks, including the fractional remainder.
+// Querying a deadline never reserves time. Only a completed tick spends it.
 class FrameBudget{
  constructor(){this.reset()}
- reset(){this.credit=0}
+ reset(){
+  this.credit=0;this.stepMs=1;this.paintMs=3;
+  this.frameMs=1000/60;this.measured=false
+ }
  begin(ms,sand,bodies,paused=false){
   if(paused)return 0;
-  this.credit+=ms*.06;
-  const due=Math.min(6,Math.floor(this.credit+1e-8));
-  this.credit-=due;
-  return due
+  if(ms>0&&Number.isFinite(ms))this.credit+=ms*.06;
+  return Math.floor(this.credit+1e-8)
  }
- fits(){return true}
+ spend(cost){
+  this.credit-=1;
+  if(this.credit<0&&this.credit>-1e-8)this.credit=0;
+  const ms=Math.max(.05,cost);
+  this.stepMs+=(ms-this.stepMs)*(ms>this.stepMs ? .4 : .16)
+ }
+ // A slice always admits one indivisible step. Give the event loop a
+ // turn between expensive steps, without waiting another vsync for each.
+ fits(ticks,elapsed){
+  const remaining=this.frameMs-this.paintMs-1;
+  return !ticks||elapsed+this.stepMs<=Math.min(8,Math.max(2,remaining))
+ }
+ // A yield deadline and a presentation deadline serve different purposes.
+ // If a draw is expensive, amortize it over extra short tasks when behind.
+ // A fixed single-step quota would permanently lose ground below 60 Hz.
+ present(elapsed,interactive){
+  const frame=this.frameMs,step=this.stepMs;
+  const normal=Math.max(1,frame-this.paintMs-1);
+  const backlog=Math.max(0,this.credit-1);
+  const payback=this.paintMs*step/Math.max(1,frame-step);
+  const catchUp=Math.max(payback+step,Math.min(8,backlog)*step);
+  const limit=interactive?Math.max(2*step,frame):Math.max(100,step*6);
+  return elapsed+step>Math.max(normal,Math.min(limit,catchUp))
+ }
  apply(sim){
   sim.visualLevel=0;
   sim.pbd.coarse=false;sim.pbd.relaxed=false
  }
- sample(){}
+ sample(sim,ticks,physics,paint){
+  if(sim.paused||!Number.isFinite(paint))return;
+  this.paintMs=this.measured?this.paintMs*.75+paint*.25:paint;
+  this.measured=true
+ }
 }
 if(typeof module!=='undefined')module.exports=FrameBudget;

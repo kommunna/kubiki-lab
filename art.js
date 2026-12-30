@@ -2777,14 +2777,16 @@ function wind148(f,sim,dt){
   const gm=Math.hypot(bx,by),gx=gm?bx/gm:0,gy=gm?by/gm:0;
   return {bx,by,gx,gy,gm}
 }
-function firePlan148(sim){
+function firePlan148(sim,emitters){
+ if(emitters)emitters.length=0;
  const time=sim.t,s=sim.size,old=flames.get(sim);
  if(!(s>0&&sim.w>0&&sim.h>0)||old&&time>=old.t&&time-old.t<1/60-1e-6)return;
  let cells=0;
  for(const b of sim.bodies){
   if(!b.art.fire||b.pocket)continue;
   if(b.art.charring||!b.art.embers?.size)return;
-  cells+=b.art.embers.size
+  cells+=b.art.embers.size;
+  if(emitters)emitters.push(b)
  }
  if(!cells)return;
  const {W,H,step,unit}=fieldSize148(sim,s);
@@ -2905,10 +2907,16 @@ function batchable(b,o,filled,metal,renderer,live){
   (b.label==='stone'&&o.sheet||['iron','brick','plastic','rubber'].includes(b.label))
 }
 function draw(c,sim,preview,metal,renderer=null,work=null){
+ drawBase(c,sim,metal,renderer,work);
+ drawFire(c,sim,preview,renderer,work)
+}
+// Both paths execute the same two passes. Only the fire pass consumes
+// worker output. Everything below it can already be rasterized 1:1.
+function drawBase(c,sim,metal,renderer,work){
  const {w,h,bodies,particles,rings,size:s}=sim;
  detailLoss=0;
  pixelScale=Math.abs(c.getTransform?.()?.a)||1;paintBudget=24;paintFrame++;
- c.clearRect(0,0,w,h);
+ if(c!==work?.stage)c.clearRect(0,0,w,h);
  if(renderer){
   const stats=renderer.stats??={};
   stats.bytes=stats.hot=stats.fx=stats.shadow=stats.smoke=stats.fields=stats.acid=0
@@ -2936,9 +2944,17 @@ function draw(c,sim,preview,metal,renderer=null,work=null){
   c.strokeStyle='#99e7ae';c.lineWidth*=.42;c.stroke();c.restore()
  }
  // Render jelly as a translucent skin above its contents.
- const filled=new Set(bodies.filter(b=>b.pocket).map(b=>b.pocket.host));
- const ordered=filled.size?[...bodies.filter(b=>!filled.has(b)),...filled]:bodies;
- if(!work?.sheetReady)renderer?.prepare(c,ordered,filled,Shapes);
+ const filled=work?(work.hosts??=new Set()):new Set();
+ filled.clear();
+ for(const b of bodies)if(b.pocket)filled.add(b.pocket.host);
+ let ordered=bodies;
+ if(filled.size){
+  ordered=work?(work.layerOrder??=[]):[];
+  ordered.length=0;
+  for(const b of bodies)if(!filled.has(b))ordered.push(b);
+  for(const host of filled)ordered.push(host)
+ }
+ renderer?.prepare(c,ordered,filled,Shapes);
  for(let b of ordered){
   if(b.label==='hole')continue;
   const {x,y}=b.position,o=b.art;
@@ -3005,6 +3021,8 @@ function draw(c,sim,preview,metal,renderer=null,work=null){
   }
  }
  faceQueue=null;renderer?.flush(c);renderer?.end();
+ if(ordered!==bodies)ordered.length=0;
+ filled.clear();
  if(!renderer?.shadows||!EffectBatch.run(renderer,c,sim.engine?.pairs?.list?.length,'shadow',sparkStamp,
     pass=>contactShade(c,sim,pass)))contactShade(c,sim);
  // The solver still sees one bed. A new material needs only a finish.
@@ -3033,6 +3051,9 @@ function draw(c,sim,preview,metal,renderer=null,work=null){
   c.strokeStyle='rgba(255,154,38,'+(.65-r.t*1.65)+')';c.lineWidth=2+s*(.39-r.t)*.32;
   c.beginPath();c.arc(r.x,r.y,s*(.42+7*r.t),0,Math.PI*2);c.stroke()
  }
+}
+function drawFire(c,sim,preview,renderer,work){
+ const {particles,bodies,size:s}=sim;
  firelight(c,particles,s,sim.t,sim,renderer,work);
  if(!renderer?.fx||!EffectBatch.run(renderer,c,particles.length+(sim.ashFx?.length||0)+11*bodies.length,
     'fx',sparkStamp,pass=>effects(pass,c,sim)))drawParticles(c,sim);
@@ -3119,5 +3140,5 @@ function makeAshAudio(read,remember,toast){
  }
  return {unlock,play,toggle,get muted(){return muted}}
 }
-return {badge,draw,range,ink,sandAccelerated,makeAshAudio,firePlan148,workerSource148};
+return {badge,draw,range,drawBase,drawFire,ink,sandAccelerated,makeAshAudio,firePlan148,workerSource148};
 })();

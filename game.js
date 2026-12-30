@@ -262,7 +262,7 @@ $('watchHint').onclick=()=>{
 };
 $('backToBook').onclick=()=>{if(!adBusy)offer.close()};
 offer.oncancel=e=>{if(adBusy)e.preventDefault()};
-offer.onclose=()=>{focusHint=null};
+offer.onclose=()=>{focusHint=null;last=performance.now()};
 async function setupVideo(){
  try{
   if(!window.YaGames&&/(^|\.)games\.s3\.yandex\.net$|(^|\.)games\.yandex\.(ru|com)$|(^|\.)yandexgames\.com$/.test(window.location?.hostname)){
@@ -873,10 +873,11 @@ shop.onclick=e=>{
 };
 shop.onclose=()=>{if(!shop.open){end();const first=tray[page*perPage];moveDock('dockHome');showItems(first)}last=performance.now();if(!book.open&&document.activeElement===document.body)$('catalogs').focus()};
 function toggle(){
+ gripInput.flush();
  compute148?.invalidate();
  const now=performance.now();
- if(!sim.paused&&!document.hidden)timing.credit+=Math.max(0,now-last)*.06;
- last=now;
+ timing.begin(now-last,false,0,sim.paused||suspended()||holdsClock152());
+ last=now;clockRevision++;
  sim.paused=!sim.paused;if(sim.paused)sim.onPause();dialog();
  $('pause').setAttribute('aria-pressed',sim.paused);
  $('pause').querySelector('use').setAttribute('href',sim.paused?'#run':'#stop');
@@ -933,7 +934,7 @@ $('emptyTray').onclick=()=>{
 $('emptyField').onclick=()=>{
  clearMenu(false);$('clear').focus();
  if(!sim.bodies.length&&!sim.pbd.items.length&&!sim.water.drops.length&&!sim.particles.length&&!sim.rings.length&&!sim.gusts.length)return;
- end();selection.clear();compute148.invalidate(true);sim.clear();dialog();choose(null);refreshOptions(true)
+ end();selection.clear();compute148.invalidate(true);clockRevision++;sim.clear();dialog();choose(null);refreshOptions(true)
 };
 
 const selection=new Set(),touches=new Map();
@@ -989,6 +990,7 @@ function dragCopy(g,p){
  }else sim.moveCopy(g.batch,sim.copyOffset(g.batch,dx,dy))
 }
 function changeToCopy(g,p){
+ gripInput.flush();
  if(!sim.origin150){
   if(!g.blocked)toast('Копия не поместится. Максимум 300 предметов');
   g.blocked=true;return
@@ -1006,19 +1008,43 @@ function trackDrag(g,p){
   compute148.invalidate()
  }
 }
+// Position samples retain their delivery order and original event times.
+// The grab object is also the ownership token across fracture and selection
+// changes. Never replay a sample into another hold.
+class GripInput {
+ constructor(){this.samples=[];this.point={x:0,y:0};this.revision=0}
+ push(p,time){
+  if(!sim.grab)return;
+  if(this.owner!==sim.grab){this.samples.length=0;this.owner=sim.grab}
+  this.samples.push(p.x,p.y,time);this.revision++;
+  if(sim.paused)this.flush()
+ }
+ flush(){
+  const data=this.samples;
+  if(!data.length)return;
+  const target=this.owner,p=this.point;
+  for(let i=0;i<data.length&&sim.grab===target;i+=3){
+   p.x=data[i];p.y=data[i+1];sim.move(p,data[i+2])
+  }
+  data.length=0;this.owner=null
+ }
+}
+const gripInput=new GripInput();
 function beginGrab(id,b,p,time){
+ gripInput.flush();gripInput.revision++;
  gesture={id,mode:'grab',start:p};
  sim.hold(b,p,selection,time,true);
  sim.remember150(selection)
 }
 function dragSelection(g,p,time){
  trackDrag(g,p);
- if(g.moved)sim.move(p,time)
+ if(g.moved)gripInput.push(p,time)
 }
 let zoom=1,dpr=1,pinch=null,angle=0,force=9.81;
 const bound=(v,a,b)=>Math.max(a,Math.min(v,b));
 let lastCrop=-Infinity;
 function camera(z,focus,screen){
+ gripInput.flush();
  compute148?.invalidate();
  const w=world.clientWidth,h=world.clientHeight;
  const prev=zoom;
@@ -1412,6 +1438,7 @@ function end(e){
    if(e.altKey)changeToCopy(g,p);else dragSelection(g,p,e.timeStamp)
   }
  }
+ if(g.mode==='grab'){gripInput.flush();gripInput.revision++}
  if(g.mode==='grab'&&sim.grab?.waiting){
   sim.release();mouse=null;syncTools();return
  }
@@ -1553,47 +1580,96 @@ function updateCompute148(){
 window.addEventListener('pointermove',()=>{
  if(compute148.pending&&gesture&&gesture.mode!=='grab')compute148.invalidate()
 },true);
-for(const type of ['pointerdown','pointerup','pointercancel','contextmenu','input','change']){
- document.addEventListener(type,()=>{if(compute148.pending)compute148.invalidate()},true)
+for(const type of ['pointerdown','pointerup','pointercancel','contextmenu','input','change','keydown','wheel']){
+ document.addEventListener(type,()=>{
+  gripInput.flush();
+  if(compute148.pending)compute148.invalidate()
+ },true)
 }
 const timing=new FrameBudget();
-let last=performance.now();
-// A background tab should not simulate minutes of missed input on return.
-document.addEventListener?.('visibilitychange',()=>{compute148.visibility(document.hidden);last=performance.now();meter.reset()});
-
+let last=performance.now(),clockRevision=0;
+const editModes=new Set(['duplicate','resize','rotate','eraser','swing','bend','deform']);
+function holdsClock152(){return drawing(gesture?.mode)||editModes.has(gesture?.mode)}
+function suspended(){return document.hidden||shop.open||book.open||offer.open||adBusy}
+document.addEventListener('visibilitychange',()=>{
+ gripInput.flush();
+ const now=performance.now();
+ if(document.hidden&&!sim.paused&&!holdsClock152()&&!shop.open&&!book.open&&!offer.open&&!adBusy)
+  timing.begin(now-last);
+ last=now;clockRevision++;
+ compute148.visibility(document.hidden);meter.reset()
+});
+// One continuation at most. A promise resolved in a microtask alone
+// cannot return control to the browser's input task sources.
+const stepChannel=new MessageChannel();
+let resumeTurn;
+stepChannel.port1.onmessage=()=>{const resume=resumeTurn;resumeTurn=null;resume()};
+function postTurn(resolve){resumeTurn=resolve;stepChannel.port2.postMessage(0)}
+function yieldTurn(){
+ return globalThis.scheduler?.yield?globalThis.scheduler.yield():new Promise(postTurn)
+}
+function receiveCommands(){
+ gripInput.flush();
+ if(gesture?.mode==='paint'&&brush.includes(gesture.kind)&&mouse&&!sim.paused&&sim.t>=(gesture.flowAt||0)){
+  const k=gesture.kind;
+  if(Lab.liquids.includes(k))sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity,k);
+  else if(Lab.loose.includes(k)){sim.lab.pour(k,mouse.x,mouse.y,3,prefs.sand.moisture/100);gesture.flowAt=sim.t+.05}
+  else if(!oneClick.includes(k))sim.lab.cast(k,mouse,prefs[k])
+ }
+ if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
+ if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
+}
+// The only writer of simulation time. Never suspend inside a physics step.
+async function advanceSimulation(due,clock,revision,owner){
+ const input=gripInput.revision;
+ let ticks=0,burst=0,work=0,begin=performance.now();
+ while(ticks<due){
+  const start=performance.now();
+  if(!timing.fits(burst,start-begin)){
+   if(timing.present(work,gripInput.revision!==input))break;
+   await yieldTurn();
+   begin=performance.now();burst=0;
+   if(clock)clock.yieldMs=(clock.yieldMs||0)+begin-start;
+   // A scene replacement must not inherit a partially completed batch.
+   if(sim!==owner||clockRevision!==revision||suspended()||sim.paused||holdsClock152())break;
+   continue
+  }
+  receiveCommands();
+  const t=clock?performance.now():start;
+  sim.tick();
+  const end=performance.now();
+  if(clock)clock.physics+=end-t;
+  timing.spend(end-start);
+  work+=end-start;ticks++;burst++
+ }
+ return ticks
+}
+function activeRenderer(){return woodRenderer}
 async function frame(now){
- try{await renderFrame150(now)}
+ try{await renderFrame152(now)}
  catch(error){
   compute148.invalidate(true);meter.suspend();
   console.error('Ошибка игрового кадра',error)
- }finally{requestAnimationFrame(frame)}
+ }finally{sim.profile=null;requestAnimationFrame(frame)}
 }
-async function renderFrame150(now){
- if(document.hidden){return}
- const elapsed=Math.max(0,now-last);last=Math.max(last,now);
- if(shop.open||book.open||offer.open||adBusy){meter.suspend();return}
- const clock=meter.enabled?meter.start(now,sim):null;
+async function renderFrame152(now){
+ const start=performance.now(),elapsed=Math.max(0,start-last);last=start;
+ if(suspended()){meter.suspend();return}
+ const owner=sim,revision=clockRevision,clock=meter.enabled?meter.start(now,sim):null;
  if(!sandboxMode&&!sim.paused)BookInk.step(elapsed/1000,sim.engine.gravity,reducedMotion?.matches);
- const due=timing.begin(elapsed,sim.pbd.items.length>0,sim.bodies.length,sim.paused),stepStart=performance.now();
+ const due=timing.begin(elapsed,sim.pbd.items.length>0,sim.bodies.length,sim.paused||holdsClock152());
  timing.apply(sim);
- let ticks=0;
- for(;ticks<due;ticks++){
-  if(ticks&&!timing.fits(ticks,performance.now()-stepStart))break;
-  if(gesture?.mode==='paint'&&brush.includes(gesture.kind)&&mouse&&!sim.paused&&sim.t>=(gesture.flowAt||0)){
-   const k=gesture.kind;
-   if(Lab.liquids.includes(k))sim.water.stream(mouse.x,mouse.y,sim.size,sim.engine.gravity,k);
-   else if(Lab.loose.includes(k)){sim.lab.pour(k,mouse.x,mouse.y,3,prefs.sand.moisture/100);gesture.flowAt=sim.t+.05}
-   else if(!oneClick.includes(k))sim.lab.cast(k,mouse,prefs[k])
-  }
-  if(gesture?.mode==='paint'&&gesture.kind==='fire'&&mouse&&!sim.paused)sim.flame(mouse.x,mouse.y,3,.18);
-  if(gesture?.mode==='paint'&&gesture.kind==='wind'&&mouse&&!sim.paused)puff(mouse);
-  if(!drawing(gesture?.mode)&&!['duplicate','resize','rotate','eraser','swing','bend','deform'].includes(gesture?.mode)){
-   const begin=clock&&performance.now();
-   sim.tick();
-   if(clock)clock.physics+=performance.now()-begin
-  }
- }
+ const stepStart=performance.now();
+ const ticks=due?await advanceSimulation(due,clock,revision,owner):0;
+ if(sim!==owner||suspended()||clockRevision!==revision){owner.profile=null;meter.suspend();return}
  const stepEnd=performance.now();
+ await presentFrame(now,clock);
+ if(!suspended()&&clockRevision===revision)
+  timing.sample(sim,ticks,stepEnd-stepStart-(clock?.yieldMs||0),performance.now()-stepEnd)
+}
+// The current world is borrowed until this presentation completes.
+// No second rAF or fixed step may run while the worker owns a fire plan.
+async function presentFrame(now,clock){
  if(sim.paused&&!sim.orderly&&sim.bodies.length>=12&&sim.dirtyField){sim.dirtyField=false;sim.checkField()}
  if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}
 
@@ -1601,9 +1677,9 @@ async function renderFrame150(now){
  const paintStart=clock&&performance.now();
  let hover=gesture?.mode==='shelf'?(gesture.over&&!parcels.has(gesture.kind)?gesture.kind:null):gesture||editor!=='pointer'?null:tool;
  ctx.setTransform(dpr*zoom,0,0,dpr*zoom,0,0);
- const work=compute148.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null,clock&&meter.metal,woodRenderer,()=>woodRenderer);
+ const work=compute148.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null,clock&&meter.metal,woodRenderer,activeRenderer);
  if(work)await work;
- if(document.hidden){return}
+ if(suspended()||work&&compute148.sample.cancelled){meter.suspend();return}
  if(clock&&!meter.snapshot&&now-lastComputeInfo148>=200){lastComputeInfo148=now;updateCompute148()}
  if(clock&&woodRenderer&&!meter.snapshot&&now-lastRenderInfo>=200){
   lastRenderInfo=now;
@@ -1623,6 +1699,6 @@ async function renderFrame150(now){
  }
  drawSelection();drawTip();
  if(clock)meter.end(sim,paintStart,ctx,zoom);
- timing.sample(sim,ticks,stepEnd-stepStart,performance.now()-stepEnd);
+
 }
 requestAnimationFrame(frame)
