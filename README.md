@@ -1,8 +1,16 @@
 # Кубики · Лаборатория
 
+[Играть в v147.3 · WebGL 2](https://kommunna.github.io/kubiki-lab/versions/v147.3/?renderer=webgl2) · [Canvas](https://kommunna.github.io/kubiki-lab/versions/v147.3/?renderer=canvas) · [Отчёт v147.3](reports/v147.3.md)
+
 [Играть в v147.2](https://kommunna.github.io/kubiki-lab/versions/v147.2/) · [Отчёт v147.2](reports/v147.2.md) · [Играть в v147.1](https://kommunna.github.io/kubiki-lab/versions/v147.1/) · [Отчёт v147.1](reports/v147.1.md) · [Играть в v146](https://kommunna.github.io/kubiki-lab/versions/v146/) · [Отчёт v146](reports/v146.md) · [Играть в v145](https://kommunna.github.io/kubiki-lab/versions/v145/) · [Тест v143–v145](https://kommunna.github.io/kubiki-lab/versions/v145/browser.html) · [Играть в v144](https://kommunna.github.io/kubiki-lab/versions/v144/) · [Играть в v143](https://kommunna.github.io/kubiki-lab/versions/v143/) · [Сравнить огонь в v142 и v143](https://kommunna.github.io/kubiki-lab/versions/v143/fire.html) · [Взять и расколоть уголь](https://kommunna.github.io/kubiki-lab/versions/v143/ash.html) · [Толчок кубиком в кучу](https://kommunna.github.io/kubiki-lab/versions/v132/push.html) · [Сравнить 96 осколков](https://kommunna.github.io/kubiki-lab/versions/v132/fragments.html) · [Локальные шаги v131 и v132](https://kommunna.github.io/kubiki-lab/versions/v132/local.html) · [Сравнить захват в v131, Matter.js и v132](https://kommunna.github.io/kubiki-lab/versions/v132/grip.html) · [Сравнить физику v123 и v124](https://kommunna.github.io/kubiki-lab/versions/v124/contours.html) · [Удар по дереву и опилки](https://kommunna.github.io/kubiki-lab/versions/v132/impact.html) · [Сравнить масштабирование в v113 и v114](https://kommunna.github.io/kubiki-lab/versions/v114/resize.html) · [Железо в v112 и v113](https://kommunna.github.io/kubiki-lab/versions/v113/deformation.html) · [Перемычки в v111 и v112](https://kommunna.github.io/kubiki-lab/versions/v112/wood-tools.html) · [Структура камня и сравнение с v108](https://kommunna.github.io/kubiki-lab/versions/v109/stone.html) · [Волокна дерева и сравнение с v107](https://kommunna.github.io/kubiki-lab/versions/v108/timber.html) · [Материалы и доставка](https://kommunna.github.io/kubiki-lab/versions/v143/parcels.html) · [Захват и бросок в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/drag.html) · [Сравнить направление волокон](https://kommunna.github.io/kubiki-lab/versions/v113/wood.html) · [Сравнить материалы](https://kommunna.github.io/kubiki-lab/versions/v113/materials.html) · [Сравнить железо в v102 и v103](https://kommunna.github.io/kubiki-lab/versions/v103/deformation.html) · [Сравнить сухой и влажный песок](https://kommunna.github.io/kubiki-lab/versions/v103/contact.html) · [Измерить скорость](https://kommunna.github.io/kubiki-lab/versions/v143/test.html)
 
 Отдельный прототип физической песочницы. Откройте index.html в современном браузере. В репозитории находятся все зависимости, сервер и установка пакетов не требуются.
+
+## v147.3 · Отрисовка при горении
+
+Нажмите **W** или кнопку около масштаба, чтобы переключить Canvas и WebGL 2 в текущей сцене. В WebGL 2 общий лист свечения сокращает число переносов между контекстами. Параметр `&gpu=sparse` включает частичное обновление карт огня, включая очистку следа исчезнувшего источника.
+
+[Дополнительные проходы GPU для сравнения](https://kommunna.github.io/kubiki-lab/versions/v147.3/?renderer=webgl2&gpu=all) · [Проверка плавности](https://kommunna.github.io/kubiki-lab/versions/v147.3/test.html?renderer=webgl2) · [Замеры и параметры запуска](reports/v147.3.md)
 
 ## v147.2 · Огонь на GPU и кеш древесины
 
@@ -80,7 +88,9 @@
 - flip.js — общий расчёт давления всех жидкостей на сетке с учётом перемещения и вращения тел. Скорость переносится обратно на частицы по схеме 90% FLIP и 10% PIC.
 - water.js — движение жидкостей, поиск соседей на сетке, контакты с огнём и крупинками, компактное сохранение капель для отмены действий.
 - grains.js — движение сыпучих материалов. Для небольших порций и невесомости используется поиск соседей по сетке. От 320 частиц при наличии гравитации игра рассчитывает опору по слоям снизу вверх. Предметы опираются на слои крупинок под своим контуром. При ударе крайние зёрна разлетаются. Для больших объёмов это приближение, особенно заметное при наклонной гравитации. Отрисовка свыше 420 частиц выполняется на отдельном слое.
-- art.js — отрисовка всех фигур и эффектов через Canvas 2D.
+- art.js — порядок слоёв мира, режим Canvas 2D и сборка кадра.
+- wood-gl.js и fire-gl.js — поверхности, тление, поле огня и дым в WebGL 2.
+- passes.js — экспериментальная отрисовка нагретых поверхностей, частиц, теней и материалов.
 - vendor — шрифты, значки и лицензии. Уведомление MIT сохранено для ранее адаптированных алгоритмов.
 - Для проверки движка запустите node tests/sandbox.cjs, node tests/lab.cjs, node tests/shapes.cjs, node tests/fluids.cjs, node tests/flip.cjs, node tests/buoyancy.cjs, node tests/piles.cjs, node tests/thermal.cjs, node tests/materials.cjs, node tests/interaction.cjs, node tests/feats.cjs и node tests/editor.cjs в корне проекта.
 

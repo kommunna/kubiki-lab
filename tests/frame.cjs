@@ -66,23 +66,25 @@ console.log('OK: nearby support wakes, remote cube and sand stay at rest');
  for(let i=0;i<60;i++){
   const due=b.begin(1000/30,true);
   b.apply(sim);
-  if(i<5)assert.equal(q.coarse,false);
-  if(i===5)assert.ok(q.coarse&&!q.relaxed);
-  if(i>=10)assert.ok(q.coarse&&q.relaxed);
+  // The v147.2 clock never trades material quality for elapsed time.
+  assert.equal(q.coarse,false);assert.equal(q.relaxed,false);
+  assert.equal(sim.visualLevel,0);
   for(let j=0;j<due;j++){
    if(j&&!b.fits(j,j*21))break;
    count++
   }
   b.sample(sim,1,21,6)
  }
- assert.equal(count,60);
- assert.equal(b.begin(5000,true),3);
+ assert.equal(count,120);
+ assert.equal(b.begin(5000,true),6);
+ assert.equal(b.begin(0,true),6);b.reset();
  assert.equal(b.begin(1000/60,true),1);
  for(let i=0;i<90;i++)b.sample(sim,1,2,1);
  b.apply(sim);assert.ok(!q.coarse&&!q.relaxed);
  for(const bodies of [2,50,63,64,228]){
   b.reset();assert(b.begin(300,false,bodies)>1);
-  assert(!b.fits(1,21));
+  assert(b.fits(1,21));
+  assert.equal(b.begin(0,false,bodies),6);assert.equal(b.begin(0,false,bodies),6);
   assert.equal(b.begin(1000/60,false,bodies),1);
   assert.equal(b.begin(1000/30,false,bodies),2);assert(b.fits(1,3))
  }
@@ -129,10 +131,12 @@ console.log('OK: 120/30 Hz clocks, bounded overload, recovery, original liquid c
 console.log('OK: reduced iterations and pressure backlog, WASM and scalar paths agree');
 
 {
- // A slow frame without sand used to create an unlimited queue.
+ // Service the outstanding steps without dropping the remaining time.
  const b=new Budget();
  assert.equal(b.begin(5000,false,120),6);
- assert(!b.fits(1,21));
+ assert(b.fits(1,21));
+ for(let i=1;i<50;i++)assert.equal(b.begin(0,false,120),6);
+ assert.equal(b.begin(0,false,120),0);
  assert.equal(b.begin(1000/60,false,120),1);
  assert.equal(b.begin(1000/30,false,120),2);
  assert(b.fits(1,6));
@@ -158,5 +162,5 @@ console.log('OK: reduced iterations and pressure backlog, WASM and scalar paths 
  }
  assert.deepEqual(overrun(Budget,3),overrun(Prior,3));
  assert.deepEqual(overrun(Prior,21).slice(-10),Array(10).fill(6));
- assert.deepEqual(overrun(Budget,21).slice(-10),Array(10).fill(1))
+ assert.deepEqual(overrun(Budget,21).slice(-10),Array(10).fill(6))
 }

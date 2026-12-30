@@ -1497,7 +1497,7 @@ const reducedMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)');
 resize();shelf();syncTools();updateAward();gravity();formatForce();
 BookInk.step(0,sim.engine.gravity,true);
 const meter=new FrameMeter();
-let woodRenderer=null,woodDevice=null,lastRenderInfo=-Infinity;
+let woodRenderer=null,woodDevice=null,lastRenderInfo=-Infinity,renderReason='';
 function updateRenderer(){
  const active=!!woodRenderer,btn=$('renderer');
  btn.textContent=active?'WebGL 2':'Canvas';
@@ -1505,7 +1505,8 @@ function updateRenderer(){
  btn.setAttribute('aria-pressed',String(active));
  $('renderInfo').dataset.gl=String(active);
  $('renderMode').textContent=active?'WebGL 2':'Canvas · v146';
- $('renderWork').textContent='';
+ $('renderWork').textContent=renderReason;
+ btn.title+=renderReason?' · '+renderReason:'';
  $('fireInfo').hidden=true;
  lastRenderInfo=-Infinity;
  meter.reset()
@@ -1513,12 +1514,14 @@ function updateRenderer(){
 function rendererError(reason,device){
  if(device&&woodDevice!==device)return;
  const notify=!!woodRenderer||!woodDevice;
+ renderReason=String(reason).slice(0,100);
  woodRenderer=woodDevice=null;
  updateRenderer();
  console.warn('WebGL 2',reason);
  if(notify)toast('WebGL 2 недоступен. Включён Canvas v146',3400)
 }
 function switchRenderer(enable,initial=false){
+ renderReason='';
  if(enable){
   try{
    woodDevice??=new WoodGL(rendererError);
@@ -1572,10 +1575,13 @@ function frame(now){
  Art.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null,clock&&meter.metal,woodRenderer);
  if(clock&&woodRenderer&&!meter.snapshot&&now-lastRenderInfo>=200){
   lastRenderInfo=now;
-  const status=woodRenderer.fireFault?'Canvas':woodRenderer.fireDrawn?'GPU':'—';
+  const status=woodRenderer.fireFault?'Canvas · '+woodRenderer.fireFault:woodRenderer.fireDrawn?'GPU':'—';
   $('fireInfo').hidden=false;
   $('fireInfo').textContent='Огонь · '+status+'　 Ячеек из кеша · '+woodRenderer.materialHits;
-  $('renderWork').textContent='Грани '+woodRenderer.batched+' · Волокна '+woodRenderer.marks
+  const d=woodRenderer.stats;
+  $('renderWork').textContent=['Грани '+woodRenderer.batched,'Волокна '+woodRenderer.marks,
+   d.hot&&'Жар '+d.hot,d.shadow&&'Тени '+d.shadow,d.fx&&'Эффекты '+d.fx,
+   d.smoke&&'Дым '+d.smoke,d.acid&&'Кислота '+d.acid,d.fields&&'Песок '+d.fields].filter(Boolean).join(' · ')
  }
  if(tool==='magnet'&&mouse&&(!gesture||gesture.mode==='shelf'))Art.range(ctx,mouse,sim.size*defaultOptions.radius,zoom);
  for(const b of selection)if(b.label==='magnet')Art.range(ctx,b.position,sim.size*b.art.radius,zoom);

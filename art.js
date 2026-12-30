@@ -192,7 +192,7 @@ function fragment(c,o){
 // A smooth density field with one contour per connected body of water.
 // Each crossing belongs to one grid edge, shared between neighbouring cells.
 let field;
-function surface(drops,step,detail,tint,acid,time){
+function surface(drops,step,detail,tint,acid,time,device){
  // The smoothing radius stays constant in world coordinates. Only the
  // sampling grid changes, not the physical particle radius or volume.
  const cell=step/detail,pad=7;
@@ -297,7 +297,7 @@ function surface(drops,step,detail,tint,acid,time){
  }
  // The contour, fill and edge highlights use exactly the water renderer.
  // Only the translucent pigment needs a separate texture during a reaction.
- const wash=acid?.tints.size?pigment(acid,time,v,w,h,x0,y0,cell,step):null;
+ const wash=acid?.tints.size?pigment(acid,time,v,w,h,x0,y0,cell,step,device):null;
  if(dense)v.fill(0,0,n);
  else for(const i of cells)v[i]=0;
  starts.length=cells.length=0;
@@ -648,8 +648,8 @@ function pool(cols,rows,count){
 }
 const squares=pool(8,8,320),planks=pool(4,16,64),large=pool(4,4,32);
 let paintBudget=0,paintFrame=0;
-// Only defer a complete, opaque wood/coal stamp. Any intervening live
-// layer or vector fallback is a barrier, including an exhausted stamp pool.
+// Queue complete stamps only. An unsupported overlay or vector fallback
+// is a barrier, including an exhausted stamp pool.
 let faceQueue=null;
 function stamped(c,b,m,path,detail,w,h,cx,cy,bake=false){
  if(!b||typeof OffscreenCanvas==='undefined')return false;
@@ -734,7 +734,7 @@ function stamped(c,b,m,path,detail,w,h,cx,cy,bake=false){
  atlas.touched[item.slot]=paintFrame;
  if(faceQueue){
   const page=atlas.pages[Math.floor(item.slot/(atlas.cols*atlas.rows))];
-  faceQueue.enqueue(c,item,page)
+  faceQueue.enqueue(c,item,page,b)
  }else c.drawImage(item.canvas,item.x,item.y,item.sw,item.sh,item.u,item.v,item.dw,item.dh);
  return true
 }
@@ -808,7 +808,7 @@ function surfaceFace(c,b,m,path,detail,width,height,cx,cy,sheet){
  }
  c.restore()
 }
-function contactShade(c,sim){
+function contactShade(c,sim,pass){
  const pairs=sim.engine?.pairs?.list;
  if(!pairs?.length)return;
  let lastA,lastB;
@@ -823,6 +823,10 @@ function contactShade(c,sim){
    if(set.has(b))continue;set.add(b)
   }
   const p=supports[0],q=supports[supportCount-1],s=Math.min(a.art.s,b.art.s);
+  if(pass){
+   pass.add(1,(p.x+q.x)/2,(p.y+q.y)/2,Math.max(.16*s,.64*Math.hypot(q.x-p.x,q.y-p.y)),s*.073,
+    Math.atan2(normal.x,-normal.y),0x653419,66/255*Math.min(a.art.fade??1,b.art.fade??1)*(1-.68*detailLoss));continue
+  }
   c.save();c.globalAlpha*=Math.min(a.art.fade??1,b.art.fade??1)*(1-.68*detailLoss);c.translate((p.x+q.x)/2,(p.y+q.y)/2);
   c.rotate(Math.atan2(normal.x,-normal.y));
   c.scale(Math.max(.16*s,.64*Math.hypot(q.x-p.x,q.y-p.y)),s*.073);
@@ -1242,7 +1246,7 @@ function tintHeat(layer,regions){
   }
  }
 }
-function sandRegions(layer,items,sim,scale){
+function sandRegions(layer,items,sim,scale,device){
  const {w,h}=layer;
  const rows=layer.rows??=new Uint32Array(Math.ceil(h/tileSize));
  const grains=layer.grains??=[];
@@ -1289,11 +1293,11 @@ function sandRegions(layer,items,sim,scale){
  grains.length=items.length;
  left=Math.max(left,0);right=Math.min(right,w);top=Math.max(top,0);bottom=Math.min(bottom+shadow,h);
  if(layer.heat?.active||sim.pbd.cooling||layer.heated)heatField(layer,items,sim,scale,rows);
- repaintSand(layer,rows,grains,left,top,right,bottom);
+ repaintSand(layer,rows,grains,left,top,right,bottom,device);
  const width=right-left,height=bottom-top;
  return [left,top,width,height,(left+layer.ox)/scale,(top+layer.oy)/scale,width/scale,height/scale]
 }
-function repaintSand(layer,rows,grains,left,top,right,bottom){
+function repaintSand(layer,rows,grains,left,top,right,bottom,device){
  const {w}=layer,prev=layer.last?.region;
  const x0=prev?Math.min(left,prev[0]):left,y0=prev?Math.min(top,prev[1]):top;
  const x1=prev?Math.max(right,prev[0]+prev[2]):right,y1=prev?Math.max(bottom,prev[1]+prev[3]):bottom;
@@ -1317,6 +1321,15 @@ function repaintSand(layer,rows,grains,left,top,right,bottom){
   }
  }
  if(area){
+  if(device?.fields&&layer.depth&&right>left&&bottom>top&&FieldPass.run(device,right-left,bottom-top,pass=>{
+   const gpu=pass.grain??=new GrainPass(pass);
+   return gpu.render(layer,grains,left,top,right,bottom,glowRamp)
+  })){layer.gpuPixels=true;return}
+  if(layer.gpuPixels){
+   // A GPU layer has no valid CPU row history. Rebuild once on handoff.
+   layer.depth.fill(0);layer.pixels.fill(0);
+   area=(x1-x0)*(y1-y0);layer.gpuPixels=false
+  }
   // When the whole heap moves, a single upload is cheaper than many strips.
   const full=area>=(x1-x0)*(y1-y0)*.62;
   if(full)regions.splice(0,regions.length,{l:x0,t:y0,r:x1,d:y1});
@@ -1389,7 +1402,7 @@ function drawDisk(pixels,w,x,y,{span,offsets,values}){
   if((value>>>24)>=(pixels[j]>>>24))pixels[j]=value
  }
 }
-function grainCloud(c,sim,items,system){
+function grainCloud(c,sim,items,system,device){
  let grainLayer=grainLayers.get(system);
  const detail=Math.abs(c.getTransform()?.a);
  const scale=(system===sim.pbd||system.finish)&&sim.pbd.coarse
@@ -1440,7 +1453,7 @@ function grainCloud(c,sim,items,system){
  }
  if(local){
   layer.heated=system.finish?!!system.heated:undefined;
-  const region=sandRegions(layer,items,sim,scale);
+  const region=sandRegions(layer,items,sim,scale,device);
   layer.last={items,count:items.length,tail:items[items.length-1],scale,revision:system.revision,region};
   c.drawImage(layer.canvas,...region);return true
  }
@@ -1471,7 +1484,7 @@ function grainCloud(c,sim,items,system){
  return true
 }
 const mixedLayers=new WeakMap();
-function drawMixture(c,sim,q){
+function drawMixture(c,sim,q,device){
  let group=mixedLayers.get(q);
  if(!group){
   group={sand:[],layers:new Map()};
@@ -1505,13 +1518,13 @@ function drawMixture(c,sim,q){
    else layer.revision++
   }
  }
- grains(c,sim,q,group.sand);
- for(const layer of group.layers.values())grains(c,sim,layer);
+ grains(c,sim,q,group.sand,device);
+ for(const layer of group.layers.values())grains(c,sim,layer,layer.items,device);
 }
-function grains(c,sim,system,list=system.items){
+function grains(c,sim,system,list=system.items,device){
  if(!list.length)return;
  const surface=!!system.finish||system===sim.pbd&&!system.showParticles;
- if(list.length>(surface?0:420)&&c.getTransform&&grainCloud(c,sim,list,system))return;
+ if(list.length>(surface?0:420)&&c.getTransform&&grainCloud(c,sim,list,system,device))return;
  if(system===sim.pbd)grainLayers.delete(system);
  for(const p of list){
   c.fillStyle=grainColor(p,sim.t);
@@ -1585,7 +1598,7 @@ const contours=new WeakMap();
 // of the full-resolution outline, and skip it entirely for unreacted acid.
 const acidBuffers=new WeakMap();
 const grainInks={sand:sandColors,ash:ashColors,powder:powderColors};
-function pigment(water,time,density,cols,rows,originX,originY,grid,step){
+function pigment(water,time,density,cols,rows,originX,originY,grid,step,device){
  // Cover only the overlap of the contact patches and the pool.
  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
  for(const p of water.tints.values()){
@@ -1610,17 +1623,53 @@ function pigment(water,time,density,cols,rows,originX,originY,grid,step){
   acidBuffers.set(water,buffer)
  }
  const {bitmap,ctx,width,image,mix}=buffer,rgba=image.data;
+ const gpu=device?.fields&&Math.max(cols,rows,w,h)<=device.max&&FieldPass.supported(device);
+ if(gpu){
+  const data=device.reserve(water.tints.size);
+  let count=0;
+  for(const m of water.tints.values()){
+   const p=colorPatch(m);if(!p)continue;
+   const {x,y,r,strength,rgb}=p;
+   let i=count++*12;
+   data[i++]=x+.5;data[i++]=y+.5;data[i++]=r;data[i++]=r;
+   data[i++]=(rgb>>16)*strength;data[i++]=(rgb>>8&255)*strength;data[i++]=(rgb&255)*strength;
+   data[i++]=strength;data[i]=1
+  }
+  if(count&&FieldPass.run(device,w,h,pass=>{
+   pass.start(w,h);device.submit(count);
+   const g=device.gl,prog=pass.wash??=device.program(FieldPass.screen,FieldPass.wash);
+   pass.texture('density',1,cols,rows,g.R32F);
+   g.texSubImage2D(g.TEXTURE_2D,0,0,0,cols,rows,g.RED,g.FLOAT,density);
+   g.useProgram(prog.p);
+   if(!prog.transform){
+    prog.transform=g.getUniformLocation(prog.p,'transform');
+    prog.dim=g.getUniformLocation(prog.p,'dim');
+    g.uniform1i(g.getUniformLocation(prog.p,'density'),1)
+   }
+   g.uniform4f(prog.transform,x0,y0,originX,originY);
+   g.uniform3f(prog.dim,cols,rows,cell/grid);
+   pass.display(prog,w,h);
+   ctx.save();ctx.globalCompositeOperation='copy';
+   ctx.drawImage(device.canvas,0,0,w,h,0,0,w,h);ctx.restore();
+   device.stats.acid=count;return true
+  }))return {bitmap,w,h,x:(x0-.5)*cell,y:(y0-.5)*cell,cell}
+ }
  mix.fill(0,0,w*h*4);
  // Smoothly accumulate nearby contact colours. Their combined strength
  // saturates, leaving the liquid visible even between several objects.
- for(const m of water.tints.values()){
+ function colorPatch(m){
   const age=Math.max(0,(time-m.t)/1.8);
   const strength=Math.min(1,(time-m.start)*6)*(1-age)**2;
-  if(age>=1||strength<=0)continue;
+  if(age>=1||strength<=0)return;
   const {k,color}=m;
   const paint=k==='cube'?palette[color]||palette[0]:inks[k]||colors[k];
   const rgb=parseInt((paint?.[1]||grainInks[k]?.[color]||'#e3d8b3').slice(1,7),16);
   const x=m.x/cell-x0,y=m.y/cell-y0,r=step*(6+age*1.6)/cell;
+  return {x,y,r,strength,rgb}
+ }
+ for(const m of water.tints.values()){
+  const patch=colorPatch(m);if(!patch)continue;
+  const {x,y,r,strength,rgb}=patch;
   const endX=Math.min(w-1,x+r),endY=Math.min(h-1,y+r),inv=1/(r*r);
   for(let j=Math.max(0,Math.ceil(y-r));j<=endY;j++){
    const k=1-(y-j)**2*inv;
@@ -1676,7 +1725,7 @@ function fumes(c,water,time){
  c.restore()
 }
 
-function fluids(c,water,time=0){
+function fluids(c,water,time=0,device){
  const n=water.drops.length;
  if(!n){contours.delete(water);return}
  let cache=contours.get(water);
@@ -1708,7 +1757,7 @@ function fluids(c,water,time=0){
      })
     }
     const resolution=drops.length<256?3:detail;
-    const layer=surface(drops,water.spacing,resolution,tint,k==='acid'?water:null,time);
+    const layer=surface(drops,water.spacing,resolution,tint,k==='acid'?water:null,time,device);
     layers.push(layer)
    }
    cache.ferro=groups.get('ferro')||[]
@@ -1862,11 +1911,11 @@ function sparkStamp(i){
 }
 // Analytic flecks, evaluated only on the last second of free chips.
 // No particles, RNG, new colliders or changes to the ash grain budget.
-function evaporate(c,b,sim){
+function evaporate(c,b,sim,pass){
  const {progress:t,seed}=b.art.carbon,g=sim.engine.gravity;
  const len=Math.hypot(g.x,g.y),gx=len?g.x/len:0,gy=len?g.y/len:0;
  const r=Math.sqrt(b.area),s=sim.size;
- c.save();c.translate(b.position.x,b.position.y);
+ if(!pass){c.save();c.translate(b.position.x,b.position.y)}
  for(let i=0;i<11;i++){
   const q=(t-i*.049)*2;
   if(q<=0||q>=1)continue;
@@ -1874,16 +1923,24 @@ function evaporate(c,b,sim){
   const x=a*r*(.31+.35*q)-gx*q*s*.43+Math.sin(phase+q*7)*q*s*.085;
   const y=v*r*(.26+.32*q)-gy*q*s*.43;
   const size=(.014+.007*a)*s*(1.3-.8*q);
+  if(pass){
+   pass.add(0,b.position.x+x,b.position.y+y,size,size*.59,phase+q*4,flakes[i&3],.84*Math.sin(q*Math.PI));continue
+  }
   c.fillStyle=flakeInks[i&3];c.globalAlpha=.84*Math.sin(q*Math.PI);
   c.beginPath();c.ellipse(x,y,size,size*.59,phase+q*4,0,6.29);c.fill()
  }
- c.restore()
+ if(!pass)c.restore()
 }
-function drawCinders(c,sim){
+const carbon=carbonInks.map(c=>parseInt(c.slice(1),16)),flakes=flakeInks.map(c=>parseInt(c.slice(1),16));
+function drawCinders(c,sim,pass){
  for(const p of sim.ashFx){
   const life=p.life/p.total,k=p.k,r=p.r;
   if(r*pixelScale<.39&&k!==3)continue;
   if(k<2){
+   if(pass){
+    pass.add(k?3:2,p.x,p.y,r,r*(k?.29+.37*Math.abs(Math.sin(p.phase+p.life*8)):.8),
+     p.angle,(k?flakes:carbon)[p.shade],Math.min(1,life*4)*(k?.84:.99),p.shade);continue
+   }
    c.save();c.globalAlpha=Math.min(1,life*4)*(k?.84:.99);
    c.translate(p.x,p.y);c.rotate(p.angle);
    c.scale(r,r*(k?.29+.37*Math.abs(Math.sin(p.phase+p.life*8)):.8));
@@ -1893,17 +1950,39 @@ function drawCinders(c,sim){
    if(!k){c.fillStyle='#ffffff2e';c.beginPath();c.moveTo(-1,-.38);c.lineTo(-.12,-1);c.lineTo(.73,-.52);c.lineTo(-.12,-.49);c.fill()}
    c.restore()
   }else if(k===2){
+   if(pass){pass.add(0,p.x,p.y,r*(1.9-life),r*(1.9-life),0,flakes[p.shade],.31*life);continue}
    c.globalAlpha=.31*life;c.fillStyle=flakeInks[p.shade];
    c.beginPath();c.arc(p.x,p.y,r*(1.9-life),0,6.29);c.fill()
   }else{
    if(k===4)continue; // diffuse smoke is included in the flame pass
    if(life<.08)continue;
-   c.globalAlpha=life*life;
    const size=r*(2.5+1.25*life);
+   if(pass){pass.add(7,p.x,p.y,size,size,0,0,life*life,life>.6?1:0);continue}
+   c.globalAlpha=life*life;
    c.drawImage(sparkStamp(life>.6?1:0),p.x-size,p.y-size,2*size,2*size)
   }
  }
- c.globalAlpha=1
+ if(!pass)c.globalAlpha=1
+}
+function effects(pass,c,sim){
+ for(const b of sim.bodies)if(b.art.carbon?.progress)evaporate(c,b,sim,pass);
+ if(sim.ashFx?.length)drawCinders(c,sim,pass);
+ for(const p of sim.particles){
+  if(p.type==='flame')continue;
+  const f=p.life/p.total,r=p.r*(.28+f*.8),alpha=Math.min(1,f*3)*.84;
+  if(p.type==='air')return false; // keep the entire ordered run together
+  if(p.type==='sawdust'){
+   pass.add(0,p.x,p.y,r*1.32,r*.76,p.angle,p.spin<0?0xb96c2d:p.r<sim.size*.026?0xe49542:0xf6bd6d,alpha)
+  }else if(p.type==='splinter'){
+   pass.add(4,p.x,p.y,p.r*(p.stretch||1)*(1.55+.33*Math.sin(p.spin)),p.r*.45,p.angle,
+    p.spin<0?0xab5422:0xcf7726,alpha,p.spin)
+  }else if(p.type==='shard'){
+   pass.add(5,p.x,p.y,r,r*1.6,p.life*11+p.r,0xb9e8f4,alpha,1)
+  }else{
+   const col=p.type==='dust'?0xc16945:p.type==='steam'?0xb3d9e7:p.type==='ash'?0x72544a:p.type==='spark'?0xffae22:f>.75?0xffcf36:f>.4?0xff8024:0xe24631;
+   pass.add(0,p.x,p.y,r,r,0,col,alpha*(p.type==='steam'?174/255:1))
+  }
+ }
 }
 // Display-only plume. Field positions are measured in texels, flow in
 // standard blocks/second. No simulation writes, wall clock or gameplay RNG.
@@ -2379,7 +2458,8 @@ function fireSources(f,sim,particles,gx,gy,time){
 }
 // A cool wisp follows the same air field as the flame, without feeding
 // energy back into the thermal solver. The pool stores world coordinates.
-function vapour(f,sim,time,dt){
+function vapour(f,sim,time,dt,device){
+ f.cloudGPU=null;
  const {step,unit,grid,W,H,nx,fx,fy,bx,by,fed,tw}=f;
  let pool=f.puffs,n=f.puffCount||0;
  const t=Math.floor(time*24+.0001);
@@ -2400,9 +2480,28 @@ function vapour(f,sim,time,dt){
   }
  }
  if(!n&&!sim.ashFx?.some(p=>p.k===4))return false;
- const cloud=f.cloud??=new Float32Array(W*H);
- cloud.fill(0);
+ let cloud,queue,used=0;
+ if(device?.vapour&&FieldPass.supported(device)){
+  const capacity=4*(n/7+(sim.ashFx?.length||0));
+  if(!(f.queueGPU?.length>=capacity))f.queueGPU=new Float64Array(Math.max(256,capacity*2));
+  queue=f.queueGPU
+ }else{cloud=f.cloud??=new Float32Array(W*H);cloud.fill(0)}
  function puff(x,y,r,z){
+  if(queue){
+   queue[used++]=x;queue[used++]=y;queue[used++]=r;queue[used++]=z;
+   // Exactly the tiles with at least one interior sample, so the wake
+   // cannot grow into tiles the original rasterizer would have skipped.
+   const inv=1/(r*r);
+   for(let j=Math.max(0,Math.ceil(y-r)>>2);j<=Math.min(H-2,y+r)>>2;j++){
+    const v=Math.max(1,j*4,Math.min(H-2,j*4+3,Math.round(y)));
+    const h=1-(y-v)*(y-v)*inv;
+    for(let i=Math.max(0,Math.ceil(x-r)>>2);i<=Math.min(W-2,x+r)>>2;i++){
+     const u=Math.max(1,i*4,Math.min(W-2,i*4+3,Math.round(x)));
+     if(h-(x-u)*(x-u)*inv>0)fed[j*tw+i]=1
+    }
+   }
+   return
+  }
   const inv=1/(r*r),x0=Math.max(1,Math.ceil(x-r)),x1=Math.min(W-2,Math.floor(x+r));
   for(let j=Math.max(1,Math.ceil(y-r));j<=Math.min(H-2,y+r);j++){
    const h=1-(y-j)*(y-j)*inv;
@@ -2432,6 +2531,16 @@ function vapour(f,sim,time,dt){
  if(sim.ashFx)for(const p of sim.ashFx)if(p.k===4){
   const age=1-p.life/p.total;
   puff(p.x/step+.5,p.y/step+.5,Math.max(1.6,p.r/step*(2.2+age*2.4)),.076*(1-age))
+ }
+ if(queue){
+  if(!used)return false;
+  f.cloudGPU=FieldPass.cloud(device,f,queue,used/4);
+  f.restoreCloud=()=>{
+   queue=null;cloud=f.cloud??=new Float32Array(W*H);cloud.fill(0);
+   for(let i=0;i<used;i+=4)puff(f.queueGPU[i],f.queueGPU[i+1],f.queueGPU[i+2],f.queueGPU[i+3]);
+   f.cloudGPU=f.restoreCloud=null
+  };
+  if(!f.cloudGPU)f.restoreCloud()
  }
  return true
 }
@@ -2518,9 +2627,9 @@ function detachFire(f,keep){
 }
 function fireFallback(f,device,e){
  detachFire(f,true);
- device.fireFault=true;
+ device.fireFault=e.message||String(e);
  console.warn('Огонь · Canvas',e);
- device.onFireFallback?.()
+ device.onFireFallback?.(device.fireFault)
 }
 function transportCPU(f,time,dt,smoke,gm,bx,by){
   const {W,H,unit,slab,mask,tw,th,work,live,fed,light,grid,nx,fx,fy,prev:old,next:out}=f;
@@ -2683,15 +2792,19 @@ function firelight(c,particles,s,time,sim,renderer){
     mask.fill(1,j*W+Math.max(1,Math.ceil(x-dx)),j*W+Math.min(W-1,Math.floor(x+dx)+1))
    }
   }
-  const smoke=vapour(f,sim,time,dt);
-  if(gpu){
+  const smoke=vapour(f,sim,time,dt,gpu);
+  if(gpu&&!gpu.failed){
    try{
     f.gpu??=new FireGL(gpu,f,fireTables);
     const pad=Math.ceil(unit*dt*15/4),heatGain=1-Math.exp(-dt*(slab?8.2:21));
     f.gpu.step(f,dt,smoke,pad,heatGain,Math.max(0,1-gm*2),plume)
    }catch(e){fireFallback(f,gpu,e)}
   }
-  if(!f.gpu)transportCPU(f,time,dt,smoke,gm,bx,by)
+  if(!f.gpu){
+   if(f.cloudGPU)f.restoreCloud();
+   transportCPU(f,time,dt,smoke,gm,bx,by)
+  }
+  f.cloudGPU=f.restoreCloud=null
  }
  if(f.on&&gpu&&!gpu.fireFault){
   try{
@@ -2705,25 +2818,51 @@ function firelight(c,particles,s,time,sim,renderer){
  c.save();c.imageSmoothingEnabled=true;c.globalAlpha=1;
  c.drawImage(f.canvas,0,0,f.w,f.h,(f.l-1.5)*step*.5,(f.u-1.5)*step*.5,f.w*step*.5,f.h*step*.5);c.restore()
 }
-function batchable(b,o,filled,metal){
- return (b.label==='wood'&&o.sheet||b.label==='coal'&&o.mesh)&&
-  !o.flex&&!o.relax?.elastic&&!filled.has(b)&&!metal&&o.fade==null&&o.active!==false&&
-  !o.jet&&!o.bubble&&!o.motor&&!o.charred?.size&&!o.temper&&!o.fire&&!o.focus&&
-  !o.damp?.size&&!o.quenched?.size&&!(o.heat>.02)
+function drawHeat(c,b,time,renderer){
+ const o=b.art;
+ if(o.charred?.size||o.temper||o.fire||o.focus||o.damp?.size||
+    o.quenched?.size&&stamps.get(b)?.dryPaint!==paintFrame)Shapes.scorch(c,b,time,false,false,
+      b.label==='wood'||b.label==='coal'?renderer:null);
+ if(o.heat>.02&&!o.focus&&o.kind!=='iron'&&o.kind!=='ice'&&!o.fire){
+  c.save();c.globalAlpha=.52*o.heat*(o.fade??1);c.fillStyle='#ff5a17';
+  if(o.mesh){
+   c.scale(o.s/Shapes.N,o.s/Shapes.N);c.fill(Shapes.outline(o.mesh),'evenodd')
+  }else{
+   const w=o.width*o.s,h=o.height*o.s;
+   c.beginPath();c.roundRect(-w/2,-h/2,w,h,Math.min(w,h)*.18);c.fill()
+  }
+  c.restore()
+ }
+}
+function batchable(b,o,filled,metal,renderer,live){
+ if(o.flex||o.relax?.elastic||filled.has(b)||metal||o.fade!=null||o.active===false||o.jet||o.bubble||o.motor)return false;
+ if(b.label==='wood'&&o.sheet||b.label==='coal'&&o.mesh)return !live||renderer.hot&&o.mesh;
+ return !live&&renderer.solids&&o.mesh&&
+  (b.label==='stone'&&o.sheet||['iron','brick','plastic','rubber'].includes(b.label))
 }
 function draw(c,sim,preview,metal,renderer=null){
  const {w,h,bodies,particles,rings,size:s}=sim;
  detailLoss=0;
  pixelScale=Math.abs(c.getTransform?.()?.a)||1;paintBudget=24;paintFrame++;
  c.clearRect(0,0,w,h);
- for(let b of bodies){
+ if(renderer){
+  const stats=renderer.stats??={};
+  stats.bytes=stats.hot=stats.fx=stats.shadow=stats.smoke=stats.fields=stats.acid=0
+ }
+ const gpuFloor=renderer?.shadows&&EffectBatch.run(renderer,c,bodies.length,'shadow',sparkStamp,pass=>{
+  for(const b of bodies){
+   const {x,y}=b.position,s=b.art.s,dist=h-y-s/2;
+   if(dist<=s*2)pass.add(1,x,h,s*1.35,Math.max(4,s*.17),0,0x614528,(b.art.fade??1)*.22*Math.max(.1,1-dist/(s*2)))
+  }
+ });
+ if(!gpuFloor)for(let b of bodies){
   const {x,y}=b.position,s=b.art.s,dist=h-y-s/2;if(dist>s*2)continue;
   c.save();c.translate(x,h);c.scale(s*1.35,Math.max(4,s*.17));c.globalAlpha=(b.art.fade??1)*.22*Math.max(.1,1-dist/(s*2));
   const g=c.createRadialGradient(0,0,0,0,0,1);g.addColorStop(0,'#614528');g.addColorStop(1,'#61452800');c.fillStyle=g;c.fillRect(-1,-1,2,2);c.restore();
  }
  // The smoothed surface can extend slightly past the collision boundary.
  // Opaque solids cover it, including rotated and partially erased shapes.
- fluids(c,sim.water,sim.t);
+ fluids(c,sim.water,sim.t,renderer);
  for(const {a,b,rest} of sim.links.values()){
   const x=b.position.x-a.position.x,y=b.position.y-a.position.y;
   const d=Math.hypot(x,y);
@@ -2739,9 +2878,10 @@ function draw(c,sim,preview,metal,renderer=null){
  for(let b of ordered){
   if(b.label==='hole')continue;
   const {x,y}=b.position,o=b.art;
+  const live=o.charred?.size||o.temper||o.fire||o.focus||o.damp?.size||o.quenched?.size||o.heat>.02;
   if(renderer){
-   faceQueue=!renderer.failed&&batchable(b,o,filled,metal)?renderer:null;
-   if(!faceQueue)renderer.flush(c)
+   faceQueue=!renderer.failed&&batchable(b,o,filled,metal,renderer,live)?renderer:null;
+   if(!faceQueue&&renderer.faces.length)renderer.flush(c)
   }
   c.save();c.translate(x,y);c.rotate(b.angle);
   if(filled.has(b))c.globalAlpha=.44;
@@ -2776,18 +2916,11 @@ function draw(c,sim,preview,metal,renderer=null){
    c.save();c.scale(o.width*(1+wobble),o.height*(1-wobble));
    paint(c,o.kind,0,0,o.s,o.pair??o.color,sim.t);c.restore()
   }
-  if(o.charred?.size||o.temper||o.fire||o.focus||o.damp?.size||
-     o.quenched?.size&&stamps.get(b)?.dryPaint!==paintFrame)Shapes.scorch(c,b,sim.t,false,sim.burning>8,
-       b.label==='wood'||b.label==='coal'?renderer:null);
-  if(o.heat>.02&&!o.focus&&o.kind!=='iron'&&o.kind!=='ice'&&!o.fire){
-   c.save();c.globalAlpha=.52*o.heat*(o.fade??1);c.fillStyle='#ff5a17';
-   if(o.mesh){
-    c.scale(o.s/Shapes.N,o.s/Shapes.N);c.fill(Shapes.outline(o.mesh),'evenodd')
-   }else{
-    const w=o.width*o.s,h=o.height*o.s;
-    c.beginPath();c.roundRect(-w/2,-h/2,w,h,Math.min(w,h)*.18);c.fill()
+  if(live){
+   if(!renderer?.finishFace(c,b,sim.t,drawHeat)){
+    if(faceQueue)renderer.flush(c);
+    drawHeat(c,b,sim.t,renderer)
    }
-   c.restore()
   }
   if(metal&&Shapes.deformable(b))metalMap(c,b,metal);
   if(!o.mesh||o.jet||o.bubble||o.motor||b.label==='soil')detail(c,b,sim);
@@ -2808,26 +2941,40 @@ function draw(c,sim,preview,metal,renderer=null){
   }
  }
  faceQueue=null;renderer?.flush(c);renderer?.end();
- contactShade(c,sim);
+ if(!renderer?.shadows||!EffectBatch.run(renderer,c,sim.engine?.pairs?.list?.length,'shadow',sparkStamp,
+    pass=>contactShade(c,sim,pass)))contactShade(c,sim);
  // The solver still sees one bed. A new material needs only a finish.
  const q=sim.pbd;
- if(q?.mixed&&!q.showParticles)drawMixture(c,sim,q);
+ if(q?.mixed&&!q.showParticles)drawMixture(c,sim,q,renderer);
  else if(q){
   mixedLayers.delete(q);
-  grains(c,sim,q)
+  grains(c,sim,q,q.items,renderer)
  }
- if(sim.grains&&sim.grains!==q)grains(c,sim,sim.grains);
+ if(sim.grains&&sim.grains!==q)grains(c,sim,sim.grains,sim.grains.items,renderer);
  attachments(c,sim);
  for(const b of bodies)if(b.label==='hole'){
   c.save();c.translate(b.position.x,b.position.y);c.rotate(b.angle);
   c.scale(b.art.width,b.art.height);paint(c,'hole',0,0,b.art.s,0,sim.t);c.restore()
  }
  joints(c,sim);
- for(const r of rings){
+ const gpuRings=renderer?.fx&&EffectBatch.run(renderer,c,rings.length,'fx',sparkStamp,pass=>{
+  for(const r of rings){
+   const radius=s*(.42+7*r.t);
+   pass.add(6,r.x,r.y,radius,radius,0,0xff9a26,.65-r.t*1.65,1+s*(.39-r.t)*.16)
+  }
+ });
+ if(!gpuRings)for(const r of rings){
   c.strokeStyle='rgba(255,154,38,'+(.65-r.t*1.65)+')';c.lineWidth=2+s*(.39-r.t)*.32;
   c.beginPath();c.arc(r.x,r.y,s*(.42+7*r.t),0,Math.PI*2);c.stroke()
  }
  firelight(c,particles,s,sim.t,sim,renderer);
+ if(!renderer?.fx||!EffectBatch.run(renderer,c,particles.length+(sim.ashFx?.length||0)+11*bodies.length,
+    'fx',sparkStamp,pass=>effects(pass,c,sim)))drawParticles(c,sim);
+ c.globalAlpha=1;
+ if(preview){c.globalAlpha=.43;paint(c,preview.kind,preview.x,preview.y,['fire','wind','water','balloon','nail','powder'].includes(preview.kind)?s*.57:s);c.globalAlpha=1}
+}
+function drawParticles(c,sim){
+ const {particles,bodies,size:s}=sim;
  for(const b of bodies)if(b.art.carbon?.progress)evaporate(c,b,sim);
  if(sim.ashFx?.length)drawCinders(c,sim);
  for(let p of particles){
@@ -2860,8 +3007,6 @@ function draw(c,sim,preview,metal,renderer=null){
   c.fillStyle=p.type==='dust'?'#c16945':p.type==='steam'?'#b3d9e7ae':p.type==='ash'?'#72544a':p.type==='spark'?'#ffae22':f>.75?'#ffcf36':f>.4?'#ff8024':'#e24631';
   c.beginPath();c.arc(p.x,p.y,rad,0,Math.PI*2);c.fill()
  }
- c.globalAlpha=1;
- if(preview){c.globalAlpha=.43;paint(c,preview.kind,preview.x,preview.y,['fire','wind','water','balloon','nail','powder'].includes(preview.kind)?s*.57:s);c.globalAlpha=1}
 }
 // Report which renderer the comparison page actually exercised.
 function sandAccelerated(system){return !!grainLayers.get(system)?.kernel}

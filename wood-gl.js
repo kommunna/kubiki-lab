@@ -12,7 +12,8 @@ class WoodGL {
   this.canvas.addEventListener('webglcontextlost',e=>{
    e.preventDefault();this.fail('Потерян контекст WebGL 2')
   });
-  this.max=Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
+  this.max=Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
+  this.configure(new URLSearchParams(location.search).get('gpu'));
   this.pages=new WeakMap();
   this.faces=[];this.tiles=new Map();
   this.data=new Float32Array(12*256);
@@ -36,6 +37,18 @@ class WoodGL {
   gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
   gl.enable(gl.SCISSOR_TEST);
   this.check()
+ }
+ configure(option){
+  const flags=new Set((option||'').split(','));
+  const test=k=>flags.has('all')||flags.has(k);
+  this.stage=!flags.has('direct');
+  this.tight=!flags.has('square');
+  // The comparison runs cut traffic dramatically but didn't show a
+  // repeatable frame-time win for the CPU diff on the software driver.
+  this.sparse=test('sparse')&&!flags.has('full');
+  this.fx=test('fx');this.shadows=test('shadows');
+  this.projectGL=test('project');this.hot=test('hot');this.solids=test('solids');
+  this.vapour=test('smoke');this.fields=test('fields')
  }
  program(vertex,fragment){
   const g=this.gl,p=g.createProgram();
@@ -77,7 +90,11 @@ class WoodGL {
  }
  submit(n){
   const g=this.gl;
-  g.bufferData(g.ARRAY_BUFFER,this.data,g.STREAM_DRAW,0,12*n);
+  if(!(this.allocated>=n)){
+   this.allocated=this.data.length/12;
+   g.bufferData(g.ARRAY_BUFFER,this.data.byteLength,g.DYNAMIC_DRAW)
+  }
+  g.bufferSubData(g.ARRAY_BUFFER,0,this.data,0,12*n);
   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,4,n);
   if(!this.current.checked){this.check();this.current.checked=true}
  }
@@ -118,7 +135,10 @@ class WoodGL {
       g.pixelStorei(g.UNPACK_SKIP_PIXELS,x);g.pixelStorei(g.UNPACK_SKIP_ROWS,y);
       g.texSubImage2D(g.TEXTURE_2D,0,x,y,w,h,g.RGBA,g.UNSIGNED_BYTE,page.canvas)
      }
-     if(g.getError()!==g.NO_ERROR)partial=false
+     if(!this.partialVerified){
+      if(g.getError()!==g.NO_ERROR)partial=false;
+      else this.partialVerified=true
+     }
     }catch{partial=false}
     finally{
      g.pixelStorei(g.UNPACK_SKIP_PIXELS,0);g.pixelStorei(g.UNPACK_SKIP_ROWS,0)
@@ -126,30 +146,45 @@ class WoodGL {
     if(!partial)this.fullPages=true
    }
    if(!partial){
-    g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,page.canvas);
-    this.check()
+    if(t.version<0){
+     g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,page.canvas);
+     this.check()
+    }else g.texSubImage2D(g.TEXTURE_2D,0,0,0,g.RGBA,g.UNSIGNED_BYTE,page.canvas)
    }
    t.version=page.version
   }
  }
- enqueue(c,item,page){
+ finishFace(c,body,time,draw){
+  if(!this.hot||!this.faces.length||this.failed)return false;
+  try{
+   this.surfaces??=new SurfaceBatch(this);
+   return this.surfaces.overlay(c,body,time,draw)
+  }catch(e){this.fail(e.message);return false}
+ }
+ enqueue(c,item,page,body){
   const m=c.getTransform(),q=this.faces;
-  if(q.length&&q[0].page!==page)this.flush(c);
-  q.push({m,item,page})
+  if(!this.hot&&!this.solids&&q.length&&q[0].page!==page)this.flush(c);
+  q.push({m,item,page,body})
  }
  flush(c){
   const q=this.faces;
   if(!q.length)return;
   try{
-   if(!this.failed&&this.batch(c,q))return
+   if(!this.failed){
+    if(this.hot||this.solids){
+     this.surfaces??=new SurfaceBatch(this);
+     if(this.surfaces.draw(c,q))return
+    }else if(this.batch(c,q))return
+   }
   }catch(e){this.fail(e.message)}
-  finally{if(this.failed)this.capture=false}
+  finally{this.surfaces?.reset()}
   // A lost context, an oversized target or an unsupported texture can
   // always be replayed from the same stamps in the original order.
   c.save();c.globalAlpha=1;
-  for(const {m,item:p} of q){
+  for(const {m,item:p,overlay:o} of q){
    c.setTransform(m.a,m.b,m.c,m.d,m.e,m.f);
    c.drawImage(p.canvas,p.x,p.y,p.sw,p.sh,p.u,p.v,p.dw,p.dh)
+   if(o){c.resetTransform();c.drawImage(this.surfaces.sheet,o.u,o.v,o.w,o.h,o.l,o.t,o.w,o.h)}
   }
   c.restore();q.length=0
  }
@@ -206,6 +241,7 @@ class WoodGL {
   const tiles=[];
   let n=0,area=0,widest=0;
   for(const job of jobs){
+   job.id=tiles.length;
    const count=this.project(c,view,job,n);
    if(!count)continue;
    job.first=n;job.count=count;n+=count;tiles.push(job);
@@ -218,6 +254,7 @@ class WoodGL {
   for(const tile of tiles){
    if(x+tile.w>width){y+=row;x=0;row=0}
    tile.u=x;tile.v=y;x+=tile.w;row=Math.max(row,tile.h);
+   if(this.projectGL)continue;
    const end=(tile.first+tile.count)*12;
    for(let i=tile.first*12;i<end;i+=12){
     this.data[i]+=tile.u-tile.l;this.data[i+1]+=tile.v-tile.t
@@ -226,15 +263,78 @@ class WoodGL {
   // With unusually large projections use the original vector path.
   // Never rescale the atlas or drop marks to fit a hardware limit.
   try{
-   if(widest>width||!this.begin(this.fibreProgram,width,y+row))return;
+   if(widest>width||y+row>this.max)return;
+   const prog=this.projectGL?(this.localProgram??=this.program(WoodGL.localVertex,WoodGL.fibreFragment)):this.fibreProgram;
+   if(!this.begin(prog,width,y+row))return;
+   const gl=this.gl;
+   prog.tight??=gl.getUniformLocation(prog.p,'tight');
+   gl.uniform1i(prog.tight,this.tight?1:0);
+   if(this.projectGL)this.poses(tiles);
    this.submit(n);
+   // One WebGL source import for the entire sheet. Keep integer device
+   // coordinates and the original per-body even-odd clips on the receiver.
+   if(this.stage&&tiles.length>1){
+    const sheet=this.sheet??=new OffscreenCanvas(width,y+row);
+    if(sheet.width<width)sheet.width=Math.ceil(width/64)*64;
+    if(sheet.height<y+row)sheet.height=Math.ceil((y+row)/64)*64;
+    const g=sheet.getContext('2d');
+    if(g){
+     g.globalCompositeOperation='copy';
+     g.drawImage(this.canvas,0,0,width,y+row,0,0,width,y+row);
+     this.snapshot=sheet
+    }
+   }
    for(const tile of tiles)this.tiles.set(tile.body,tile)
   }catch(e){this.fail(e.message)}
+ }
+ poses(tiles){
+  const g=this.gl,w=256,h=Math.ceil(tiles.length/w);
+  if(!this.poseTex){
+   this.poseTex=g.createTexture();
+   g.bindTexture(g.TEXTURE_2D,this.poseTex);
+   g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.NEAREST);
+   g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MAG_FILTER,g.NEAREST)
+  }else g.bindTexture(g.TEXTURE_2D,this.poseTex);
+  if(!this.transforms||this.transforms.length<4*w*h){
+   this.transforms=new Float32Array(4*w*h);
+   g.texImage2D(g.TEXTURE_2D,0,g.RGBA32F,w,h,0,g.RGBA,g.FLOAT,null)
+  }
+  const p=this.transforms;
+  for(const tile of tiles){
+   const i=4*tile.id;
+   p[i]=tile.x+tile.u-tile.l;p[i+1]=tile.y+tile.v-tile.t;p[i+2]=tile.a;p[i+3]=tile.b
+  }
+  // These are affine coefficients, not RGBA image samples.
+  g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+  try{g.texSubImage2D(g.TEXTURE_2D,0,0,0,w,h,g.RGBA,g.FLOAT,this.transforms)}
+  finally{g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true)}
  }
  project(c,view,job,start){
   const {scale,body,heat:{co,si,marks,m}}=job;
   const a=scale*Math.cos(body.angle),b=scale*Math.sin(body.angle);
   const e=view.a*body.position.x+view.e,f=view.d*body.position.y+view.f;
+  if(this.projectGL){
+   job.x=e;job.y=f;job.a=a;job.b=b;
+   let u0=Infinity,v0=Infinity,u1=-Infinity,v1=-Infinity,marg=0,n=0;
+   const data=this.data;
+   for(const p of marks){
+    if(!p.dark&&!p.strength)continue;
+    const u=p.u+.5-m.cx,v=p.v+.5-m.cy;
+    const radius=scale*(p.strength?Math.max(p.span,.72)+.18:.32)+1;
+    marg=Math.max(marg,radius);u0=Math.min(u0,u);v0=Math.min(v0,v);u1=Math.max(u1,u);v1=Math.max(v1,v);
+    let i=12*(start+n++);
+    data[i++]=u;data[i++]=v;data[i++]=co;data[i++]=si;
+    data[i++]=scale;data[i++]=radius;data[i++]=p.span||0;data[i++]=p.bend||0;
+    data[i++]=p.dark?p.z:-1;data[i++]=p.strength;data[i++]=p.kind;data[i]=job.id
+   }
+   if(!n)return 0;
+   const x=e+a*(u0+u1)/2-b*(v0+v1)/2,y=f+b*(u0+u1)/2+a*(v0+v1)/2;
+   const dx=Math.abs(a)*(u1-u0)/2+Math.abs(b)*(v1-v0)/2+marg+1;
+   const dy=Math.abs(b)*(u1-u0)/2+Math.abs(a)*(v1-v0)/2+marg+1;
+   if(x+dx<0||y+dy<0||x-dx>c.canvas.width||y-dy>c.canvas.height)return 0;
+   job.l=Math.floor(x-dx);job.t=Math.floor(y-dy);job.w=Math.ceil(x+dx)-job.l;job.h=Math.ceil(y+dy)-job.t;
+   return n
+  }
   const axisX=(a*co-b*si)/scale,axisY=(b*co+a*si)/scale;
   const data=this.data;
   let l=Infinity,t=Infinity,r=-Infinity,bottom=-Infinity,n=0;
@@ -265,7 +365,7 @@ class WoodGL {
   c.imageSmoothingEnabled=true;
   c.drawImage(heat.layer,m.left-m.cx,m.top-m.cy,m.right-m.left,m.bottom-m.top);
   try{
-   this.blit(c,l,t,w,h,u,v,this.snapshot||this.canvas);
+   this.blit(c,l+(this.shiftX||0),t+(this.shiftY||0),w,h,u,v,this.snapshot||this.canvas);
    this.marks+=tile.count
   }catch(e){
    this.fail(e.message);heat.replay(c)
@@ -274,7 +374,7 @@ class WoodGL {
  }
  end(){
   this.tiles.clear();
-  this.snapshot?.close();this.snapshot=null
+  this.snapshot?.close?.();this.snapshot=null
  }
 }
 WoodGL.faceVertex=`#version 300 es
@@ -301,18 +401,37 @@ layout(location=0) in vec4 pose;
 layout(location=1) in vec4 shape;
 layout(location=2) in vec4 ink;
 uniform vec2 size;
+uniform bool tight;
 out vec2 point;
 flat out vec4 geometry;
 flat out vec3 pigment;
 flat out vec2 axis;
 void main(){
- vec2 offset=(2.*corner-1.)*shape.y;
+ vec2 center=pose.xy;
  axis=pose.zw;
+ // Conservative extents. Cubic transverse control points are -b,+b,
+ // hence max |y| = sqrt(3)/6 * |b|. Include the two pens, the pore
+ // and every AA sample, intersecting with the original square.
+ vec2 bounds=vec2(shape.y);
+ if(tight){
+  vec2 extent=ink.x>=0.?shape.x*vec2(.31,.17)+1.2:vec2(0.);
+  if(ink.y>0.)extent=max(extent,(vec2(max(.47,shape.z),.289*abs(shape.w))+.175)*shape.x+.55);
+  vec2 dir=abs(axis);
+  bounds=min(bounds,dir*extent.x+dir.yx*extent.y);
+ }
+ vec2 offset=(2.*corner-1.)*bounds;
  point=offset;
  geometry=shape;
  pigment=ink.xyz;
- gl_Position=vec4((2.*(pose.xy+offset)/size-1.)*vec2(1.,-1.),0.,1.);
+ gl_Position=vec4((2.*(center+offset)/size-1.)*vec2(1.,-1.),0.,1.);
 }`;
+WoodGL.localVertex=WoodGL.fibreVertex
+ .replace('uniform bool tight;', 'uniform bool tight; uniform highp sampler2D poses;')
+ .replace('vec2 center=pose.xy;\n axis=pose.zw;',`int idx=int(ink.w);
+ vec4 m=texelFetch(poses,ivec2(idx&255,idx>>8),0);
+ mat2 transform=mat2(m.z,m.w,-m.w,m.z);
+ vec2 center=m.xy+transform*pose.xy;
+ axis=transform*pose.zw/shape.x;`);
 WoodGL.fibreFragment=`#version 300 es
 precision highp float;
 in vec2 point;
@@ -331,7 +450,7 @@ void main(){
  vec2 p=basis*point;
  float s=geometry.x,z=pigment.x;
  vec4 result=vec4(0.);
- if(z>=0.){
+ if(z>=0.&&all(lessThanEqual(abs(p),s*vec2(.31,.17)+1.2))){
   vec2 radii=s*vec2(.18+.13*z,.09+.08*z);
   float mask=0.;
   for(int j=0;j<4;j++)for(int i=0;i<4;i++){
@@ -340,7 +459,7 @@ void main(){
   }
   result=over(result,vec3(16,14,25),.66*mask/16.);
  }
- if(pigment.y>0.){
+ if(pigment.y>0.&&abs(p.y)<=(.289*abs(geometry.w)+.175)*s+.55){
   float a=geometry.z*s,b=geometry.w*s;
   vec2 start=vec2(-a,0.),end=vec2(a,0.);
   vec2 left=vec2(-.47*s,-b),right=vec2(.39*s,b);

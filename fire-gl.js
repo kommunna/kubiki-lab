@@ -87,12 +87,42 @@ class FireGL {
   }
   return a
  }
- upload(a,data){
+ // Last *uploaded* values, including the zeros left behind by a moving
+ // source. No hashing, float epsilon, readback or per-frame slice/copy.
+ update(a,data){
+  if(!this.device.sparse){
+   a.previous=null;return this.upload(a,data)
+  }
+  // A full upload with tracking disabled leaves unknown old contents.
+  if(a.previous===null){a.previous=data.slice();return this.upload(a,data)}
+  const stride=a===this.flow?4:1,w=a.w*stride;
+  const prev=a.previous??=new data.constructor(data.length);
+  let l=w,r=0,t=a.h,b=0;
+  for(let y=0,k=0;y<a.h;y++,k+=w){
+   let i=0;
+   while(i<w&&prev[k+i]===data[k+i])i++;
+   if(i===w)continue;
+   let j=w;
+   while(j>i&&prev[k+j-1]===data[k+j-1])j--;
+   if(i<l)l=i;if(j>r)r=j;
+   if(y<t)t=y;b=y+1
+  }
+  if(!r)return;
+  prev.set(data);
+  l=Math.floor(l/stride);r=Math.ceil(r/stride);
+  if((b-t)*(r-l)>.68*a.w*a.h)return this.upload(a,data);
+  this.upload(a,data,l,t,r-l,b-t,stride)
+ }
+ upload(a,data,x=0,y=0,w=a.w,h=a.h,stride=1){
   const g=this.g,t=a.format;
   const format=t===g.R32F?g.RED:t===g.R8UI?g.RED_INTEGER:t===g.RGBA32UI?g.RGBA_INTEGER:g.RGBA;
   const type=t===g.R32F||t===g.RGBA32F?g.FLOAT:t===g.RGBA32UI?g.UNSIGNED_INT:g.UNSIGNED_BYTE;
   g.bindTexture(g.TEXTURE_2D,a.tex);
-  g.texSubImage2D(g.TEXTURE_2D,0,0,0,a.w,a.h,format,type,data)
+  if(w!==a.w)g.pixelStorei(g.UNPACK_ROW_LENGTH,a.w);
+  try{
+   g.texSubImage2D(g.TEXTURE_2D,0,x,y,w,h,format,type,data,(x+y*a.w)*stride);
+   if(this.device.stats)this.device.stats.bytes+=w*h*(format===g.RGBA_INTEGER||format===g.RGBA?4:1)*data.BYTES_PER_ELEMENT
+  }finally{if(w!==a.w)g.pixelStorei(g.UNPACK_ROW_LENGTH,0)}
  }
  makeTables({eddies,fireSine,fireLUT,smokeLUT}){
   const g=this.g,first=this.textures.length;
@@ -140,14 +170,14 @@ class FireGL {
     v[k*4]=fx[k];v[k*4+1]=fy[k];
     v[k*4+2]=p?p.focus:0;v[k*4+3]=p?.w||0
    }
-   this.upload(this.flow,v);this.upload(this.fed,f.fed);
-   this.upload(this.burn,f.next);this.upload(this.skin,f.skin);
-   this.upload(this.mask,f.mask);
-   if(smoke)this.upload(this.cloud,f.cloud);
+   this.update(this.flow,v);this.update(this.fed,f.fed);
+   this.update(this.burn,f.next);this.update(this.skin,f.skin);
+   this.update(this.mask,f.mask);
+   if(smoke&&!f.cloudGPU)this.update(this.cloud,f.cloud);
    this.pass(grow,this.work,this.tiles,this.fed);
    g.uniform1i(grow.pad,pad);this.draw(grow);
    this.pass(move,this.spare,this.field,this.work,this.burn,this.skin,this.mask,
-    this.cloud,this.flow,this.table.noise,this.table.sine);
+    f.cloudGPU||this.cloud,this.flow,this.table.noise,this.table.sine);
    g.uniform4f(move.motion,bx,by,dt,drift);
    g.uniform4f(move.params,unit,grid,heatGain,f.slab?.55:1.23);
    g.uniform2f(move.gravity,gx,gy);
