@@ -1683,6 +1683,7 @@ function pigment(water,time,density,cols,rows,originX,originY,grid,step,device){
    const g=device.gl,prog=pass.wash??=device.program(FieldPass.screen,FieldPass.wash);
    pass.texture('density',1,cols,rows,g.R32F);
    g.texSubImage2D(g.TEXTURE_2D,0,0,0,cols,rows,g.RED,g.FLOAT,density);
+   if(device.probe155)device.probe155.row.bytes+=cols*rows*4;
    g.useProgram(prog.p);
    if(!prog.transform){
     prog.transform=g.getUniformLocation(prog.p,'transform');
@@ -3087,6 +3088,7 @@ function drawBase(c,sim,metal,renderer,work){
  }
 }
 function drawFire(c,sim,preview,renderer,work){
+ renderer?.probe155?.timer.close(true);
  const {particles,bodies,size:s}=sim;
  firelight(c,particles,s,sim.t,sim,renderer,work);
  if(!renderer?.fx||!EffectBatch.run(renderer,c,particles.length+(sim.ashFx?.length||0)+11*bodies.length,

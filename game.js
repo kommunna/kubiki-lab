@@ -1512,7 +1512,7 @@ function updateRenderer(){
  btn.title+=renderReason?' · '+renderReason:'';
  $('fireInfo').hidden=true;
  lastRenderInfo=-Infinity;
- meter.reset()
+ meter.gpu.device=woodRenderer;meter.reset()
 }
 function rendererError(reason,device){
  if(device&&woodDevice!==device)return;
@@ -1547,6 +1547,7 @@ function option148(k){
 const simdButton148=$('simd148'),threadButton148=$('worker148');
 const hints148=[simdButton148.title,threadButton148.title];
 function showCompute148(d){
+ meter.gpu.computeChanged(d);
  simdButton148.setAttribute('aria-pressed',String(d.vector));
  threadButton148.setAttribute('aria-pressed',String(d.threaded));
  threadButton148.textContent=d.worker&&!d.running&&!d.hidden?'Запуск…':'Worker';
@@ -1674,12 +1675,28 @@ async function presentFrame(now,clock){
  if(justWon&&!gesture){shelf();refreshOptions(true);justWon=false}
 
  refreshOptions();
+ if(clock?.epoch!==meter.epoch||!meter.enabled)clock=null;
  const paintStart=clock&&performance.now();
  let hover=gesture?.mode==='shelf'?(gesture.over&&!parcels.has(gesture.kind)?gesture.kind:null):gesture||editor!=='pointer'?null:tool;
  ctx.setTransform(dpr*zoom,0,0,dpr*zoom,0,0);
- const work=compute148.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null,clock&&meter.metal,woodRenderer,activeRenderer);
- if(work)await work;
- if(suspended()||work&&compute148.sample.cancelled){meter.suspend();return}
+ let work,completed=false;
+ if(clock)meter.gpu.begin(clock,woodRenderer);
+ try{
+  work=compute148.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null,clock&&meter.metal,woodRenderer,activeRenderer);
+  if(work){
+   // The next commands can arrive in a different task. Do not include
+   // the wait in the GL timer or in CPU drawing time.
+   if(clock)meter.gpu.timer?.close(true);
+   await work
+  }
+  completed=!suspended()&&!(work&&compute148.sample.cancelled)
+ }finally{
+  if(clock)meter.gpu.finish(clock,completed)
+ }
+ if(!completed){meter.suspend();return}
+ if(clock?.epoch!==meter.epoch||!meter.enabled)clock=null;
+ const infoStart=clock&&performance.now();
+ if(clock)clock.wait=compute148.sample.wait||0;
  if(clock&&!meter.snapshot&&now-lastComputeInfo148>=200){lastComputeInfo148=now;updateCompute148()}
  if(clock&&woodRenderer&&!meter.snapshot&&now-lastRenderInfo>=200){
   lastRenderInfo=now;
@@ -1691,6 +1708,7 @@ async function presentFrame(now,clock){
    d.hot&&'Жар '+d.hot,d.shadow&&'Тени '+d.shadow,d.fx&&'Эффекты '+d.fx,
    d.smoke&&'Дым '+d.smoke,d.acid&&'Кислота '+d.acid,d.fields&&'Песок '+d.fields].filter(Boolean).join(' · ')
  }
+ if(clock)clock.infoMs=performance.now()-infoStart;
  if(tool==='magnet'&&mouse&&(!gesture||gesture.mode==='shelf'))Art.range(ctx,mouse,sim.size*defaultOptions.radius,zoom);
  for(const b of selection)if(b.label==='magnet')Art.range(ctx,b.position,sim.size*b.art.radius,zoom);
  if(gesture?.mode==='rope'){

@@ -77,6 +77,7 @@ class WoodGL {
  begin(program,w,h){
   const g=this.gl,c=this.canvas;
   if(this.failed||w>this.max||h>this.max)return false;
+  this.probe155?.timer.open();
   if(w>c.width||h>c.height){
    c.width=Math.min(this.max,Math.max(c.width,Math.ceil(w/128)*128));
    c.height=Math.min(this.max,Math.max(c.height,Math.ceil(h/128)*128));
@@ -96,9 +97,11 @@ class WoodGL {
   }
   g.bufferSubData(g.ARRAY_BUFFER,0,this.data,0,12*n);
   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,4,n);
+  if(this.probe155)this.probe155.row.calls++;
   if(!this.current.checked){this.check();this.current.checked=true}
  }
  blit(c,x,y,w,h,u=0,v=0,image=this.canvas){
+  this.probe155?.timer.close();
   if(this.gl.isContextLost())throw Error('Потерян контекст WebGL 2');
   c.save();
   try{
@@ -133,7 +136,8 @@ class WoodGL {
      for(let i=0;i<slots.length;i++)if(slots[i]>t.version){
       const x=i%page.cols*w,y=Math.floor(i/page.cols)*h;
       g.pixelStorei(g.UNPACK_SKIP_PIXELS,x);g.pixelStorei(g.UNPACK_SKIP_ROWS,y);
-      g.texSubImage2D(g.TEXTURE_2D,0,x,y,w,h,g.RGBA,g.UNSIGNED_BYTE,page.canvas)
+      g.texSubImage2D(g.TEXTURE_2D,0,x,y,w,h,g.RGBA,g.UNSIGNED_BYTE,page.canvas);
+      if(this.probe155)this.probe155.row.bytes+=4*w*h
      }
      if(!this.partialVerified){
       if(g.getError()!==g.NO_ERROR)partial=false;
@@ -149,7 +153,8 @@ class WoodGL {
     if(t.version<0){
      g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,page.canvas);
      this.check()
-    }else g.texSubImage2D(g.TEXTURE_2D,0,0,0,g.RGBA,g.UNSIGNED_BYTE,page.canvas)
+    }else g.texSubImage2D(g.TEXTURE_2D,0,0,0,g.RGBA,g.UNSIGNED_BYTE,page.canvas);
+    if(this.probe155)this.probe155.row.bytes+=4*page.canvas.width*page.canvas.height
    }
    t.version=page.version
   }
@@ -209,7 +214,7 @@ class WoodGL {
    for(i=0;i<q.length*12;i+=12){a[i]-=l;a[i+1]-=t}
    this.bind(q[0].page);
    this.submit(q.length);this.blit(c,l,t,w,h);
-   this.batched+=q.length
+   this.probe155?.faces(q);this.batched+=q.length
   }
   q.length=0;
   return true
@@ -273,6 +278,10 @@ class WoodGL {
    gl.uniform1i(prog.tight,this.tight?1:0);
    if(this.projectGL)this.poses(tiles);
    this.submit(n);
+   if(this.probe155){
+    if(this.projectGL)this.probe155.row.usedMask|=2;
+    this.probe155.timer.close()
+   }
    // One WebGL source import for the entire sheet. Keep integer device
    // coordinates and the original per-body even-odd clips on the receiver.
    if(this.stage&&(tiles.length>1||early)){
@@ -308,7 +317,9 @@ class WoodGL {
   }
   // These are affine coefficients, not RGBA image samples.
   g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
-  try{g.texSubImage2D(g.TEXTURE_2D,0,0,0,w,h,g.RGBA,g.FLOAT,this.transforms)}
+  try{g.texSubImage2D(g.TEXTURE_2D,0,0,0,w,h,g.RGBA,g.FLOAT,this.transforms);
+   if(this.probe155)this.probe155.row.bytes+=w*h*16
+  }
   finally{g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true)}
  }
  project(c,view,job,start){
@@ -368,7 +379,7 @@ class WoodGL {
   c.drawImage(heat.layer,m.left-m.cx,m.top-m.cy,m.right-m.left,m.bottom-m.top);
   try{
    this.blit(c,l+(this.shiftX||0),t+(this.shiftY||0),w,h,u,v,this.snapshot||this.canvas);
-   this.marks+=tile.count
+   this.probe155?.piece(body);this.marks+=tile.count
   }catch(e){
    this.fail(e.message);heat.replay(c)
   }

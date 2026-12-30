@@ -1,12 +1,307 @@
 'use strict';
 // Each rAF interval belongs to the work submitted on the PREVIOUS frame.
 // The line is elapsed wall time. The stack measures main-thread work only.
+// Only the open monitor owns queries. A query never spans the Worker
+// await, a new rAF or a mode change. Poll from later frames only.
+class GPUClock155{
+ constructor(device){
+  this.g=device.gl;this.queue=[];this.size=0;
+  try{
+   this.ext=this.g.getExtension('EXT_disjoint_timer_query_webgl2');
+   if(this.ext)this.g.getParameter(this.ext.GPU_DISJOINT_EXT)
+  }catch{this.ext=null}
+ }
+ destroy(group){
+  for(const q of group.queries){this.g.deleteQuery(q);this.size--}
+  group.queries.length=0
+ }
+ reset(){
+  if(this.active){
+   try{this.g.endQuery(this.ext.TIME_ELAPSED_EXT)}catch{}
+   this.active=null
+  }
+  if(this.group)this.destroy(this.group);
+  this.group=null;
+  for(const group of this.queue)this.destroy(group);
+  this.queue.length=0
+ }
+ fail(){
+  this.reset();this.ext=null
+ }
+ poll(frame){
+  if(!this.ext||!this.queue.length)return;
+  const g=this.g;
+  try{
+   if(g.isContextLost()){this.fail();return}
+   // Never request a result unless every part of that frame is ready.
+   // Test the disjoint bit after availability and discard the whole
+   // outstanding interval if the GPU clock changed.
+   let completed=0;
+   for(const group of this.queue){
+    if(frame-group.row.number>60){group.invalid=true;completed++;continue}
+    if(!group.queries.every(q=>g.getQueryParameter(q,g.QUERY_RESULT_AVAILABLE)))break;
+    completed++
+   }
+   if(g.getParameter(this.ext.GPU_DISJOINT_EXT)!==false){
+    for(const group of this.queue)group.row.gpuRejected=true;
+    this.reset();return
+   }
+   while(completed--){
+    const group=this.queue.shift();
+    try{
+     let ns=0;
+     if(!group.invalid)for(const q of group.queries){
+      const value=g.getQueryParameter(q,g.QUERY_RESULT);
+      if(!Number.isSafeInteger(value)||value<=0){group.invalid=true;break}
+      ns+=value
+     }
+     if(!group.invalid&&ns>0&&Number.isSafeInteger(ns))group.row.gpuMs=ns/1e6;
+     else group.row.gpuRejected=true
+    }finally{this.destroy(group)}
+   }
+  }catch{this.fail()}
+ }
+ start(row){
+  if(!this.ext)return;
+  if(this.queue.length>=12||this.size>=96){row.gpuRejected=true;return}
+  this.group={row,queries:[]}
+ }
+ open(){
+  if(!this.group||this.active)return;
+  try{
+   const q=this.g.createQuery();
+   if(!q){this.fail();return}
+   this.group.queries.push(q);this.size++;
+   this.g.beginQuery(this.ext.TIME_ELAPSED_EXT,q);
+   this.active=q
+  }catch{this.fail()}
+ }
+ close(boundary=false){
+  if(!this.active)return;
+  // Bound diagnostic overhead on heavily fragmented scenes. Coalesce
+  // later batches within the same synchronous pass, never across waits.
+  if(!boundary&&this.group.queries.length>=8)return;
+  try{this.g.endQuery(this.ext.TIME_ELAPSED_EXT);this.active=null}
+  catch{this.fail()}
+ }
+ finish(ok){
+  this.close(true);
+  const group=this.group;this.group=null;
+  if(!group)return;
+  if(ok&&group.queries.length)this.queue.push(group);
+  else this.destroy(group)
+ }
+}
+
+const modes155=[
+ ['hot','hot','Горячие грани','Текстура и следы нагрева древесины и угля в одной группе'],
+ ['project','projectGL','Проекция волокон','Преобразование координат светящихся волокон на GPU'],
+ ['solids','solids','Другие материалы','Грани камня, железа, кирпича, пластика и резины'],
+ ['fx','fx','Эффекты','Частицы, искры, осколки и кольца'],
+ ['shadows','shadows','Тени','Тени у пола и в местах контакта'],
+ ['smoke','vapour','Дым','Накопление плотности дыма на GPU'],
+ ['fields','fields','Сыпучие и кислота','Поля сыпучих материалов и окраска кислоты'],
+ ['sparse','sparse','Частичные загрузки','Сравнение полей огня и загрузка изменённых участков']
+];
+const ms155=v=>Number.isFinite(v)?v.toFixed(2).replace('.',',')+' мс':'—';
+const bytes155=n=>n<1024?n+' Б':n<1048576?(n/1024).toFixed(1).replace('.',',')+' КиБ':(n/1048576).toFixed(2).replace('.',',')+' МиБ';
+function stats155(rows){
+ const intervals=rows.map(p=>p.interval).sort((a,b)=>a-b),n=intervals.length;
+ return {n,median:n?(intervals[(n-1)>>1]+intervals[n>>1])/2:null,
+  p95:n?intervals[Math.ceil(n*.95)-1]:null,
+  slow:[16.7,33.3,50].map(t=>intervals.reduce((sum,v)=>sum+(v>t),0))}
+}
+class GPUMonitor155{
+ constructor(meter){
+  this.meter=meter;this.sequence=0;this.pieces=new Set();
+  this.buttons=modes155.map(([key,attr,name,hint],i)=>{
+   const b=document.createElement('button');
+   b.type='button';b.id='gpu-'+key;b.title=key+' · '+hint;
+   const title=document.createElement('span');title.textContent=name;
+   const state=document.createElement('small'),toggle=document.createElement('i');
+   toggle.setAttribute('aria-hidden','true');b.append(title,state,toggle);
+   b.onclick=()=>this.change(i);$('gpuModes').append(b);return b
+  });
+  this.thresholds=$('gpuSlow').querySelectorAll('b');
+  $('gpuAll').onclick=()=>this.change('all');
+  $('gpuDefault').onclick=()=>this.change('base');
+  $('gpuReset').onclick=()=>this.meter.reset();
+  $('gpuCopy').onclick=()=>this.copy()
+ }
+ computeChanged(d){
+  this.compute=d;
+  const key=[d.threaded,d.vector,d.worker,d.simd].join('/');
+  if(this.computeKey!==key){this.computeKey=key;this.meter.reset()}
+ }
+ change(choice){
+  const d=this.device;
+  if(!d)return;
+  if(this.compute?.pending)this.compute.invalidate();
+  for(let i=0;i<modes155.length;i++){
+   const k=modes155[i][1];
+   if(choice==='base')d[k]=false;
+   else if(choice==='all')d[k]=this.available(modes155[i][0]);
+   else if(choice===i)d[k]=!d[k]
+  }
+  this.meter.reset()
+ }
+ available(key){
+  const d=this.device;
+  if(!d||d.failed)return false;
+  if((key==='sparse'||key==='smoke')&&d.fireFault)return false;
+  return key!=='smoke'&&key!=='fields'||this.fields
+ }
+ states(row){
+  let missing=false;
+  for(let i=0;i<this.buttons.length;i++){
+   const b=this.buttons[i],[key,attr,name]=modes155[i],on=!!this.device?.[attr],ok=this.available(key);
+   const used=!!(row?.usedMask&(1<<i));
+   const state=!ok?'na':!on?'off':used?'used':'on';
+   const label=!ok?(on?'Вкл · недоступно':'Недоступно'):!on?'Выкл':used?'Работает':'Вкл · ожидание';
+   if(!ok)missing=true;
+   // An unsupported option requested by ?gpu=all can still be deselected.
+   b.disabled=!ok&&!on;
+   if(b.dataset.state!==state||b.getAttribute('aria-pressed')!==String(on)){
+    b.dataset.state=state;b.setAttribute('aria-pressed',String(on));
+    b.setAttribute('aria-label',name+' · '+key+' · '+label);
+    b.children[1].textContent=label
+   }
+  }
+  $('gpuAll').disabled=$('gpuDefault').disabled=!this.device;
+  const note=$('gpuNote');
+  note.hidden=!missing;
+  if(missing)note.textContent=!this.device?'Для режимов GPU включите WebGL клавишей W.':
+   this.device.fireFault?'Огонь перешёл на Canvas.':'Для дыма и полей нужна поддержка смешивания float.'
+ }
+ reset(){
+  if(this.attached)this.attached.probe155=null;
+  this.attached=null;this.row=null;this.pieces.clear();
+  this.timer?.reset();this.timer=null;this.sequence=0;
+  if(!this.meter.enabled)return;
+  const d=this.device;
+  this.fields=!!d&&FieldPass.supported(d);
+  if(d)this.timer=new GPUClock155(d);
+  this.states(null);
+  this.summary([]);
+  for(const id of ['gpuCPU','gpuSim','gpuWait','gpuBytes','gpuPieces','gpuDraws','fpsValue','frameMs','workMs',...this.meter.outputs.map(b=>b.id)])$(id).textContent='—';
+  $('gpuTime').textContent=this.timer?.ext?'Ожидание':'Таймер недоступен';
+  $('gpuMessage').hidden=$('gpuClipboard').hidden=true;
+  $('gpuClipboard').value='';$('gpuCopy').disabled=true;
+  $('meterState').textContent='Кадр';
+  $('computeWork148').textContent=$('renderWork').textContent='';
+  $('fireInfo').hidden=true
+ }
+ begin(row,device){
+  row.bytes=row.calls=row.pieces=row.usedMask=0;
+  if(!device||device!==this.device)return;
+  this.row=row;this.pieces.clear();
+  this.attached=device;device.probe155=this;
+  this.timer.start(row)
+ }
+ // These hooks run only on a monitored frame. Do not retain bodies in
+ // the history. A face and a glowing overlay can belong to the same chip.
+ piece(b){
+  const o=b.art;
+  if(o.charPiece||o.torn||o.chipAge!=null||o.fractures>0||o.stage>0||o.mesh?.carbonCut)this.pieces.add(b)
+ }
+ faces(q){
+  for(const entry of q){
+   const b=entry.body;if(!b)continue;
+   this.piece(b);
+   if(b.label!=='wood'&&b.label!=='coal')this.row.usedMask|=4
+  }
+ }
+ finish(row,ok){
+  if(this.row!==row)return;
+  const d=this.attached,stats=d.stats||{};
+  d.probe155=null;this.attached=this.row=null;
+  this.timer.finish(ok&&!d.failed);
+  row.pieces=this.pieces.size;this.pieces.clear();
+  if(stats.hot)row.usedMask|=1;
+  if(stats.fx)row.usedMask|=8;
+  if(stats.shadow)row.usedMask|=16;
+  if(stats.smoke)row.usedMask|=32;
+  if(stats.fields||stats.acid)row.usedMask|=64
+ }
+ summary(rows){
+  const s=stats155(rows);
+  $('gpuSample').textContent=s.n+' / 300';
+  $('gpuMedian').textContent=ms155(s.median);
+  $('gpuP95').textContent=ms155(s.p95);
+  $('gpuP95Label').textContent=s.n<100?'p95 предварит.':'p95';
+  $('gpuP95Label').dataset.early=String(s.n<100);
+  this.thresholds.forEach((b,i)=>b.textContent=s.slow[i])
+ }
+ readout(row){
+  const rows=this.meter.snapshot||this.meter.data;
+  this.states(row);this.summary(rows);
+  $('gpuCopy').disabled=!rows.length;
+  $('gpuSim').textContent=ms155(row.simMs);
+  $('gpuCPU').textContent=ms155(row.draw);
+  $('gpuWait').textContent=ms155(row.wait);
+  $('gpuBytes').textContent=bytes155(row.bytes);
+  $('gpuDraws').textContent=row.calls;
+  $('gpuPieces').textContent=row.pieces;
+  let gpu=row;
+  if(!this.meter.snapshot&&row.gpuMs==null){
+   for(let j=rows.length-2;j>=0;j--)if(rows[j].gpuMs!=null){gpu=rows[j];break}
+  }
+  $('gpuTime').textContent=!this.timer?.ext?'Таймер недоступен':gpu.gpuMs!=null?
+   ms155(gpu.gpuMs)+' · №'+gpu.number:row.gpuRejected?'Замер отклонён':!row.calls?'Нет команд':'Ожидание';
+  $('meterState').textContent=(this.meter.snapshot?'Срез ':'Кадр ')+'№'+row.number
+ }
+ report(){
+  const rows=this.meter.snapshot||this.meter.data,s=stats155(rows);
+  if(!s.n)return '';
+  const avg=(key,list=rows)=>list.reduce((v,r)=>v+r[key],0)/list.length;
+  const d=this.device,c=this.compute;
+  const timed=rows.filter(p=>Number.isFinite(p.gpuMs));
+  const result=[
+   'Кубики v155 · '+(d?'WebGL 2':'Canvas')+' · '+(c?.label||'База'),
+   'SIMD '+(c?.vector?'вкл':'выкл')+' · Worker '+(c?.threaded?'вкл':'выкл')+
+    ' · '+innerWidth+'×'+innerHeight+' · DPR '+devicePixelRatio,
+   'Кадры '+rows[0].number+'–'+rows[s.n-1].number+' · выборка '+s.n+' / 300',
+   'Среднее '+(1000/avg('interval')).toFixed(1)+' FPS · интервал '+ms155(avg('interval')),
+   'Медиана '+ms155(s.median)+' · p95 '+ms155(s.p95)+(s.n<100?' (предварительный)':''),
+   'Дольше 16,7 / 33,3 / 50 мс — '+s.slow.join(' / '),
+   'В среднем за кадр',
+   'Физика '+ms155(avg('simMs'))+' · рисование CPU '+ms155(avg('draw'))+' · ожидание Worker '+ms155(avg('wait')),
+   'WebGL на GPU — '+(!this.timer?.ext?'таймер недоступен':timed.length?
+    ms155(avg('gpuMs',timed))+' по '+timed.length+' из '+s.n+' кадров':'нет достоверных замеров'),
+   'Текстуры '+Math.round(avg('bytes'))+' Б · вызовы WebGL '+avg('calls').toFixed(1)+' · обломки GL '+avg('pieces').toFixed(1),
+   'Режимы и число кадров, в которых они сработали'
+  ];
+  modes155.forEach(([key,attr,name],i)=>{
+   const n=rows.reduce((v,r)=>v+!!(r.usedMask&(1<<i)),0);
+   result.push(name+' ('+key+') — '+(d?.[attr]?'вкл':'выкл')+
+    (this.available(key)?'':' · недоступно')+' · '+n+'/'+s.n)
+  });
+  return result.join('\n')
+ }
+ async copy(){
+  const value=this.report();if(!value)return;
+  const epoch=this.meter.epoch,out=$('gpuMessage'),box=$('gpuClipboard');
+  let done=false;
+  try{await navigator.clipboard.writeText(value);done=true}catch{}
+  if(epoch!==this.meter.epoch)return;
+  if(!done){
+   box.value=value;box.hidden=false;box.focus({preventScroll:true});box.select();
+   try{done=document.execCommand('copy')}catch{}
+   if(done){box.hidden=true;$('gpuCopy').focus({preventScroll:true})}
+  }
+  out.hidden=false;out.textContent=done?'Результат скопирован':'Автокопирование недоступно. Скопируйте выделенный текст.';
+  clearTimeout(this.notice);
+  if(done)this.notice=setTimeout(()=>out.hidden=true,2300)
+ }
+}
+
 class FrameMeter{
  constructor(){
   this.enabled=false;
   this.panel=$('performancePanel');this.canvas=$('frameGraph');
-  this.data=[];this.limit=150;this.keys=['grains','pbd','water','physics','draw','ui'];
+  this.data=[];this.limit=300;this.epoch=0;this.keys=['grains','pbd','water','physics','draw','ui'];
   this.outputs=['msGrains','msPBD','msWater','msPhysics','msDraw','msUI'].map($);
+  this.gpu=new GPUMonitor155(this);
   $('debugTool').onclick=()=>this.toggle(!this.enabled);
   $('meterClose').onclick=()=>this.toggle(false);
   this.sandDetail=$('sandDetail');
@@ -74,11 +369,16 @@ class FrameMeter{
  }
  suspend(){this.pending=null}
  reset(){
+  this.epoch++;
+  this.gpu.reset();
   this.pending=this.snapshot=null;this.data.length=0;this.lastPlot=this.lastText=-Infinity;
-  this.panel.dataset.frozen='false'
+  this.panel.dataset.frozen='false';
+  if(this.enabled&&this.colors)this.plot([],null)
  }
  start(now,sim){
   const begin=performance.now(),p=this.pending;
+  this.pending=null;
+  this.gpu.timer?.poll(this.gpu.sequence+1);
   if(this.metal)this.metal.peak=0;
   if(p&&now>p.time){
    p.interval=now-p.time;
@@ -97,7 +397,8 @@ class FrameMeter{
    bodies:0,pairs:0,wake:0,layer:0,probes:0,candidates:0,reused:0,sleepChecks:0,
    moving:0,support:0,sleeping:0
   }:null;
-  return sim.profile={time:now,begin,water:0,grains:0,pbd:0,physics:0,sand}
+  return sim.profile={time:now,begin,water:0,grains:0,pbd:0,physics:0,sand,
+   epoch:this.epoch,number:++this.gpu.sequence,wait:0}
  }
  // The overlay uses the same packing values as the graph. Arrows are
  // net transfers between sites on the last tick, not particle velocity.
@@ -147,7 +448,9 @@ class FrameMeter{
  }
  end(sim,paintStart,c,zoom){
   const p=sim.profile;sim.profile=null;
-  p.draw=performance.now()-paintStart;
+  if(!this.enabled||!p||p.epoch!==this.epoch)return;
+  p.simMs=p.physics;
+  p.draw=Math.max(0,performance.now()-paintStart-p.wait-(p.infoMs||0));
   if(this.metal){
    const value=Math.round(this.metal.peak*100)+'%';
    if($('metalPeak').textContent!==value)$('metalPeak').textContent=value
@@ -173,7 +476,7 @@ class FrameMeter{
     if(q.locked?.[i])d.sleeping++
    }
   }
-  p.work=performance.now()-p.begin-(p.yieldMs||0);
+  p.work=Math.max(0,performance.now()-p.begin-(p.yieldMs||0)-p.wait);
   p.ui=Math.max(0,p.work-p.draw-p.physics);
   p.physics=Math.max(0,p.physics-p.water-p.grains-p.pbd);
   this.pending=p
@@ -213,7 +516,7 @@ class FrameMeter{
   if(this.sandDetail.open)this.sandReadout(p);
   const ms=v=>v.toFixed(1).replace('.',',');
   $('fpsValue').textContent=p.fps;$('frameMs').textContent=ms(p.interval);
-  $('meterState').textContent=this.snapshot?'Срез':'Кадр';
+  this.gpu.readout(p);
   $('workMs').textContent=ms(p.work);
   $('countBodies').textContent=p.bodies;$('countDrops').textContent=p.drops;
   $('countSand').textContent=p.countSand;$('countPBD').textContent=p.countPBD;

@@ -45,7 +45,8 @@ class EffectBatch {
    this.atlas=g.createTexture();g.bindTexture(g.TEXTURE_2D,this.atlas);
    g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.LINEAR);
    g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MAG_FILTER,g.LINEAR);
-   g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,image)
+   g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,image);
+   if(d.probe155)d.probe155.row.bytes+=4*image.width*image.height
   }else g.bindTexture(g.TEXTURE_2D,this.atlas);
   for(let i=0;i<n*12;i+=12){this.a[i]-=l;this.a[i+1]-=t}
   d.submit(n);d.blit(c,l,t,w,h);d.stats[stat]+=n;
@@ -222,10 +223,11 @@ class SurfaceBatch {
      g.activeTexture(g.TEXTURE0+j);g.bindTexture(g.TEXTURE_2D,d.pages.get(pages[0]).texture)
     }
     g.activeTexture(g.TEXTURE8);g.bindTexture(g.TEXTURE_2D,this.texture);
-    if(hot)g.texSubImage2D(g.TEXTURE_2D,0,0,0,this.right,this.y+this.row,g.RGBA,g.UNSIGNED_BYTE,this.sheet)
+    if(hot)g.texSubImage2D(g.TEXTURE_2D,0,0,0,this.right,this.y+this.row,g.RGBA,g.UNSIGNED_BYTE,this.sheet);
+    if(hot&&d.probe155)d.probe155.row.bytes+=4*this.right*(this.y+this.row)
    }finally{g.activeTexture(g.TEXTURE0)}
    for(let j=0;j<i;j+=12){a[j]-=l;a[j+1]-=t}
-   d.submit(i/12);d.blit(c,l,t,w,h);d.batched+=q.length;d.stats.hot+=hot
+   d.submit(i/12);d.blit(c,l,t,w,h);d.batched+=q.length;d.stats.hot+=hot;d.probe155?.faces(q)
   }
   q.length=0;return true
  }
@@ -278,6 +280,7 @@ class FieldPass {
   return a
  }
  start(w,h,program=this.add){
+  this.d.probe155?.timer.open();
   const g=this.g;
   const field=this.texture('field',0,w,h,g.RGBA32F);
   g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
@@ -299,13 +302,15 @@ class FieldPass {
   g.disable(g.BLEND);
   if(!this.d.begin(prog,w,h))throw Error('Размер слоя');
   g.drawArrays(g.TRIANGLE_STRIP,0,4);
+  if(this.d.probe155)this.d.probe155.row.calls++;
   if(!prog.checked){this.d.check();prog.checked=true}
  }
  finish(){
   const g=this.g;
   g.activeTexture(g.TEXTURE0);g.bindFramebuffer(g.FRAMEBUFFER,null);g.enable(g.BLEND);
   g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
-  g.blendFunc(g.ONE,g.ONE_MINUS_SRC_ALPHA)
+  g.blendFunc(g.ONE,g.ONE_MINUS_SRC_ALPHA);
+  this.d.probe155?.timer.close()
  }
  static run(d,w,h,fn){
   if(w>d.max||h>d.max||!FieldPass.supported(d))return false;
@@ -417,6 +422,7 @@ class GrainPass {
    this.tmp[(disk.span+y)*n+disk.span+x]=disk.values[i]
   }
   g.texSubImage2D(g.TEXTURE_2D,0,this.x,this.y,n,n,g.RED_INTEGER,g.INT,this.tmp);
+  if(this.d.probe155)this.d.probe155.row.bytes+=n*n*4;
   const record={x:this.x,y:this.y};
   this.entries.set(disk,record);this.x+=n;this.row=Math.max(this.row,n);
   return record
@@ -443,7 +449,8 @@ class GrainPass {
   p.texture('ramp',1,256,2,g.RGBA8);
   if(this.lastRamp!==layer.ramp){
    for(const [j,colors] of [layer.ramp,glowRamp].entries()){
-    g.texSubImage2D(g.TEXTURE_2D,0,0,j,256,1,g.RGBA,g.UNSIGNED_BYTE,new Uint8Array(colors.buffer,colors.byteOffset,1024))
+    g.texSubImage2D(g.TEXTURE_2D,0,0,j,256,1,g.RGBA,g.UNSIGNED_BYTE,new Uint8Array(colors.buffer,colors.byteOffset,1024));
+    if(d.probe155)d.probe155.row.bytes+=1024
    }
    this.lastRamp=layer.ramp
   }
@@ -457,6 +464,7 @@ class GrainPass {
   g.uniform1f(this.thermal,heat?heat.step:0);
   if(heat){
    g.texSubImage2D(g.TEXTURE_2D,0,0,0,cols,rows,g.RED,g.FLOAT,heat.sum);
+   if(d.probe155)d.probe155.row.bytes+=cols*rows*4;
    g.uniform4i(this.heatBox,heat.l,heat.t,heat.r,heat.d)
   }
   p.display(this.paint,w,h);

@@ -34,6 +34,7 @@ class FireGL {
   finally{this.leave()}
  }
  enter(){
+  this.device.probe155?.timer.open();
   const g=this.g;
   g.activeTexture(g.TEXTURE0);
   g.pixelStorei(g.UNPACK_ALIGNMENT,1);
@@ -52,7 +53,8 @@ class FireGL {
   g.bindVertexArray(null);g.activeTexture(g.TEXTURE0);
   g.pixelStorei(g.UNPACK_ALIGNMENT,4);
   g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
-  g.enable(g.BLEND);g.enable(g.SCISSOR_TEST)
+  g.enable(g.BLEND);g.enable(g.SCISSOR_TEST);
+  this.device.probe155?.timer.close()
  }
  compile(){
   const g=this.g;
@@ -95,6 +97,7 @@ class FireGL {
   }
   // A full upload with tracking disabled leaves unknown old contents.
   if(a.previous===null){a.previous=data.slice();return this.upload(a,data)}
+  if(this.device.probe155)this.device.probe155.row.usedMask|=128;
   const stride=a===this.flow?4:1,w=a.w*stride;
   const prev=a.previous??=new data.constructor(data.length);
   let l=w,r=0,t=a.h,b=0;
@@ -121,7 +124,9 @@ class FireGL {
   if(w!==a.w)g.pixelStorei(g.UNPACK_ROW_LENGTH,a.w);
   try{
    g.texSubImage2D(g.TEXTURE_2D,0,x,y,w,h,format,type,data,(x+y*a.w)*stride);
-   if(this.device.stats)this.device.stats.bytes+=w*h*(format===g.RGBA_INTEGER||format===g.RGBA?4:1)*data.BYTES_PER_ELEMENT
+   const bytes=w*h*(format===g.RGBA_INTEGER||format===g.RGBA?4:1)*data.BYTES_PER_ELEMENT;
+   if(this.device.stats)this.device.stats.bytes+=bytes;
+   if(this.device.probe155)this.device.probe155.row.bytes+=bytes
   }finally{if(w!==a.w)g.pixelStorei(g.UNPACK_ROW_LENGTH,0)}
  }
  makeTables({eddies,fireSine,fireLUT,smokeLUT}){
@@ -148,6 +153,7 @@ class FireGL {
  }
  draw(prog){
   this.g.drawArrays(this.g.TRIANGLE_STRIP,0,4);
+  if(this.device.probe155)this.device.probe155.row.calls++;
   if(!prog.checked){this.device.check();prog.checked=true}
  }
  // No waiting for a GPU fence in the animation loop. The tile pass asks
