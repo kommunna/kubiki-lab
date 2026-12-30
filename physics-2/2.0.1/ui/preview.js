@@ -1,0 +1,92 @@
+import {W,H} from '../bench/scenes.js';
+import {BOX,POLYGON} from '../core/store.js';
+import {CHUNK} from '../spatial/grid.js';
+
+const clay=['#c96c44','#de8356','#e59a65','#d97b4c'];
+const ochre=['#b17632','#c98a40','#deae57','#96632a'];
+const blue=['#218197','#579eaf','#357f99','#6cb8c0'];
+const tau=2*Math.PI;
+export class Preview {
+  constructor(canvas){
+    this.canvas=canvas;
+    this.ctx=canvas.getContext('2d');
+    this.layer=document.createElement('canvas');
+    this.tiles=false;
+  }
+  dimensions(){return [this.canvas.width,this.canvas.height]}
+  prepare(){
+    const c=this.canvas,w=Math.round(c.getBoundingClientRect().width*devicePixelRatio)||W;
+    if(this.w===w)return;
+    this.w=w;this.version=null;
+    c.width=this.layer.width=w;
+    c.height=this.layer.height=Math.round(w*H/W);
+    const g=this.layer.getContext('2d');
+    g.setTransform(w/W,0,0,c.height/H,0,0);
+    g.fillStyle='#fffcf5';g.fillRect(0,0,W,H);
+    g.fillStyle='#dfd8c9';
+    for(let i=12;i<W;i+=24)for(let j=12;j<H;j+=24)g.fillRect(i,j,2,2);
+  }
+  draw(rt){
+    const s=rt.store;
+    if(this.version===s.version&&(!this.tiles||this.tick===rt.clock.tick))return;
+    const g=this.ctx,sx=this.w/W,sy=this.canvas.height/H,b=s.rigid;
+    g.resetTransform();g.drawImage(this.layer,0,0);
+    for(let i=0;i<b.size;i++){
+      const x=b.x[i],y=b.y[i],r=b.r[i],h=b.halfY[i],a=b.angle[i];
+      const c=Math.cos(a),v=Math.sin(a),shade=(i+(i>>3))&3;
+      g.setTransform(c*sx,v*sy,-v*sx,c*sy,x*sx,y*sy);
+      if(b.shape[i]===POLYGON){
+        const points=s.shapes[b.geometry[i]].points;
+        g.fillStyle='#c97048';g.beginPath();
+        for(let j=0;j<points.length;j+=2)g.lineTo(points[j],points[j+1]);
+        g.closePath();g.fill();
+      }else if(b.shape[i]===BOX){
+        g.fillStyle='#9d5035';g.fillRect(-r,-h,2*r,2*h);
+        g.fillStyle=clay[shade];g.fillRect(-r+.6,-h+.5,2*r-1.6,2*h-2);
+        g.fillStyle='#ffffff55';g.fillRect(-r+.6,-h+.5,2*r-1.6,1.3);
+      }else{
+        g.fillStyle=blue[shade];g.beginPath();g.arc(0,0,r,0,tau);g.fill();
+      }
+    }
+    g.setTransform(sx,0,0,sy,0,0);
+    for(let j=2;j<=3;j++){
+      const p=s.layers[j],palette=j===2?ochre:blue;
+      for(let i=0;i<p.size;i++){
+        g.fillStyle=palette[(i+(i>>3))&3];
+        g.beginPath();g.arc(p.x[i],p.y[i],p.r[i],0,tau);g.fill();
+      }
+    }
+    if(rt.scene.id==='press'){
+      g.strokeStyle='#382f28';g.lineWidth=4;g.setLineDash([9,8]);
+      g.beginPath();g.moveTo(822,570);g.lineTo(1170,570);g.stroke();g.setLineDash([]);
+    }
+    if(this.tiles){
+      const d=rt.index.dirty;
+      g.lineWidth=1/sx;g.strokeStyle='#254d5d88';
+      for(let i=0;i<d.size;i++){
+        const id=d.list[i],x=id%d.cols*CHUNK,y=Math.floor(id/d.cols)*CHUNK;
+        g.fillStyle=d.mask[id]===1?'#e7874128':'#258d9628';
+        g.fillRect(x,y,CHUNK,CHUNK);g.strokeRect(x,y,CHUNK,CHUNK);
+      }
+    }
+    this.version=s.version;this.tick=rt.clock.tick;
+  }
+}
+
+export function graph(c,frames){
+  const w=c.width=Math.round(c.clientWidth*devicePixelRatio);
+  const h=c.height=Math.round(c.clientHeight*devicePixelRatio);
+  const g=c.getContext('2d'),n=Math.max(60,frames.length),dx=w/n;
+  const max=Math.max(25,...frames.map(f=>f.interval))*1.08,sy=h/max;
+  for(let i=0;i<frames.length;i++){
+    const f=frames[i],x=i*dx;
+    let y=h;
+    for(const [color,v] of [['#bc603c',f.tickMs],['#327d83',f.drawMs],['#dfd9c9',f.otherMs]]){
+      g.fillStyle=color;g.fillRect(x,y,dx+.1,-v*sy);y-=v*sy;
+    }
+  }
+  g.beginPath();g.strokeStyle='#534538';g.lineWidth=1.3*devicePixelRatio;
+  frames.forEach((f,i)=>g.lineTo((i+.5)*dx,h-sy*f.interval));g.stroke();
+  g.setLineDash([5*devicePixelRatio,4*devicePixelRatio]);g.strokeStyle='#bd5035';
+  g.beginPath();g.moveTo(0,h-sy*1000/60);g.lineTo(w,h-sy*1000/60);g.stroke();
+}
