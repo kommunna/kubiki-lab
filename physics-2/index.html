@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f1e8">
+<title>Кубики · Physics 2.0.0 · Стенд</title>
+<link rel="stylesheet" href="ui/style.css">
+</head>
+<body>
+<header><div class="wrap bar">
+<svg viewBox="0 0 46 46" width="43" height="43" aria-hidden="true">
+<path fill="#e69a69" d="M23 1 43 12 23 23 3 12Z"/><path fill="#c86540" d="M3 14 22 25V45L3 34Z"/><path fill="#91452f" d="M43 14 24 25V45L43 34Z"/>
+<path stroke="#fff9ee" fill="none" stroke-width="2.4" d="m31 27 5-3v6l-5 3Z"/></svg>
+<strong>Кубики</strong><span class="divider"></span><b>Physics 2.0.0</b>
+<a class="old" href="../versions/v162.1/">Игра v162.1 ↗</a>
+</div></header>
+<main class="wrap">
+<div class="intro"><div><h1>Стенд физики</h1>
+<p>Этап 2.0.0 · Проверка цикла и начальных состояний</p></div>
+<div class="buttons"><button id="run">Запустить серию</button><button id="save" disabled>Скачать JSON</button></div></div>
+<div class="notice"><b>Физика ещё не подключена.</b> Время кадра включает цикл и показ статичного макета. Цель в 60 FPS под нагрузкой пока не проверена.</div>
+<div class="layout">
+<aside><h2>Сценарии <small>09</small></h2>
+<nav id="scenes" aria-label="Сценарии"></nav>
+<label for="seed">Начальное число · seed</label>
+<form id="settings"><input id="seed" required type="number" min="0" max="4294967295" step="1" value="162001"><button id="apply">Задать</button></form>
+</aside>
+<section class="view">
+<div class="title"><h2 id="name">Общая сцена</h2><span id="status" role="status">Запуск…</span></div>
+<p id="note"></p>
+<canvas id="scene" width="1200" height="600" aria-label="Статичный макет исходных данных"></canvas>
+<div class="below"><span id="hash"></span><span id="tick"></span></div>
+<div class="buttons"><button id="single">Измерить сцену</button><button id="pause">Пауза</button></div>
+<progress id="progress" max="1" value="0" hidden></progress>
+</section>
+<section class="stats">
+<div class="title"><h2>Кадр стенда</h2><small>60 Гц</small></div>
+<div id="fps">—</div><div class="caption" id="sample">FPS · макет</div>
+<dl id="values"></dl>
+<details><summary>Этапы шага</summary><dl id="times"></dl></details>
+</section>
+<section class="timeline">
+<div class="title"><h2>Полный интервал кадра</h2><small>Бюджет 16,67 мс</small></div>
+<canvas id="chart" aria-label="Интервалы между началами кадров. Пунктиром отмечен бюджет 16,67 мс."></canvas>
+<div class="legend"><span>Цикл</span><span>Canvas</span><span>Остальное время</span><span>Весь кадр</span></div>
+</section>
+</div>
+<section id="results" hidden><h2>Результаты стенда</h2>
+<p>Физические сценарии ожидают реализации. Все интервалы указаны в мс.</p>
+<div class="scroll"><table><thead><tr><th>Сцена</th><th>Записей</th><th>FPS</th><th>Медиана</th><th>p95</th><th>p99</th><th>Макс.</th><th>Шагов</th><th>Отпечаток</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<footer>Измерение от входа в callback кадра до следующего входа. Прочерк означает, что измерение недоступно.
+<a href="https://github.com/kommunna/kubiki-lab/blob/main/physics-2/README.md">Архитектура и методика</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/physics-2/REPORT.md">Отчёт</a></footer>
+</main>
+<script type="module" src="ui/main.js"></script>
+</body></html>
