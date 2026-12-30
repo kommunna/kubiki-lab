@@ -719,7 +719,11 @@ function stamped(c,b,m,path,detail,w,h,cx,cy,bake=false){
   if(bake&&m.lines?.length)crackLayer(g,b,m,path,m.lines);
   if(stain)Shapes.scorch(g,b,0,true);
   g.restore();
-  owners[slot]=ticket;pages[page].version=ticket;
+  owners[slot]=ticket;
+  const target=pages[page];
+  target.version=ticket;
+  const updates=target.updates??=new Float64Array(cols*rows);
+  updates[slot%(cols*rows)]=ticket;target.cols=cols;target.rows=rows;
   item={atlas,ticket,slot,path,sheet:o.sheet,detail,r,revision:r?.revision,canvas,x,y,bake,f,
    stain,scorchRevision:o.burnRevision,wetFrame:o.wetFrame,
    skin:o.skin,kind:b.label,color:o.color,size:o.patternSize,lines:m?.lines,count:m?.lines?.length,
@@ -2490,57 +2494,36 @@ function fireTone(f,i,j,k,value){
  const excess=value-.65;
  return value-side*excess*(1-1/(1+3.1*excess))
 }
-function firelight(c,particles,s,time,sim){
- let f=flames.get(sim);
- let cells=0,sources=0,active=false;
- for(const b of sim.bodies){
-  const o=b.art;
-  if(o.fire){cells+=o.embers?.size||1;sources++;active=true}
-  else if(smoking(o))active=true
- }
- active=active||particles.some(p=>p.type==='flame')||sim.ashFx?.some(p=>p.k===4);
- if(!active&&!f?.on)return;
- if(!active&&!sim.bodies.length&&!particles.length){flames.delete(sim);return}
- if(!(s>0&&sim.w>0&&sim.h>0&&Number.isFinite(s+sim.w+sim.h+time)))return;
- // World coordinates keep the texture stable under camera zoom.
- const busy=cells>(f?.busy?1250:2200)||!!(f?.busy&&!active);
- // Many simultaneous emitters cover more tiles than a single slab.
- // Retain slab heat dynamics at a fixed spatial resolution.
- const crowded=busy&&(sources>=(f?.crowded?8:14)||!!(f?.crowded&&!active));
-
- const slab=busy&&!crowded&&(cells>(f?.slab?3450:4850)||!!(f?.slab&&!active));
- const budget=plume.pixels;
- const step=Math.max(s/plume.detail,Math.sqrt(sim.w*sim.h/budget),1);
- const W=Math.ceil(sim.w/step)+2,H=Math.ceil(sim.h/step)+2,unit=s/step;
- const reset=!f||time<f.t||time-f.t>.2||f.bodies!==sim.bodies;
- if(reset||f.W!==W||f.H!==H||f.step!==step||f.unit!==unit){
-  const old=f;
-  f=makePlume(sim,W,H,step,s,time);flames.set(sim,f);
-  if(!reset&&(old.busy!==busy||old.crowded!==crowded||old.slab!==slab))carryPlume(f,old)
- }
- f.busy=busy;f.crowded=crowded;f.slab=slab;
- if(time-f.t>1/60-1e-6){
-  const dt=Math.min(.05,time-f.t);f.t=time;
-  // Let the emitter, convergence, colour and air rotate together. Keep
-  // the old wake in world coordinates, even as the driving force fades.
-  const g=sim.engine.gravity,force=Math.hypot(g.x,g.y);
-  const gain=force?Math.min(1.25,1/force):0,keep=f.on?Math.exp(-dt*8):0;
-  let bx=(f.bx||0)*keep-g.x*gain*(1-keep),by=(f.by||0)*keep-g.y*gain*(1-keep);
-  if(Math.abs(bx+g.x*gain)+Math.abs(by+g.y*gain)<.001){bx=-g.x*gain;by=-g.y*gain}
-  f.bx=bx;f.by=by;
-  const gm=Math.hypot(bx,by),gx=gm?bx/gm:0,gy=gm?by/gm:0;
-  const old=f.prev,out=f.next;
-  out.fill(0);
-  fireSources(f,sim,particles,gx,gy,time);
-  const {mask,tw,th,work,live,fed,light,grid,nx,fx,fy}=f;
-  // Cool the field locally, including the wake left by doused wood.
-  for(const p of sim.water.drops)if(!p.fluid){
-   const x=p.x/step+.5,y=p.y/step+.5,r=Math.max(1,unit*.076);
-   for(let j=Math.max(1,Math.ceil(y-r));j<=Math.min(H-2,y+r);j++){
-    const dx=Math.sqrt(Math.max(0,r*r-(j-y)*(j-y)));
-    mask.fill(1,j*W+Math.max(1,Math.ceil(x-dx)),j*W+Math.min(W-1,Math.floor(x+dx)+1))
-   }
+// Only the visual field crosses the renderer boundary. Both modes
+// consume the same CPU source projection, blockers and water stencil.
+const fireTables={fireLUT,smokeLUT,fireSine,eddies};
+function presentCPU(f,l,t,r,b){
+ present(f,l,t,r,b);
+ f.l=2*l;f.u=2*t;f.w=2*(r-l);f.h=2*(b-t);
+ f.ctx.putImageData(f.img,0,0,0,0,f.w+2,f.h+2)
+}
+function detachFire(f,keep){
+ if(!f.gpu)return;
+ const gl=f.gpu;f.gpu=null;
+ try{
+  if(keep){
+   if(gl.restore(f)){
+    if(f.on)presentCPU(f,0,0,f.W-1,f.H-1)
+   }else{f.prev.fill(0);f.live.fill(0);f.light.fill(0);f.on=false}
   }
+ }catch(e){
+  f.prev.fill(0);f.live.fill(0);f.light.fill(0);f.on=false;
+  console.warn('Огонь · восстановление Canvas',e)
+ }finally{gl.dispose()}
+}
+function fireFallback(f,device,e){
+ detachFire(f,true);
+ device.fireFault=true;
+ console.warn('Огонь · Canvas',e);
+ device.onFireFallback?.()
+}
+function transportCPU(f,time,dt,smoke,gm,bx,by){
+  const {W,H,unit,slab,mask,tw,th,work,live,fed,light,grid,nx,fx,fy,prev:old,next:out}=f;
   // Grow only occupied tiles by the maximum back-trace distance.
   // Empty space between two fires never runs the transport kernel.
   const vel=unit*dt,pad=Math.ceil(vel*15/4),heatGain=1-Math.exp(-dt*(slab?8.2:21));
@@ -2572,7 +2555,6 @@ function firelight(c,particles,s,time,sim){
   // texture around the screen origin. At rest use unbiased local drift.
   const drift=Math.max(0,1-gm*2);
   let l=W,r=0,top=H,bottom=0;
-  const smoke=vapour(f,sim,time,dt);
   live.fill(0);light.fill(0);
   for(let ty=0;ty<th;ty++)for(let tx=0;tx<tw;tx++){
    const tile=ty*tw+tx;
@@ -2641,12 +2623,83 @@ function firelight(c,particles,s,time,sim){
    }
   }
   f.prev=out;f.next=old;f.on=l<r;
-  if(f.on){
-   l--;top--;
-   present(f,l,top,r,bottom);
-   f.l=2*l;f.u=2*top;f.w=2*(r-l);f.h=2*(bottom-top);
-   f.ctx.putImageData(f.img,0,0,0,0,f.w+2,f.h+2)
+  if(f.on)presentCPU(f,l-1,top-1,r,bottom)
+}
+function firelight(c,particles,s,time,sim,renderer){
+ if(renderer)renderer.fireDrawn=false;
+ const gpu=renderer&&!renderer.failed&&!renderer.fireFault&&typeof FireGL!=='undefined'?renderer:null;
+ let f=flames.get(sim);
+ let cells=0,sources=0,active=false;
+ for(const b of sim.bodies){
+  const o=b.art;
+  if(o.fire){cells+=o.embers?.size||1;sources++;active=true}
+  else if(smoking(o))active=true
+ }
+ active=active||particles.some(p=>p.type==='flame')||sim.ashFx?.some(p=>p.k===4);
+ if(f?.gpu&&f.gpu.device!==gpu)detachFire(f,true);
+ if(f?.gpu&&f.gpu.expired()){
+  detachFire(f,false);f.on=false;f.live.fill(0);f.prev.fill(0);f.light.fill(0)
+ }
+ if(!active&&!f?.on)return;
+ if(!active&&!sim.bodies.length&&!particles.length){detachFire(f,false);flames.delete(sim);return}
+ if(!(s>0&&sim.w>0&&sim.h>0&&Number.isFinite(s+sim.w+sim.h+time)))return;
+ // World coordinates keep the texture stable under camera zoom.
+ const busy=cells>(f?.busy?1250:2200)||!!(f?.busy&&!active);
+ // Many simultaneous emitters cover more tiles than a single slab.
+ // Retain slab heat dynamics at a fixed spatial resolution.
+ const crowded=busy&&(sources>=(f?.crowded?8:14)||!!(f?.crowded&&!active));
+
+ const slab=busy&&!crowded&&(cells>(f?.slab?3450:4850)||!!(f?.slab&&!active));
+ const budget=plume.pixels;
+ const step=Math.max(s/plume.detail,Math.sqrt(sim.w*sim.h/budget),1);
+ const W=Math.ceil(sim.w/step)+2,H=Math.ceil(sim.h/step)+2,unit=s/step;
+ const reset=!f||time<f.t||time-f.t>.2||f.bodies!==sim.bodies;
+ if(reset||f.W!==W||f.H!==H||f.step!==step||f.unit!==unit){
+  const old=f;
+  f=makePlume(sim,W,H,step,s,time);flames.set(sim,f);
+  const carry=!reset&&(old.busy!==busy||old.crowded!==crowded||old.slab!==slab);
+  if(old)detachFire(old,carry);
+  if(carry)carryPlume(f,old)
+ }
+ f.busy=busy;f.crowded=crowded;f.slab=slab;
+ if(time-f.t>1/60-1e-6){
+  const dt=Math.min(.05,time-f.t);f.t=time;
+  // Let the emitter, convergence, colour and air rotate together. Keep
+  // the old wake in world coordinates, even as the driving force fades.
+  const g=sim.engine.gravity,force=Math.hypot(g.x,g.y);
+  const gain=force?Math.min(1.25,1/force):0,keep=f.on?Math.exp(-dt*8):0;
+  let bx=(f.bx||0)*keep-g.x*gain*(1-keep),by=(f.by||0)*keep-g.y*gain*(1-keep);
+  if(Math.abs(bx+g.x*gain)+Math.abs(by+g.y*gain)<.001){bx=-g.x*gain;by=-g.y*gain}
+  f.bx=bx;f.by=by;
+  const gm=Math.hypot(bx,by),gx=gm?bx/gm:0,gy=gm?by/gm:0;
+  f.next.fill(0);
+  fireSources(f,sim,particles,gx,gy,time);
+  const {mask}=f;
+  // Cool the field locally, including the wake left by doused wood.
+  for(const p of sim.water.drops)if(!p.fluid){
+   const x=p.x/step+.5,y=p.y/step+.5,r=Math.max(1,unit*.076);
+   for(let j=Math.max(1,Math.ceil(y-r));j<=Math.min(H-2,y+r);j++){
+    const dx=Math.sqrt(Math.max(0,r*r-(j-y)*(j-y)));
+    mask.fill(1,j*W+Math.max(1,Math.ceil(x-dx)),j*W+Math.min(W-1,Math.floor(x+dx)+1))
+   }
   }
+  const smoke=vapour(f,sim,time,dt);
+  if(gpu){
+   try{
+    f.gpu??=new FireGL(gpu,f,fireTables);
+    const pad=Math.ceil(unit*dt*15/4),heatGain=1-Math.exp(-dt*(slab?8.2:21));
+    f.gpu.step(f,dt,smoke,pad,heatGain,Math.max(0,1-gm*2),plume)
+   }catch(e){fireFallback(f,gpu,e)}
+  }
+  if(!f.gpu)transportCPU(f,time,dt,smoke,gm,bx,by)
+ }
+ if(f.on&&gpu&&!gpu.fireFault){
+  try{
+   // Switching to WebGL while paused imports the existing CPU field
+   // directly. Do not advance it, respawn particles or consume a tick.
+   f.gpu??=new FireGL(gpu,f,fireTables);
+   f.gpu.paint(c,f);return
+  }catch(e){fireFallback(f,gpu,e)}
  }
  if(!f.on)return;
  c.save();c.imageSmoothingEnabled=true;c.globalAlpha=1;
@@ -2774,7 +2827,7 @@ function draw(c,sim,preview,metal,renderer=null){
   c.strokeStyle='rgba(255,154,38,'+(.65-r.t*1.65)+')';c.lineWidth=2+s*(.39-r.t)*.32;
   c.beginPath();c.arc(r.x,r.y,s*(.42+7*r.t),0,Math.PI*2);c.stroke()
  }
- firelight(c,particles,s,sim.t,sim);
+ firelight(c,particles,s,sim.t,sim,renderer);
  for(const b of bodies)if(b.art.carbon?.progress)evaporate(c,b,sim);
  if(sim.ashFx?.length)drawCinders(c,sim);
  for(let p of particles){

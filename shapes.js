@@ -4185,10 +4185,24 @@ function recordFibre(buf,i,u,v,z,t,angle,co,si,seed,m,stages,index){
  }
  if(buf.live[index]!==item){buf.live[index]=item;buf.planned=false}
 }
-function prepareGlow(b){
- return thermalLayer(null,b,fuelMask(b),false)
+function prepareGlow(b,renderer){
+ return thermalLayer(null,b,fuelMask(b),false,renderer)
 }
-function thermalLayer(c,b,m,compact){
+// Cache material samples, never a bitmap of the moving piece. Descendants
+// using the same grain board may share a sample at the same source cell.
+// Exact float64 heat and moisture keys keep gradual drying continuous.
+const materialBoards=new WeakMap();
+function materialBoard(grain,stages){
+ let a=materialBoards.get(grain);
+ if(!a||stages.some((v,i)=>v!==a.stages[i])){
+  const n=grain.length/2;
+  a={stages:stages.slice(),age:new Float64Array(n),wet:new Float64Array(n),
+   kind:new Uint8Array(n),ink:new Uint32Array(n)};
+  materialBoards.set(grain,a)
+ }
+ return a
+}
+function thermalLayer(c,b,m,compact,renderer){
  const o=b.art,w=m.right-m.left,h=m.bottom-m.top;
  if(!w||!h)return;
  const dry=o.quenched?.size&&!o.temper&&!o.damp?.size&&!o.fire;
@@ -4262,6 +4276,10 @@ function thermalLayer(c,b,m,compact){
   }
   buf.grain=board.values
  }
+ // Layers are cleared above even on a partial hit. A removed cell, a
+ // hole or a quenched edge cannot leave its old pigment in the image.
+ const board=renderer&&reuse&&pixels.buffer?materialBoard(buf.grain,stages):null;
+ const words=board?new Uint32Array(pixels.buffer,pixels.byteOffset,w*h):null;
  function pigment(i,t,lit){
   const j=Y(i),col=i-j*stride;
   const k=reuse?2*((j-rect.top)*gw+col-rect.left):0;
@@ -4274,24 +4292,32 @@ function thermalLayer(c,b,m,compact){
    if(reuse){buf.grain[k]=z;buf.grain[k+1]=strand}
   }
   if(lit&&fibres&&t>=stages[2]&&z>=.77)recordFibre(buf,i,col,j,z,t,angle,co,si,seed,m,stages,count++);
+  const wet=o.damp?.get(i)||0;
+  const at=4*((j-m.top)*w+col-m.left);
+  const cell=k>>1,kind=lit?2:1;
+  if(board&&board.kind[cell]===kind&&board.age[cell]===t&&board.wet[cell]===wet){
+   words[at>>2]=board.ink[cell];renderer.materialHits++;return
+  }
   const x=Math.min(1,Math.max(0,t+.21*t*(1-t)*(strand+z-.5)));
   let n=0;
   while(n<4&&x>stages[n+1])n++;
   const f=(x-stages[n])/(stages[n+1]-stages[n]),a=scorchInks[n],b=scorchInks[n+1];
-  const wet=o.damp?.get(i)||0;
   const glow=lit?Math.max(0,1-sq((t-.62)/.33))*(.21+.53*z+.18*strand):0;
-  const at=4*((j-m.top)*w+col-m.left);
   pixels[at]=a[0]+(b[0]-a[0])*f+glow*134;
   pixels[at+1]=a[1]+(b[1]-a[1])*f+glow*27+wet*8;
   pixels[at+2]=a[2]+(b[2]-a[2])*f+wet*20;
-  pixels[at+3]=a[3]+(b[3]-a[3])*f+wet*66
+  pixels[at+3]=a[3]+(b[3]-a[3])*f+wet*66;
+  if(board){
+   board.age[cell]=t;board.wet[cell]=wet;board.kind[cell]=kind;board.ink[cell]=words[at>>2]
+  }
  }
  if(o.quenched)for(const [i,t] of o.quenched)pigment(i,t,false);
  if(o.fire&&o.embers)for(const [i,age] of o.embers)pigment(i,age/life,true);
  if(fibres&&buf.live.length!==count){buf.live.length=count;buf.planned=false}
  // Compare the actual RGBA tiles. Wetting, cooling or a receding
  // frontier can dirty a previously empty patch too.
- if(!tuning.undo1&&w*h>4096&&((o.embers?.size||0)+(o.quenched?.size||0))*2<w*h&&image.data.buffer){
+ if(!tuning.undo1&&image.data.buffer&&w*h>4096&&
+    (renderer||((o.embers?.size||0)+(o.quenched?.size||0))*2<w*h)){
   const values=new Uint32Array(pixels.buffer,pixels.byteOffset,w*h);
   let prev=buf.upload;
   if(!prev){buf.upload=values.slice();g.putImageData(image,0,0)}
@@ -4426,7 +4452,7 @@ function scorch(c,b,time=0,materialSpace=false,crowded=false,renderer=null){
  const compact=false; // Always retain pores, glowing strokes and charcoal.
  if(o.charred?.size&&!compact)charcoal(c,b,m,time);
  if(o.temper||o.damp?.size||o.quenched?.size||o.fire&&o.embers){
-  if(!renderer?.glow(c,b,m))thermalLayer(c,b,m,compact)
+  if(!renderer?.glow(c,b,m))thermalLayer(c,b,m,compact,renderer)
  }
  if(o.carbon?.node)Ash.cracks(c,b,m);
  if(!o.fire&&o.focus&&o.heat>.01){

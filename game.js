@@ -1506,6 +1506,7 @@ function updateRenderer(){
  $('renderInfo').dataset.gl=String(active);
  $('renderMode').textContent=active?'WebGL 2':'Canvas · v146';
  $('renderWork').textContent='';
+ $('fireInfo').hidden=true;
  lastRenderInfo=-Infinity;
  meter.reset()
 }
@@ -1521,6 +1522,7 @@ function switchRenderer(enable,initial=false){
  if(enable){
   try{
    woodDevice??=new WoodGL(rendererError);
+   woodDevice.onFireFallback=()=>toast('Огонь отрисовывается через Canvas',3200);
    woodRenderer=woodDevice
   }catch(e){rendererError(e.message);return}
  }else woodRenderer=null;
@@ -1570,6 +1572,9 @@ function frame(now){
  Art.draw(ctx,sim,hover&&mouse?{...mouse,kind:hover}:null,clock&&meter.metal,woodRenderer);
  if(clock&&woodRenderer&&!meter.snapshot&&now-lastRenderInfo>=200){
   lastRenderInfo=now;
+  const status=woodRenderer.fireFault?'Canvas':woodRenderer.fireDrawn?'GPU':'—';
+  $('fireInfo').hidden=false;
+  $('fireInfo').textContent='Огонь · '+status+'　 Ячеек из кеша · '+woodRenderer.materialHits;
   $('renderWork').textContent='Грани '+woodRenderer.batched+' · Волокна '+woodRenderer.marks
  }
  if(tool==='magnet'&&mouse&&(!gesture||gesture.mode==='shelf'))Art.range(ctx,mouse,sim.size*defaultOptions.radius,zoom);

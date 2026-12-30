@@ -14,8 +14,7 @@ const css=read('style.css').replace(/url\((vendor\/[^)]+)\)/g,(_,file)=>{
 const notice=file=>'<!--\n'+read('vendor/'+file).replace(/[ \t]+$/gm,'').replaceAll('--','- -')+'\n-->\n';
 const matter=notice('Matter-LICENSE.txt');
 const font=notice('Nunito-OFL.txt')+
- '<a hidden download="Nauryz-License.pdf" href="data:application/pdf;base64,'+
- fs.readFileSync('vendor/Nauryz-License.pdf').toString('base64')+'">Nauryz · Лицензия</a>';
+ '<!-- Nauryz font license · https://github.com/kommunna/kubiki-lab/blob/main/vendor/Nauryz-License.pdf -->\n';
 function inline(file,source){
  const code=read(path.join(path.dirname(file),source));
  new vm.Script(code,{filename:source});
@@ -33,7 +32,7 @@ function buildStudy(source){
   .replace(/<script src="([^"?]+)[^"]*"><\/script>/g,(_,src)=>inline(source,src))
 }
 const study=buildStudy(test);
-if(scripts.length!==25||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
+if(scripts.length!==26||[page,study].some(x=>/<script [^>]*src=/.test(x)))throw Error('Unresolved script');
 fs.mkdirSync(folder);
 fs.writeFileSync(path.join(folder,game),page);
 fs.writeFileSync(path.join(folder,'test.html'),study);

@@ -103,8 +103,33 @@ class WoodGL {
    g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE)
   }else g.bindTexture(g.TEXTURE_2D,t.texture);
   if(t.version!==page.version){
-   g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,page.canvas);
-   this.check();t.version=page.version
+   // A cut usually changes a few slots. Leave other material samples
+   // resident. All intervening updates are kept even across Canvas mode.
+   const slots=page.updates,w=1024/page.cols,h=1024/page.rows;
+   let dirty=0;
+   if(t.version>=0&&slots&&!this.fullPages){
+    for(const stamp of slots)if(stamp>t.version)dirty++
+   }
+   let partial=dirty>0&&dirty*3<slots.length;
+   if(partial){
+    try{
+     for(let i=0;i<slots.length;i++)if(slots[i]>t.version){
+      const x=i%page.cols*w,y=Math.floor(i/page.cols)*h;
+      g.pixelStorei(g.UNPACK_SKIP_PIXELS,x);g.pixelStorei(g.UNPACK_SKIP_ROWS,y);
+      g.texSubImage2D(g.TEXTURE_2D,0,x,y,w,h,g.RGBA,g.UNSIGNED_BYTE,page.canvas)
+     }
+     if(g.getError()!==g.NO_ERROR)partial=false
+    }catch{partial=false}
+    finally{
+     g.pixelStorei(g.UNPACK_SKIP_PIXELS,0);g.pixelStorei(g.UNPACK_SKIP_ROWS,0)
+    }
+    if(!partial)this.fullPages=true
+   }
+   if(!partial){
+    g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,page.canvas);
+    this.check()
+   }
+   t.version=page.version
   }
  }
  enqueue(c,item,page){
@@ -159,7 +184,7 @@ class WoodGL {
  // overlapping shards cannot paint into a neighbour's clip. Sorting only
  // affects placement in scratch space, never order on the world canvas.
  prepare(c,bodies,filled,shapes){
-  this.batched=this.marks=0;this.tiles.clear();
+  this.materialHits=this.batched=this.marks=0;this.tiles.clear();
   if(this.failed||c.globalAlpha!==1||c.globalCompositeOperation!=='source-over')return;
   const view=c.getTransform();
   if(view.a!==view.d||view.b||view.c||view.a<=0)return;
@@ -171,7 +196,7 @@ class WoodGL {
       o.fade!=null||filled.has(body)||o.relax?.elastic)continue;
    const scale=view.a*o.s/shapes.N;
    if(scale<.6||scale>32)continue;
-   const heat=shapes.prepareGlow(body);
+   const heat=shapes.prepareGlow(body,this);
    if(!heat?.marks?.length)continue;
    capacity+=heat.marks.length;
    jobs.push({body,heat,scale})
