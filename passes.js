@@ -517,7 +517,7 @@ void main(){
  }
  bool below=xy.y+seal>=origin.z?cover>0:coverage(p+ivec2(0,seal))>=54.;
  float alpha=cover>=68||(closeAbove&&light<=24&&below)?1.:float(max(0,cover-36)*8)/255.;
- vec3 rgb=round(texelFetch(ramp,ivec2(clamp(125+tone+light,0,255),0),0).rgb*255.);
+ vec3 rgb=round(texelFetch(ramp,ivec2(clamp(173+tone,0,255),0),0).rgb*255.);
  if(thermal>0.&&all(greaterThanEqual(xy,heatBox.xy))&&all(lessThan(xy,heatBox.zw))){
   vec2 u=vec2(xy)/thermal,f=fract(u);ivec2 k=ivec2(u)+2;
   float v=mix(mix(texelFetch(heat,k,0).r,texelFetch(heat,k+ivec2(1,0),0).r,f.x),

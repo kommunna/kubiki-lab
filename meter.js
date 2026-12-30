@@ -152,7 +152,7 @@ class GPUMonitor155{
  }
  available(key){
   const d=this.device;
-  if(!d||d.failed)return false;
+  if(!d||d.failed||key==='shadows')return false;
   if((key==='sparse'||key==='smoke')&&d.fireFault)return false;
   return key!=='smoke'&&key!=='fields'||this.fields
  }
@@ -162,8 +162,8 @@ class GPUMonitor155{
    const b=this.buttons[i],[key,attr,name]=modes155[i],on=!!this.device?.[attr],ok=this.available(key);
    const used=!!(row?.usedMask&(1<<i));
    const state=!ok?'na':!on?'off':used?'used':'on';
-   const label=!ok?(on?'Вкл · недоступно':'Недоступно'):!on?'Выкл':used?'Работает':'Вкл · ожидание';
-   if(!ok)missing=true;
+   const label=key==='shadows'?'Отключено в v158.1':!ok?(on?'Вкл · недоступно':'Недоступно'):!on?'Выкл':used?'Работает':'Вкл · ожидание';
+   if(!ok&&key!=='shadows')missing=true;
    // An unsupported option requested by ?gpu=all can still be deselected.
    b.disabled=!ok&&!on;
    if(b.dataset.state!==state||b.getAttribute('aria-pressed')!==String(on)){
@@ -265,7 +265,7 @@ class GPUMonitor155{
   const d=this.device,c=this.compute;
   const timed=rows.filter(p=>Number.isFinite(p.gpuMs));
   const result=[
-   'Кубики v157 · '+(d?'WebGL 2':'Canvas')+' · '+(c?.label||'База'),
+   'Кубики v158.1 · '+(d?'WebGL 2':'Canvas')+' · '+(c?.label||'База'),
    'SIMD '+(c?.vector?'вкл':'выкл')+' · Worker '+(c?.threaded?'вкл':'выкл')+
     ' · '+innerWidth+'×'+innerHeight+' · DPR '+devicePixelRatio,
    'Кадры '+rows[0].number+'–'+rows[s.n-1].number+' · выборка '+s.n+' / 300',

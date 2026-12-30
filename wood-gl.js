@@ -46,7 +46,7 @@ class WoodGL {
   // The comparison runs cut traffic dramatically but didn't show a
   // repeatable frame-time win for the CPU diff on the software driver.
   this.sparse=test('sparse')&&!flags.has('full');
-  this.fx=test('fx');this.shadows=test('shadows');
+  this.fx=test('fx');this.shadows=false;
   this.projectGL=test('project');this.hot=test('hot');this.solids=test('solids');
   this.vapour=test('smoke');this.fields=test('fields')
  }

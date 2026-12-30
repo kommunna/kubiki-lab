@@ -1103,7 +1103,7 @@ function shadeSand(layer,regions){
    for(let i=y*w+l,end=y*w+r;i<end;i++){
     const packed=pixels[i],coverage=packed&65535,above=depth[i];
     if(!(packed|above)){depth[i+w]=0;continue}
-    const light=sandLight[above],tone=125+(packed>>16)+light;
+    const light=sandLight[above],tone=173+(packed>>16);
     const col=layer.ramp[Math.max(0,Math.min(255,tone))];
     if(coverage>=68){
      depth[i+w]=(above<<1)|1;
@@ -1419,8 +1419,9 @@ function repaintSand(layer,rows,grains,left,top,right,bottom,device){
    }else if(layer.depth)addSand(pixels,w,x,y,disk);
    else drawDisk(pixels,w,x,y,disk)
   }
-  if(kernel)shadePacked(layer,regions);
-  else if(layer.depth)shadeSand(layer,regions);
+  // The packed colour pass bakes in directional shadows. Keep SIMD
+  // stamping, and resolve colour separately from the pore mask.
+  if(layer.depth)shadeSand(layer,regions);
   if(layer.heat?.active)tintHeat(layer,regions);
   if(full)uploadRegion(layer,x0,y0,x1-x0,y1-y0);
   else for(const {l,t,r,d} of regions)uploadSand(layer,l,t,r-l,d-t)
@@ -3103,24 +3104,7 @@ function drawBase(c,sim,metal,renderer,work){
   stats.bytes=stats.hot=stats.fx=stats.shadow=stats.smoke=stats.fields=stats.acid=0
  }
  const cpu=globalThis.paint157;
- cpu?.push('shadows');
- const gpuFloor=renderer?.shadows&&EffectBatch.run(renderer,c,bodies.length,'shadow',sparkStamp,pass=>{
-  for(const b of bodies){
-   const {x,y}=b.position,s=b.art.s,dist=h-y-s/2;
-   if(dist<=s*2)pass.add(1,x,h,s*1.35,Math.max(4,s*.17),0,0x614528,(b.art.fade??1)*.22*Math.max(.1,1-dist/(s*2)))
-  }
- });
  const view157=c.getTransform();
- if(!gpuFloor){
- c.save();c.fillStyle=shadowInk157(c,false);
- for(const b of bodies){
-  const {x,y}=b.position,s=b.art.s,dist=h-y-s/2;if(dist>s*2)continue;
-  c.setTransform(view157);c.translate(x,h);c.scale(s*1.35,Math.max(4,s*.17));c.globalAlpha=(b.art.fade??1)*.22*Math.max(.1,1-dist/(s*2));
-  c.fillRect(-1,-1,2,2)
- }
- c.restore()
- }
- cpu?.pop();
  // The smoothed surface can extend slightly past the collision boundary.
  // Opaque solids cover it, including rotated and partially erased shapes.
  fluids(c,sim.water,sim.t,renderer);
@@ -3222,10 +3206,7 @@ function drawBase(c,sim,metal,renderer,work){
  faceQueue=null;renderer?.flush(c);renderer?.end();
  if(ordered!==bodies)ordered.length=0;
  filled.clear();skip.clear();
- cpu?.push('shadows');
- if(!renderer?.shadows||!EffectBatch.run(renderer,c,sim.engine?.pairs?.list?.length,'shadow',sparkStamp,
-    pass=>contactShade(c,sim,pass)))contactShade(c,sim);
- cpu?.pop();cpu?.push('grains');
+ cpu?.push('grains');
  // The solver still sees one bed. A new material needs only a finish.
  const q=sim.pbd,sandStats=sim.profile?.sand;
  const sandStart=sandStats&&performance.now();

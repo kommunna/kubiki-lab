@@ -121,12 +121,47 @@ function project(j,r,k){
   }
  }
 }
+// Single-body mouse joint. The anchor is attached to material and
+// rotates with the body. Project the spring error into translation and
+// spin with the inverse effective mass of the point (not the centre).
+function swivel(g,dt,iterations){
+ const part=g.parts[0],b=part.b,j=part.joint,q=j.pointB;
+ part.cx=part.cy=part.ca=0;
+ if(b.isStatic||dt<=0)return;
+ const h=dt/Runtime.delta;
+ rotate(q,b.angle-j.angleB);j.angleB=b.angle;
+ const dx=j.pointA.x-b.position.x-q.x,dy=j.pointA.y-b.position.y-q.y;
+ const gain=1-Math.pow(1-j.stiffness,iterations*h);
+ const ex=dx*gain,ey=dy*gain;
+ const denom=b.inverseMass+(q.x*q.x+q.y*q.y)*b.inverseInertia;
+ const torque=denom?(q.x*ey-q.y*ex)*b.inverseInertia/denom:0;
+ // Bound spring-induced rotation during a fast flick. A central pickup
+ // has no lever, yet a contact on one end can still rotate the body.
+ const step=.24*h,turn=Math.max(-step,Math.min(step,torque));
+ const oldX=q.x,oldY=q.y;
+ rotate(q,turn);
+ // Exact chord compensates the finite rotation at the grabbed point.
+ const u=ex+oldX-q.x,v=ey+oldY-q.y;
+ const imp=b.constraintImpulse;
+ imp.x+=u;imp.y+=v;imp.angle+=turn;
+ b.position.x+=u;b.position.y+=v;b.angle+=turn;
+ j.angleB=b.angle;
+ part.dx=-q.x;part.dy=-q.y;part.cx=u;part.cy=v;part.ca=turn;
+ const prev=b.positionPrev,drag=Math.pow(1-j.damping,h);
+ const vx=(b.position.x-prev.x)*drag,vy=(b.position.y-prev.y)*drag;
+ const speed=Math.min(1,g.speed*h/(Math.hypot(vx,vy)||1));
+ b.velocity.x=vx*speed;b.velocity.y=vy*speed;
+ prev.x=b.position.x-b.velocity.x;prev.y=b.position.y-b.velocity.y;
+ const spin=(b.angle-b.anglePrev)*Math.pow(.965,h);
+ b.angularVelocity=spin;b.anglePrev=b.angle-spin
+}
 class Solver{
  constructor(){this.rows=new Float64Array(0)}
  // A world point with a prescribed orientation has a closed form for N
  // projections. Solve the translation of a selection in one shared frame.
  // This transient row never enters World, the persistent joint list or undo.
  pointer(g,dt,iterations,first){
+  if(g.swivel)return swivel(g,dt,iterations);
   const h=dt/Runtime.delta,parts=g.parts;
   let x=0,y=0,mass=0;
   for(const part of parts){
@@ -173,6 +208,9 @@ class Solver{
   }
  }
  solve(bodies,links,dt,iterations,frame,grip){
+  // Let contacts have the last word. Leave the second pass for links
+  // intact and never subtract the transient mouse impulse twice.
+  if(grip?.swivel&&frame===undefined)grip=null;
   // The residual correction decays even after the last pin is removed.
   let warm=false;
   for(let i=0;i<bodies.length;i++){

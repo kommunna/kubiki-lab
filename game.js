@@ -1469,6 +1469,7 @@ window.addEventListener('keydown',e=>{
   return
  }
  if(e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
+ if(e.code==='KeyH'){e.preventDefault();toggleGrip();return}
  if(e.code==='KeyI'||e.code==='KeyT'){
   e.preventDefault();flipCompute148(e.code==='KeyI');return
  }
@@ -1540,6 +1541,22 @@ $('renderer').onclick=()=>switchRenderer(!woodRenderer);
 const renderChoice=new URLSearchParams(location.search).get('renderer')||read('woodRenderer147');
 switchRenderer(renderChoice!=='canvas',true);
 const params148=new URLSearchParams(location.search);
+const gripButton=$('gripMode');
+function showGrip(){
+ const free=sim.freeGrip;
+ gripButton.setAttribute('aria-pressed',String(free));
+ gripButton.title=(free?'Свободный захват · вернуть жёсткий':'Жёсткий захват · разрешить вращение')+' (H)';
+ gripButton.querySelector('span').textContent=free?'Свободный':'Жёсткий'
+}
+function toggleGrip(){
+ sim.setFreeGrip(!sim.freeGrip);
+ remember('grip1581',sim.freeGrip?'free':'fixed');
+ showGrip();
+ toast(sim.freeGrip?'Свободный захват · предмет вращается вокруг точки захвата':'Жёсткий захват · угол зафиксирован',1800)
+}
+const gripChoice=params148.get('grip');
+sim.setFreeGrip((['free','fixed'].includes(gripChoice)?gripChoice:read('grip1581'))!=='fixed');
+gripButton.onclick=toggleGrip;showGrip();
 function option148(k){
  const value=params148.get(k);
  // Preserve explicit choices, including the saved off state.

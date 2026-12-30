@@ -2283,7 +2283,11 @@ function moveBeam(sim,b,r,cutting,faces){
 }
 // Chips are visual only. Use a deterministic fan and the local velocity
 // at the lip. Do not consume the random sequence of the simulation.
+// v158.1: suppress decorative wood flecks at the source. Keep all
+// fracture decisions, physical pieces, joints and ash production intact.
+const woodChipEffects=false;
 function splinters(sim,point,angle,s,velocity,count,fibre){
+ if(!woodChipEffects)return;
  const size=count>5?1:.64;
  const speed=Math.hypot(velocity.x,velocity.y),carry=Math.min(60,s*5/(speed||1));
  const seed=point.x*.031+point.y*.013;
@@ -2519,6 +2523,7 @@ function crushedChip(sim,b,m,masks){
 // Sample the missing material itself. A fan of light, short-lived grains
 // carries its mass and local motion without adding any rigid contacts.
 function sawdust(sim,chip,hit,m,center,velocity,spin,angle,size,mass){
+ if(!woodChipEffects)return;
  const n=Math.min(2100-sim.particles.length,Math.round(9+chip.cells.size*.5));
  if(n<=0)return;
  const co=Math.cos(angle),si=Math.sin(angle),d=size/N;

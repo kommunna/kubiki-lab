@@ -574,7 +574,7 @@ class ActiveAreas {
 }
 class Sandbox{
  constructor(w,h,size,notify=()=>{}){
-  this.pointer={...pointer};
+  this.pointer={...pointer};this.freeGrip=true;
   this.engine=Rigid.create({reuseContacts:true,enableSleeping:true,positionIterations:9,velocityIterations:7,constraintIterations:6});
   this.engine.gravity.y=.9;
   this.areas=this.engine.areas=new ActiveAreas(this);
@@ -1593,7 +1593,28 @@ class Sandbox{
   const waiting=wake150(this,parts,interactive,true);
   this.grab={parts,members:new Map(parts.map(p=>[p.b,p])),target,hit:{},pins:new Set(),
    x:p.x,y:p.y,fromX:p.x,fromY:p.y,vx:0,vy:0,last:time,pending:false,
-   lastX:p.x,lastY:p.y,steps:1,goal:{},lastTravel:0,waiting}
+   lastX:p.x,lastY:p.y,steps:1,goal:{},lastTravel:0,waiting};
+  this.configureGrip(this.grab)
+ }
+ setFreeGrip(on){
+  this.freeGrip=!!on;
+  if(this.grab)this.configureGrip(this.grab)
+ }
+ configureGrip(g){
+  const part=g.parts[0],b=part?.b;
+  // Multiple selection is a shared translation. Sensors and pinned
+  // objects keep their editor behaviour.
+  g.swivel=!!(this.freeGrip&&g.parts.length===1&&!b.isSensor&&!b.isStatic);
+  if(!b||g.parts.length!==1)return;
+  const j=part.joint;
+  if(j.angleB!==b.angle){
+   const a=b.angle-j.angleB,c=Math.cos(a),s=Math.sin(a),q=j.pointB,x=q.x;
+   q.x=x*c-q.y*s;q.y=x*s+q.y*c;
+   part.dx=-q.x;part.dy=-q.y;j.angleB=b.angle
+  }
+  part.angle=b.angle;
+  j.angularStiffness=g.swivel?0:this.pointer.angularStiffness;
+  gripSize(part)
  }
  take150(b){
   this.unpack(b);Sleeping.set(b,false);
@@ -1630,13 +1651,22 @@ class Sandbox{
    return
   }
   g.parts[i]=gripPart(piece,mark,g.target,this.pointer);
-  g.members.set(piece,g.parts[i])
+  g.members.set(piece,g.parts[i]);this.configureGrip(g)
  }
  // Restrict only the requested translation, never move a neighbour.
  // Static contours get a hard stop, moving ones a finite contact interval.
  // A second sweep covers a change of direction along an oblique wall.
  guide(g,edit=false,goal=g){
   const config=this.pointer,hit=g.hit,pins=g.pins,plan=goal===g&&!edit;
+  // A rotated tool has different extents and its material anchor moves
+  // with it. Refresh even between two CCD slices of the same tick.
+  if(g.swivel&&g.parts.length){
+   const part=g.parts[0],b=part.b;
+   if(part.joint.angleB!==b.angle)this.configureGrip(g);
+   if(part.angle!==b.angle&&part.mesh===b.art.mesh&&part.scale===b.art.s){
+    gripSize(part);part.angle=b.angle
+   }
+  }
   pins.clear();
   for(const j of this.lab.joints)if(!j.bodyA)pins.add(j.bodyB);
   let left=-Infinity,right=Infinity,top=-Infinity,bottom=Infinity;
@@ -2098,8 +2128,14 @@ class Sandbox{
  throwGroup(g,k){
   for(const {b} of g.parts){
    if(b.isStatic||b.pocket)continue;
-   Body.setAngularVelocity(b,0);
-   Body.setVelocity(b,{x:g.vx*k,y:g.vy*k});
+   if(!g.swivel){
+    Body.setAngularVelocity(b,0);
+    Body.setVelocity(b,{x:g.vx*k,y:g.vy*k})
+   }else if(this.paused){
+    Body.setAngularVelocity(b,0);Body.setVelocity(b,{x:0,y:0})
+   }
+   // The free joint already produced the centre velocity and spin.
+   // Replacing either with mouse speed loses pendulum motion on release.
    b.art.thrown=b.speed>this.size*.38
   }
  }
