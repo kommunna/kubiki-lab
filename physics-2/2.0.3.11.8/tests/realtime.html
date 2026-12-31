@@ -1,0 +1,23 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Сравнение укладок</title>
+<style>
+*{box-sizing:border-box}body{max-width:1120px;padding:0 16px;margin:18px auto;background:#f5f1e8;color:#292d2a;font:15px/1.45 system-ui}
+a{color:#176568}h1{font-size:clamp(21px,3vw,30px);margin:10px 0 0}p{margin:6px 0 12px}
+button{border:0;background:#176568;color:white;border-radius:7px;padding:10px 16px;font:bold 14px system-ui;cursor:pointer;margin-right:12px}
+button:disabled{opacity:.55}canvas{display:block;width:min(100%,800px);aspect-ratio:2;margin:16px auto;border-radius:10px}
+section,pre{overflow:auto}table{width:100%;font-variant-numeric:tabular-nums;border-collapse:collapse;white-space:nowrap}td,th{padding:7px;text-align:right;border-bottom:1px solid #d5cdbc}td:nth-child(-n+2),th:nth-child(-n+2){text-align:left}tbody tr:nth-child(even){background:#dcece5}
+small{display:block;margin:10px 0}summary{cursor:pointer}
+</style>
+<a href="../?scene=dense&seed=112005">← К стенду</a>
+<h1>Обработка контактов · 11.7 / 11.8</h1>
+<p>Свободный захват · 60 Гц · seed 112005. Оставьте вкладку открытой. Падение до 480-го такта. Перед каждым перемешиванием 36 тактов прогрева. Затем три серии с чередованием версий. В каждом прогоне 5 с перемешивания и 120 тактов после отпускания.</p>
+<button id="go">Сравнить</button><span id="state" role="status">Готов к запуску</span>
+<canvas id="scene" width="800" height="400"></canvas>
+<section><table><thead><tr><th>Сцена</th><th>Движок</th><th>FPS</th><th>p95</th><th>Пауза</th><th>Шаг ср.</th><th>Шаг p95</th><th>Темп</th><th>Лаг в движении</th><th>Путь</th><th>Смены Y</th><th>Среднее |ΔY|</th><th>Detect</th><th>PairMs</th><th>Neighbors</th><th>&gt;50 мс</th><th>&gt;100 мс</th></tr></thead><tbody></tbody></table></section>
+<small>Интервалы и шаг в мс. Detect включает PairMs. Время этапов в мс за такт. Последние два столбца показывают число долгих кадров. Лаг и путь куба в px. Смены Y — развороты при двух последовательных смещениях больше 0,1 px по модулю. При падении в таблице показаны такты 361–480, в JSON также доступны такты 110–229, после отпускания — только новые движения. Среднее |ΔY| за последние 30 тактов в px на куб за такт.</small>
+<h2>Перекрытия после падения</h2>
+<section><table><thead><tr><th>Версия</th><th>Такт</th><th>Выборка</th><th>Тел</th><th>&gt; 2 px</th><th>&gt; 4 px</th><th>Макс., px</th><th>Сбоку &gt; 2 px</th><th>Сбоку макс., px</th></tr></thead><tbody id="depth"></tbody></table></section>
+<small>Каждое тело учитывается один раз по худшей паре. Внизу — центр в пределах 14 px от пола. Исходный ряд — 40 кубиков, стартовавших ниже других.</small>
+<details><summary>Измерения</summary><pre></pre></details>
+<p><a href="../README.md">Методика</a> · <a href="../Matter-LICENSE.txt">Matter.js 0.20.0 · MIT</a></p>
+<script type="module" src="compare.js"></script></html>
