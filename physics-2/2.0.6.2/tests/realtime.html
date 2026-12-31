@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Сравнение материалов</title>
+<link rel="stylesheet" href="../ui/style.css">
+<style>
+.scroll{overflow-x:auto}table{white-space:nowrap}td,th{font-variant-numeric:tabular-nums;padding:.38em .6em}#scene{width:100%;height:auto}
+main{padding:20px 0}section{margin-top:16px}canvas{max-width:800px;margin-inline:auto}
+pre{overflow:auto}#state{color:#235d4a}summary{margin-top:12px}
+</style>
+<main class="wrap">
+<a href="../">← К игре</a>
+<div class="intro"><h1>Сравнение материалов</h1>
+<button id="run">Сравнить версии</button></div>
+<p>2.0.6.1 и 2.0.6.2 · Matter · seed 112005</p>
+<label for="case">Сцена</label>
+<select id="case">
+<option value="wood300">300 деревянных блоков · три перемешивания</option>
+<option value="wood1000">1000 деревянных блоков</option>
+<option value="debris">Общий удар по 1000 блокам</option>
+<option value="iron1000">1000 железных блоков</option>
+<option value="pile1000">1000 кубиков</option>
+<option value="all">Три сцены отчёта</option>
+</select>
+<p>В каждой версии захват движется по заданным тактам. Укладка и успокоение проходят без отрисовки и не входят в FPS. Оставьте вкладку открытой. На слабом устройстве старая версия может надолго занять процессор.</p>
+<section><b id="state" role="status">Готов к запуску</b>
+<canvas id="scene" width="800" height="400"></canvas>
+<div class="scroll"><table>
+<thead><tr><th>Сцена</th><th>Версия</th><th>FPS</th><th>p95</th><th>Макс.</th><th>мс / шаг</th>
+<th>Пары</th><th>CCD</th><th>Геометрия</th><th>Рисование</th><th>Темп</th><th>Лаг, px</th>
+<th>Тела</th><th>Раскол</th><th>&gt;2 / &gt;5 px</th><th>МиБ</th><th>Обломки / щепки / в пыль</th></tr></thead>
+<tbody></tbody></table></div>
+<p>Интервалы кадра и рисование в мс на кадр. Физика, пары, CCD и геометрия в мс на шаг. Для 300 блоков последний столбец показывает после каждого прохода число обломков, число щепок среди них и сколько щепок рассыпалось с начала теста. Проверка пересечений выполняется в конце движения. Обе версии получают одни и те же команды.</p>
+<details><summary>JSON измерений</summary><pre></pre></details>
+</section>
+</main>
+<script type="module">
+import {compare} from './compare.js';
+const button=document.querySelector('button'),status=document.querySelector('#state');
+const canvas=document.querySelector('canvas'),rows=document.querySelector('tbody'),output=document.querySelector('pre');
+let interrupted=false;
+document.addEventListener('visibilitychange',()=>{if(document.hidden)interrupted=true});
+async function next(){
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  if(interrupted)throw Error('Вкладка была скрыта. Запустите сравнение заново.');
+}
+button.onclick=async()=>{
+  interrupted=false;button.disabled=true;rows.replaceChildren();output.textContent='';
+  const results=[];
+  try{
+    const id=document.getElementById('case').value;
+    const names={wood300:'Дерево · 300',pile1000:'Кубики',wood1000:'Дерево · 1000',debris:'Обломки',iron1000:'Железо'};
+    const queue=id==='all'?['wood300','iron1000','pile1000']:[id];
+    for(const scene of queue)for(const old of [true,false]){
+      status.textContent=(results.length+1)+' / '+2*queue.length+' · '+names[scene]+' · '+(old?'2.0.6.1':'2.0.6.2');
+      await next();
+      const a=await compare(scene,old,canvas,next);
+      results.push(a);
+      const line=rows.insertRow();
+      for(const v of [names[scene],a.version,a.fps,a.p95,a.max,a.physics,a.per.pairMs,a.per.guardMs,a.per.geometryMs,a.draw,
+        a.speed.toFixed(1)+'%',a.lag,a.count,a.split?.ms??'—',a.pressed.two+' / '+a.pressed.five,a.bytes/1048576,a.history.map(h=>[h.fragments,h.tiny,h.dust].join(' / ')).join(' → ')||'—'])
+        line.insertCell().textContent=typeof v==='number'&&!Number.isInteger(v)?v.toFixed(2):v;
+      output.textContent=JSON.stringify(results,null,2);
+    }
+    status.textContent='Готово';
+  }catch(error){status.textContent=error.message}
+  finally{button.disabled=false}
+};
+</script></html>
