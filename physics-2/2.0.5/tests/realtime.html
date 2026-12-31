@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Сравнение геометрии</title>
+<link rel="stylesheet" href="../ui/style.css">
+<style>
+main{padding:20px 0}section{margin-top:16px}canvas{max-width:800px;margin-inline:auto}
+pre{overflow:auto}#state{color:#235d4a}summary{margin-top:12px}
+</style>
+<main class="wrap">
+<a href="../">← К игре</a>
+<div class="intro"><h1>Проверка геометрии</h1>
+<button id="run">Сравнить версии</button></div>
+<p>2.0.4.2 и 2.0.5 · Matter · seed 112005</p>
+<label for="case">Сцена</label>
+<select id="case">
+<option value="combs">Две гребёнки по 299 элементов</option>
+<option value="shards">600 выпуклых осколков</option>
+<option value="pile1000">1000 кубиков</option>
+</select>
+<p>В каждой версии захват движется по заданным тактам. Укладка и успокоение проходят без отрисовки и не входят в FPS. Оставьте вкладку открытой. На слабом устройстве старая версия может надолго занять процессор.</p>
+<section><b id="state" role="status">Готов к запуску</b>
+<canvas id="scene" width="800" height="400"></canvas>
+<div class="scroll"><table>
+<thead><tr><th>Версия</th><th>FPS</th><th>p95</th><th>Макс.</th><th>мс / шаг</th>
+<th>Пары частей / шаг</th><th>Темп</th><th>Лаг, px</th><th>&gt;2 / &gt;5 при отпускании</th>
+<th>&gt;2 / &gt;5 в конце</th><th>Активно в конце</th></tr></thead>
+<tbody></tbody></table></div>
+<p>Время указано в мс. Пересечения измеряются в пикселях по конечной позе каждой пары. После отпускания гребёнки движутся ещё 60 тактов без гравитации, остальные сцены — 240 тактов с гравитацией.</p>
+<details><summary>JSON измерений</summary><pre></pre></details>
+</section>
+</main>
+<script type="module">
+import {compare} from './compare.js';
+const button=document.querySelector('button'),status=document.querySelector('#state');
+const canvas=document.querySelector('canvas'),rows=document.querySelector('tbody'),output=document.querySelector('pre');
+let interrupted=false;
+document.addEventListener('visibilitychange',()=>{if(document.hidden)interrupted=true});
+async function next(){
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  if(interrupted)throw Error('Вкладка была скрыта. Запустите сравнение заново.');
+}
+button.onclick=async()=>{
+  interrupted=false;button.disabled=true;rows.replaceChildren();output.textContent='';
+  const results=[];
+  try{
+    const id=document.getElementById('case').value;
+    for(const old of [true,false]){
+      status.textContent=(results.length+1)+' / 2 · '+(old?'2.0.4.2':'2.0.5');
+      await next();
+      const a=await compare(id,old,canvas,next);
+      results.push(a);
+      const line=rows.insertRow();
+      for(const v of [a.version,a.fps,a.p95,a.max,a.physics,a.parts,a.speed.toFixed(1)+'%',a.lag,
+        a.pressed.two+' / '+a.pressed.five,a.rest.two+' / '+a.rest.five,a.after.active])
+        line.insertCell().textContent=typeof v==='number'&&!Number.isInteger(v)?v.toFixed(2):v;
+      output.textContent=JSON.stringify(results,null,2);
+    }
+    status.textContent='Готово';
+  }catch(error){status.textContent=error.message}
+  finally{button.disabled=false}
+};
+</script></html>
