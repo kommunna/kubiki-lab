@@ -1,0 +1,7 @@
+{
+  "name": "kubiki-physics-2",
+  "version": "2.0.3-11",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node tests/compare.js"}
+}
