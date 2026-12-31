@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Сравнение масштаба</title>
+<link rel="stylesheet" href="../ui/style.css">
+<style>
+main{padding:20px 0}section{margin-top:16px}canvas{max-width:800px;margin-inline:auto}
+pre{overflow:auto}#state{color:#235d4a}summary{margin-top:12px}
+</style>
+<main class="wrap">
+<a href="../">← К игре</a>
+<div class="intro"><h1>Проверка масштаба</h1>
+<button id="run">Сравнить версии</button></div>
+<p>11.9.1 и 2.0.4 · Matter · кубики 20 × 20 px · seed 112005</p>
+<p>По одному проходу каждого размера. Укладка занимает одинаковое число тактов для обеих версий.
+Затем в реальном времени идут покой, подъём, перемешивание и отпускание. Держите вкладку открытой.</p>
+<section><b id="state" role="status">Готов к запуску</b>
+<canvas id="scene" width="800" height="400"></canvas>
+<div class="scroll"><table>
+<thead><tr><th>Сцена</th><th>Версия</th><th>Фаза</th><th>FPS</th><th>p95</th><th>Макс.</th>
+<th>мс / шаг</th><th>Темп</th><th>Лаг, px</th><th>Активно</th><th>Спят</th><th>МиБ</th></tr></thead>
+<tbody></tbody></table></div>
+<p>Интервалы в мс. Активность показана на конец фазы. В покое считаются вызовы кадра, включая повторное использование готового изображения.</p>
+<details><summary>JSON всех измерений</summary><pre></pre></details>
+</section>
+</main>
+<script type="module">
+import {compare} from './scale.js';
+const button=document.querySelector('button'),status=document.querySelector('#state');
+const canvas=document.querySelector('canvas'),rows=document.querySelector('tbody'),output=document.querySelector('pre');
+let interrupted=false;
+document.addEventListener('visibilitychange',()=>{if(document.hidden)interrupted=true});
+async function next(){
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  if(interrupted)throw Error('Вкладка была скрыта. Запустите сравнение заново.');
+}
+button.onclick=async()=>{
+  interrupted=false;button.disabled=true;rows.replaceChildren();output.textContent='';
+  const results=[];
+  try{
+    for(const n of [1000,2000,5000])for(const old of n===2000?[false,true]:[true,false]){
+      status.textContent=(results.length+1)+' / 6 · '+n+' кубиков · '+(old?'11.9.1':'2.0.4');
+      await next();
+      const test=await compare(n,old,canvas,next);
+      results.push(test);
+      for(const [key,name] of Object.entries({rest:'Покой',local:'Подъём',stir:'Перемешивание',release:'Отпускание'})){
+        const a=test[key],line=rows.insertRow();
+        for(const v of [n,test.version,name,a.fps,a.p95,a.max,a.physics,a.speed.toFixed(1)+'%',
+          a.lag||'—',n-a.asleep,a.asleep,a.memory/1048576]){
+          line.insertCell().textContent=typeof v==='number'&&!Number.isInteger(v)?v.toFixed(2):v;
+        }
+      }
+      output.textContent=JSON.stringify(results,null,2);
+    }
+    status.textContent='Готово';
+  }catch(error){status.textContent=error.message}
+  finally{button.disabled=false}
+};
+</script></html>
