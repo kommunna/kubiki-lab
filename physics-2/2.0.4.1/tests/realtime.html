@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Сравнение масштаба</title>
+<link rel="stylesheet" href="../ui/style.css">
+<style>
+main{padding:20px 0}section{margin-top:16px}canvas{max-width:800px;margin-inline:auto}
+pre{overflow:auto}#state{color:#235d4a}summary{margin-top:12px}
+</style>
+<main class="wrap">
+<a href="../">← К игре</a>
+<div class="intro"><h1>Проверка масштаба</h1>
+<button id="run">Сравнить версии</button></div>
+<p>2.0.4 и 2.0.4.1 · Matter · кубики 20 × 20 px · seed 112005</p>
+<label for="case">Проверка</label>
+<select id="case">
+<option value="1000 ideal">1000 · Перемешивание</option>
+<option value="1000 offset">1000 · Сдвиг рядов</option>
+<option value="2000 offset">2000 · Сдвиг рядов</option>
+<option value="5000 offset">5000 · Сдвиг рядов</option>
+<option value="5000 ideal">5000 · Локальный захват</option>
+</select>
+<p>Один прогон каждой версии. После укладки выполняется подъём кубика, в первом сценарии также перемешивание. После отпускания движок проходит ещё 600 тактов без отрисовки. На слабом устройстве подготовка и проверка сна могут занять время. Держите вкладку открытой.</p>
+<section><b id="state" role="status">Готов к запуску</b>
+<canvas id="scene" width="800" height="400"></canvas>
+<div class="scroll"><table>
+<thead><tr><th>Сцена</th><th>Версия</th><th>Фаза</th><th>FPS</th><th>p95</th><th>Макс.</th>
+<th>мс / шаг</th><th>Рисование</th><th>Темп</th><th>Лаг, px</th><th>Активно</th><th>Спят</th><th>Спят +600</th><th>Такт сна</th></tr></thead>
+<tbody></tbody></table></div>
+<p>Интервалы в мс. Активность показана на конец фазы. Такт сна отсчитывается от отпускания. Прочерк означает, что часть тел остаётся активной.</p>
+<details><summary>JSON всех измерений</summary><pre></pre></details>
+</section>
+</main>
+<script type="module">
+import {compare} from './scale.js';
+const button=document.querySelector('button'),status=document.querySelector('#state');
+const canvas=document.querySelector('canvas'),rows=document.querySelector('tbody'),output=document.querySelector('pre');
+let interrupted=false;
+document.addEventListener('visibilitychange',()=>{if(document.hidden)interrupted=true});
+async function next(){
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  if(interrupted)throw Error('Вкладка была скрыта. Запустите сравнение заново.');
+}
+button.onclick=async()=>{
+  interrupted=false;button.disabled=true;rows.replaceChildren();output.textContent='';
+  const results=[];
+  try{
+    const [size,layout]=document.getElementById('case').value.split(' ');
+    const n=Number(size);
+    for(const old of [true,false]){
+      status.textContent=(results.length+1)+' / 2 · '+n+' кубиков · '+(old?'2.0.4':'2.0.4.1');
+      await next();
+      const test=await compare(n,old,canvas,next,layout);
+      results.push(test);
+      for(const [key,name] of Object.entries({local:'Подъём',stir:'Перемешивание'})){
+        const a=test[key];if(!a)continue;
+        const line=rows.insertRow();
+        for(const v of [n,test.version,name,a.fps,a.p95,a.max,a.physics,a.draw,a.speed.toFixed(1)+'%',
+          a.lag||'—',n-a.asleep,a.asleep,test.after.asleep,test.after.sleepTick??'—']){
+          line.insertCell().textContent=typeof v==='number'&&!Number.isInteger(v)?v.toFixed(2):v;
+        }
+      }
+      output.textContent=JSON.stringify(results,null,2);
+    }
+    status.textContent='Готово';
+  }catch(error){status.textContent=error.message}
+  finally{button.disabled=false}
+};
+</script></html>
