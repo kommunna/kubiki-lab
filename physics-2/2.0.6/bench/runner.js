@@ -1,5 +1,5 @@
 import {fingerprint} from './scenes.js';
-import {History,finish,sample,summarize} from './metrics.js';
+import {History,finish,sample,summarize} from './metrics.js?v=206b';
 
 // Runs are bounded by simulation ticks, independent of display refresh.
 // The terminal tick is part of the fixture. Live playback has no terminal tick.

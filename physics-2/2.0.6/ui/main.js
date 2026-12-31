@@ -2,8 +2,8 @@ import {pile} from '../bench/load.js';
 import {BOX,CUBE} from '../core/store.js';
 import {Runtime} from '../core/runtime.js';
 import {scenes as standard,DEFAULT_SEED} from '../bench/scenes.js';
-import {Runner,PROTOCOL} from '../bench/runner.js';
-import {summarize} from '../bench/metrics.js';
+import {Runner,PROTOCOL} from '../bench/runner.js?v=206b';
+import {summarize} from '../bench/metrics.js?v=206b';
 import {Preview,graph} from './preview.js';
 
 const $=id=>document.getElementById(id);
