@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f1e8">
+<title>Кубики · Physics 2.0.3.11.5 · Стенд</title>
+<link rel="stylesheet" href="ui/style.css">
+</head>
+<body>
+<header><div class="wrap bar">
+<svg viewBox="0 0 46 46" width="43" height="43" aria-hidden="true">
+<path fill="#e69a69" d="M23 1 43 12 23 23 3 12Z"/><path fill="#c86540" d="M3 14 22 25V45L3 34Z"/><path fill="#91452f" d="M43 14 24 25V45L43 34Z"/>
+<path stroke="#fff9ee" fill="none" stroke-width="2.4" d="m31 27 5-3v6l-5 3Z"/></svg>
+<strong>Кубики</strong><span class="divider"></span><b>Physics 2.0.3.11.5</b>
+<a class="old" href="../../versions/v162.1/">Игра v162.1 ↗</a>
+</div></header>
+<main class="wrap">
+<div class="intro"><div><h1>Стенд физики</h1>
+<p>Этап 2.0.3.11.5 · Matter · стабилизация опор · 6 / 4 / 2 · фиксированный шаг 60 Гц</p></div>
+<div class="buttons"><button id="run">Запустить серию</button><button id="save" disabled>Скачать JSON</button></div></div>
+<div class="notice"><b>Перетащите тело мышью или пальцем.</b> Свободный захват позволяет ему поворачиваться, жёсткий сохраняет угол. Для группы выделите тела с Shift или кнопкой «Выбор».</div>
+<div class="layout">
+<aside><h2>Сценарии <small>14</small></h2>
+<nav id="scenes" aria-label="Сценарии"></nav>
+<label for="seed">Начальное число · seed</label>
+<form id="settings"><input id="seed" required type="number" min="0" max="4294967295" step="1" value="162001"><button id="apply">Задать</button></form>
+</aside>
+<section class="view">
+<div class="title"><h2 id="name">Общая сцена</h2><span id="status" role="status">Запуск…</span></div>
+<p id="note"></p>
+<canvas id="scene" width="1200" height="600" aria-label="Движение тел и частиц"></canvas>
+<div class="below"><span id="hash"></span><span id="tick"></span></div>
+<div class="buttons"><button id="single">Измерить сцену</button><button id="pause">Пауза</button><button id="tiles" aria-pressed="false" title="Показать обновлённые участки за последний шаг">Участки</button></div>
+<div class="buttons grips"><button id="grip" aria-pressed="true">Захват · свободный</button><button id="select" aria-pressed="false">Выбор</button><button id="again">Сначала</button></div>
+<div class="buttons grips modes" role="group" aria-label="Решатель столкновений">
+<b>Решатель</b>
+<button data-solver="matter" aria-pressed="true">Matter · адаптация</button>
+<button data-solver="game" aria-pressed="false">Game Physics</button>
+<button data-solver="classic" aria-pressed="false">Классика 2.0.3.5</button>
+<button data-solver="pgs" aria-pressed="false">PGS 2.0.3.6</button>
+<button data-solver="network" aria-pressed="false">PGS 2.0.3.7</button>
+<button data-solver="soft2" aria-pressed="false">Гибрид ×2</button>
+<button data-solver="soft4" aria-pressed="false">Гибрид ×4</button>
+</div>
+<small>Меняйте решатель прямо во время игры. Для одинакового старта нажмите «Сначала».</small>
+<progress id="progress" max="1" value="0" hidden></progress>
+</section>
+<section class="stats">
+<div class="title"><h2>Кадр стенда</h2><small>60 Гц</small></div>
+<div id="fps">—</div><div class="caption" id="sample">FPS · стенд</div>
+<dl id="values"></dl>
+<details><summary>Этапы за кадр</summary><dl id="times"></dl></details>
+</section>
+<section class="timeline">
+<div class="title"><h2>Полный интервал кадра</h2><small>Бюджет 16,67 мс</small></div>
+<canvas id="chart" aria-label="Интервалы между началами кадров. Пунктиром отмечен бюджет 16,67 мс."></canvas>
+<div class="legend"><span>Цикл</span><span>Canvas</span><span>Остальное время</span><span>Весь кадр</span></div>
+</section>
+</div>
+<section id="results" hidden><h2>Результаты стенда</h2>
+<p>Интервалы кадра в мс. Индекс, поиск и счётчики приведены в среднем на один шаг.</p>
+<div class="scroll"><table><thead><tr><th>Сцена</th><th>Записей</th><th>FPS</th><th>Медиана</th><th>p95</th><th>p99</th><th>Макс.</th><th>Индекс, мс</th><th>Поиск, мс</th><th>Проверок</th><th>Пар</th><th>Шагов</th><th>Отпечаток</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<footer>Измерение от входа в callback кадра до следующего входа. Прочерк означает, что измерение недоступно.
+<a href="tests/realtime.html">Сравнение в браузере</a><a href="../2.0.3.11.4/">Стенд 2.0.3.11.4</a><a href="../2.0.3.11.3/">Стенд 2.0.3.11.3</a><a href="../2.0.3.11.2/">Стенд 2.0.3.11.2</a><a href="../2.0.3.11.1/">Стенд 2.0.3.11.1</a><a href="../2.0.3.11/">Стенд 2.0.3.11</a><a href="../2.0.3.10/">Стенд 2.0.3.10</a><a href="../2.0.3.9/">Стенд 2.0.3.9</a><a href="../2.0.3.8/">Стенд 2.0.3.8</a><a href="../2.0.3.7/">Стенд 2.0.3.7</a><a href="../2.0.3.6/">Стенд 2.0.3.6</a><a href="../2.0.3.5/">Стенд 2.0.3.5</a><a href="../2.0.3.4/">Стенд 2.0.3.4</a><a href="../2.0.3.3/">Стенд 2.0.3.3</a><a href="../2.0.3.2/">Стенд 2.0.3.2</a><a href="../2.0.3.1/">Стенд 2.0.3.1</a><a href="../2.0.3/">Стенд 2.0.3</a><a href="../2.0.2.1/">Стенд 2.0.2.1</a><a href="../2.0.2/">Стенд 2.0.2</a><a href="../2.0.1/">Стенд 2.0.1</a><a href="../">Стенд 2.0.0</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/physics-2/2.0.3.11.5/README.md">Архитектура и методика</a><a href="Matter-LICENSE.txt">Matter.js · MIT</a><a href="https://github.com/kommunna/kubiki-lab/blob/main/physics-2/2.0.3.11.5/REPORT.md">Отчёт</a></footer>
+</main>
+<script type="module" src="ui/main.js"></script>
+</body></html>
