@@ -1,0 +1,21 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Первый захват</title>
+<style>
+*{box-sizing:border-box}body{max-width:1120px;padding:0 16px;margin:18px auto;background:#f5f1e8;color:#292d2a;font:15px/1.45 system-ui}
+a{color:#176568}h1{font-size:clamp(21px,3vw,30px);margin:10px 0 0}p{margin:6px 0 12px}
+button{border:0;background:#176568;color:white;border-radius:7px;padding:10px 16px;font:bold 14px system-ui;cursor:pointer;margin-right:12px}
+button:disabled{opacity:.55}canvas{display:block;width:min(100%,800px);aspect-ratio:2;margin:16px auto;border-radius:10px}
+section,pre{overflow:auto}table{width:100%;font-variant-numeric:tabular-nums;border-collapse:collapse;white-space:nowrap}td,th{padding:7px;text-align:right;border-bottom:1px solid #d5cdbc}td:nth-child(-n+2),th:nth-child(-n+2){text-align:left}tbody tr:nth-child(even){background:#dcece5}
+small{display:block;margin:10px 0}summary{cursor:pointer}
+</style>
+<a href="../?scene=dense&seed=112005">← К стенду</a>
+<h1>Первый захват и перемешивание · 11.8 / 11.9</h1>
+<p>1000 кубиков · Matter · свободный захват · 60 Гц · seed 112005</p>
+<p>Оставьте вкладку открытой. Версии чередуются три раза. Перед каждым движением идут 36 тактов укладки, затем курсор движется по заданному маршруту 5 секунд.</p>
+<button id="go">Сравнить</button><span id="state" role="status">Готов к запуску</span>
+<canvas id="scene" width="800" height="400"></canvas>
+<section><table><thead><tr><th>Серия</th><th>Версия</th><th>FPS</th><th>p95</th><th>Макс.</th><th>&gt;50 мс</th><th>&gt;100 мс</th><th>Темп</th><th>Лаг, px</th><th>Шаг ср.</th><th>Первые 15</th><th>Пары ср.</th></tr></thead><tbody></tbody></table></section>
+<small>Время в мс. «Первые 15» — суммарное время первых 15 шагов при движении по часам. Из-за разной частоты кадров положение курсора на каждом шаге может различаться. Для проверки с одинаковыми командами см. методику.</small>
+<details><summary>Измерения</summary><pre></pre></details>
+<p><a href="../README.md">Методика</a> · <a href="../Matter-LICENSE.txt">Matter.js 0.20.0 · MIT</a></p>
+<script type="module" src="compare.js"></script></html>
