@@ -36,7 +36,7 @@ export function summarize(rows){
   perStep.candidates=rows.reduce((sum,r)=>sum+r.candidates,0)/rows.length;
   return {...stats,speed,droppedMsTotal,wallMs,perStep,frames:rows.length,steps,fps:1000/stats.interval.mean,
     overBudget:rows.filter(r=>r.interval-BUDGET>Math.max(1e-7,4*Number.EPSILON*Math.abs(r.start||0))).length,
-    physicsStepMs:steps&&stats.physicsMs?rows.reduce((sum,r)=>sum+r.physicsMs,0)/steps:null};
+    physicsStepMs:steps?stats.tickMs.mean*rows.length/steps:null};
 }
 
 // Live graph has a bounded history. A measured run retains every frame.
