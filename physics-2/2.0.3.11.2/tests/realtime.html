@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кубики · Частота обновления Canvas</title>
+<style>
+body{color:#262c29;background:#f5f1e8;font:15px/1.5 system-ui;margin:1.5rem auto;max-width:1120px;padding:0 12px}
+a{color:#14696d}button{background:#176568;color:white;padding:.7rem 1rem;border:none;border-radius:6px;cursor:pointer}
+button:disabled{opacity:.6}section{overflow:auto}table{border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%}
+td,th{white-space:nowrap;padding:.45rem;text-align:right;border-bottom:1px solid #d5cdbc}
+td:first-child,th:first-child{text-align:left}iframe{display:block;width:1100px;height:790px;border:none;transform-origin:top left;pointer-events:none}
+#screen{overflow:hidden;margin-top:12px}pre{overflow:auto}
+</style>
+<a href="../?scene=dense&seed=112005">← К стенду</a>
+<h2>Частота обновления Canvas · Game Physics</h2>
+<p>Свободный захват · seed 112005 · 2 секунды на прогон после подготовки. Оставьте вкладку открытой. 
+Курсор движется по времени браузера. Интервалы в мс, отставание в px. Максимум включает паузу в конце окна. Затраты за такт даны в среднем и на пике.</p>
+<button id="go">Сравнить версии</button> <span id="status"></span>
+<section><table><thead><tr><th>Сцена</th><th>Версия</th><th>FPS</th><th>p95</th><th>Макс.</th><th>Шаги ср. / пик</th><th>Темп</th><th>Отставание</th><th>Сброс, мс</th></tr></thead><tbody></tbody></table></section>
+<section><table id="work"><thead><tr><th>Сцена</th><th>Версия</th><th>Такты</th><th>Шаг, мс</th><th>Раунды CCD</th><th>Обработки тел</th><th>Строки коррекции</th></tr></thead><tbody></tbody></table></section>
+<div id="screen"></div>
+<details><summary>Измерения</summary><pre></pre></details>
+<script type="module">
+const $=q=>document.querySelector(q),go=$('#go'),status=$('#status'),screen=$('#screen');
+let frame,queue,results,watch;
+function finish(message){
+  clearTimeout(watch);screen.replaceChildren();screen.style.height='';frame=null;status.textContent=message;go.disabled=false;
+}
+function next(){
+  if(!queue.length)return finish('Готово');
+  const [scene,v]=queue.shift();
+  status.textContent=scene+' · '+v+' · '+(results.length+1)+' / 4';
+  frame=document.createElement('iframe');
+  frame.title='Текущая сцена';
+  frame.src='frame.html?seed=112005&grip=free&solver=game&scene='+scene+'&v='+v;
+  const scale=Math.min(1,screen.clientWidth/1100);
+  frame.style.transform='scale('+scale+')';screen.style.height=790*scale+'px';
+  screen.replaceChildren(frame);
+  watch=setTimeout(()=>finish('Нет ответа от сцены'),30000);
+}
+addEventListener('message',e=>{
+  if(!frame||e.source!==frame.contentWindow||e.origin!==location.origin)return;
+  const r=e.data;
+  if(r.error)return finish(r.error);
+  if(!r.scene)return;
+  clearTimeout(watch);frame.remove();frame=null;
+  results.push(r);$('pre').textContent=JSON.stringify(results,null,2);
+  const tr=$('tbody').insertRow();
+  for(const v of [r.scene,r.v,r.fps,r.p95??'—',r.max,r.steps+' / '+r.peak,r.speed+' %',r.lag,r.dropped])tr.insertCell().textContent=v;
+  const work=$('#work tbody').insertRow();
+  for(const v of [r.scene,r.v,r.ticks,...['ms','ccd','visits','rows'].map(k=>{
+    const a=r.costs[k];return a?a.avg+' / '+a.peak:'—';
+  })])work.insertCell().textContent=v;
+  next();
+});
+go.onclick=()=>{
+  go.disabled=true;results=[];$('#work tbody').replaceChildren();$('tbody').replaceChildren();$('pre').textContent='';
+  queue=['dense','press'].flatMap(scene=>['2.0.3.11.1','2.0.3.11.2'].map(v=>[scene,v]));next();
+};
+if(location.search==='?run=1')go.click();
+</script></html>
