@@ -1350,6 +1350,10 @@ button:active{transform:scale(.94)}
     <div title="Все шаги симуляции за кадр, включая жидкости и сыпучие">Вся физика <b id="gpuSim">—</b></div>
     <div title="Время отрисовки на основном потоке за вычетом ожидания Worker">Рисование CPU <b id="gpuCPU">—</b></div>
     <div title="Остаток ожидания ответа после параллельной отрисовки">Ждём Worker <b id="gpuWait">—</b></div>
+    <div title="Переходы между разными страницами текстур в очереди / после группировки. Первая привязка в кадре не считается сменой.">Смены страниц <b id="gpuPages">—</b></div>
+    <div title="Копирования из WebGL и его снимков / все переходы между холстами WoodGL, включая раздачу с 2D-листа нагрева.">Переносы GL / всего <b id="gpuBlits">—</b></div>
+    <div title="Сумма площадей исходных прямоугольников, включая повторные копирования.">Скопировано <b id="gpuArea">—</b></div>
+    <div title="Размер вспомогательного WebGL-холста в пикселях устройства.">Буфер GL <b id="gpuBuf">—</b></div>
     <div class="gpuElapsed" title="Последний готовый асинхронный замер команд WebGL. Не входит в сумму CPU.">WebGL на GPU <b id="gpuTime">—</b></div>
    </div>
    <div id="gpuCounts">
@@ -1773,13 +1777,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 <script src="game/contours.js"></script>
 <script src="game/sim.js"></script>
-<script src="game/art.js"></script>
+<script src="game/art.js?wood=2"></script>
 <script src="game/catalog.js"></script>
 <script src="game/journal.js"></script>
-<script src="game/meter.js"></script>
-<script src="game/woodgl.js"></script>
-<script src="game/firegl.js"></script>
-<script src="game/passes.js"></script>
+<script src="game/meter.js?wood=2"></script>
+<script src="game/woodgl.js?wood=2"></script>
+<script src="game/firegl.js?wood=2"></script>
+<script src="game/passes.js?wood=2"></script>
 <script src="game/skin.js"></script>
 <script src="game/compute.js"></script>
 <script type="module">

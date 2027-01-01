@@ -14,8 +14,9 @@ class WoodGL {
    e.preventDefault();this.fail('Потерян контекст WebGL 2')
   });
   this.max=Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
+  this.highW=this.highH=this.underused=0;
   this.configure(new URLSearchParams(location.search).get('gpu'));
-  this.pages=new WeakMap();
+  this.pages=new WeakMap();this.sprites=new Map();
   this.faces=[];this.tiles=new Map();this.jobs=[];this.jobPool=[];this.projected=[];
   this.data=new Float32Array(12*256);
   // Use one conventional per-vertex stream as well as the instances.
@@ -42,6 +43,8 @@ class WoodGL {
  configure(option){
   const flags=new Set((option||'').split(','));
   const test=k=>flags.has('all')||flags.has(k);
+  // A/B control for the pre-batching renderer. Independent of hot/solids.
+  this.multi=!flags.has('single');
   this.stage=!flags.has('direct');
   this.tight=!flags.has('square');
   // The comparison runs cut traffic dramatically but didn't show a
@@ -79,9 +82,12 @@ class WoodGL {
   const g=this.gl,c=this.canvas;
   if(this.failed||w>this.max||h>this.max)return false;
   this.probe155?.timer.open();
+  this.highW=Math.max(w,this.highW);this.highH=Math.max(h,this.highH);
   if(w>c.width||h>c.height){
-   c.width=Math.min(this.max,Math.max(c.width,Math.ceil(w/128)*128));
-   c.height=Math.min(this.max,Math.max(c.height,Math.ceil(h/128)*128));
+   // Setting even an unchanged dimension can discard the drawing buffer.
+   const unit=this.multi?32:128;
+   if(w>c.width)c.width=Math.min(this.max,Math.ceil(w/unit)*unit);
+   if(h>c.height)c.height=Math.min(this.max,Math.ceil(h/unit)*unit);
    this.check();
    if(g.drawingBufferWidth!==c.width||g.drawingBufferHeight!==c.height)throw Error('Размер буфера WebGL 2')
   }
@@ -90,16 +96,24 @@ class WoodGL {
   g.useProgram(program.p);g.uniform2f(program.size,w,h);this.current=program;
   return true
  }
- submit(n){
+ submit(n,offset=0){
   const g=this.gl;
   if(!(this.allocated>=n)){
    this.allocated=this.data.length/12;
    g.bufferData(g.ARRAY_BUFFER,this.data.byteLength,g.DYNAMIC_DRAW)
   }
-  g.bufferSubData(g.ARRAY_BUFFER,0,this.data,0,12*n);
+  g.bufferSubData(g.ARRAY_BUFFER,0,this.data,offset,12*n);
   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,4,n);
   if(this.probe155)this.probe155.row.calls++;
   if(!this.current.checked){this.check();this.current.checked=true}
+ }
+ // Source pixels, in device units. Count the glow staging copy separately
+ // from its 2D deliveries, even when both refer to the same body.
+ copied(w,h,fromGL=true){
+  const p=this.probe155?.row;
+  if(!p)return;
+  p.copies++;p.copyPixels+=w*h;
+  if(fromGL){p.glCopies++;p.glPixels+=w*h}
  }
  blit(c,x,y,w,h,u=0,v=0,image=this.canvas){
   this.probe155?.timer.close();
@@ -107,12 +121,18 @@ class WoodGL {
   c.save();
   try{
    c.resetTransform();c.globalAlpha=1;
-   {const cpu157=globalThis.paint157;cpu157?.push('copy');c.drawImage(image,u,v,w,h,x,y,w,h);cpu157?.pop()}
+   {const cpu157=globalThis.paint157;cpu157?.push('copy');c.drawImage(image,u,v,w,h,x,y,w,h);cpu157?.pop();this.copied(w,h,image!==this.sheet)}
   }finally{c.restore()}
  }
  // The v146 stamp already contains the grain, border and baked cracks.
  // Tickets change on every paint, even if a slot is reused in place.
  bind(page){
+  const p=this.probe155?.row;
+  if(p){
+   p.pageBinds++;
+   if(this.lastPage&&this.lastPage!==page)p.pageSwitches++;
+   this.lastPage=page
+  }
   const g=this.gl;
   let t=this.pages.get(page);
   if(!t){
@@ -167,18 +187,36 @@ class WoodGL {
    return this.surfaces.overlay(c,body,time,draw)
   }catch(e){this.fail(e.message);return false}
  }
+ block(c,image,body,half){
+  let page=this.sprites.get(image);
+  if(!page){
+   page={canvas:image,version:1,cols:1,rows:1};
+   this.sprites.set(image,page)
+  }
+  // The actual source size is needed for Canvas replay. In the shader
+  // a complete sprite spans the same UV interval as a full atlas page.
+  const item={canvas:image,x:0,y:0,sw:image.width,sh:image.height,
+   u:-half,v:-half,dw:half*2,dh:half*2,whole:true};
+  this.enqueue(c,item,page,body)
+ }
  enqueue(c,item,page,body){
   const m=c.getTransform(),q=this.faces;
-  if(!this.hot&&!this.solids&&q.length&&q[0].page!==page)this.flush(c);
+  if(q.length&&q[q.length-1].page!==page){
+   if(this.probe155)this.probe155.row.pageBreaks++;
+   if(!this.multi&&!this.hot&&!this.solids)this.flush(c);
+   else this.mixedPages=true
+  }
   q.push({m,item,page,body})
  }
  flush(c){
   const q=this.faces;
   if(!q.length)return;
+  const multi=this.mixedPages;
+  this.mixedPages=false;
   const cpu=globalThis.paint157;cpu?.push('gl');
   try{
    if(!this.failed){
-    if(this.hot||this.solids){
+    if(multi||this.hot||this.solids){
      this.surfaces??=new SurfaceBatch(this);
      if(this.surfaces.draw(c,q))return
     }else if(this.batch(c,q))return
@@ -227,6 +265,20 @@ class WoodGL {
  // affects placement in scratch space, never order on the world canvas.
  prepare(c,bodies,filled,shapes,early=false,skip=null){
   this.materialHits=this.batched=this.marks=0;this.tiles.clear();
+  this.lastPage=null;
+  // Include all passes, including fire after end(). Shrink only after a
+  // sustained fall in demand. Never resize while a snapshot is in use.
+  const a=this.canvas;
+  if(this.multi&&this.highW*this.highH*3<a.width*a.height){
+   if(++this.underused>=90){
+    const w=Math.min(a.width,Math.max(64,Math.ceil(this.highW/32)*32));
+    const h=Math.min(a.height,Math.max(64,Math.ceil(this.highH/32)*32));
+    if(w<a.width)a.width=w;
+    if(h<a.height)a.height=h;
+    this.underused=0
+   }
+  }else this.underused=0;
+  this.highW=this.highH=0;
   if(this.failed||c.globalAlpha!==1||c.globalCompositeOperation!=='source-over')return;
   const view=c.getTransform();
   if(view.a!==view.d||view.b||view.c||view.a<=0)return;
@@ -297,7 +349,7 @@ class WoodGL {
     const g=sheet.getContext('2d');
     if(g){
      g.globalCompositeOperation='copy';
-     {const cpu157=globalThis.paint157;cpu157?.push('copy');g.drawImage(this.canvas,0,0,usedWidth,y+row,0,0,usedWidth,y+row);cpu157?.pop()};
+     {const cpu157=globalThis.paint157;cpu157?.push('copy');g.drawImage(this.canvas,0,0,usedWidth,y+row,0,0,usedWidth,y+row);cpu157?.pop();this.copied(usedWidth,y+row)};
      this.snapshot=sheet
     }else if(early)this.snapshot=this.canvas.transferToImageBitmap()
    }
@@ -398,6 +450,10 @@ class WoodGL {
    const slot=this.pages.get(page);
    if(slot)g.deleteTexture(slot.texture)
   }
+  for(const page of this.sprites.values()){
+   const slot=this.pages.get(page);if(slot)g.deleteTexture(slot.texture)
+  }
+  this.sprites.clear();
   this.pages=new WeakMap();
   if(this.poseTex){g.deleteTexture(this.poseTex);this.poseTex=null}
   this.transforms=null;
@@ -417,6 +473,7 @@ class WoodGL {
   if(this.effects)this.effects.a=null;
   this.data=new Float32Array(12*256);this.allocated=256;
   g.bindBuffer(g.ARRAY_BUFFER,this.buffer);g.bufferData(g.ARRAY_BUFFER,this.data.byteLength,g.DYNAMIC_DRAW);
+  this.lastPage=null;this.highW=this.highH=this.underused=0;
   this.canvas.width=this.canvas.height=1
  }
  end(){

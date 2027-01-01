@@ -191,7 +191,7 @@ class GPUMonitor155{
   this.states(null);
   this.summary([]);
   if($('detailValues161'))$('detailValues161').textContent='';
-  for(const id of ['simRate','simDropped','solver160','reuse160','collision159','slices159','gpuCPU','gpuSim','gpuWait','gpuBytes','gpuPieces','gpuDraws','fpsValue','frameMs','workMs',...this.meter.outputs.map(b=>b.id)])$(id).textContent='—';
+  for(const id of ['gpuPages','gpuBlits','gpuArea','gpuBuf','simRate','simDropped','solver160','reuse160','collision159','slices159','gpuCPU','gpuSim','gpuWait','gpuBytes','gpuPieces','gpuDraws','fpsValue','frameMs','workMs',...this.meter.outputs.map(b=>b.id)])$(id).textContent='—';
   $('gpuTime').textContent=this.timer?.ext?'Ожидание':'Таймер недоступен';
   $('gpuMessage').hidden=$('gpuClipboard').hidden=true;
   $('gpuClipboard').value='';$('gpuCopy').disabled=true;
@@ -201,6 +201,8 @@ class GPUMonitor155{
  }
  begin(row,device){
   row.bytes=row.calls=row.pieces=row.usedMask=0;
+  row.copies=row.glCopies=row.copyPixels=row.glPixels=0;
+  row.pageBinds=row.pageSwitches=row.pageBreaks=row.bufferW=row.bufferH=0;
   if(!device||device!==this.device)return;
   this.row=row;this.pieces.clear();
   this.attached=device;device.probe155=this;
@@ -216,12 +218,13 @@ class GPUMonitor155{
   for(const entry of q){
    const b=entry.body;if(!b)continue;
    this.piece(b);
-   if(b.label!=='wood'&&b.label!=='coal')this.row.usedMask|=4
+   if(b.label!=='wood'&&b.label!=='coal'&&b.label!=='cube')this.row.usedMask|=4
   }
  }
  finish(row,ok){
   if(this.row!==row)return;
   const d=this.attached,stats=d.stats||{};
+  row.bufferW=d.canvas.width;row.bufferH=d.canvas.height;
   d.probe155=null;this.attached=this.row=null;
   this.timer.finish(ok&&!d.failed);
   row.pieces=this.pieces.size;this.pieces.clear();
@@ -272,6 +275,10 @@ class GPUMonitor155{
   $('gpuWait').textContent=ms155(row.wait);
   $('gpuBytes').textContent=bytes155(row.bytes);
   $('gpuDraws').textContent=row.calls;
+  $('gpuPages').textContent=row.pageBreaks+' / '+row.pageSwitches;
+  $('gpuBlits').textContent=row.glCopies+' / '+row.copies;
+  $('gpuArea').textContent=(row.copyPixels/1e6).toFixed(3)+' Мп';
+  $('gpuBuf').textContent=row.bufferW?row.bufferW+'×'+row.bufferH:'—';
   $('gpuPieces').textContent=row.pieces;
   let gpu=row;
   if(!this.meter.snapshot&&row.gpuMs==null){
@@ -314,6 +321,8 @@ class GPUMonitor155{
    'WebGL на GPU — '+(!this.timer?.ext?'таймер недоступен':timed.length?
     ms155(avg('gpuMs',timed))+' по '+timed.length+' из '+s.n+' кадров':'нет достоверных замеров'),
    'Текстуры '+Math.round(avg('bytes'))+' Б · вызовы WebGL '+avg('calls').toFixed(1)+' · обломки GL '+avg('pieces').toFixed(1),
+   'WoodGL · смен страниц в очереди '+avg('pageBreaks').toFixed(1)+' · при привязке '+avg('pageSwitches').toFixed(1)+' · привязок страниц '+avg('pageBinds').toFixed(1),
+   'WoodGL · переносов из GL '+avg('glCopies').toFixed(1)+' ('+Math.round(avg('glPixels'))+' пикс.) · всего '+avg('copies').toFixed(1)+' ('+Math.round(avg('copyPixels'))+' пикс.) · буфер в конце '+rows.at(-1).bufferW+'×'+rows.at(-1).bufferH,
    'Режимы и число кадров, в которых они сработали'
   ];
   if(rows[0].cpu){

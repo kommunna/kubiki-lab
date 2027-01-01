@@ -138,14 +138,12 @@ class SurfaceBatch {
  constructor(d){
   this.d=d;
   this.side=Math.min(d.max,1024);
-  this.sheet=new OffscreenCanvas(this.side,this.side);
-  this.ctx=this.sheet.getContext('2d');
-  if(!this.ctx)throw Error('Недоступен слой материала');
-  this.pages=[];this.reset()
+  // Dry wood needs neither a CPU heat atlas nor a 4 MiB GPU finish map.
+  this.pages=[];this.starts=[];this.reset()
  }
  reset(){
   this.x=this.y=this.row=this.right=0;
-  this.pages.length=0
+  this.pages.length=this.starts.length=0
  }
  overlay(c,b,time,heat){
   const d=this.d,q=d.faces,last=q[q.length-1];
@@ -162,6 +160,11 @@ class SurfaceBatch {
    // A storage boundary is an ordering barrier, never a body limit.
    q.pop();d.flush(c);this.reset();q.push(last);
    if(w>this.side||h>this.side||d.failed)return false
+  }
+  if(!this.ctx){
+   this.sheet=new OffscreenCanvas(this.side,this.side);
+   this.ctx=this.sheet.getContext('2d');
+   if(!this.ctx)throw Error('Недоступен слой материала')
   }
   const u=this.x,v=this.y,a=this.ctx,pose=c.getTransform();
   this.x+=w;this.row=Math.max(this.row,h);this.right=Math.max(this.right,this.x);
@@ -181,6 +184,10 @@ class SurfaceBatch {
   g.useProgram(program.p);
   for(let i=0;i<8;i++)g.uniform1i(g.getUniformLocation(program.p,'page'+i),i);
   g.uniform1i(g.getUniformLocation(program.p,'finishMap'),8);
+  d.check()
+ }
+ initFinish(){
+  const d=this.d,g=d.gl;
   g.activeTexture(g.TEXTURE8);
   this.texture=g.createTexture();g.bindTexture(g.TEXTURE_2D,this.texture);
   g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.NEAREST);
@@ -193,16 +200,21 @@ class SurfaceBatch {
   let l=c.canvas.width,t=c.canvas.height,r=0,b=0,i=0,hot=0;
   for(const entry of q){
    const {m,item:p,overlay:o,page}=entry;
-   let id=pages.indexOf(page);
-   if(id<0)id=pages.push(page)-1;
-   if(id>=8)return false;
+   // Consecutive runs of up to eight textures share one render target.
+   // Preserve the order of every face and its overlay, even on overflow.
+   let start=this.starts.length*8,id=pages.indexOf(page,start);
+   if(id<0){
+    if(pages.length===start+8){this.starts.push(i);start+=8}
+    id=pages.push(page)-1
+   }
+   id-=start;
    const x=m.e+m.a*p.u+m.c*p.v,y=m.f+m.b*p.u+m.d*p.v;
    const ux=m.a*p.dw,uy=m.b*p.dw,vx=m.c*p.dh,vy=m.d*p.dh;
    l=Math.min(l,x,x+ux,x+vx,x+ux+vx);r=Math.max(r,x,x+ux,x+vx,x+ux+vx);
    t=Math.min(t,y,y+uy,y+vy,y+uy+vy);b=Math.max(b,y,y+uy,y+vy,y+uy+vy);
    a[i++]=x;a[i++]=y;a[i++]=ux;a[i++]=uy;
    a[i++]=vx;a[i++]=vy;a[i++]=id;a[i++]=0;
-   a[i++]=p.x;a[i++]=p.y;a[i++]=p.sw;a[i++]=p.sh;
+   a[i++]=p.x;a[i++]=p.y;a[i++]=p.whole?1024:p.sw;a[i++]=p.whole?1024:p.sh;
    if(o){
     l=Math.min(l,o.l);r=Math.max(r,o.l+o.w);t=Math.min(t,o.t);b=Math.max(b,o.t+o.h);
     a[i++]=o.l;a[i++]=o.t;a[i++]=o.w;a[i++]=0;
@@ -215,21 +227,31 @@ class SurfaceBatch {
   if(w>0&&h>0){
    if(d.tiles.size&&!d.snapshot)d.snapshot=d.canvas.transferToImageBitmap();
    if(!this.program)this.init();
+   if(hot&&!this.texture)this.initFinish();
    if(!d.begin(this.program,w,h))return false;
-   try{
-    for(let j=0;j<pages.length;j++){
-     g.activeTexture(g.TEXTURE0+j);d.bind(pages[j])
-    }
-    // All statically used sampler units must be texture complete.
-    for(let j=pages.length;j<8;j++){
-     g.activeTexture(g.TEXTURE0+j);g.bindTexture(g.TEXTURE_2D,d.pages.get(pages[0]).texture)
-    }
-    g.activeTexture(g.TEXTURE8);g.bindTexture(g.TEXTURE_2D,this.texture);
-    if(hot)g.texSubImage2D(g.TEXTURE_2D,0,0,0,this.right,this.y+this.row,g.RGBA,g.UNSIGNED_BYTE,this.sheet);
-    if(hot&&d.probe155)d.probe155.row.bytes+=4*this.right*(this.y+this.row)
-   }finally{g.activeTexture(g.TEXTURE0)}
    for(let j=0;j<i;j+=12){a[j]-=l;a[j+1]-=t}
-   d.submit(i/12);d.blit(c,l,t,w,h);d.batched+=q.length;d.stats.hot+=hot;d.probe155?.faces(q)
+   try{
+    if(hot){
+     g.activeTexture(g.TEXTURE8);g.bindTexture(g.TEXTURE_2D,this.texture);
+     g.texSubImage2D(g.TEXTURE_2D,0,0,0,this.right,this.y+this.row,g.RGBA,g.UNSIGNED_BYTE,this.sheet);
+     if(d.probe155)d.probe155.row.bytes+=4*this.right*(this.y+this.row)
+    }
+    let from=0;
+    for(let run=0;run<=this.starts.length;run++){
+     const base=8*run,count=Math.min(8,pages.length-base);
+     for(let j=0;j<count;j++){
+      g.activeTexture(g.TEXTURE0+j);d.bind(pages[base+j])
+     }
+     // Complete unused samplers without allocating dummy textures.
+     const first=d.pages.get(pages[base]).texture;
+     for(let j=count;j<(hot?8:9);j++){
+      g.activeTexture(g.TEXTURE0+j);g.bindTexture(g.TEXTURE_2D,first)
+     }
+     const end=this.starts[run]??i;
+     d.submit((end-from)/12,from);from=end
+    }
+   }finally{g.activeTexture(g.TEXTURE0)}
+   d.blit(c,l,t,w,h);d.batched+=q.length;d.stats.hot+=hot;d.probe155?.faces(q)
   }
   q.length=0;return true
  }
@@ -474,7 +496,7 @@ class GrainPass {
   ctx.save();
   try{
    ctx.globalCompositeOperation='copy';
-   {const cpu157=globalThis.paint157;cpu157?.push('copy');ctx.drawImage(d.canvas,0,0,w,h,l,t,w,h);cpu157?.pop()}
+   {const cpu157=globalThis.paint157;cpu157?.push('copy');ctx.drawImage(d.canvas,0,0,w,h,l,t,w,h);cpu157?.pop();d.copied(w,h)}
   }finally{ctx.restore()}
   d.stats.fields=(d.stats.fields||0)+grains.length;
   return true

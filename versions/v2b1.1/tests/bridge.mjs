@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {runInThisContext} from 'node:vm';
 const base=new URL('../',import.meta.url);
 const html=readFileSync(new URL('index.html',base),'utf8');
-for(const [,file] of html.matchAll(/<script src="(game\/[^"]+.js)"/g)){
+for(const [,file] of html.matchAll(/<script src="(game\/[^"]+\.js)(?:\?[^"]*)?"/g)){
   if(file==='game/art.js')break;
   runInThisContext(readFileSync(new URL(file,base),'utf8'),{filename:file});
 }

@@ -222,7 +222,7 @@ class FireGL {
   c.save();
   try{
    c.imageSmoothingEnabled=true;c.globalAlpha=1;
-   {const cpu157=globalThis.paint157;cpu157?.push('copy');c.drawImage(device.canvas,0,0,w-2,h-2,-1.5*d,-1.5*d,(w-2)*d,(h-2)*d);cpu157?.pop()}
+   {const cpu157=globalThis.paint157;cpu157?.push('copy');c.drawImage(device.canvas,0,0,w-2,h-2,-1.5*d,-1.5*d,(w-2)*d,(h-2)*d);cpu157?.pop();device.copied(w-2,h-2)}
   }finally{c.restore()}
   device.fireDrawn=true
  }

@@ -870,7 +870,7 @@ function contactShade(c,sim,pass){
 // Shared, resolution-matched faces for the four standard block colours. Keep
 // strokes, edits, translucent hosts and larger zoom levels on the vector path.
 const blockFaces=new Map();
-function blockFace(c,o,wobble){
+function cachedBlock(c,o,wobble){
  const side=o.s,colour=o.color,px=side*pixelScale;
  if(o.width!==1||o.height!==1||wobble||c.globalAlpha!==1||!c.imageSmoothingEnabled||
     !(px>0&&px<=192)||!palette[colour]||!Number.isInteger(colour))return false;
@@ -890,7 +890,16 @@ function blockFace(c,o,wobble){
   tile(g,'cube',colour);
   blockFaces.set(key,image)
  }
- const half=side*(.5+2/size);
+ return image
+}
+function blockFace(c,o,wobble,b){
+ const image=cachedBlock(c,o,wobble);
+ if(!image)return false;
+ const half=o.s*(.5+2/(image.width-4));
+ if(faceQueue){
+  faceQueue.block(c,image,b,half);
+  return true
+ }
  const cpu=globalThis.paint157;
  cpu?.push('copy');c.drawImage(image,-half,-half,2*half,2*half);cpu?.pop();
  return true
@@ -1755,7 +1764,7 @@ function pigment(water,time,density,cols,rows,originX,originY,grid,step,device){
    g.uniform3f(prog.dim,cols,rows,cell/grid);
    pass.display(prog,w,h);
    ctx.save();ctx.globalCompositeOperation='copy';
-   {const cpu157=globalThis.paint157;cpu157?.push('copy');ctx.drawImage(device.canvas,0,0,w,h,0,0,w,h);cpu157?.pop()};ctx.restore();
+   {const cpu157=globalThis.paint157;cpu157?.push('copy');ctx.drawImage(device.canvas,0,0,w,h,0,0,w,h);cpu157?.pop();device.copied(w,h)};ctx.restore();
    device.stats.acid=count;return true
   }))return {bitmap,w,h,x:(x0-.5)*cell,y:(y0-.5)*cell,cell}
  }
@@ -3174,7 +3183,12 @@ function drawBase(c,sim,metal,renderer,work){
   cpu?.push(o.charPiece||o.torn||o.chipAge!=null||o.fractures>0||o.stage>0||o.mesh?.carbonCut?'debris':'faces');
   const live=o.charred?.size||o.temper||o.fire||o.focus||o.damp?.size||o.quenched?.size||o.heat>.02;
   if(renderer){
-   faceQueue=!renderer.failed&&batchable(b,o,filled,metal,renderer,live)?renderer:null;
+   // A plain block between shards must remain in z-order. The block
+   // already has a ready, padded CPU sprite. Only join an open batch.
+   const join=renderer.multi&&renderer.faces.length&&o.kind==='cube'&&!o.mesh&&
+    !live&&!metal&&!o.flex&&!o.relax?.elastic&&!filled.has(b)&&o.active!==false&&
+    o.fade==null&&!o.jet&&!o.motor&&!o.bubble&&cachedBlock(c,o,o.wobble);
+   faceQueue=!renderer.failed&&(join||batchable(b,o,filled,metal,renderer,live))?renderer:null;
    if(!faceQueue&&renderer.faces.length)renderer.flush(c)
   }
   c.save();c.translate(x,y);c.rotate(b.angle);
@@ -3206,7 +3220,7 @@ function drawBase(c,sim,metal,renderer,work){
    if(o.active===false)c.globalAlpha=.5;
    if((o.kind==='wood'||o.kind==='stone')&&!wobble){
     c.save();c.scale(o.s/18,o.s/18);surfaceTile(c,o.kind,b,null,true);c.restore()
-   }else if(o.kind!=='cube'||!blockFace(c,o,wobble)){
+   }else if(o.kind!=='cube'||!blockFace(c,o,wobble,b)){
     c.save();c.scale(o.s*(1+wobble)/100,o.s*(1-wobble)/100);c.translate(-50,-50);
     tile(c,o.kind,o.color,b);c.restore()
    }
